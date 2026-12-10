@@ -6,12 +6,16 @@ import {
   MAX_SSH_TARGET_ID_LENGTH,
 } from "./execution-host.js";
 
-/** Id shapes Orca generates at the pinned commit (fake values). */
-const ORCA_GENERATED_IDS = [
-  "ssh-1700000000000-abc123",
-  "runtime-ssh-00000000-0000-4000-8000-000000000000",
+/** Id shapes Orca generates for added and imported SSH targets at the pinned commit (fake values). */
+const ORCA_GENERATED_IDS = ["ssh-1700000000000-abc123", "ssh-1700000000001-zz09xy"];
+
+/** Ids of SSH targets Orca owns as plumbing: an on-demand VM's and a machine provider's. */
+const OWNED_IDS = [
   "runtime-ssh-orca-00000000-0000-4000-8000-000000000000",
+  "runtime-ssh-00000000-0000-4000-8000-000000000000",
   "machine-example",
+  "Runtime-SSH-upper-case",
+  "MACHINE-upper-case",
 ];
 
 /** Values Orca could read as another host form, or that are not ids at all. */
@@ -43,6 +47,15 @@ describe("isSshTargetId", () => {
     expect(isSshTargetId(id)).toBe(false);
   });
 
+  it.each(OWNED_IDS)("refuses %s, a target Orca owns", (id) => {
+    expect(isSshTargetId(id)).toBe(false);
+  });
+
+  it("accepts ids that only contain an owned prefix later on", () => {
+    expect(isSshTargetId("ssh-runtime-ssh-1")).toBe(true);
+    expect(isSshTargetId("my-machine-1")).toBe(true);
+  });
+
   it("accepts an id at the length limit and refuses one past it", () => {
     expect(isSshTargetId("a".repeat(MAX_SSH_TARGET_ID_LENGTH))).toBe(true);
     expect(isSshTargetId("a".repeat(MAX_SSH_TARGET_ID_LENGTH + 1))).toBe(false);
@@ -68,6 +81,10 @@ describe("formatExecutionHostFlag", () => {
     expect(() => formatExecutionHostFlag({ kind: "ssh", id })).toThrow(
       /^Invalid SSH target id: use/,
     );
+  });
+
+  it.each(OWNED_IDS)("refuses the owned target %s and says why", (id) => {
+    expect(() => formatExecutionHostFlag({ kind: "ssh", id })).toThrow(/not a target Orca owns/);
   });
 
   it("names the rule, never the refused value", () => {

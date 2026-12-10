@@ -5,8 +5,10 @@
  * names, which may resolve to a paired server; neither can be expressed here, so choosing the
  * runtime stays with the target alone.
  *
- * Orca reference (pinned commit): `parseExecutionHostId` and `toSshExecutionHostId` in
- * `src/shared/execution-host/execution-host.ts`, `parseHostFlag` in
+ * SSH targets that Orca owns are refused too (see {@link OWNED_SSH_TARGET_ID_PREFIXES}).
+ *
+ * Orca reference (pinned commit): `parseExecutionHostId`, `toSshExecutionHostId` and the owned
+ * target prefixes in `src/shared/execution-host/execution-host.ts`, `parseHostFlag` in
  * `src/cli/hosts/execution-host-flag.ts`.
  */
 
@@ -18,12 +20,27 @@ export const SSH_EXECUTION_HOST_PREFIX = "ssh:";
 export const MAX_SSH_TARGET_ID_LENGTH = 128;
 
 /**
- * Letters, digits, `.`, `_` and `-`, starting with a letter or digit. This covers every SSH
- * target id Orca generates at the pinned commit (`ssh-<ms>-<base36>` for added and imported
- * targets, `runtime-ssh-orca-<uuid>` for on-demand VMs) and Orca's reserved `machine-` prefix,
- * which nothing generates yet. It excludes everything Orca would read as another form: `:` (a
- * `runtime:` prefix), `%` (Orca percent-decodes the id), `|` (Orca's host-identity delimiter),
- * quotes (Orca strips wrapping quotes), whitespace (Orca trims) and a leading `-` (a flag).
+ * Id prefixes of SSH targets that Orca owns as plumbing rather than as hosts a user picks:
+ * `runtime-ssh-` for an on-demand VM's target (replaced on every provision) and `machine-` for a
+ * machine provider's. Orca hides them from its own host pickers, and its comment on
+ * `isOwnedSshTargetId` warns that dialing one directly disposes its owner's session, so they are
+ * refused here, in any letter case. This can be relaxed if a real use appears.
+ *
+ * Orca reference (pinned commit): `RUNTIME_OWNED_SSH_TARGET_ID_PREFIX`,
+ * `MACHINE_SSH_TARGET_ID_PREFIX` and `isOwnedSshTargetId` in
+ * `src/shared/execution-host/execution-host.ts`.
+ */
+export const OWNED_SSH_TARGET_ID_PREFIXES = ["runtime-ssh-", "machine-"] as const;
+
+/** The owned prefixes as an error message lists them: `"runtime-ssh-…", "machine-…"`. */
+const OWNED_PREFIXES_TEXT = OWNED_SSH_TARGET_ID_PREFIXES.map((prefix) => `"${prefix}…"`).join(", ");
+
+/**
+ * Letters, digits, `.`, `_` and `-`, starting with a letter or digit. This covers the SSH target
+ * ids Orca generates for added and imported targets at the pinned commit (`ssh-<ms>-<base36>`).
+ * It excludes everything Orca would read as another form: `:` (a `runtime:` prefix), `%` (Orca
+ * percent-decodes the id), `|` (Orca's host-identity delimiter), quotes (Orca strips wrapping
+ * quotes), whitespace (Orca trims) and a leading `-` (a flag).
  */
 const SSH_TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -50,11 +67,22 @@ export type ExecutionHostFlagValue = typeof LOCAL_EXECUTION_HOST_FLAG | `ssh:${s
  *
  * @param value - Any string, for example a tool argument.
  * @returns True when `value` is 1 to {@link MAX_SSH_TARGET_ID_LENGTH} letters, digits, `.`, `_`
- *   or `-`, starting with a letter or digit. Such an id needs no percent-encoding, so Orca reads
+ *   or `-`, starting with a letter or digit, and does not start with one of
+ *   {@link OWNED_SSH_TARGET_ID_PREFIXES}. Such an id needs no percent-encoding, so Orca reads
  *   back exactly the id that was sent.
  */
 export function isSshTargetId(value: string): boolean {
-  return value.length <= MAX_SSH_TARGET_ID_LENGTH && SSH_TARGET_ID_PATTERN.test(value);
+  return (
+    value.length <= MAX_SSH_TARGET_ID_LENGTH &&
+    SSH_TARGET_ID_PATTERN.test(value) &&
+    !isOwnedSshTargetId(value)
+  );
+}
+
+/** Whether an id starts with a prefix of a target Orca owns, in any letter case. */
+function isOwnedSshTargetId(value: string): boolean {
+  const lowered = value.toLowerCase();
+  return OWNED_SSH_TARGET_ID_PREFIXES.some((prefix) => lowered.startsWith(prefix));
 }
 
 /**
@@ -77,7 +105,7 @@ export function formatExecutionHostFlag(host: ExecutionHost): ExecutionHostFlagV
   }
   if (!isSshTargetId(host.id)) {
     throw new Error(
-      `Invalid SSH target id: use 1-${MAX_SSH_TARGET_ID_LENGTH} letters, digits, ".", "_" or "-", starting with a letter or digit`,
+      `Invalid SSH target id: use 1-${MAX_SSH_TARGET_ID_LENGTH} letters, digits, ".", "_" or "-", starting with a letter or digit, and not a target Orca owns (${OWNED_PREFIXES_TEXT})`,
     );
   }
   return `${SSH_EXECUTION_HOST_PREFIX}${host.id}`;
