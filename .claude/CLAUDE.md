@@ -33,7 +33,7 @@ better-orca-mcp is a standalone TypeScript MCP server. It runs over stdio on a m
 | **agent** | A coding agent (Claude Code, Codex, ...) running in an Orca terminal or chat. |
 | **terminal handle** | The runtime-issued id of one terminal (`term_…`). Handles belong to the runtime that issued them, so they are always scoped to a target. |
 | **operation** | One addressable Orca capability: a CLI command path (`cli:worktree list`) or an RPC method (`rpc:git.diff`). |
-| **operation class** | What an operation can do: `read`, `message`, `write`, `exec`, `destructive`, `admin` or `self`. Unclassified operations are denied. |
+| **operation class** | What an operation can do: `read`, `message`, `write`, `exec`, `destructive`, `admin` or `self`. An unclassified operation needs the `full` tier. |
 | **tier** | How much a client may do: `observe`, `message`, `full-confirm` or `full`. A request runs only if its operation class fits the caller's tier. |
 | **catalog** | The machine-readable list of operations with their classes, generated from Orca at a pinned commit. |
 
