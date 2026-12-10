@@ -4,6 +4,7 @@ import { OrcaBackendError } from "./errors.js";
 import {
   assertArgsMatchOperation,
   type BackendRequest,
+  type CliArgs,
   type CliFlags,
   TARGET_SELECTION_FLAGS,
 } from "./request.js";
@@ -31,6 +32,27 @@ describe("TARGET_SELECTION_FLAGS", () => {
     expect(smuggled).toBeDefined();
     expect(viaHost).toBeDefined();
     expect(allowed.worktree).toBe("path:/srv/project");
+  });
+});
+
+describe("CliArgs.executionHost", () => {
+  it("is the typed way to ask for --host, and it cannot name another runtime", () => {
+    const onSsh: CliArgs = {
+      kind: "cli",
+      positionals: [],
+      flags: {},
+      executionHost: { kind: "ssh", id: "ssh-1700000000000-abc123" },
+    };
+    const onRuntime: CliArgs = {
+      kind: "cli",
+      positionals: [],
+      flags: {},
+      // @ts-expect-error: an execution host is local or ssh, never runtime.
+      executionHost: { kind: "runtime", id: "other-server" },
+    };
+
+    expect(onSsh.executionHost).toEqual({ kind: "ssh", id: "ssh-1700000000000-abc123" });
+    expect(onRuntime).toBeDefined();
   });
 });
 

@@ -15,7 +15,7 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 | Row | Units | Holds |
 |-----|-------|-------|
 | 1 | `config/`, `logging.ts`, `version.ts` | Environment schema, data layout, pin file, logger, version |
-| 2 | `fleet/` | Targets, target health, target registry |
+| 2 | `fleet/` | Targets, execution hosts, target health, target registry |
 | 3 | `catalog/` | Operation addresses, operation classes, classification |
 | 4 | `backend/` | `OrcaBackend`, requests and results, routing, backend errors |
 | 5 | `policy/` | Tiers, auth context, confirmation, the policy gate |

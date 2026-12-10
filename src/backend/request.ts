@@ -1,13 +1,14 @@
 import type { OperationAddress } from "../catalog/operation.js";
+import type { ExecutionHost } from "../fleet/execution-host.js";
 import type { Target } from "../fleet/target.js";
 import { OrcaBackendError } from "./errors.js";
 
 /**
  * CLI flags that choose which machine a command runs on. Only the backend chooses the target, so
- * callers may never pass these: `--environment` and `--pairing-code` select a pairing, `--host`
- * selects a paired server (`runtime:<id>`) or an SSH machine (`ssh:<id>`), and `--on` /
- * `--on-client` reroute `orchestration` commands to another machine. A later milestone may add a
- * typed execution-host option that the backend validates.
+ * callers can never pass these: `--environment` and `--pairing-code` select a pairing, `--on` and
+ * `--on-client` reroute `orchestration` commands to another machine, and `--host` can select a
+ * paired server as well as an SSH machine. The backend sets `--host` itself, only from
+ * {@link CliArgs.executionHost} and only as `local` or `ssh:<id>` (see `formatExecutionHostFlag`).
  */
 export const TARGET_SELECTION_FLAGS = [
   "environment",
@@ -38,6 +39,12 @@ export interface CliArgs {
   readonly positionals: readonly string[];
   /** Flags, by name without `--`. */
   readonly flags: CliFlags;
+  /**
+   * Where inside the target's runtime the command runs: its own machine or one of its saved SSH
+   * targets. The backend renders it as `--host local` or `--host ssh:<id>`; omitted, no `--host`
+   * is passed. It can never name another runtime.
+   */
+  readonly executionHost?: ExecutionHost;
 }
 
 /** Parameters for a runtime RPC method. */

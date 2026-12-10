@@ -31,6 +31,7 @@ better-orca-mcp is a standalone TypeScript MCP server. It runs over stdio on a m
 | **pairing** | The saved trust between an Orca client and a remote runtime, created from a one-time pairing code. Pairing codes and files are secrets. |
 | **worktree** | A git worktree (or folder workspace) that Orca manages; terminals and agents live inside one. |
 | **agent** | A coding agent (Claude Code, Codex, ...) running in an Orca terminal or chat. |
+| **execution host** | Where a command runs inside a target's runtime: that runtime's own machine (`local`) or one of its saved SSH targets (`ssh:<id>`). It never names another runtime. |
 | **terminal handle** | The runtime-issued id of one terminal (`term_…`). Handles belong to the runtime that issued them, so they are always scoped to a target. |
 | **operation** | One addressable Orca capability: a CLI command path (`cli:worktree list`) or an RPC method (`rpc:git.diff`). |
 | **operation class** | What an operation can do: `read`, `message`, `write`, `exec`, `destructive`, `admin` or `self`. An unclassified operation needs the `full` tier. |
