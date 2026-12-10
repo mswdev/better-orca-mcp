@@ -129,8 +129,9 @@ export async function runOrcaJson<Result = unknown>(
   try {
     return JSON.parse(run.stdout) as OrcaEnvelope<Result>;
   } catch {
+    // Never include stdout or stderr: either could echo an argument such as a pairing code.
     throw new OrcaCliHarnessError(
-      `orca ${commandPath(args)} printed no JSON (exit ${run.exitCode}): ${run.stderr.slice(0, 500)}`,
+      `orca ${commandPath(args)} printed no JSON (exit ${run.exitCode})`,
     );
   }
 }

@@ -29,8 +29,8 @@ jobs:
       - run: npm run lint
 
   # Runs the container harness end to end: a pinned `orca-ide serve`, a paired runner, the
-  # integration tests, and teardown. integration/run.sh registers the pairing link with
-  # ::add-mask:: before anything could print it, and redacts its diagnostics.
+  # integration tests, and teardown. The runner's pairing step registers the pairing link with
+  # ::add-mask:: before using it, and integration/run.sh redacts its failure diagnostics.
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20

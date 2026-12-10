@@ -31,21 +31,6 @@ redact_stream() {
     -e 's#([?&#](code|token|pair)=)[^[:space:]"&]*#\1[redacted]#g'
 }
 
-# On GitHub Actions, register the pairing link as a secret so it is masked in every log line.
-mask_pairing_offer_in_ci() {
-  if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
-    return 0
-  fi
-  pairing_url=$(compose exec -T orca-server \
-    sed -n 's/.*"pairingUrl": "\([^"]*\)".*/\1/p' /pairing/offer.json)
-  if [ -n "$pairing_url" ]; then
-    echo "::add-mask::$pairing_url"
-    echo "::add-mask::${pairing_url#*\?}"
-    echo "::add-mask::${pairing_url#*=}"
-  fi
-  unset pairing_url
-}
-
 up() {
   write_build_args
   compose build
@@ -57,8 +42,9 @@ pair() {
   # The offer is written straight to a 0600 file on the shared volume; nothing reaches stdout.
   compose exec -T orca-server sh -c \
     'umask 077; orca-ide pair --address orca-server --json >/pairing/offer.json 2>/pairing/offer.err'
-  mask_pairing_offer_in_ci
-  compose exec -T runner npx --no-install tsx integration/runner/pair.ts
+  # pair.ts registers the link with ::add-mask:: on GitHub Actions before it uses it.
+  compose exec -T -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" runner \
+    npx --no-install tsx integration/runner/pair.ts
   # A pairing code is single use; remove the spent offer.
   compose exec -T orca-server rm -f /pairing/offer.json /pairing/offer.err
 }

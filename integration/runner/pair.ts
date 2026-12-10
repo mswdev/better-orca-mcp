@@ -38,6 +38,23 @@ function secretsOf(pairingUrl: string): string[] {
   return [pairingUrl, ...values.filter((value) => value.length >= MIN_SECRET_LENGTH)];
 }
 
+/**
+ * On GitHub Actions, registers every secret form of the link with `::add-mask::` before anything
+ * else runs, so no later log line can show it. Fails when masking was expected but nothing was
+ * registered.
+ */
+function maskInCi(secrets: readonly string[]): void {
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    return;
+  }
+  if (secrets.length === 0) {
+    throw new Error("no pairing secret to mask");
+  }
+  for (const secret of secrets) {
+    process.stdout.write(`::add-mask::${secret}\n`);
+  }
+}
+
 /** True when the runner already has the harness environment saved. */
 function isPaired(list: OrcaEnvelope<EnvironmentList>): boolean {
   return (list.result?.environments ?? []).some((entry) => entry.name === HARNESS_ENVIRONMENT_NAME);
@@ -49,9 +66,11 @@ async function main(): Promise<void> {
     return;
   }
   const pairingUrl = readPairingUrl();
+  const secrets = secretsOf(pairingUrl);
+  maskInCi(secrets);
   const added = await runOrcaJson(
     ["environment", "add", "--name", HARNESS_ENVIRONMENT_NAME, "--pairing-code", pairingUrl],
-    { secrets: secretsOf(pairingUrl) },
+    { secrets },
   );
   if (!added.ok) {
     throw new Error(`pairing failed with Orca error ${added.error?.code ?? "unknown"}`);
