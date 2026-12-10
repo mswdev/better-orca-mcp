@@ -1,0 +1,90 @@
+import type { OperationAddress } from "../catalog/operation.js";
+import type { Target } from "../fleet/target.js";
+import { OrcaBackendError } from "./errors.js";
+
+/**
+ * CLI flags that choose which Orca a command runs on. Only the backend chooses the target, so
+ * callers may never pass these: `--environment` and `--pairing-code` select a pairing, and
+ * `--on` / `--on-client` reroute `orchestration` commands to another machine.
+ * (`--host` is allowed only as `local` or `ssh:<id>`; the CLI backend enforces that at runtime.)
+ */
+export const TARGET_SELECTION_FLAGS = ["environment", "pairing-code", "on", "on-client"] as const;
+
+/** One of {@link TARGET_SELECTION_FLAGS}. */
+export type TargetSelectionFlag = (typeof TARGET_SELECTION_FLAGS)[number];
+
+/** A CLI flag value: `true` for a bare flag, a string for a valued flag, a list for a repeatable one. */
+export type CliFlagValue = true | string | readonly string[];
+
+/**
+ * CLI flags by name, without the leading `--`. The type refuses the target-selection flags at
+ * compile time; the CLI backend also refuses them at runtime with `target_selection_rejected`.
+ */
+export type CliFlags = Readonly<Record<string, CliFlagValue>> & {
+  readonly [Flag in TargetSelectionFlag]?: never;
+};
+
+/** Arguments for a CLI command. The backend adds `--json` and the target selection itself. */
+export interface CliArgs {
+  readonly kind: "cli";
+  /** Positional arguments after the command path. */
+  readonly positionals: readonly string[];
+  /** Flags, by name without `--`. */
+  readonly flags: CliFlags;
+}
+
+/** Parameters for a runtime RPC method. */
+export interface RpcArgs {
+  readonly kind: "rpc";
+  /** The method's params object, or `undefined` for methods that take none. */
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+/** Arguments for one call; `kind` must equal the operation's surface. */
+export type BackendArgs = CliArgs | RpcArgs;
+
+/** Limits and controls for one call. Unset values fall back to the configured defaults. */
+export interface BackendCallOptions {
+  /** Give up after this long, with a `timeout` error. */
+  readonly timeoutMs?: number;
+  /** Abort the call, with a `cancelled` error. */
+  readonly signal?: AbortSignal;
+  /** Return at most this many bytes of output; the rest is reachable through `nextCursor`. */
+  readonly outputLimitBytes?: number;
+  /** Continue a truncated result from the cursor a previous call returned. */
+  readonly cursor?: string;
+}
+
+/**
+ * One call to Orca. `target` is the only way to choose where it runs: there is deliberately no
+ * environment, host or pairing field, and {@link CliFlags} refuses the CLI's own selection flags.
+ */
+export interface BackendRequest {
+  /** Where the call runs. */
+  readonly target: Target;
+  /** What to run. */
+  readonly operation: OperationAddress;
+  /** Its arguments, matching `operation.surface`. */
+  readonly args: BackendArgs;
+  /** Limits and controls. */
+  readonly options?: BackendCallOptions;
+}
+
+/**
+ * Checks that a request's arguments fit its operation's surface.
+ *
+ * @param request - The request to check.
+ * @throws OrcaBackendError with code `invalid_arguments` when `args.kind` differs from
+ *   `operation.surface`.
+ */
+export function assertArgsMatchOperation(request: BackendRequest): void {
+  if (request.args.kind === request.operation.surface) {
+    return;
+  }
+  throw new OrcaBackendError({
+    code: "invalid_arguments",
+    message: `This operation takes ${request.operation.surface} arguments.`,
+    target: request.target.name,
+    operation: request.operation,
+  });
+}

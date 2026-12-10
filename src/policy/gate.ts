@@ -1,0 +1,124 @@
+import type { BackendResult } from "../backend/backend.js";
+import type { OrcaBackendError } from "../backend/errors.js";
+import type { BackendArgs, BackendCallOptions } from "../backend/request.js";
+import type { OperationAddress, OperationClass } from "../catalog/operation.js";
+import type { Target } from "../fleet/target.js";
+import type { AuthContext } from "./auth-context.js";
+import type { ConfirmFn } from "./confirmation.js";
+import type { TransportMode } from "./tier.js";
+
+/** Which part of the server is asking. */
+export type RequestOrigin = "tool" | "sandbox" | "resource";
+
+/** Why the gate refused. Closed: add a reason here before using it. */
+export const POLICY_DENIAL_REASONS = [
+  /** The caller's tier does not allow the operation's class. */
+  "tier",
+  /** A `self` operation (acts on this server's machine) was requested over HTTP. */
+  "self_over_http",
+  /** The operation has no class, so it needs the `full` tier (default deny). */
+  "unclassified",
+  /** An operator deny pattern matches the operation. */
+  "denied_by_pattern",
+  /** The target is not in the operator's target allow-list. */
+  "target_not_allowed",
+  /** The human declined the confirmation prompt. */
+  "confirmation_declined",
+  /** Confirmation was needed but the client cannot show a prompt, or no prompt was supplied. */
+  "confirmation_unavailable",
+  /** The prompt was sent; the call is retried with the answer (MCP `input_required`). */
+  "confirmation_pending",
+  /** A sandbox script asked for a `destructive` operation in the `full-confirm` tier. */
+  "sandbox_destructive",
+] as const;
+
+/** One of {@link POLICY_DENIAL_REASONS}. */
+export type PolicyDenialReason = (typeof POLICY_DENIAL_REASONS)[number];
+
+/** Everything the gate decides from. */
+export interface PolicyRequest {
+  /** Who is calling. */
+  readonly auth: AuthContext;
+  /** How the caller reached the server. */
+  readonly mode: TransportMode;
+  /** Name of the MCP tool (or resource or prompt) on whose behalf the call is made. */
+  readonly tool: string;
+  /** Which part of the server is asking. */
+  readonly origin: RequestOrigin;
+  /** Where the operation would run. */
+  readonly target: Target;
+  /** What would run. */
+  readonly operation: OperationAddress;
+  /** Asks the human to confirm; without it, a confirmation the tier requires is `unavailable`. */
+  readonly confirm?: ConfirmFn;
+}
+
+/** The gate allowed the operation. */
+export interface PolicyAllowed {
+  readonly allowed: true;
+  /** The operation's class; `undefined` only for an unclassified operation in the `full` tier. */
+  readonly operationClass: OperationClass | undefined;
+  /** True when a human confirmed the operation through the client. */
+  readonly confirmedByHuman: boolean;
+}
+
+/** The gate refused the operation. */
+export interface PolicyDenied {
+  readonly allowed: false;
+  /** Why. */
+  readonly reason: PolicyDenialReason;
+  /** Explanation safe to show to the client. */
+  readonly message: string;
+  /** The operation's class, when it has one. */
+  readonly operationClass?: OperationClass;
+}
+
+/** The gate's verdict on one request. */
+export type PolicyDecision = PolicyAllowed | PolicyDenied;
+
+/** A request plus what the backend needs to run it. */
+export interface PolicyCall extends PolicyRequest {
+  /** Arguments for the operation. */
+  readonly args: BackendArgs;
+  /** Limits and controls. */
+  readonly options?: BackendCallOptions;
+}
+
+/** What happened to a call that went through the gate. */
+export type PolicyExecution =
+  | { readonly status: "denied"; readonly decision: PolicyDenied }
+  | {
+      readonly status: "succeeded";
+      readonly decision: PolicyAllowed;
+      readonly result: BackendResult;
+    }
+  | {
+      readonly status: "failed";
+      readonly decision: PolicyAllowed;
+      readonly error: OrcaBackendError;
+    };
+
+/**
+ * The single entry to every backend. Tools, resources, prompts and sandbox scripts reach Orca
+ * only through `execute`; nothing else above `policy/` may import a backend's values.
+ */
+export interface PolicyGate {
+  /**
+   * Decides whether a request may run, asking the human through `request.confirm` when the
+   * tier requires it. Does not call any backend.
+   *
+   * @param request - Caller, transport, origin, target and operation.
+   * @returns The decision.
+   */
+  authorize(request: PolicyRequest): Promise<PolicyDecision>;
+
+  /**
+   * Authorizes the call, records it in the audit log, and runs it through the `BackendRouter`.
+   * Never rejects: a denial, a backend failure and an unexpected error (wrapped as an
+   * `OrcaBackendError` with code `internal`) all come back as a {@link PolicyExecution}.
+   *
+   * @param call - The request plus arguments and limits.
+   * @returns What happened.
+   */
+  execute(call: PolicyCall): Promise<PolicyExecution>;
+}
