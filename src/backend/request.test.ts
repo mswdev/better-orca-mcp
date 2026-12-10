@@ -12,15 +12,24 @@ const TARGET = createPairedTarget({ name: "laptop", environmentName: "laptop" })
 
 describe("TARGET_SELECTION_FLAGS", () => {
   it("lists the CLI flags that would let a caller choose the machine", () => {
-    expect(TARGET_SELECTION_FLAGS).toEqual(["environment", "pairing-code", "on", "on-client"]);
+    expect(TARGET_SELECTION_FLAGS).toEqual([
+      "environment",
+      "pairing-code",
+      "host",
+      "on",
+      "on-client",
+    ]);
   });
 
   it("is refused by the CliFlags type at compile time", () => {
     // @ts-expect-error: callers may not choose the environment.
     const smuggled: CliFlags = { environment: "other-machine" };
+    // @ts-expect-error: callers may not choose a host either.
+    const viaHost: CliFlags = { host: "runtime:other-server" };
     const allowed: CliFlags = { worktree: "path:/srv/project", json: true, file: ["a", "b"] };
 
     expect(smuggled).toBeDefined();
+    expect(viaHost).toBeDefined();
     expect(allowed.worktree).toBe("path:/srv/project");
   });
 });

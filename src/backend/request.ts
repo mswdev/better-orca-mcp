@@ -3,12 +3,19 @@ import type { Target } from "../fleet/target.js";
 import { OrcaBackendError } from "./errors.js";
 
 /**
- * CLI flags that choose which Orca a command runs on. Only the backend chooses the target, so
- * callers may never pass these: `--environment` and `--pairing-code` select a pairing, and
- * `--on` / `--on-client` reroute `orchestration` commands to another machine.
- * (`--host` is allowed only as `local` or `ssh:<id>`; the CLI backend enforces that at runtime.)
+ * CLI flags that choose which machine a command runs on. Only the backend chooses the target, so
+ * callers may never pass these: `--environment` and `--pairing-code` select a pairing, `--host`
+ * selects a paired server (`runtime:<id>`) or an SSH machine (`ssh:<id>`), and `--on` /
+ * `--on-client` reroute `orchestration` commands to another machine. A later milestone may add a
+ * typed execution-host option that the backend validates.
  */
-export const TARGET_SELECTION_FLAGS = ["environment", "pairing-code", "on", "on-client"] as const;
+export const TARGET_SELECTION_FLAGS = [
+  "environment",
+  "pairing-code",
+  "host",
+  "on",
+  "on-client",
+] as const;
 
 /** One of {@link TARGET_SELECTION_FLAGS}. */
 export type TargetSelectionFlag = (typeof TARGET_SELECTION_FLAGS)[number];
