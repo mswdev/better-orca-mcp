@@ -47,6 +47,15 @@ const SECRET_FLAG_PATTERN =
   /((?<![\w-])--[\w-]*(?:pairing-code|token|secret|password)(?:=|[ \t]+))([^\s"'[\]]+)/gi;
 
 /**
+ * HTTP credential headers, whose whole value is secret whatever its scheme
+ * (`Authorization: token …`, `Cookie: theme=dark; session=…`): the value runs to the end of the
+ * line or a quote. It must start with a character other than a space, so an already-redacted
+ * header cannot match again by giving up its leading space.
+ */
+const CREDENTIAL_HEADER_PATTERN =
+  /((?<![\w-])(?:proxy-)?(?:authorization|set-cookie|cookie)[ \t]*:[ \t]*)(?!\[redacted\])[^\s"'][^\r\n"']*/gi;
+
+/**
  * Key-value pairs whose key ends in a credential word: JSON members (`"deviceToken": "…"`),
  * assignments (`ORCA_PAIRING_CODE=…`) and headers (`Authorization: Bearer …`). An unquoted value
  * may start with an HTTP authorization scheme, which is taken together with its credential.
@@ -59,9 +68,11 @@ const BEARER_PATTERN = /(?<![\w-])(Bearer[ \t]+)[\w.~+/-]{8}[\w.~+/-]*=*/g;
 
 /**
  * Base64 or base64url text of a JSON object (it starts `eyJ`, the encoding of `{"`): a bare
- * Orca pairing code, or a JWT with its dot-separated segments.
+ * Orca pairing code, or a JWT with its dot-separated segments. It may follow any character but a
+ * letter or digit, so a code straight after `=`, `/` or `-` is caught. That stays linear: a
+ * match can fail only within its first 19 characters, and a successful match consumes its run.
  */
-const ENCODED_JSON_PATTERN = /(?<![\w+/=-])eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*/g;
+const ENCODED_JSON_PATTERN = /(?<![A-Za-z0-9])eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*/g;
 
 /**
  * Object keys whose string value is a credential, compared after lowercasing and dropping
@@ -152,8 +163,10 @@ function redactedLike(value: string): string {
 
 /**
  * Removes secrets from text: registered literal values, `orca://` links (raw or percent-encoded),
- * credential URL parameters and command-line flags, credential-named key-value pairs, bearer
- * credentials, and base64 JSON (bare pairing codes, JWTs). Idempotent and linear-time.
+ * credential URL parameters and command-line flags, credential headers, credential-named
+ * key-value pairs, bearer credentials, and base64 JSON (bare pairing codes, JWTs). Idempotent and
+ * linear-time. For JSON, parse it and use {@link redactValue} instead: an escaped quote inside a
+ * serialized string can end a quoted value early and leave the rest of a secret behind.
  *
  * @param text - Any text that may leave the process.
  * @returns The text with every secret replaced by {@link REDACTED}.
@@ -165,6 +178,7 @@ export function redactText(text: string): string {
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
     .replace(SECRET_FLAG_PATTERN, `$1${REDACTED}`)
+    .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
     .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
     .replace(BEARER_PATTERN, `$1${REDACTED}`)
     .replace(ENCODED_JSON_PATTERN, REDACTED);

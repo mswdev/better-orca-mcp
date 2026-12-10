@@ -40,6 +40,8 @@ const TEXT_CASES: readonly { name: string; text: string; secret: string }[] = [
     secret: "fake-link-token",
   },
   { name: "a bare pairing code", text: `code: ${CODE}`, secret: CODE },
+  { name: "a pairing code right after =", text: `OFFER=${CODE}`, secret: CODE },
+  { name: "a pairing code right after /", text: `/pair/${CODE}`, secret: CODE },
   {
     name: "a spaced --pairing-code flag",
     text: "orca environment add --pairing-code fake-flag-code",
@@ -81,6 +83,26 @@ const TEXT_CASES: readonly { name: string; text: string; secret: string }[] = [
     secret: FAKE_BEARER,
   },
   {
+    name: "a JWT in an innocent URL parameter",
+    text: "https://orca.example.com/cb?state=eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.ZmFrZQ",
+    secret: "eyJzdWIiOiJmYWtlIn0",
+  },
+  {
+    name: "a token-scheme authorization header",
+    text: "Authorization: token fake-scheme-credential",
+    secret: "fake-scheme-credential",
+  },
+  {
+    name: "a cookie header",
+    text: "Cookie: theme=dark; session=fake-session-cookie",
+    secret: "fake-session-cookie",
+  },
+  {
+    name: "a quoted header on a command line",
+    text: "curl -H 'Proxy-Authorization: Basic ZmFrZTpmYWtl' x",
+    secret: "ZmFrZTpmYWtl",
+  },
+  {
     name: "a JWT",
     text: "jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.ZmFrZQ end",
     secret: "eyJzdWIiOiJmYWtlIn0",
@@ -117,6 +139,10 @@ describe("redactText", () => {
 
   it("removes the whole credential of an authorization header, not just its scheme", () => {
     expect(redactText(`Authorization: Bearer ${FAKE_BEARER}`)).toBe(`Authorization: ${REDACTED}`);
+  });
+
+  it("removes a header's value up to a closing quote and keeps the rest", () => {
+    expect(redactText("-H 'Cookie: a=b; s=fake' -v")).toBe(`-H 'Cookie: ${REDACTED}' -v`);
   });
 
   it("removes a registered literal anywhere", () => {
@@ -254,6 +280,9 @@ describe("redaction time on large inputs", () => {
     ["one run of dashes", "-".repeat(FIVE_MEGABYTES)],
     ["one encoded-JSON run", `eyJ${"a".repeat(FIVE_MEGABYTES)}`],
     ["repeated eyJ- starts", "eyJ-".repeat(ONE_MEGABYTE / 4)],
+    ["repeated =eyJ starts", "=eyJ".repeat(ONE_MEGABYTE / 4)],
+    ["repeated short eyJ words", "eyJabc ".repeat(ONE_MEGABYTE / 7)],
+    ["repeated cookie headers", "Cookie: ".repeat(ONE_MEGABYTE / 8)],
     ["repeated credential keys", "token=".repeat(ONE_MEGABYTE / 6)],
     ["repeated unclosed quoted values", 'password: "'.repeat(ONE_MEGABYTE / 11)],
     ["repeated links", "orca://".repeat(ONE_MEGABYTE / 7)],
