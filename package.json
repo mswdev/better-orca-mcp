@@ -1,0 +1,57 @@
+{
+  "name": "better-orca-mcp",
+  "mcpName": "io.github.mswdev/better-orca-mcp",
+  "version": "0.0.0",
+  "description": "MCP server for observing and controlling Orca ADE across every machine you have paired.",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "orca",
+    "orca-ade"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mswdev/better-orca-mcp.git"
+  },
+  "homepage": "https://github.com/mswdev/better-orca-mcp#readme",
+  "bugs": "https://github.com/mswdev/better-orca-mcp/issues",
+  "author": "Matt White (mswdev)",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "better-orca-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "integration": "sh integration/run.sh",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "dependencies": {
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.19.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
