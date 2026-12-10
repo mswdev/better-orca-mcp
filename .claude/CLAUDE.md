@@ -35,7 +35,7 @@ better-orca-mcp is a standalone TypeScript MCP server. It runs over stdio on a m
 | **operation** | One addressable Orca capability: a CLI command path (`cli:worktree list`) or an RPC method (`rpc:git.diff`). |
 | **operation class** | What an operation can do: `read`, `message`, `write`, `exec`, `destructive`, `admin` or `self`. An unclassified operation needs the `full` tier. |
 | **tier** | How much a client may do: `observe`, `message`, `full-confirm` or `full`. A request runs only if its operation class fits the caller's tier. |
-| **catalog** | The machine-readable list of operations with their classes, generated from Orca at a pinned commit. |
+| **catalog** | The machine-readable list of operations with their classes, generated from Orca at the pinned commit (`orca-pin.json`). |
 
 ## 2. Core Engineering Philosophy
 
@@ -89,7 +89,7 @@ This repository is public. Everything committed, every commit message and every 
 
 - **Read before you edit.** Never speculate about code you have not opened.
 - **These rules are authoritative over observed patterns.** Code that breaks a rule is debt, not a convention.
-- **Check Orca facts against Orca's source at the pinned commit,** never against summaries. Orca ships often; a fact without a source reference is a guess.
+- **Check Orca facts against Orca's source at the pinned commit** (`commit` in `orca-pin.json`, the release tag's commit), never against summaries. Orca ships often; a fact without a source reference is a guess.
 - **Look up current library documentation** before coding against the MCP SDK or any other dependency.
 - **Reuse existing helpers and types** before creating new ones.
 - **Flag security concerns proactively.**

@@ -8,7 +8,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** An Orca release version such as `1.4.302`. */
 const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 
-const TarballSchema = z.object({
+const TarballSchema = z.strictObject({
   file: z.string().regex(/^orca-server-linux-(x64|arm64)\.tar\.gz$/),
   sha256: z.string().regex(SHA256_HEX),
 });
@@ -16,20 +16,22 @@ const TarballSchema = z.object({
 /**
  * Schema of `orca-pin.json` at the repository root: the one place that names the Orca release
  * this project builds and tests against. The integration harness, the image, the vendored
- * client and the catalog all read it; nothing else hard-codes an Orca version.
+ * client and the catalog all read it; nothing else hard-codes an Orca version or commit.
+ * Unknown keys are refused, so a stale second commit field cannot linger unnoticed.
  */
 export const OrcaPinSchema = z
-  .object({
+  .strictObject({
     /** Release version, without the leading `v`. */
     version: z.string().regex(RELEASE_VERSION),
     /** Git tag of the release, `v<version>`. */
     tag: z.string(),
-    /** Commit the release tag points to: the source the published tarballs were built from. */
-    releaseCommit: z.string().regex(COMMIT_SHA),
-    /** Commit of Orca's main branch whose source was read when this pin was chosen. */
-    sourceCommit: z.string().regex(COMMIT_SHA),
+    /**
+     * The commit the release tag points to (`<tag>^{commit}`): the source the published tarballs
+     * were built from, and the only source that Orca facts, vendoring and the catalog are read at.
+     */
+    commit: z.string().regex(COMMIT_SHA),
     /** Headless server tarballs from the release, keyed by Orca's architecture name. */
-    serverTarballs: z.object({ x64: TarballSchema, arm64: TarballSchema }),
+    serverTarballs: z.strictObject({ x64: TarballSchema, arm64: TarballSchema }),
   })
   .refine((pin) => pin.tag === `v${pin.version}`, { message: "tag must be v<version>" });
 

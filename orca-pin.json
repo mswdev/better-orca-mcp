@@ -1,8 +1,7 @@
 {
   "version": "1.4.302",
   "tag": "v1.4.302",
-  "releaseCommit": "e83ff258fc5826a63feb2948c9f6f9b7800d029a",
-  "sourceCommit": "2587badf51709117ae332dadec73e4d09d20170c",
+  "commit": "e83ff258fc5826a63feb2948c9f6f9b7800d029a",
   "serverTarballs": {
     "x64": {
       "file": "orca-server-linux-x64.tar.gz",

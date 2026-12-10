@@ -7,8 +7,7 @@ import { loadOrcaPin, type OrcaPin } from "./orca-pin.js";
 const VALID_PIN: OrcaPin = {
   version: "1.2.3",
   tag: "v1.2.3",
-  releaseCommit: "a".repeat(40),
-  sourceCommit: "b".repeat(40),
+  commit: "a".repeat(40),
   serverTarballs: {
     x64: { file: "orca-server-linux-x64.tar.gz", sha256: "c".repeat(64) },
     arm64: { file: "orca-server-linux-arm64.tar.gz", sha256: "d".repeat(64) },
@@ -50,7 +49,13 @@ describe("loadOrcaPin", () => {
   });
 
   it("refuses a short commit", () => {
-    expect(() => loadOrcaPin(writePin({ ...VALID_PIN, releaseCommit: "abc1234" }))).toThrow();
+    expect(() => loadOrcaPin(writePin({ ...VALID_PIN, commit: "abc1234" }))).toThrow();
+  });
+
+  it("refuses a second commit field, so only one commit is ever pinned", () => {
+    const pin = { ...VALID_PIN, sourceCommit: "b".repeat(40) };
+
+    expect(() => loadOrcaPin(writePin(pin))).toThrow(/sourceCommit/);
   });
 
   it("refuses a malformed checksum", () => {

@@ -40,7 +40,7 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 ## Outside `src/`
 
 - `integration/` holds the container integration harness (Dockerfile, compose file, scripts). It is never imported by product code.
-- `orca-pin.json` pins the Orca release the harness runs and the source commit facts were checked against.
+- `orca-pin.json` pins one Orca release: its version, tag, server tarball checksums and the single `commit` its tag points to. The harness runs that release, and Orca facts, vendoring and the catalog are read at that commit.
 
 ## Do Not Mimic Bad Patterns
 

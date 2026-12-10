@@ -13,7 +13,7 @@ Every change must keep these true. A pull request that weakens one is rejected.
 
 These require **explicit approval** before any change:
 
-- `src/backend/native/vendored/` — the bundled Orca client, produced by a script at a pinned commit. **Never hand-edit;** regenerate it.
+- `src/backend/native/vendored/` — the bundled Orca client, produced by a script at the commit pinned in `orca-pin.json`. **Never hand-edit;** regenerate it.
 - Generated catalog files (`*.generated.ts` and catalog data under `src/catalog/`) — produced by the catalog build. **Never hand-edit;** regenerate them.
 - `orca-pin.json` — change only together with the harness and with checksums verified against the release.
 - `.env*` files, CI workflows, authentication and authorization code, cryptography.
