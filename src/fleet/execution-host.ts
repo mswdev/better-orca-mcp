@@ -18,11 +18,12 @@ export const SSH_EXECUTION_HOST_PREFIX = "ssh:";
 export const MAX_SSH_TARGET_ID_LENGTH = 128;
 
 /**
- * Letters, digits, `.`, `_` and `-`, starting with a letter or digit. This covers every id Orca
- * generates (`ssh-<ms>-<base36>`, `runtime-ssh-<runtime id>`, `machine-…`) and excludes everything
- * Orca would read as another form: `:` (a `runtime:` prefix), `%` (Orca percent-decodes the id),
- * `|` (Orca's host-identity delimiter), quotes (Orca strips wrapping quotes), whitespace (Orca
- * trims) and a leading `-` (a flag).
+ * Letters, digits, `.`, `_` and `-`, starting with a letter or digit. This covers every SSH
+ * target id Orca generates at the pinned commit (`ssh-<ms>-<base36>` for added and imported
+ * targets, `runtime-ssh-orca-<uuid>` for on-demand VMs) and Orca's reserved `machine-` prefix,
+ * which nothing generates yet. It excludes everything Orca would read as another form: `:` (a
+ * `runtime:` prefix), `%` (Orca percent-decodes the id), `|` (Orca's host-identity delimiter),
+ * quotes (Orca strips wrapping quotes), whitespace (Orca trims) and a leading `-` (a flag).
  */
 const SSH_TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
