@@ -185,31 +185,41 @@ export function isCredentialKey(key: string): boolean {
   );
 }
 
+/** Redacts one string of a JSON-like value. */
+type StringRedactor = (text: string) => string;
+
+/** Replaces any string outright: used for everything under a credential-named key. */
+const redactWholeString: StringRedactor = () => REDACTED;
+
 /**
  * Removes secrets from a JSON-like value (as `JSON.parse` returns), without changing its shape.
- * A string under a credential-named key is replaced outright; every other string, and every
- * key, goes through {@link redactText}. Numbers, booleans and null are kept, so counts such as
+ * Every string anywhere under a credential-named key is replaced outright, whether the key holds
+ * a string, an array or an object; every other string, and every key, goes through
+ * {@link redactText}. Numbers, booleans and null are kept, so counts such as
  * `inputTokens: 1200` survive. The input is not modified.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @returns A redacted copy.
  */
 export function redactValue(value: unknown): unknown {
+  return redactValueWith(value, redactText);
+}
+
+/** Walks a JSON-like value, redacting each string with the given redactor. */
+function redactValueWith(value: unknown, redactString: StringRedactor): unknown {
   if (typeof value === "string") {
-    return redactText(value);
+    return redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map(redactValue);
+    return value.map((item) => redactValueWith(item, redactString));
   }
   if (value === null || typeof value !== "object") {
     return value;
   }
   return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [redactText(key), redactEntry(key, entry)]),
+    Object.entries(value).map(([key, entry]) => [
+      redactText(key),
+      redactValueWith(entry, isCredentialKey(key) ? redactWholeString : redactString),
+    ]),
   );
-}
-
-/** Redacts one object member's value, judging it by its key first. */
-function redactEntry(key: string, entry: unknown): unknown {
-  return typeof entry === "string" && isCredentialKey(key) ? REDACTED : redactValue(entry);
 }

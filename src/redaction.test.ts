@@ -204,6 +204,18 @@ describe("redactValue", () => {
     });
   });
 
+  it("redacts every string under a credential key, whatever it holds", () => {
+    const value = {
+      credentials: { user: "fake-user", pass: "fake-pass", expiresIn: 3600 },
+      tokens: ["fake-first", "fake-second"],
+    };
+
+    expect(redactValue(value)).toEqual({
+      credentials: { user: REDACTED, pass: REDACTED, expiresIn: 3600 },
+      tokens: [REDACTED, REDACTED],
+    });
+  });
+
   it("applies redactText to every other string", () => {
     expect(redactValue({ result: { pairingHint: `use ${LINK}` } })).toEqual({
       result: { pairingHint: `use ${REDACTED}` },
