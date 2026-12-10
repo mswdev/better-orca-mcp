@@ -13,5 +13,5 @@ export interface ClassificationLookup {
    * @param address - The operation.
    * @returns Its class, or `undefined` when it is unclassified.
    */
-  classify(address: OperationAddress): OperationClass | undefined;
+  lookup(address: OperationAddress): OperationClass | undefined;
 }
