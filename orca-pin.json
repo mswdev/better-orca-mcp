@@ -1,0 +1,16 @@
+{
+  "version": "1.4.302",
+  "tag": "v1.4.302",
+  "releaseCommit": "e83ff258fc5826a63feb2948c9f6f9b7800d029a",
+  "sourceCommit": "2587badf51709117ae332dadec73e4d09d20170c",
+  "serverTarballs": {
+    "x64": {
+      "file": "orca-server-linux-x64.tar.gz",
+      "sha256": "5ce9aaaf650da9d9fc62866b416111bf650348a563ab8cd1aa3321409e2c9ddf"
+    },
+    "arm64": {
+      "file": "orca-server-linux-arm64.tar.gz",
+      "sha256": "77a2f26b524f888791c8d1b0b086d03d9978649737ef70b7d217ed0a061d8fcc"
+    }
+  }
+}
