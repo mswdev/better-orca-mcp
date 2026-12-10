@@ -28,7 +28,7 @@ write_build_args() {
 # Replace anything that looks like a pairing link before showing diagnostics.
 redact_stream() {
   sed -E -e 's#orca://[^[:space:]"]*#orca://[redacted]#g' \
-    -e 's#([?&#](code|token|pair)=)[^[:space:]"&]*#\1[redacted]#g'
+    -e 's#([?&](code|token|pair)=)[^[:space:]"&]*#\1[redacted]#g'
 }
 
 up() {
