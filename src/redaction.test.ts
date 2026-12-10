@@ -1,0 +1,258 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  clearSecretValues,
+  isCredentialKey,
+  REDACTED,
+  redactLiteralValues,
+  redactText,
+  redactValue,
+  registerSecretValues,
+} from "./redaction.js";
+
+/** A pairing code built the way Orca's `encodePairingOffer` builds one, from fake values. */
+function fakePairingCode(): string {
+  const offer = {
+    v: 2,
+    endpoint: "ws://orca.example.com:6768",
+    deviceToken: "fake-device-token-for-tests",
+    publicKeyB64: "ZmFrZS1wdWJsaWMta2V5LWZvci10ZXN0cw",
+  };
+  return Buffer.from(JSON.stringify(offer)).toString("base64url");
+}
+
+const CODE = fakePairingCode();
+const LINK = `orca://pair?code=${CODE}`;
+/** The web client link Orca builds with `createWebClientUrl`: the pairing link, percent-encoded. */
+const WEB_CLIENT_LINK = `http://orca.example.com:6768/web-index.html#pairing=${encodeURIComponent(LINK)}`;
+const FAKE_BEARER = "fake-bearer-value-0123456789";
+const FAKE_PASSWORD = "fake-operator-password";
+
+/** Every text fixture with the fragment that must not survive redaction. */
+const TEXT_CASES: readonly { name: string; text: string; secret: string }[] = [
+  { name: "a pairing link inside a longer line", text: `paste ${LINK} into Orca`, secret: CODE },
+  { name: "a pairing link inside JSON text", text: `{"pairingUrl":"${LINK}"}`, secret: CODE },
+  { name: "a fragment-form pairing link", text: `open orca://pair#${CODE} now`, secret: CODE },
+  { name: "a mixed-case scheme", text: `ORCA://Pair?code=${CODE}`, secret: CODE },
+  { name: "the percent-encoded web client link", text: WEB_CLIENT_LINK, secret: CODE },
+  {
+    name: "a bot access-request link",
+    text: "orca://bot/access-request?t=fake-link-token",
+    secret: "fake-link-token",
+  },
+  { name: "a bare pairing code", text: `code: ${CODE}`, secret: CODE },
+  {
+    name: "a spaced --pairing-code flag",
+    text: "orca environment add --pairing-code fake-flag-code",
+    secret: "fake-flag-code",
+  },
+  {
+    name: "an --x-token= flag",
+    text: "run --api-token=fake-flag-token",
+    secret: "fake-flag-token",
+  },
+  {
+    name: "an OAuth code parameter",
+    text: "https://orca.example.com/cb?code=fake-auth-code&state=x",
+    secret: "fake-auth-code",
+  },
+  {
+    name: "an env-style assignment",
+    text: "ORCA_PAIRING_CODE=fake-env-code",
+    secret: "fake-env-code",
+  },
+  {
+    name: "a saved pairing variable",
+    text: "ORCA_REMOTE_PAIRING=fake-remote-pairing",
+    secret: "fake-remote-pairing",
+  },
+  {
+    name: "a JSON credential member",
+    text: '{"deviceToken": "fake-json-token"}',
+    secret: "fake-json-token",
+  },
+  {
+    name: "an authorization header",
+    text: `Authorization: Bearer ${FAKE_BEARER}`,
+    secret: FAKE_BEARER,
+  },
+  {
+    name: "a bearer credential on its own",
+    text: `-H "Bearer ${FAKE_BEARER}"`,
+    secret: FAKE_BEARER,
+  },
+  {
+    name: "a JWT",
+    text: "jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.ZmFrZQ end",
+    secret: "eyJzdWIiOiJmYWtlIn0",
+  },
+];
+
+afterEach(() => {
+  clearSecretValues();
+});
+
+describe("redactText", () => {
+  it.each(TEXT_CASES)("removes $name", ({ text, secret }) => {
+    const redacted = redactText(text);
+
+    expect(redacted).not.toContain(secret);
+    expect(redacted).toContain(REDACTED);
+  });
+
+  it.each(TEXT_CASES)("is idempotent on $name", ({ text }) => {
+    const once = redactText(text);
+
+    expect(redactText(once)).toBe(once);
+  });
+
+  it("keeps the words around a pairing link", () => {
+    expect(redactText(`paste ${LINK} into Orca`)).toBe(`paste ${REDACTED} into Orca`);
+  });
+
+  it("keeps JSON text parseable when it redacts a quoted value", () => {
+    const redacted = redactText('{"deviceToken":"fake-json-token","name":"laptop"}');
+
+    expect(JSON.parse(redacted)).toEqual({ deviceToken: REDACTED, name: "laptop" });
+  });
+
+  it("removes the whole credential of an authorization header, not just its scheme", () => {
+    expect(redactText(`Authorization: Bearer ${FAKE_BEARER}`)).toBe(`Authorization: ${REDACTED}`);
+  });
+
+  it("removes a registered literal anywhere", () => {
+    registerSecretValues([FAKE_PASSWORD]);
+
+    expect(redactText(`login with ${FAKE_PASSWORD}.`)).toBe(`login with ${REDACTED}.`);
+  });
+
+  it("leaves already-redacted text unchanged", () => {
+    const text = `token=${REDACTED} ${REDACTED} "password": "${REDACTED}" --pairing-code ${REDACTED}`;
+
+    expect(redactText(text)).toBe(text);
+  });
+
+  it("leaves ordinary text alone", () => {
+    const text = "error code runtime_unavailable on terminal term_1234, 1200 tokens used";
+
+    expect(redactText(text)).toBe(text);
+  });
+});
+
+describe("registerSecretValues", () => {
+  it("is additive, so one caller cannot drop another's secrets", () => {
+    registerSecretValues([FAKE_PASSWORD]);
+    registerSecretValues([FAKE_BEARER, undefined, ""]);
+
+    expect(redactText(`${FAKE_PASSWORD} ${FAKE_BEARER}`)).toBe(`${REDACTED} ${REDACTED}`);
+  });
+
+  it("removes the longer of two overlapping secrets whole", () => {
+    registerSecretValues(["fake-secret", "fake-secret-longer"]);
+
+    expect(redactText("fake-secret-longer")).toBe(REDACTED);
+  });
+
+  it("is undone by clearSecretValues", () => {
+    registerSecretValues([FAKE_PASSWORD]);
+    clearSecretValues();
+
+    expect(redactText(FAKE_PASSWORD)).toBe(FAKE_PASSWORD);
+  });
+});
+
+describe("redactLiteralValues", () => {
+  it("ignores empty values and never rewrites the marker", () => {
+    expect(redactLiteralValues(`red ${REDACTED}`, ["", "red"])).toBe(`${REDACTED} ${REDACTED}`);
+  });
+});
+
+describe("isCredentialKey", () => {
+  it.each([
+    "deviceToken",
+    "inviteToken",
+    "pairingUrl",
+    "pairing_code",
+    "ORCA_PAIRING_CODE",
+    "ORCA_REMOTE_PAIRING",
+    "publicKeyB64",
+    "webClientUrl",
+    "qr",
+    "Authorization",
+    "set-cookie",
+    "clientSecret",
+    "launchToken",
+    "attachmentId",
+    "connectionIncarnation",
+  ])("treats %s as a credential", (key) => {
+    expect(isCredentialKey(key)).toBe(true);
+  });
+
+  it.each(["code", "message", "name", "endpoint", "handle", "runtimeId"])(
+    "does not treat %s as one",
+    (key) => {
+      expect(isCredentialKey(key)).toBe(false);
+    },
+  );
+});
+
+describe("redactValue", () => {
+  it("redacts a credential key at any depth and keeps the shape", () => {
+    const value = { result: { environments: [{ name: "laptop", deviceToken: "fake-nested" }] } };
+
+    expect(redactValue(value)).toEqual({
+      result: { environments: [{ name: "laptop", deviceToken: REDACTED }] },
+    });
+  });
+
+  it("applies redactText to every other string", () => {
+    expect(redactValue({ result: { pairingHint: `use ${LINK}` } })).toEqual({
+      result: { pairingHint: `use ${REDACTED}` },
+    });
+  });
+
+  it("keeps error codes, numbers, booleans and null", () => {
+    const value = { error: { code: "runtime_unavailable" }, inputTokens: 1200, ok: false, x: null };
+
+    expect(redactValue(value)).toEqual(value);
+  });
+
+  it("redacts a registered secret used as a key", () => {
+    registerSecretValues([FAKE_PASSWORD]);
+
+    expect(redactValue({ [FAKE_PASSWORD]: 1 })).toEqual({ [REDACTED]: 1 });
+  });
+
+  it("does not modify its input and is idempotent", () => {
+    const value = { qr: "fake-qr-text", nested: [{ pairingUrl: LINK }] };
+    const once = redactValue(value);
+
+    expect(value.qr).toBe("fake-qr-text");
+    expect(redactValue(once)).toEqual(once);
+  });
+});
+
+describe("redaction time on large inputs", () => {
+  /** Time limit per input: linear runs take milliseconds; a quadratic run takes minutes. */
+  const TIME_LIMIT_MS = 2_000;
+  const ONE_MEGABYTE = 1_000_000;
+  const FIVE_MEGABYTES = 5_000_000;
+
+  it.each([
+    ["one unbroken word run", "a".repeat(FIVE_MEGABYTES)],
+    ["one run of dashes", "-".repeat(FIVE_MEGABYTES)],
+    ["one encoded-JSON run", `eyJ${"a".repeat(FIVE_MEGABYTES)}`],
+    ["repeated eyJ- starts", "eyJ-".repeat(ONE_MEGABYTE / 4)],
+    ["repeated credential keys", "token=".repeat(ONE_MEGABYTE / 6)],
+    ["repeated unclosed quoted values", 'password: "'.repeat(ONE_MEGABYTE / 11)],
+    ["repeated links", "orca://".repeat(ONE_MEGABYTE / 7)],
+    ["repeated bearer words", "Bearer ".repeat(ONE_MEGABYTE / 7)],
+    ["repeated secret flags", "--token ".repeat(ONE_MEGABYTE / 8)],
+    ["a long key before a colon", `${"x".repeat(ONE_MEGABYTE)}token${" ".repeat(ONE_MEGABYTE)}`],
+  ])("handles %s within the time limit", (_name, text) => {
+    const started = performance.now();
+
+    redactText(text);
+
+    expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
+  });
+});

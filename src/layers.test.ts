@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
  * row are siblings and may not import each other. Add a row entry here when you add a directory.
  */
 const LAYERS: readonly (readonly string[])[] = [
+  // The shared redactor: every layer that emits text uses it, so it sits below them all.
+  ["redaction.ts"],
   ["config", "logging.ts", "version.ts"],
   ["fleet"],
   ["catalog"],

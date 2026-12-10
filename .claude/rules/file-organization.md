@@ -14,19 +14,20 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 
 | Row | Units | Holds |
 |-----|-------|-------|
-| 1 | `config/`, `logging.ts`, `version.ts` | Environment schema, data layout, pin file, logger, version |
-| 2 | `fleet/` | Targets, execution hosts, target health, target registry |
-| 3 | `catalog/` | Operation addresses, operation classes, classification |
-| 4 | `backend/` | `OrcaBackend`, requests and results, routing, backend errors |
-| 5 | `policy/` | Tiers, auth context, confirmation, the policy gate |
-| 6 | `sandbox/` | Code-mode sandbox |
-| 7 | `tools/`, `resources/`, `prompts/` | MCP tools, resources and prompts |
-| 8 | `server.ts` | MCP server assembly |
-| 9 | `transport/` | stdio and Streamable HTTP, request authentication, HTTP routes |
-| 10 | `auth/` | OAuth |
-| 11 | `cli/` | Command-line subcommands |
-| 12 | `index.ts` | Process entry point |
-| 13 | `test-support/` | Helpers for tests only; product code never imports it |
+| 1 | `redaction.ts` | The shared redactor for pairing codes, tokens and registered secrets |
+| 2 | `config/`, `logging.ts`, `version.ts` | Environment schema, data layout, pin file, logger, version |
+| 3 | `fleet/` | Targets, execution hosts, target health, target registry |
+| 4 | `catalog/` | Operation addresses, operation classes, classification |
+| 5 | `backend/` | `OrcaBackend`, requests and results, routing, backend errors |
+| 6 | `policy/` | Tiers, auth context, confirmation, the policy gate |
+| 7 | `sandbox/` | Code-mode sandbox |
+| 8 | `tools/`, `resources/`, `prompts/` | MCP tools, resources and prompts |
+| 9 | `server.ts` | MCP server assembly |
+| 10 | `transport/` | stdio and Streamable HTTP, request authentication, HTTP routes |
+| 11 | `auth/` | OAuth |
+| 12 | `cli/` | Command-line subcommands |
+| 13 | `index.ts` | Process entry point |
+| 14 | `test-support/` | Helpers for tests only; product code never imports it |
 
 **One more rule:** `tools/`, `resources/`, `prompts/`, `sandbox/` and `server.ts` reach Orca only through the policy gate. They may import **types** from `backend/` (`import type`), never values. `import { type A, B }` loads the module at runtime, so it counts as a value import.
 

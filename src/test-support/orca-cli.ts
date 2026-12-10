@@ -8,6 +8,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
+import { redactLiteralValues, redactText } from "../redaction.js";
 
 /** Set by the runner image; both must be present for any Orca command to run. */
 export const RUNNER_SENTINEL_ENV = "BETTER_ORCA_MCP_INTEGRATION_RUNNER";
@@ -26,7 +27,6 @@ const SCRUBBED_VARIABLES = [
   "ORCA_CLI_CWD",
 ];
 const DEFAULT_TIMEOUT_MS = 60_000;
-const REDACTION = "[redacted]";
 
 /** Raw output of one CLI run, with every secret already redacted. */
 export interface OrcaCliRun {
@@ -65,16 +65,15 @@ export function assertInsideRunner(): void {
 }
 
 /**
- * Replaces every occurrence of each secret with a fixed marker.
+ * Removes this run's own secrets, then everything the shared redactor recognises (pairing links,
+ * credential flags and keys, registered secrets).
  *
  * @param text - Any text.
  * @param secrets - Values to hide; empty strings are ignored.
- * @returns The text with secrets replaced.
+ * @returns The text with secrets replaced by the shared marker.
  */
 export function redact(text: string, secrets: readonly string[]): string {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .reduce((current, secret) => current.split(secret).join(REDACTION), text);
+  return redactText(redactLiteralValues(text, secrets));
 }
 
 /**
