@@ -3,6 +3,8 @@ import {
   clearSecretValues,
   isCredentialKey,
   REDACTED,
+  type RedactionLevel,
+  redactContentText,
   redactLiteralValues,
   redactText,
   redactValue,
@@ -109,6 +111,75 @@ const TEXT_CASES: readonly { name: string; text: string; secret: string }[] = [
   },
 ];
 
+/**
+ * Code, configuration, shell and help text that looks like credentials to a heuristic, or names
+ * Orca's pairing flag and variables, but holds none of this system's secrets. The content level
+ * must pass it through unchanged.
+ */
+const CODE_SAMPLE = [
+  "diff --git a/src/auth.ts b/src/auth.ts",
+  "+const token = loadToken();",
+  '+password: "example-password-value"',
+  '+  headers: { Authorization: "Bearer " + token },',
+  "+curl -H 'Authorization: Bearer sample-value-1234' https://orca.example.com/api",
+  "+Cookie: session=sample-cookie-value",
+  "+api_key=sample-key-value",
+  "+run --token sample-flag-value",
+  "+redirect to https://orca.example.com/cb?code=sample-code&state=x",
+  '+orca environment add --pairing-code "$CODE"',
+  "+export ORCA_PAIRING_CODE=$(cat code.txt)",
+  "+unset ORCA_REMOTE_PAIRING",
+  "+Pass --pairing-code only by file.",
+  "+  --pairing-code string   Pairing code",
+].join("\n");
+
+/**
+ * A pairing code in standard base64, with `+`, `/` and `=` padding, which Orca also accepts
+ * (`normalizePairingBase64`). The token value is chosen to produce all three.
+ */
+const STANDARD_BASE64_CODE = Buffer.from(
+  JSON.stringify({
+    v: 2,
+    endpoint: "ws://orca.example.com:6768",
+    deviceToken: "fake~\u00ff\u00ff~",
+  }),
+).toString("base64");
+
+/** What the content level must still remove, each inside otherwise ordinary content. */
+const CONTENT_CASES: readonly { name: string; text: string; secret: string }[] = [
+  { name: "a pairing link", text: `+// pair with ${LINK} later`, secret: CODE },
+  { name: "a percent-encoded pairing link", text: `+open ${WEB_CLIENT_LINK}`, secret: CODE },
+  { name: "a bare pairing code", text: `+const offer = "${CODE}";`, secret: CODE },
+  {
+    name: "a standard-base64 pairing code",
+    text: `offer: ${STANDARD_BASE64_CODE}`,
+    secret: STANDARD_BASE64_CODE,
+  },
+  {
+    name: "a code after a spaced --pairing-code flag",
+    text: `orca environment add --pairing-code ${CODE}`,
+    secret: CODE,
+  },
+  {
+    name: "a code after --pairing-code=",
+    text: `orca environment add --pairing-code=${CODE}`,
+    secret: CODE,
+  },
+  {
+    name: "a single-quoted code after --pairing-code",
+    text: `orca environment add --pairing-code '${CODE}'`,
+    secret: CODE,
+  },
+  { name: "a code in ORCA_PAIRING_CODE", text: `export ORCA_PAIRING_CODE=${CODE}`, secret: CODE },
+  { name: "a quoted code in ORCA_PAIRING_CODE", text: `ORCA_PAIRING_CODE="${CODE}"`, secret: CODE },
+  { name: "a link in ORCA_REMOTE_PAIRING", text: `ORCA_REMOTE_PAIRING=${LINK}`, secret: CODE },
+  {
+    name: "a pairing= URL parameter",
+    text: "http://orca.example.com/web-index.html#pairing=fake-param",
+    secret: "fake-param",
+  },
+];
+
 afterEach(() => {
   clearSecretValues();
 });
@@ -161,6 +232,62 @@ describe("redactText", () => {
     const text = "error code runtime_unavailable on terminal term_1234, 1200 tokens used";
 
     expect(redactText(text)).toBe(text);
+  });
+});
+
+describe("redactContentText", () => {
+  it("has a standard-base64 fixture that really uses +, / and padding", () => {
+    expect(STANDARD_BASE64_CODE).toMatch(/\+.*=$/);
+    expect(STANDARD_BASE64_CODE).toContain("/");
+  });
+
+  it("passes code, configuration and headers in content through unchanged", () => {
+    expect(redactContentText(CODE_SAMPLE)).toBe(CODE_SAMPLE);
+  });
+
+  it("differs from the strict level, which rewrites the same sample", () => {
+    expect(redactText(CODE_SAMPLE)).not.toBe(CODE_SAMPLE);
+  });
+
+  it.each(CONTENT_CASES)("removes $name", ({ text, secret }) => {
+    const redacted = redactContentText(text);
+
+    expect(redacted).not.toContain(secret);
+    expect(redacted).toContain(REDACTED);
+  });
+
+  it.each(CONTENT_CASES)("is idempotent on $name", ({ text }) => {
+    const once = redactContentText(text);
+
+    expect(redactContentText(once)).toBe(once);
+  });
+
+  it.each(CONTENT_CASES)("leaves nothing the strict level keeps: $name", ({ text, secret }) => {
+    expect(redactText(text)).not.toContain(secret);
+  });
+
+  it("removes this system's secrets from content and keeps everything else", () => {
+    registerSecretValues([FAKE_PASSWORD]);
+    const secrets = [
+      `+// ${LINK}`,
+      `+open ${WEB_CLIENT_LINK}`,
+      `+offer = ${CODE}`,
+      `+pw ${FAKE_PASSWORD}`,
+    ];
+    const content = [CODE_SAMPLE, ...secrets].join("\n");
+
+    const redacted = redactContentText(content);
+
+    expect(redacted.startsWith(CODE_SAMPLE)).toBe(true);
+    expect(redacted).not.toContain(CODE);
+    expect(redacted).not.toContain(encodeURIComponent(LINK));
+    expect(redacted).not.toContain(FAKE_PASSWORD);
+  });
+
+  it("is idempotent on mixed content", () => {
+    const once = redactContentText(`${CODE_SAMPLE}\n${LINK}`);
+
+    expect(redactContentText(once)).toBe(once);
   });
 });
 
@@ -219,6 +346,38 @@ describe("isCredentialKey", () => {
       expect(isCredentialKey(key)).toBe(false);
     },
   );
+});
+
+describe("redactValue levels", () => {
+  it("keeps observed content intact at the content level", () => {
+    const value = { result: { stdout: CODE_SAMPLE } };
+
+    expect(redactValue(value, "content")).toEqual(value);
+  });
+
+  it("removes pairing links from free strings at the content level", () => {
+    expect(redactValue({ stdout: `pair: ${LINK}` }, "content")).toEqual({
+      stdout: `pair: ${REDACTED}`,
+    });
+  });
+
+  it.each<RedactionLevel>(["strict", "content"])(
+    "replaces every string under a credential-named key at the %s level",
+    (level) => {
+      const value = { environment: { deviceToken: "fake-device" }, tokens: ["fake-a", "fake-b"] };
+
+      expect(redactValue(value, level)).toEqual({
+        environment: { deviceToken: REDACTED },
+        tokens: [REDACTED, REDACTED],
+      });
+    },
+  );
+
+  it("is strict by default", () => {
+    expect(redactValue({ stdout: "token = fake-value" })).toEqual({
+      stdout: `token = ${REDACTED}`,
+    });
+  });
 });
 
 describe("redactValue", () => {
@@ -289,11 +448,15 @@ describe("redaction time on large inputs", () => {
     ["repeated bearer words", "Bearer ".repeat(ONE_MEGABYTE / 7)],
     ["repeated secret flags", "--token ".repeat(ONE_MEGABYTE / 8)],
     ["a long key before a colon", `${"x".repeat(ONE_MEGABYTE)}token${" ".repeat(ONE_MEGABYTE)}`],
-  ])("handles %s within the time limit", (_name, text) => {
-    const started = performance.now();
+    ["repeated pairing flags", "--pairing-code ".repeat(ONE_MEGABYTE / 15)],
+    ["repeated pairing parameters", "?pairing=".repeat(ONE_MEGABYTE / 9)],
+  ])("handles %s within the time limit at both levels", (_name, text) => {
+    for (const redact of [redactText, redactContentText]) {
+      const started = performance.now();
 
-    redactText(text);
+      redact(text);
 
-    expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
+      expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
+    }
   });
 });

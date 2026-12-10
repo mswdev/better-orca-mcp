@@ -1,6 +1,22 @@
 /**
- * The one redactor for invariant 4: no pairing code or token in any output or log. Every layer
- * that emits text (CLI output, audit records, logs, errors) passes it through here.
+ * The one redactor for invariant 4: no pairing code or token of this system's own in any output
+ * or log. Every layer that emits text passes it through here, at one of two levels:
+ *
+ * - **Strict** ({@link redactText}, and {@link redactValue} by default): also applies heuristics
+ *   (credential-named key-value pairs, credential flags, headers, bearer credentials). For logs,
+ *   errors, audit records, process output shown in diagnostics, and anything that is not user
+ *   content.
+ * - **Content** ({@link redactContentText}, `redactValue(value, "content")`): removes only what can
+ *   be recognised with certainty (registered secrets, `orca://` links raw or percent-encoded, the
+ *   web client's `pairing=` parameter, bare pairing codes and anything else shaped like them,
+ *   JWTs included). For result payloads that carry observed content (terminal output, file contents,
+ *   diffs, session text), which the heuristics would corrupt: `const token = load()` must reach
+ *   the client unchanged. Observed content can still hold other secrets; this level does not
+ *   pretend otherwise.
+ *
+ * Backends use the content level for result payloads and the strict level for errors; logging
+ * and audit use the strict level. At both levels every string under a credential-named key is
+ * replaced whole: structured keys are reliable, free text is not.
  *
  * Orca reference (pinned commit): pairing links come from `encodePairingOffer`
  * (`orca://pair?code=<base64url JSON>`, also read as `orca://pair#<code>` or a bare code) in
@@ -38,6 +54,17 @@ const ENCODED_ORCA_LINK_PATTERN = /orca%3A%2F%2F[\w.~!*'()%-]*/gi;
  * {@link KEY_VALUE_PATTERN}.
  */
 const URL_PARAMETER_PATTERN = /([?&#;](?:code|t|pairing)=)([^\s&#"'<>[\]]+)/gi;
+
+/**
+ * The web client's `pairing=` URL parameter, which carries a pairing link (`createWebClientUrl`
+ * in `src/main/runtime/rpc/server/runtime-rpc-pairing-types.ts`). The pairing code flag and
+ * variables (`--pairing-code`, `ORCA_PAIRING_CODE`, `ORCA_REMOTE_PAIRING`) need no rule of their
+ * own: Orca accepts only an `orca://pair` link or base64 JSON as a pairing code
+ * (`parsePairingCode` in `src/shared/remote-runtime/pairing/pairing.ts`), and both are removed
+ * wherever they appear. Matching the names instead would rewrite help text and shell code that
+ * only mention them. The value cannot start with `[`, so a redacted parameter stays as it is.
+ */
+const PAIRING_URL_PARAMETER_PATTERN = /([?&#;]pairing=)([^\s&#"'<>[\]]+)/gi;
 
 /**
  * Command-line flags whose value is a credential, spaced or with `=`: `--pairing-code <code>`,
@@ -162,13 +189,14 @@ function redactedLike(value: string): string {
 }
 
 /**
- * Removes secrets from text: registered literal values, `orca://` links (raw or percent-encoded),
+ * The strict level: everything {@link redactContentText} removes, plus heuristics. Removes
+ * secrets from text: registered literal values, `orca://` links (raw or percent-encoded),
  * credential URL parameters and command-line flags, credential headers, credential-named
  * key-value pairs, bearer credentials, and base64 JSON (bare pairing codes, JWTs). Idempotent and
  * linear-time. For JSON, parse it and use {@link redactValue} instead: an escaped quote inside a
  * serialized string can end a quoted value early and leave the rest of a secret behind.
  *
- * @param text - Any text that may leave the process.
+ * @param text - Any text that may leave the process and is not observed content.
  * @returns The text with every secret replaced by {@link REDACTED}.
  * @example redactText("pair with orca://pair?code=eyJ2IjoyfQ now") // "pair with [redacted] now"
  */
@@ -181,6 +209,26 @@ export function redactText(text: string): string {
     .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
     .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
     .replace(BEARER_PATTERN, `$1${REDACTED}`)
+    .replace(ENCODED_JSON_PATTERN, REDACTED);
+}
+
+/**
+ * The content level. Removes only what can be recognised with certainty: registered literal
+ * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, and
+ * base64 JSON (bare pairing codes, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
+ * alone; JWTs are caught too). It leaves code, configuration and prose alone, so
+ * `token = value`, `password: x` and an `Authorization` header in a code sample pass unchanged.
+ * Idempotent and linear-time.
+ *
+ * @param text - Observed content: terminal output, file contents, diffs, session text.
+ * @returns The text with every recognised secret replaced by {@link REDACTED}.
+ * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
+ */
+export function redactContentText(text: string): string {
+  return redactLiteralValues(text, registeredSecrets)
+    .replace(ORCA_LINK_PATTERN, REDACTED)
+    .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
+    .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
     .replace(ENCODED_JSON_PATTERN, REDACTED);
 }
 
@@ -199,41 +247,61 @@ export function isCredentialKey(key: string): boolean {
   );
 }
 
+/** How hard to redact free text: see the module documentation. */
+export type RedactionLevel = "strict" | "content";
+
 /** Redacts one string of a JSON-like value. */
 type StringRedactor = (text: string) => string;
+
+/** The free-text redactor of each level. */
+const TEXT_REDACTORS: Readonly<Record<RedactionLevel, StringRedactor>> = {
+  strict: redactText,
+  content: redactContentText,
+};
 
 /** Replaces any string outright: used for everything under a credential-named key. */
 const redactWholeString: StringRedactor = () => REDACTED;
 
 /**
  * Removes secrets from a JSON-like value (as `JSON.parse` returns), without changing its shape.
- * Every string anywhere under a credential-named key is replaced outright, whether the key holds
- * a string, an array or an object; every other string, and every key, goes through
- * {@link redactText}. Numbers, booleans and null are kept, so counts such as
+ * At both levels every string anywhere under a credential-named key is replaced outright,
+ * whether the key holds a string, an array or an object; every other string, and every key, goes
+ * through the level's text redactor. Numbers, booleans and null are kept, so counts such as
  * `inputTokens: 1200` survive. The input is not modified.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
+ * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
+ *   payloads that carry observed content.
  * @returns A redacted copy.
+ * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
-export function redactValue(value: unknown): unknown {
-  return redactValueWith(value, redactText);
+export function redactValue(value: unknown, level: RedactionLevel = "strict"): unknown {
+  const redactLevelText = TEXT_REDACTORS[level];
+  return redactValueWith(value, redactLevelText, redactLevelText);
 }
 
-/** Walks a JSON-like value, redacting each string with the given redactor. */
-function redactValueWith(value: unknown, redactString: StringRedactor): unknown {
+/**
+ * Walks a JSON-like value, redacting each string with `redactString` and each key with
+ * `redactKey`; below a credential-named key every string is replaced whole.
+ */
+function redactValueWith(
+  value: unknown,
+  redactString: StringRedactor,
+  redactKey: StringRedactor,
+): unknown {
   if (typeof value === "string") {
     return redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactValueWith(item, redactString));
+    return value.map((item) => redactValueWith(item, redactString, redactKey));
   }
   if (value === null || typeof value !== "object") {
     return value;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
-      redactText(key),
-      redactValueWith(entry, isCredentialKey(key) ? redactWholeString : redactString),
+      redactKey(key),
+      redactValueWith(entry, isCredentialKey(key) ? redactWholeString : redactString, redactKey),
     ]),
   );
 }
