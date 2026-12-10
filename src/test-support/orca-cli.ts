@@ -8,6 +8,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
+import { AMBIENT_SELECTION_VARIABLES } from "../backend/ambient-variables.js";
 import { redactLiteralValues, redactText } from "../redaction.js";
 
 /** Set by the runner image; both must be present for any Orca command to run. */
@@ -17,15 +18,6 @@ export const RUNNER_SENTINEL_FILE = "/etc/better-orca-mcp-integration-runner";
 /** Saved Orca environment name the harness pairs the runner under. */
 export const HARNESS_ENVIRONMENT_NAME = "harness";
 
-/** Ambient variables that would let the environment, not the arguments, choose a target. */
-const SCRUBBED_VARIABLES = [
-  "ORCA_ENVIRONMENT",
-  "ORCA_PAIRING_CODE",
-  "ORCA_REMOTE_PAIRING",
-  "ORCA_TERMINAL_HANDLE",
-  "ORCA_SESSION_TOOL_TOKEN",
-  "ORCA_CLI_CWD",
-];
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 /** Raw output of one CLI run, with every secret already redacted. */
@@ -144,10 +136,13 @@ function resolveCliPath(): string {
   return cliPath;
 }
 
-/** The child environment: the runner's own, minus variables that could choose a target. */
+/**
+ * The child environment: the runner's own, minus every variable that could choose a target, a
+ * host or a caller identity. The runner image sets `ORCA_USER_DATA_PATH` itself, as the backend will.
+ */
 function childEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env };
-  for (const name of SCRUBBED_VARIABLES) {
+  for (const name of AMBIENT_SELECTION_VARIABLES) {
     delete environment[name];
   }
   return environment;
