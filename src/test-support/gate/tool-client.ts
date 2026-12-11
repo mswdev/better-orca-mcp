@@ -9,8 +9,8 @@ import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyGate } from "../../policy/gate.js";
-import type { Tier } from "../../policy/tier.js";
-import { buildServer, type ProtocolEra } from "../../server.js";
+import type { Tier, TransportMode } from "../../policy/tier.js";
+import { buildServer, type ProtocolEra, type ServerCaller } from "../../server.js";
 import type { ToolRegistration } from "../../tools/registry.js";
 import { createServerEvents } from "../../transport/server-events.js";
 import { startStdioTransport } from "../../transport/stdio.js";
@@ -28,6 +28,24 @@ export interface ToolServerSetup {
   readonly logger?: Logger;
   /** The protocol era of the client; `modern` by default. */
   readonly era?: ProtocolEra;
+  /**
+   * The transport mode the server's caller has; `stdio` by default. `http` keeps the in-memory
+   * connection but gives the server a bearer caller over HTTP, as the HTTP transport would, so
+   * the policy gate decides as it does for an HTTP client.
+   */
+  readonly mode?: TransportMode;
+}
+
+/** The caller as the transport made it, or as the HTTP transport would for a bearer client. */
+function callerInMode(caller: ServerCaller, mode: TransportMode | undefined): ServerCaller {
+  if (mode !== "http") {
+    return caller;
+  }
+  return {
+    ...caller,
+    mode: "http",
+    auth: { scheme: "bearer", clientId: "bearer", tier: caller.auth.tier },
+  };
 }
 
 /** A connected client and how to close it. */
@@ -63,7 +81,8 @@ export async function connectToolClient(setup: ToolServerSetup): Promise<ToolCli
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const handle = startStdioTransport({
     serverTier: setup.tier ?? "full",
-    createServer: (caller) => buildServer(dependencies, caller, { tools: setup.tools }),
+    createServer: (caller) =>
+      buildServer(dependencies, callerInMode(caller, setup.mode), { tools: setup.tools }),
     bus: events.bus,
     logger,
     connection: serverSide,
@@ -84,4 +103,32 @@ export async function connectToolClient(setup: ToolServerSetup): Promise<ToolCli
 export function errorOf(result: { content?: unknown; isError?: boolean }): Record<string, unknown> {
   const [block] = result.content as { type: string; text: string }[];
   return JSON.parse(block?.text ?? "{}").error;
+}
+
+/** A tool result as the client receives it. */
+export interface ReceivedToolResult {
+  readonly isError?: boolean;
+  readonly structuredContent?: Record<string, unknown>;
+  readonly content?: unknown;
+}
+
+/**
+ * Connects, calls one tool once and disconnects.
+ *
+ * @param setup - The server behind the client.
+ * @param name - The tool.
+ * @param args - Its arguments.
+ * @returns The result.
+ */
+export async function callToolOnce(
+  setup: ToolServerSetup,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ReceivedToolResult> {
+  const connected = await connectToolClient(setup);
+  try {
+    return (await connected.client.callTool({ name, arguments: args })) as ReceivedToolResult;
+  } finally {
+    await connected.close();
+  }
 }
