@@ -43,8 +43,8 @@ export function freshDataDirectory(): DataDirectory {
 }
 
 /**
- * The variables a server child gets: the runner's Orca CLI and Orca store, a data directory, and
- * the overrides given. Nothing else from the runner's environment.
+ * The variables a server child gets: `PATH` and `HOME`, the runner's Orca CLI and Orca store, a
+ * data directory, and the overrides given. Nothing else from the runner's environment.
  *
  * @param dataDirectory - The server's data directory (`ORCA_MCP_DATA_DIR`).
  * @param overrides - Transport, tier, allow-list and so on.

@@ -189,7 +189,8 @@ describe("over stdio from the real entry point, at the observe tier", () => {
       expect(events).toEqual(["decision", "outcome"]);
     }
     expect(toolRecords.every((record) => record.operation === "cli:worktree ps")).toBe(true);
-    expect(auditText(data.path)).not.toMatch(/orca:\/\/|pairing-code|pairingCode/);
+    // A boolean only: a failed string assertion would print the audit text, secrets and all.
+    expect(/orca:\/\/|pairing-code|pairingCode/.test(auditText(data.path))).toBe(false);
   });
 });
 
