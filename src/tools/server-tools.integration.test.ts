@@ -38,7 +38,19 @@ const TOOL_NAMES = [
   "orca_agent_list",
   "orca_agent_read",
   "orca_session_search",
+  "orca_agent_send",
+  "orca_agent_wait",
+  "orca_agent_respond",
+  "orca_work_start",
 ];
+/** The tools that act; each declares its worst case. */
+const ACTING_TOOL_NAMES = new Set(["orca_agent_send", "orca_agent_respond", "orca_work_start"]);
+const ACTING_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -121,7 +133,9 @@ async function expectBothToolsListed(client: Client): Promise<void> {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
   for (const tool of tools) {
-    expect(tool.annotations).toEqual(READ_ONLY_ANNOTATIONS);
+    expect(tool.annotations).toEqual(
+      ACTING_TOOL_NAMES.has(tool.name) ? ACTING_ANNOTATIONS : READ_ONLY_ANNOTATIONS,
+    );
     expect(tool.inputSchema.type).toBe("object");
     expect(tool.outputSchema?.type).toBe("object");
   }
