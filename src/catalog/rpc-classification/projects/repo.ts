@@ -110,8 +110,9 @@ export const RPC_REPO_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists a repository's sparse-checkout presets.",
     source: rpcSource("projects/repo.ts:73"),
   }),
-  entry("rpc:repo.update", "write", {
-    reason: "Changes a repository's Orca settings.",
+  entry("rpc:repo.update", "exec", {
+    reason:
+      "Changes a repository's Orca settings, including its hook scripts, editor formatter command and agent workspace trust, which Orca later runs or applies.",
     source: rpcSource("projects/repo.ts:179"),
   }),
 ];
