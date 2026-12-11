@@ -654,4 +654,15 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "environment variables for the started process; they can carry credentials",
     source: "src/main/runtime/rpc/methods/terminal/terminal-lifecycle-methods.ts:160",
   }),
+  valueReach("webhooks.rotate", "stopNow", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "fails the old key at once and cancels the calls still queued under it",
+    source: "src/shared/rpc-contract/webhooks-params.ts:80",
+  }),
+  valueReach("webhooks.secret", "secret", {
+    kind: "secret",
+    detail: "a signing secret the Orca cloud stores and checks every call against",
+    source: "src/main/webhooks/webhook-host-service.ts:327",
+  }),
 ];

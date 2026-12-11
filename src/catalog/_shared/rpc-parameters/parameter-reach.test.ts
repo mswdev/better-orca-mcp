@@ -86,6 +86,7 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "terminal.split inheritCwd": "an object; its fallback is the folder the split terminal starts in",
   "terminal.subscribe resume.streamToken":
     "a cursor into the caller's own output stream, not a credential",
+  "webhooks.check filters.where[].path": "a path into a call's JSON payload, not a file",
   "worktree.rm allowFailedArchiveHook":
     "a switch that tolerates a failed hook; it runs nothing itself",
   "worktree.set deliveredDiffCommentSnapshots[].filePath":
@@ -170,6 +171,7 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "terminal.inspectProcess": ["scanChildProcesses"],
   "terminal.read": ["screen"],
   "terminal.resolveActive": ["requireUnambiguous"],
+  "webhooks.check": ["filters.where[].op"],
   "worktree.detectedList": ["acceptRepoCatalogKind"],
   "worktree.listRetiredNames": ["acceptRepoCatalogKind"],
   "worktree.ps": ["acceptRowDelta", "supportsWorktreeVisibilitySourceDefaults", "includeAgentWait"],
