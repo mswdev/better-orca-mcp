@@ -112,7 +112,7 @@ VOLUME ["/data"]
 EXPOSE 3000
 
 # Up and locked: an unauthenticated POST /mcp answers 401. In the explicit unauthenticated mode
-# any answer below 500 counts. See docker/healthcheck.mjs.
+# a 2xx answer counts too. The probe sends a Host the server allows. See docker/healthcheck.mjs.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
   CMD ["node", "/app/healthcheck.mjs"]
 
