@@ -91,10 +91,13 @@ export const RPC_TERMINAL_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads a terminal's output.",
     source: rpcSource("terminal/terminal-query-methods.ts:142"),
   }),
-  entry("rpc:terminal.readKittyFile", "write", {
+  entry("rpc:terminal.readKittyFile", "exec", {
     reason:
-      "Reads a caller-named file a terminal's image protocol refers to, on the terminal's host.",
-    source: rpcSource("terminal/terminal-query-methods.ts:229"),
+      "Returns the raw bytes of any caller-named regular file in the terminal's workspace or the host's temporary folders, in windows of at most 2 MiB, as reading it with a shell would.",
+    source: rpcSource(
+      "terminal/terminal-query-methods.ts:229",
+      "src/main/runtime/terminal/output/terminal-kitty-file-read.ts:37",
+    ),
   }),
   entry("rpc:terminal.recoverPane", "exec", {
     reason: "Replaces a pane whose terminal was lost with a new terminal.",
