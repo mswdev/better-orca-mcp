@@ -32,6 +32,7 @@ import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-sessio
 import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
+import { RPC_BOTS_ROWS } from "./rpc-classification/bots/bots.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
 import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
@@ -40,6 +41,7 @@ import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
 import { RPC_GIT_ROWS } from "./rpc-classification/source-control/git.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
+import { RPC_JIRA_ROWS } from "./rpc-classification/trackers/jira.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
 /**
@@ -141,6 +143,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
+  { name: "bots/bots", rows: RPC_BOTS_ROWS },
   { name: "files/files", rows: RPC_FILES_ROWS },
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
   { name: "host/ssh", rows: RPC_SSH_ROWS },
@@ -149,6 +152,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "projects/repo", rows: RPC_REPO_ROWS },
   { name: "source-control/git", rows: RPC_GIT_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
+  { name: "trackers/jira", rows: RPC_JIRA_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
 
