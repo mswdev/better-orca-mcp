@@ -1,35 +1,19 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Logger } from "pino";
-import type { Env } from "../config/env.js";
-import type { TargetRegistry } from "../fleet/target-registry.js";
-import type { AuthContext } from "../policy/auth-context.js";
-import type { PolicyGate } from "../policy/gate.js";
-import type { TransportMode } from "../policy/tier.js";
+import type { PromptDependencies, PromptRegistration } from "./_shared/prompt-context.js";
+import { KICK_OFF_WORK_PROMPT } from "./workflows/kick-off-work.js";
+import { RECALL_DECISION_PROMPT } from "./workflows/recall-decision.js";
+import { STATUS_ROUNDUP_PROMPT } from "./workflows/status-roundup.js";
+import { UNBLOCK_AGENTS_PROMPT } from "./workflows/unblock-agents.js";
 
-/**
- * Everything a prompt needs, built once per MCP server instance. The same fields as
- * `ToolDependencies`: the layer rules forbid sibling units from sharing a type.
- */
-export interface PromptDependencies {
-  /** The only path to Orca. A prompt never reaches a backend any other way. */
-  readonly gate: PolicyGate;
-  /** The targets a prompt may name. */
-  readonly targets: TargetRegistry;
-  /** Who is calling, as the transport established it. */
-  readonly auth: AuthContext;
-  /** How the caller reached this server. */
-  readonly mode: TransportMode;
-  /** The validated configuration. */
-  readonly env: Env;
-  /** The server's logger (stderr, redacted). */
-  readonly logger: Logger;
-}
-
-/** Registers one prompt on a server. */
-export type PromptRegistration = (server: McpServer, dependencies: PromptDependencies) => void;
+export type { PromptDependencies, PromptRegistration } from "./_shared/prompt-context.js";
 
 /** Every prompt, in registration order. */
-export const PROMPT_REGISTRATIONS: readonly PromptRegistration[] = [];
+export const PROMPT_REGISTRATIONS: readonly PromptRegistration[] = [
+  STATUS_ROUNDUP_PROMPT,
+  UNBLOCK_AGENTS_PROMPT,
+  KICK_OFF_WORK_PROMPT,
+  RECALL_DECISION_PROMPT,
+];
 
 /**
  * Registers prompts on a server.
