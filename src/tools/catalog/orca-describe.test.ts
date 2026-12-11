@@ -44,6 +44,16 @@ describe("orca_describe", () => {
     });
   });
 
+  it("says whether one of this server's own tools calls the command", async () => {
+    const curated = await describeOperation("cli:agent list");
+    const other = await describeOperation("cli:worktree list");
+
+    expect([curated.structuredContent?.curated, other.structuredContent?.curated]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
   it("resolves an alias to its command", async () => {
     const result = await describeOperation("cli:worktree remove");
 
