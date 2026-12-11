@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { getCliCatalog } from "../cli-catalog.js";
+import { describeOperation } from "./operation-description.js";
+
+describe("describeOperation", () => {
+  it("describes a command with its class, coverage and backend handling", () => {
+    const description = describeOperation({ surface: "cli", name: "worktree list" });
+
+    expect(description).toMatchObject({
+      address: "cli:worktree list",
+      requested: "cli:worktree list",
+      operationClass: "read",
+      classReason: "Lists worktrees.",
+      curated: true,
+      backend: { alwaysRefused: false, refusedOnPairedTargets: false },
+      localPathFlags: [],
+    });
+    expect(description?.command?.summary).toBe("List Orca-managed worktrees");
+  });
+
+  it("resolves an alias to its canonical command", () => {
+    const description = describeOperation({ surface: "cli", name: "worktree remove" });
+
+    expect(description?.address).toBe("cli:worktree rm");
+    expect(description?.requested).toBe("cli:worktree remove");
+    expect(description?.operationClass).toBe("destructive");
+    expect(description?.curated).toBe(false);
+  });
+
+  it("reports what the backend refuses and the flags that reach this machine", () => {
+    const description = describeOperation({ surface: "cli", name: "gmail read" });
+
+    expect(description?.operationClass).toBe("self");
+    expect(description?.backend.refusedOnPairedTargets).toBe(true);
+    expect(description?.localPathFlags.map((row) => row.flag)).toEqual(["download", "out"]);
+  });
+
+  it("describes a pre-parser entry point the backend always refuses", () => {
+    const description = describeOperation({ surface: "cli", name: "mcp stdio-bridge" });
+
+    expect(description?.command).toBeUndefined();
+    expect(description?.preParserEntryPoint?.source).toBe("src/cli/index.ts");
+    expect(description?.backend.alwaysRefused).toBe(true);
+  });
+
+  it("reports an operation missing from the table as unclassified", () => {
+    const sources = { catalog: getCliCatalog(), table: [], curated: [] };
+
+    const description = describeOperation({ surface: "cli", name: "status" }, sources);
+
+    expect(description?.operationClass).toBeUndefined();
+    expect(description?.classReason).toBeUndefined();
+  });
+
+  it("knows no unknown command and no rpc: operation yet", () => {
+    expect(describeOperation({ surface: "cli", name: "no such command" })).toBeUndefined();
+    expect(describeOperation({ surface: "rpc", name: "git.diff" })).toBeUndefined();
+  });
+});

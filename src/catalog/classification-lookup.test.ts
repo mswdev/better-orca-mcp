@@ -9,9 +9,19 @@ import { CURATED_OPERATIONS } from "./curated-operations.js";
 import { parseOperationAddress } from "./operation.js";
 
 const rows = [
-  { operation: "cli:worktree list", operationClass: "read", reason: "Lists worktrees." },
-  { operation: "rpc:git.diff", operationClass: "read", reason: "Reads a diff." },
-  { operation: "cli:environment rm", operationClass: "self", reason: "Removes a pairing." },
+  {
+    operation: "cli:worktree list",
+    operationClass: "read",
+    reason: "Lists worktrees.",
+    source: "a.ts:1",
+  },
+  { operation: "rpc:git.diff", operationClass: "read", reason: "Reads a diff.", source: "a.ts:2" },
+  {
+    operation: "cli:environment rm",
+    operationClass: "self",
+    reason: "Removes a pairing.",
+    source: "a.ts:3",
+  },
 ] as const;
 
 describe("createClassificationLookup", () => {
@@ -44,7 +54,9 @@ describe("createClassificationLookup", () => {
   });
 
   it("refuses a malformed row", () => {
-    const malformed = [{ operation: "shell:ls", operationClass: "exec", reason: "x" }] as const;
+    const malformed = [
+      { operation: "shell:ls", operationClass: "exec", reason: "x", source: "a.ts:4" },
+    ] as const;
 
     expect(() => createClassificationLookup(malformed)).toThrow(/Invalid operation address/);
   });

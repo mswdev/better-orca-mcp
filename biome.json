@@ -30,7 +30,8 @@
       "!**/dist",
       "!**/node_modules",
       "!**/coverage",
-      "!src/backend/native/vendored"
+      "!src/backend/native/vendored",
+      "!**/src/catalog/generated"
     ]
   },
   "markdown": {

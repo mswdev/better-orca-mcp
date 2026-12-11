@@ -1,0 +1,144 @@
+import { type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** Classification of browser page state, capture and settings, one row per command path and alias. */
+export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
+  entry("cli:browser identity get", "read", {
+    reason: "Shows the browser identity the host uses (browser.identity.get).",
+    source: "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts",
+  }),
+  entry("cli:browser identity set", "admin", {
+    reason:
+      "Changes the browser identity setting for every page the host renders (browser.identity.set).",
+    source: "src/cli/specs/browser-basic.ts:15; src/cli/browser/browser-identity.ts",
+  }),
+  entry("cli:browser identity show", "read", {
+    reason: "Alias of browser identity get.",
+    source:
+      "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts (alias of browser identity get)",
+  }),
+  entry("cli:capture start", "write", {
+    reason:
+      "Starts recording the page's console and network events; changes no page (browser.capture.start).",
+    source: "src/cli/specs/browser-advanced.ts:90; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:capture stop", "write", {
+    reason: "Stops recording console and network events (browser.capture.stop).",
+    source: "src/cli/specs/browser-advanced.ts:96; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:clipboard read", "exec", {
+    reason:
+      "Reads the system clipboard of the machine showing the browser, outside the page, through agent-browser (browser.clipboardRead).",
+    source:
+      "src/cli/specs/browser-advanced.ts:193; src/cli/browser/browser-env.ts; src/main/browser/agent-browser/commands/agent-browser-bridge-page-commands.ts:40",
+  }),
+  entry("cli:clipboard write", "exec", {
+    reason:
+      "Writes caller text to the system clipboard of the machine showing the browser (browser.clipboardWrite).",
+    source: "src/cli/specs/browser-advanced.ts:199; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:console", "read", {
+    reason: "Shows captured console entries (browser.console).",
+    source: "src/cli/specs/browser-advanced.ts:102; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:cookie delete", "destructive", {
+    reason: "Deletes a cookie; Orca marks it destructive (browser.cookie.delete).",
+    source: "src/cli/specs/browser-advanced.ts:50; src/cli/browser/browser-cookie.ts",
+  }),
+  entry("cli:cookie get", "admin", {
+    reason:
+      "Returns the tab's cookies, session cookies included, which are site credentials (browser.cookie.get).",
+    source: "src/cli/specs/browser-advanced.ts:26; src/cli/browser/browser-cookie.ts",
+  }),
+  entry("cli:cookie set", "exec", {
+    reason: "Sets a cookie the page sends; drives the browser (browser.cookie.set).",
+    source: "src/cli/specs/browser-advanced.ts:32; src/cli/browser/browser-cookie.ts",
+  }),
+  entry("cli:eval", "exec", {
+    reason: "Runs caller JavaScript in the page (browser.eval).",
+    source: "src/cli/specs/browser-basic.ts:116; src/cli/browser/browser-nav.ts",
+  }),
+  entry("cli:exec", "exec", {
+    reason: "Runs any agent-browser command against the tab (browser.exec).",
+    source: "src/cli/specs/browser-basic.ts:266; src/cli/browser/browser-tab.ts",
+  }),
+  entry("cli:extension list", "read", {
+    reason: "Lists installed browser extensions (browser.extensionList).",
+    source: "src/cli/specs/browser-advanced.ts:7; src/cli/browser/browser-extension.ts",
+  }),
+  entry("cli:extension reload", "exec", {
+    reason: "Reloads an unpacked extension, which runs its code (browser.extensionReload).",
+    source: "src/cli/specs/browser-advanced.ts:14; src/cli/browser/browser-extension.ts",
+  }),
+  entry("cli:geolocation", "exec", {
+    reason: "Overrides the page's geolocation; drives the browser (browser.geolocation).",
+    source: "src/cli/specs/browser-advanced.ts:65; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:intercept disable", "exec", {
+    reason: "Stops request interception (browser.intercept.disable).",
+    source: "src/cli/specs/browser-advanced.ts:78; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:intercept enable", "exec", {
+    reason: "Pauses the page's matching requests (browser.intercept.enable).",
+    source: "src/cli/specs/browser-advanced.ts:72; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:intercept list", "read", {
+    reason: "Lists paused requests (browser.intercept.list).",
+    source: "src/cli/specs/browser-advanced.ts:84; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:network", "read", {
+    reason: "Shows captured network requests (browser.network).",
+    source: "src/cli/specs/browser-advanced.ts:108; src/cli/browser/browser-capture.ts",
+  }),
+  entry("cli:set credentials", "exec", {
+    reason: "Sets HTTP authentication credentials the page sends (browser.setCredentials).",
+    source: "src/cli/specs/browser-advanced.ts:179; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:set device", "exec", {
+    reason: "Emulates a device in the page (browser.setDevice).",
+    source: "src/cli/specs/browser-advanced.ts:161; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:set headers", "exec", {
+    reason: "Sets extra HTTP headers the page sends (browser.setHeaders).",
+    source: "src/cli/specs/browser-advanced.ts:173; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:set media", "exec", {
+    reason: "Sets the page's media preferences (browser.setMedia).",
+    source: "src/cli/specs/browser-advanced.ts:185; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:set offline", "exec", {
+    reason: "Turns the page's network off or on (browser.setOffline).",
+    source: "src/cli/specs/browser-advanced.ts:167; src/cli/browser/browser-env.ts",
+  }),
+  entry("cli:storage local clear", "destructive", {
+    reason:
+      "Clears the page's localStorage; Orca marks it destructive (browser.storage.local.clear).",
+    source: "src/cli/specs/browser-advanced.ts:229; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:storage local get", "admin", {
+    reason:
+      "Returns a localStorage value, where sites keep access tokens; credential stores are admin, like cookies (browser.storage.local.get).",
+    source: "src/cli/specs/browser-advanced.ts:217; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:storage local set", "exec", {
+    reason: "Writes a localStorage value the page reads (browser.storage.local.set).",
+    source: "src/cli/specs/browser-advanced.ts:223; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:storage session clear", "destructive", {
+    reason:
+      "Clears the page's sessionStorage; Orca marks it destructive (browser.storage.session.clear).",
+    source: "src/cli/specs/browser-advanced.ts:248; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:storage session get", "admin", {
+    reason:
+      "Returns a sessionStorage value, where sites keep access tokens; credential stores are admin, like cookies (browser.storage.session.get).",
+    source: "src/cli/specs/browser-advanced.ts:236; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:storage session set", "exec", {
+    reason: "Writes a sessionStorage value the page reads (browser.storage.session.set).",
+    source: "src/cli/specs/browser-advanced.ts:242; src/cli/browser/browser-storage.ts",
+  }),
+  entry("cli:viewport", "exec", {
+    reason: "Resizes the page viewport; drives the browser (browser.viewport).",
+    source: "src/cli/specs/browser-advanced.ts:58; src/cli/browser/browser-env.ts",
+  }),
+];
