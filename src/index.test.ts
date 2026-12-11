@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -28,6 +29,34 @@ const EMPTY_ENVIRONMENT_LIST = JSON.stringify({
   result: { environments: [] },
   _meta: { runtimeId: "local" },
 });
+
+/**
+ * Preloaded into the server with `--require`. It wraps the stream `pino.destination` opens, and the
+ * moment the logger hands that stream the ready line, the process sends itself SIGTERM, before the
+ * stream's `write` returns: the earliest a supervisor watching stderr could act on "ready". The hook
+ * sits on the logger's call, not on the file write, because the stream may hold a line back while
+ * an earlier one is still being written. Sending a signal to oneself delivers it before `kill`
+ * returns, so the outcome does not depend on timing: a server with no shutdown handler installed yet
+ * dies of the signal, and one with its handlers in place shuts down cleanly.
+ */
+const SIGNAL_ON_READY_PRELOAD = [
+  'const pino = require("pino");',
+  "const openDestination = pino.destination;",
+  "let isSent = false;",
+  "pino.destination = function (...args) {",
+  "  const stream = openDestination.apply(this, args);",
+  "  const write = stream.write;",
+  "  stream.write = function (data) {",
+  "    const result = write.call(this, data);",
+  `    if (!isSent && String(data).includes('"msg":"better-orca-mcp ready"')) {`,
+  "      isSent = true;",
+  '      process.kill(process.pid, "SIGTERM");',
+  "    }",
+  "    return result;",
+  "  };",
+  "  return stream;",
+  "};",
+].join("\n");
 
 /** How long to wait for the audit file to show a record. */
 const AUDIT_WAIT_MS = 10_000;
@@ -155,6 +184,41 @@ async function auditRecordsFor(
   throw new Error("no audit outcome record appeared");
 }
 
+/** How a server process ended, and what it wrote to stderr. */
+interface ServerExit {
+  readonly status: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stderr: string;
+}
+
+/** Runs the built entry point with {@link SIGNAL_ON_READY_PRELOAD} until it exits. */
+async function runSignalledOnReady(env: Record<string, string>): Promise<ServerExit> {
+  const preload = join(buildDirectory, "signal-on-ready.cjs");
+  writeFileSync(preload, SIGNAL_ON_READY_PRELOAD);
+  const child = spawn(process.execPath, ["--require", preload, join(buildDirectory, "index.js")], {
+    cwd: tmpdir(),
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+  return new Promise((resolveExit) => {
+    child.on("close", (status, signal) => resolveExit({ status, signal, stderr }));
+  });
+}
+
+/** A loopback port that was free a moment ago, for an HTTP server under test. */
+async function freeLoopbackPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  await new Promise((resolveClose) => server.close(resolveClose));
+  if (address === null || typeof address === "string") throw new Error("no port was assigned");
+  return address.port;
+}
+
 describe("the built entry point serving stdio, run from another directory", () => {
   it("lists the tools and answers orca_targets through the policy gate, writing an audit record", async () => {
     const env = stdioVariables();
@@ -210,27 +274,15 @@ describe("the built entry point serving stdio, run from another directory", () =
     }
   });
 
-  it("closes the transport and the audit log on SIGTERM and exits with status 0", async () => {
-    const child = spawn(process.execPath, [join(buildDirectory, "index.js")], {
-      cwd: tmpdir(),
-      env: stdioVariables(),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stderr = "";
-    const ready = new Promise<void>((resolveReady) => {
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
-        if (stderr.includes("ready")) resolveReady();
-      });
-    });
-    const exited = new Promise<number | null>((resolveExit) => child.on("exit", resolveExit));
+  it("closes the transport and the audit log on a SIGTERM sent the moment it logs ready", async () => {
+    const env = stdioVariables();
 
-    await ready;
-    child.kill("SIGTERM");
-    const status = await exited;
+    const run = await runSignalledOnReady(env);
 
-    expect(status).toBe(0);
-    expect(stderr).toContain("Stopped");
+    expect(run).toMatchObject({ status: 0, signal: null });
+    expect(run.stderr).toContain("better-orca-mcp ready");
+    expect(run.stderr).toContain('"signal":"SIGTERM","msg":"Shutting down"');
+    expect(run.stderr).toContain("Stopped");
   });
 
   it.each([
@@ -248,5 +300,22 @@ describe("the built entry point serving stdio, run from another directory", () =
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain(named);
     expect(run.stderr).not.toContain("ready");
+  });
+});
+
+describe("the built entry point serving HTTP, run from another directory", () => {
+  it("closes the transport and the audit log on a SIGTERM sent the moment it logs ready", async () => {
+    const env = stdioVariables({
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_PORT: String(await freeLoopbackPort()),
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: "true",
+    });
+
+    const run = await runSignalledOnReady(env);
+
+    expect(run).toMatchObject({ status: 0, signal: null });
+    expect(run.stderr).toContain("better-orca-mcp ready");
+    expect(run.stderr).toContain('"signal":"SIGTERM","msg":"Shutting down"');
+    expect(run.stderr).toContain("Stopped");
   });
 });

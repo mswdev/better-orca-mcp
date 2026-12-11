@@ -63,10 +63,27 @@ async function main(): Promise<void> {
     env.ORCA_MCP_DATA_DIR === undefined ? undefined : await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
   // Everything is built before a transport starts: an invalid ORCA_MCP_TARGETS or ORCA_MCP_DENY
   // stops the process here, with a message naming the entry, before any client can connect.
-  const composition = compose(env, logger, dataLayout);
-  const transport =
+  await serve(compose(env, logger, dataLayout));
+}
+
+/** A started transport and the fields its ready line carries. */
+interface StartedTransport {
+  readonly handle: TransportHandle;
+  readonly readyFields: Record<string, unknown>;
+}
+
+/**
+ * Starts the transport `MCP_TRANSPORT` names, installs the shutdown handlers, and only then logs
+ * the ready line. A supervisor may send `SIGTERM` as soon as it reads "ready"; a signal that came
+ * before the handlers were in place would end the process at once, without closing the transport
+ * or the audit log.
+ */
+async function serve(composition: Composition): Promise<void> {
+  const { env, logger } = composition;
+  const started =
     env.MCP_TRANSPORT === "http" ? await startHttp(composition) : startStdio(composition);
-  installShutdownHandlers(closingAlso(transport, composition.close), logger);
+  installShutdownHandlers(closingAlso(started.handle, composition.close), logger);
+  logger.info(started.readyFields, READY_MESSAGE);
 }
 
 /**
@@ -118,8 +135,8 @@ function closingAlso(transport: TransportHandle, close: () => Promise<void>): Tr
   };
 }
 
-/** Starts Streamable HTTP and logs the ready line. */
-async function startHttp(composition: Composition): Promise<TransportHandle> {
+/** Starts Streamable HTTP; the caller logs the ready line once the shutdown handlers are in place. */
+async function startHttp(composition: Composition): Promise<StartedTransport> {
   const { env, logger, events, createServer } = composition;
   const allowedHosts = resolveAllowedHosts({
     allowedHosts: env.MCP_HTTP_ALLOWED_HOSTS,
@@ -137,12 +154,14 @@ async function startHttp(composition: Composition): Promise<TransportHandle> {
     logger,
   });
   const address = `${env.MCP_HTTP_HOST}:${handle.port}`;
-  logger.info({ transport: "http", address, allowedHosts, tier: env.ORCA_MCP_TIER }, READY_MESSAGE);
-  return handle;
+  return {
+    handle,
+    readyFields: { transport: "http", address, allowedHosts, tier: env.ORCA_MCP_TIER },
+  };
 }
 
-/** Starts stdio and logs the ready line (to stderr, like every log line). */
-function startStdio(composition: Composition): TransportHandle {
+/** Starts stdio; the caller logs the ready line (to stderr, like every log line). */
+function startStdio(composition: Composition): StartedTransport {
   const { env, logger, events, createServer } = composition;
   const handle = startStdioTransport({
     serverTier: env.ORCA_MCP_TIER,
@@ -150,8 +169,7 @@ function startStdio(composition: Composition): TransportHandle {
     bus: events.bus,
     logger,
   });
-  logger.info({ transport: "stdio", tier: env.ORCA_MCP_TIER }, READY_MESSAGE);
-  return handle;
+  return { handle, readyFields: { transport: "stdio", tier: env.ORCA_MCP_TIER } };
 }
 
 /** Logs failures that escape every handler; an uncaught exception still ends the process. */
