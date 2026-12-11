@@ -65,6 +65,19 @@ describe("scrubEnvelope", () => {
   });
 });
 
+describe("scrubEnvelope, records inside longer text", () => {
+  it("decodes a record that is one line of a multi-line preview", () => {
+    const preview = `$ claude --flag\n[stub-agent] ready ${encoded(FAKE_UUID)}\nmore output`;
+
+    const scrubbed = scrubEnvelope({ preview, id: FAKE_UUID });
+
+    expect(scrubbed).toEqual({
+      preview: '$ claude --flag\n[stub-agent] ready (decoded) "<uuid-1>"\nmore output',
+      id: "<uuid-1>",
+    });
+  });
+});
+
 describe("decodeStubRecord", () => {
   it("decodes a record with an empty payload", () => {
     expect(decodeStubRecord("[stub-agent] prompt")).toBe('[stub-agent] prompt (decoded) ""');

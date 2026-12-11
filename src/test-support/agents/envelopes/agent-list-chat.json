@@ -11,111 +11,13 @@
           "kind": "chat",
           "agent": "claude",
           "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/existing-chat-<hex-1>",
-          "workspace": "existing-chat-<hex-1>",
+          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-listed-<hex-1>",
+          "workspace": "chat-listed-<hex-1>",
           "repo": "project",
           "hostId": "local",
           "paneKey": "structured-agent-session-<uuid-2>:<uuid-4>",
-          "title": "launched on the chat surface",
-          "lastAssistantMessage": "Stub reply: launched on the chat surface",
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-5>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-listed-<hex-2>",
-          "workspace": "chat-listed-<hex-2>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-5>:<uuid-6>",
           "title": "hello chat",
           "lastAssistantMessage": "Stub reply: hello chat",
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-7>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-listed-<hex-3>",
-          "workspace": "chat-listed-<hex-3>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-7>:<uuid-8>",
-          "title": "hello chat",
-          "lastAssistantMessage": "Stub reply: hello chat",
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-9>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-listed-<hex-4>",
-          "workspace": "chat-listed-<hex-4>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-9>:<uuid-10>",
-          "title": "hello chat",
-          "lastAssistantMessage": "Stub reply: hello chat",
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-11>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "blocked",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-permission-<hex-5>",
-          "workspace": "chat-permission-<hex-5>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-11>:<uuid-12>",
-          "title": "please stub:permission",
-          "lastAssistantMessage": null,
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-13>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "waiting",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-question-<hex-6>",
-          "workspace": "chat-question-<hex-6>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-13>:<uuid-14>",
-          "title": "please stub:question",
-          "lastAssistantMessage": null,
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-15>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-turn-<hex-7>",
-          "workspace": "chat-turn-<hex-7>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-15>:<uuid-16>",
-          "title": "second chat message",
-          "lastAssistantMessage": "Stub reply: second chat message",
-          "updatedAt": "<epoch-ms>"
-        },
-        {
-          "orcaSessionId": "<uuid-17>",
-          "kind": "chat",
-          "agent": "claude",
-          "state": "done",
-          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/with-chat-<hex-8>",
-          "workspace": "with-chat-<hex-8>",
-          "repo": "project",
-          "hostId": "local",
-          "paneKey": "structured-agent-session-<uuid-17>:<uuid-18>",
-          "title": "start on the chat surface",
-          "lastAssistantMessage": "Stub reply: start on the chat surface",
           "updatedAt": "<epoch-ms>"
         }
       ],
@@ -126,7 +28,7 @@
       }
     },
     "_meta": {
-      "runtimeId": "<uuid-19>"
+      "runtimeId": "<uuid-5>"
     }
   },
   "exitCode": 0

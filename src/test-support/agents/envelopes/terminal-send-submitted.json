@@ -21,7 +21,7 @@
           "provider": "claude",
           "observation": "supported",
           "processIncarnation": "<uuid-4>",
-          "generation": 54,
+          "generation": 5,
           "baselineWorkingSequence": 0,
           "baselineExplicitWorkingStartedAt": null,
           "baselinePermissionSequence": 0,

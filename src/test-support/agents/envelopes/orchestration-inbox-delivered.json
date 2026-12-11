@@ -19,7 +19,7 @@
           "thread_id": null,
           "payload": null,
           "read": 0,
-          "sequence": 7,
+          "sequence": 1,
           "created_at": "<iso-time>",
           "delivered_at": "<iso-time>",
           "sender_pane_key": null,

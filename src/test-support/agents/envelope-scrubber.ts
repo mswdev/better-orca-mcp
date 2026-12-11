@@ -32,6 +32,7 @@ const NUMBERED_PATTERNS: ReadonlyArray<{ kind: string; pattern: RegExp }> = [
   { kind: "hex", pattern: /(?<![0-9a-zA-Z])[0-9a-f]{7,64}(?![0-9a-zA-Z])/g },
 ];
 const ISO_TIME_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+const LINE_BREAK = "\n";
 /** A stub record line: prefix, label and base64 payload (`stub-records.ts`). */
 const STUB_RECORD_PATTERN = /^\[stub-agent\] (\w+)(?: ([A-Za-z0-9+/=]*))?$/;
 
@@ -87,14 +88,15 @@ function scrubValue(value: unknown, table: PlaceholderTable): unknown {
 }
 
 /**
- * Scrubs one string: decodes a stub record, then replaces times and numbered values.
+ * Scrubs one string: decodes stub records, then replaces times and numbered values. A record can
+ * be a whole string (a `terminal read` line) or one line of a longer one (a `worktree ps` preview).
  *
  * @param text - Any string from an envelope.
  * @param table - The fixture's placeholder numbering.
  * @returns The scrubbed string.
  */
 function scrubString(text: string, table: PlaceholderTable): string {
-  const decoded = decodeStubRecord(text);
+  const decoded = text.split(LINE_BREAK).map(decodeStubRecord).join(LINE_BREAK);
   const withoutTimes = decoded.replace(ISO_TIME_PATTERN, ISO_TIME_PLACEHOLDER);
   return NUMBERED_PATTERNS.reduce(
     (current, { kind, pattern }) =>

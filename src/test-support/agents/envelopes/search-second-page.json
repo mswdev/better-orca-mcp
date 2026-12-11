@@ -15,7 +15,7 @@
           "branch": null,
           "updatedAt": "<iso-time>",
           "messageCount": 2,
-          "score": 4.829994420237445,
+          "score": 2.811885004603544,
           "evidence": {
             "snippet": "[[<search-token>]] prompt 0",
             "role": "user",
@@ -30,14 +30,14 @@
         "cursor": null,
         "hasMore": false
       },
-      "generation": 228,
+      "generation": 42,
       "truncated": {
         "candidates": false,
         "snippets": 0,
         "query": false,
         "freshness": false
       },
-      "durationMs": 0.8017080000136048
+      "durationMs": 0.7047909999964759
     },
     "_meta": {
       "runtimeId": "<uuid-3>"
