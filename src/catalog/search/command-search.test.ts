@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { getCliCatalog } from "../cli-catalog.js";
-import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, searchCommands } from "./command-search.js";
+import {
+  DEFAULT_SEARCH_LIMIT,
+  findCommands,
+  MAX_SEARCH_LIMIT,
+  searchCommands,
+  toCommandListing,
+} from "./command-search.js";
 
 const catalog = getCliCatalog();
 const HIDDEN_NAMES = new Set(
@@ -69,5 +75,48 @@ describe("searchCommands", () => {
 
   it("gives the same results for the same request", () => {
     expect(searchCommands("send a message")).toEqual(searchCommands("send a message"));
+  });
+});
+
+describe("findCommands", () => {
+  it("lists every ordinary command in name order when there is no request", () => {
+    const names = findCommands(undefined).map((command) => command.name);
+
+    expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
+    expect(names).toContain("worktree list");
+    expect(names.some((name) => HIDDEN_NAMES.has(name) || REFUSED_NAMES.has(name))).toBe(false);
+  });
+
+  it("includes hidden and refused commands when asked", () => {
+    const names = findCommands(undefined, { includeHidden: true, includeRefused: true }).map(
+      (command) => command.name,
+    );
+
+    expect(names).toEqual(expect.arrayContaining([...HIDDEN_NAMES, ...REFUSED_NAMES]));
+  });
+
+  it("returns every match for a request, unbounded, in the order search ranks them", () => {
+    const all = findCommands("worktree");
+
+    expect(all.length).toBeGreaterThan(DEFAULT_SEARCH_LIMIT);
+    expect(all.slice(0, DEFAULT_SEARCH_LIMIT)).toEqual(searchCommands("worktree"));
+  });
+});
+
+describe("toCommandListing", () => {
+  it("gives the address, summary and class", () => {
+    const result = { name: "worktree list", summary: "List", operationClass: "read" as const };
+
+    expect(toCommandListing(result)).toEqual({
+      operation: "cli:worktree list",
+      summary: "List",
+      operationClass: "read",
+    });
+  });
+
+  it("gives null for an unclassified command", () => {
+    const result = { name: "worktree list", summary: "", operationClass: undefined };
+
+    expect(toCommandListing(result).operationClass).toBeNull();
   });
 });

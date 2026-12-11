@@ -1,7 +1,7 @@
 import { BACKEND_REFUSED_COMMANDS } from "../backend-handling.js";
 import { getClassificationLookup } from "../classification-lookup.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
-import type { OperationClass } from "../operation.js";
+import { formatOperationAddress, type OperationClass } from "../operation.js";
 import { buildLexicalIndex, type IndexedDocument, type LexicalIndex } from "./lexical-index.js";
 
 /** What a match in a command's words counts. */
@@ -17,14 +17,18 @@ export const MAX_SEARCH_LIMIT = 50;
 /** The most terms of a request that are used; the rest are ignored. */
 const MAX_QUERY_TERMS = 32;
 
-/** What to search for and what to include. */
-export interface CommandSearchOptions {
-  /** How many results to return: 1 to {@link MAX_SEARCH_LIMIT}; {@link DEFAULT_SEARCH_LIMIT} by default. */
-  readonly limit?: number;
+/** Which commands a listing includes besides the ordinary ones. */
+export interface CommandFilterOptions {
   /** Include commands Orca keeps off its discovery surfaces. */
   readonly includeHidden?: boolean;
   /** Include commands the backend always refuses. */
   readonly includeRefused?: boolean;
+}
+
+/** What to search for and what to include. */
+export interface CommandSearchOptions extends CommandFilterOptions {
+  /** How many results to return: 1 to {@link MAX_SEARCH_LIMIT}; {@link DEFAULT_SEARCH_LIMIT} by default. */
+  readonly limit?: number;
 }
 
 /** One search result. */
@@ -37,6 +41,30 @@ export interface CommandSearchResult {
   readonly operationClass: OperationClass | undefined;
 }
 
+/** One command as a listing shows it to a client. */
+export interface CommandListing {
+  /** The address to describe or run it with, such as `cli:worktree list`. */
+  readonly operation: string;
+  /** Orca's one-line summary. */
+  readonly summary: string;
+  /** The class, or null when unclassified (it then needs the `full` tier). */
+  readonly operationClass: OperationClass | null;
+}
+
+/**
+ * A search result as `orca_search` and the `orca://catalog/cli` resource show it.
+ *
+ * @param result - One search result.
+ * @returns Its listing.
+ */
+export function toCommandListing(result: CommandSearchResult): CommandListing {
+  return {
+    operation: formatOperationAddress({ surface: "cli", name: result.name }),
+    summary: result.summary,
+    operationClass: result.operationClass ?? null,
+  };
+}
+
 /** A command as the index and the filters see it. */
 interface SearchableCommand extends IndexedDocument {
   readonly summary: string;
@@ -44,8 +72,11 @@ interface SearchableCommand extends IndexedDocument {
   readonly refused: boolean;
 }
 
-/** The searchable commands and their index, for one catalog. */
-type CommandSearchIndex = LexicalIndex<SearchableCommand>;
+/** The searchable commands of one catalog, in name order, and their index. */
+interface CommandSearchIndex {
+  readonly commands: readonly SearchableCommand[];
+  readonly index: LexicalIndex<SearchableCommand>;
+}
 
 /** Each catalog's index, built on first use and dropped with the catalog. */
 const INDEXES = new WeakMap<CliCatalog, CommandSearchIndex>();
@@ -79,7 +110,10 @@ function indexFor(catalog: CliCatalog): CommandSearchIndex {
   if (cached) {
     return cached;
   }
-  const built = buildLexicalIndex(searchableCommands(catalog));
+  const commands = searchableCommands(catalog).sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+  const built = { commands, index: buildLexicalIndex(commands) };
   INDEXES.set(catalog, built);
   return built;
 }
@@ -116,12 +150,32 @@ export function searchCommands(
   options: CommandSearchOptions = {},
   catalog: CliCatalog = getCliCatalog(),
 ): CommandSearchResult[] {
+  return findCommands(query, options, catalog).slice(0, effectiveLimit(options.limit));
+}
+
+/**
+ * Every command that matches a request, best first, or every command in name order when there is
+ * no request: the one listing behind `orca_search` and the `orca://catalog/cli` resource. Hidden
+ * commands and those the backend always refuses appear only when the options ask for them.
+ *
+ * @param query - What the caller wants to do, in words; undefined to list every command.
+ * @param options - What to include.
+ * @param catalog - The catalog to read; the generated one by default.
+ * @returns Every match, unbounded; the caller pages it.
+ */
+export function findCommands(
+  query: string | undefined,
+  options: CommandFilterOptions = {},
+  catalog: CliCatalog = getCliCatalog(),
+): CommandSearchResult[] {
   const lookup = getClassificationLookup();
-  return indexFor(catalog)
-    .rank(query, MAX_QUERY_TERMS)
-    .map((ranked) => ranked.document)
+  const { commands, index } = indexFor(catalog);
+  const candidates =
+    query === undefined
+      ? commands
+      : index.rank(query, MAX_QUERY_TERMS).map((ranked) => ranked.document);
+  return candidates
     .filter((command) => isIncluded(command, options))
-    .slice(0, effectiveLimit(options.limit))
     .map((command) => ({
       name: command.name,
       summary: command.summary,
