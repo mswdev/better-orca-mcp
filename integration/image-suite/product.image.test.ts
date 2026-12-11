@@ -4,7 +4,6 @@
  * real answers from the harness's stub agents. `run.sh image` starts the containers, writes the
  * tokens and runs this file inside the runner; the host then checks logs, audit and files.
  */
-import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadOrcaPin } from "../../src/config/orca-pin.js";
 import { waitFor } from "../../src/test-support/_shared/wait-for.js";
@@ -24,7 +23,6 @@ import {
   type Product,
   ProductSession,
   productUrl,
-  RESULTS_PATH,
 } from "./product-client.js";
 
 const PINNED_VERSION = loadOrcaPin().version;
@@ -102,7 +100,6 @@ let stubs: Stubs;
 
 beforeAll(async () => {
   assertInsideRunner();
-  rmSync(RESULTS_PATH, { force: true });
   stubs = await startStubs();
 });
 

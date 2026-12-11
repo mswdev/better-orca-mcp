@@ -1,11 +1,11 @@
 # better-orca-mcp
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets MCP clients observe Orca on this machine and on every Orca runtime the operator has paired with it.
-
-> **Early version.** The server offers ten tools: seven that only read (`orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search` and `orca_agent_wait`) and three that act (`orca_agent_send`, `orca_agent_respond` and `orca_work_start`). More tools, resources and prompts will follow.
+better-orca-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets an MCP client see and steer the coding agents, worktrees and sessions that Orca runs, on this machine and on every Orca runtime you pair with it.
 
 > [!WARNING]
-> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. At `full-confirm` or `full`, the tools in this version can start coding agents and type into their terminals, and the tier you set now is the ceiling for every tool added later.
+> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which lets a client do anything this server can do on every target. With this version's tools, a client at `full` or `full-confirm` can start coding agents that run without asking permission, type into their terminals and answer their permission prompts. At `message` it can send messages to agents, which can then act on them. At `observe` it can only read, but reading shows agent conversations, terminal screens and past sessions. Set `ORCA_MCP_TIER=observe` unless you need more: the tier you set is also the ceiling for every tool added later. See [Tiers](#tiers).
+
+It offers ten [tools](#tools), two [resources](#resources) and four [prompts](#prompts).
 
 ## Requirements
 
@@ -45,26 +45,34 @@ A stdio client runs the server with your own rights. Nothing authenticates it; t
 
 ## Quick start: HTTP in a container
 
-The image runs Streamable HTTP on port 3000, keeps its data in `/data` and carries its own Orca CLI. Over HTTP there is no `local` target: the server reaches Orca only through runtimes you pair with it.
+The image runs Streamable HTTP on port 3000, keeps its data in `/data` and carries its own Orca CLI. It runs as an unprivileged user (uid 10001), so keep `/data` on a named volume, which Docker creates with that owner. Over HTTP there is no `local` target: the server reaches Orca only through runtimes you pair with it.
 
 ```bash
 docker build -t better-orca-mcp .
+docker volume create better-orca-mcp-data
+
+# A bearer token for your clients, stored on the volume, readable by the server alone.
+openssl rand -hex 32 > /path/to/secrets/bearer-token
+docker run --rm -i --entrypoint sh -v better-orca-mcp-data:/data better-orca-mcp \
+  -c 'umask 077 && cat > /data/bearer-token' < /path/to/secrets/bearer-token
 
 # Pair a remote Orca runtime (see "Pairing" below); the code is read from the file, never typed.
-docker run --rm -i -v /path/to/data:/data better-orca-mcp \
+docker run --rm -i -v better-orca-mcp-data:/data better-orca-mcp \
   pair add --name build-server < /path/to/secrets/pairing-code
 
 docker run -d --name better-orca-mcp \
   -p 127.0.0.1:3000:3000 \
-  -v /path/to/data:/data \
-  -v /path/to/secrets/bearer-token:/run/secrets/bearer-token:ro \
-  -e MCP_HTTP_BEARER_TOKEN_FILE=/run/secrets/bearer-token \
+  -v better-orca-mcp-data:/data \
+  -e MCP_HTTP_BEARER_TOKEN_FILE=/data/bearer-token \
   -e MCP_HTTP_ALLOWED_HOSTS=orca.example.com,localhost \
   -e ORCA_MCP_TIER=observe \
   better-orca-mcp
+
+# Check the CLI and every paired target.
+docker run --rm -v better-orca-mcp-data:/data better-orca-mcp doctor
 ```
 
-Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp` behind a TLS proxy) and send `Authorization: Bearer <token>`.
+Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp` behind a TLS proxy) and send `Authorization: Bearer <token>`. Docker reports the container healthy once the server answers.
 
 ## Pairing and doctor
 
@@ -78,7 +86,7 @@ better-orca-mcp doctor [--json]
 ```
 
 - Get a pairing code from the runtime you want to reach (for example `orca-ide pair` on a server running `orca-ide serve`). A pairing code is a secret: `pair add` accepts it only from a pipe or a redirected file, never from a terminal, and never prints it. Delete the file afterwards; a code is single use.
-- `doctor` checks every target: reachable, accepts this server's pairing, speaks a compatible protocol, and whether it runs a newer Orca than the release this server was built against. It exits non-zero when any target is unhealthy.
+- `doctor` first says whether the Orca CLI the server runs is the release this server was built and tested against, or a newer or older one. Then it checks every target: reachable, accepts this server's pairing, speaks a compatible protocol, and whether it runs a newer Orca than that release. It exits non-zero when any target is unhealthy. A connected client can read the same checks, and more, from the [`orca://doctor`](#resources) resource.
 
 Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the server, and with `MCP_TRANSPORT=http` if the server runs over HTTP, so `doctor` does not check `local`.
 
@@ -173,14 +181,14 @@ Off by default. With `MCP_OAUTH_DYNAMIC_REGISTRATION=true`, any client that can 
 
 ## Tiers
 
-Every call is classified by what the Orca operation can do, and runs only if that class fits the caller's tier:
+Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets it, and an OAuth client gets the tier chosen at sign-in, never higher. Every call is classified by what the Orca operation can do with the arguments given, and runs only if that class fits the caller's tier. A refused operation is never sent to Orca: the tool answers `policy_denied`, and the audit log records the refusal.
 
-| Tier | Allows |
-|------|--------|
-| `observe` | `read`: listing and reading |
-| `message` | `read`, and `message`: messaging an agent or answering its question |
-| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked |
-| `full` | Everything, including operations no class covers yet |
+| Tier | Allows | Tools and resources it opens in this version |
+|------|--------|-------|
+| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, both resources |
+| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send` |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond` and `orca_work_start` |
+| `full` (default) | Everything, including operations no class covers yet | the same as `full-confirm` |
 
 `self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`.
 
@@ -200,7 +208,7 @@ An invalid entry in either variable stops the server at startup, before it accep
 
 ## Audit log
 
-With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
+With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
 
 ## Tools
 
@@ -245,6 +253,24 @@ Answers a terminal agent's question or permission prompt by typing into its term
 ### `orca_work_start`
 
 Starts a coding agent (`agent`, on `surface` `chat` or `terminal`, with an optional first `prompt`, `model` and `effort`) in a new worktree of a repository (`repository` by id or name, `newWorktreeName`) or in an existing worktree (`existingWorktree`), class `exec`. It checks first that the repository and worktree exist, that the agent is installed and that the model and effort are offered; nothing is created when a check fails. **The agent runs without asking permission by default**, and a new worktree runs the repository's setup scripts unless `runSetupScripts` is `false`. The result says what exists: the worktree, the agent's reference (with `mayChange` while Orca has not named it yet) and Orca's launch receipt. When the launch fails or its answer is lost, one look reports what exists; a worktree created before the failure is reported as created and never deleted.
+
+## Resources
+
+Both are JSON, read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
+
+- **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out).
+- **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
+
+## Prompts
+
+A prompt is a ready-made instruction for the client's model: which tools to call, in which order, and what to report. It reaches no Orca itself, and every argument is passed to the model marked as the user's own words. Each says which tier its steps need; a step the tier refuses is reported, not worked around.
+
+| Prompt | Arguments | What it does | Tier |
+|--------|-----------|--------------|------|
+| `status-roundup` | `target` (optional) | Reports, machine by machine, what the agents are doing and what each waiting agent asks (`orca_fleet_status`, `orca_agent_list`, `orca_agent_read`) | `observe` |
+| `unblock-agents` | `target` (optional) | Shows each agent waiting for a person and, once you have said what to answer, answers terminal agents (`orca_agent_list`, `orca_agent_read`, `orca_agent_respond`, `orca_agent_wait`) | reading at `observe`; answering at `full-confirm` |
+| `kick-off-work` | `task`; `repository` and `target` (optional) | Agrees a worktree name, agent and surface with you, then starts the agent on the task in a new worktree (`orca_targets`, `orca_worktree_list`, `orca_work_start`, `orca_agent_read`) | `full-confirm` |
+| `recall-decision` | `topic`; `target` (optional) | Searches past agent sessions for what was decided and shows where and when (`orca_targets`, `orca_session_search`) | `observe` |
 
 ## Configuration
 
@@ -295,7 +321,7 @@ sh integration/run.sh image        # build, start, pair, run the image suite, re
 sh integration/run.sh image-test   # run it again in a stack `up` or `image` started
 ```
 
-The image suite runs the production image built from this repository's `Dockerfile` on the same private network, twice: at the default tier and at `observe`, each with its own `/data` volume and bearer token. Each container pairs with the harness server through its own `pair add`, reading the one-time link on standard input. The runner then drives both over HTTP with a real MCP client against the server's stub agents, and the host checks the health probe, the modes and owner of everything under `/data`, the audit log, and that no token or pairing code appears in the containers' logs, the audit logs, `docker inspect`, `docker ps`, any result or the test output. The tokens and links stay in the driver's memory (`integration/image-suite/drive.ts`) and are masked on GitHub Actions.
+The image suite runs the production image built from this repository's `Dockerfile` on the same private network, three times: at the default tier, at `observe` and at `message`, each with its own `/data` volume and bearer token. Each container pairs with the harness server through its own `pair add`, reading the one-time link on standard input. The runner then drives them over HTTP with a real MCP client against the server's stub agents: reading, sending, waiting, answering prompts and starting work at the default tier, and the refusals each lower tier must give. The host checks the health probe, the modes and owner of everything under `/data`, the audit log, and that no token or pairing code appears in the containers' logs, the audit logs, `docker inspect`, `docker ps`, any result or the test output. The tokens and links stay in the driver's memory (`integration/image-suite/drive.ts`) and are masked on GitHub Actions.
 
 ## License
 

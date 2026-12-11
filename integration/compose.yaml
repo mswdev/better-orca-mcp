@@ -1,9 +1,10 @@
 # Integration harness: one headless Orca server and one client runner on a private network.
 # No published ports, no host bind mounts. Run it through integration/run.sh.
 #
-# The `image` profile adds the product image built from the repository's Dockerfile, twice: at
-# the default tier and at observe. Each has its own data volume and reads its bearer token from
-# the image-secrets volume, which only the runner writes. `run.sh image` starts and pairs them.
+# The `image` profile adds the product image built from the repository's Dockerfile, three times:
+# at the default tier, at observe and at message. Each has its own data volume and reads its bearer
+# token from the image-secrets volume, which only the runner writes. `run.sh image` starts and
+# pairs them.
 x-product: &product
   profiles: [image]
   build:
@@ -75,6 +76,17 @@ services:
       - product-observe-data:/data
       - image-secrets:/run/image-secrets:ro
 
+  product-message:
+    <<: *product
+    hostname: product-message
+    environment:
+      MCP_HTTP_BEARER_TOKEN_FILE: /run/image-secrets/product-message.token
+      MCP_HTTP_ALLOWED_HOSTS: product-message
+      ORCA_MCP_TIER: message
+    volumes:
+      - product-message-data:/data
+      - image-secrets:/run/image-secrets:ro
+
 networks:
   harness:
     internal: true
@@ -84,3 +96,4 @@ volumes:
   image-secrets:
   product-data:
   product-observe-data:
+  product-message-data:

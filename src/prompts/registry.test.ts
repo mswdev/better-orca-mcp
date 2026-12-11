@@ -1,4 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import { loadEnv } from "../config/env.js";
@@ -39,11 +40,23 @@ describe("registerPrompts", () => {
     expect(calls).toEqual(["first", "second"]);
   });
 
-  it("registers the product prompts by default", () => {
+  it("registers the product prompts by default", async () => {
     const server = new McpServer({ name: "test", version: "0.0.0" });
+    const client = new Client({ name: "test-client", version: "0.0.0" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 
     registerPrompts(server, createFakePromptDependencies());
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    const { prompts } = await client.listPrompts();
+    await client.close();
 
-    expect(PROMPT_REGISTRATIONS).toEqual([]);
+    expect(PROMPT_REGISTRATIONS).toHaveLength(prompts.length);
+    expect(prompts.map((prompt) => prompt.name)).toEqual([
+      "status-roundup",
+      "unblock-agents",
+      "kick-off-work",
+      "recall-decision",
+    ]);
   });
 });

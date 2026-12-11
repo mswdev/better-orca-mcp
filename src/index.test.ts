@@ -254,12 +254,13 @@ async function freeLoopbackPort(): Promise<number> {
 }
 
 describe("the built entry point serving stdio, run from another directory", () => {
-  it("lists the tools and answers orca_targets through the policy gate, writing an audit record", async () => {
+  it("lists the tools and prompts and answers orca_targets through the policy gate, writing an audit record", async () => {
     const env = stdioVariables();
     const client = await connectBuiltStdio(env);
 
     try {
       const { tools } = await client.listTools();
+      const { prompts } = await client.listPrompts();
       const result = await client.callTool({ name: "orca_targets", arguments: {} });
 
       expect(tools.map((tool) => tool.name)).toEqual([
@@ -273,6 +274,12 @@ describe("the built entry point serving stdio, run from another directory", () =
         "orca_agent_wait",
         "orca_agent_respond",
         "orca_work_start",
+      ]);
+      expect(prompts.map((prompt) => prompt.name)).toEqual([
+        "status-roundup",
+        "unblock-agents",
+        "kick-off-work",
+        "recall-decision",
       ]);
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toMatchObject({

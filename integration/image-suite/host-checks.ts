@@ -8,7 +8,7 @@ import { expectThat } from "../../docker/smoke/report.js";
 import type { HarnessCompose } from "./harness-compose.js";
 
 /** The product services, as compose names them. */
-export const PRODUCT_SERVICES = ["product", "product-observe"] as const;
+export const PRODUCT_SERVICES = ["product", "product-observe", "product-message"] as const;
 /** One product service. */
 export type ProductService = (typeof PRODUCT_SERVICES)[number];
 

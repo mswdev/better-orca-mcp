@@ -1,7 +1,8 @@
 /**
  * TEST SUPPORT ONLY: a real MCP client connected in memory, over the real stdio transport and
- * server assembly, to a server offering the resources (and tools) given, with a fake or real gate
- * and target registry behind them. Resource tests read resources exactly as a client would.
+ * server assembly, to a server offering the resources (and tools and prompts) given, with a fake or
+ * real gate and target registry behind them. Resource and prompt tests read exactly as a client
+ * would.
  */
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
@@ -10,6 +11,7 @@ import { type Env, loadEnv } from "../../config/env.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
+import type { PromptRegistration } from "../../prompts/registry.js";
 import type { ResourceRegistration } from "../../resources/registry.js";
 import { buildServer } from "../../server.js";
 import type { ToolRegistration } from "../../tools/registry.js";
@@ -21,6 +23,8 @@ export interface ResourceServerSetup {
   readonly resources: readonly ResourceRegistration[];
   /** Tools to offer too, for comparing a resource with a tool; none by default. */
   readonly tools?: readonly ToolRegistration[];
+  /** Prompts to offer too; none by default. */
+  readonly prompts?: readonly PromptRegistration[];
   readonly gate: PolicyGate;
   readonly targets: TargetRegistry;
   /** The stdio client's tier; `full` by default. */
@@ -55,7 +59,11 @@ export async function connectResourceClient(setup: ResourceServerSetup): Promise
     gate: setup.gate,
     targets: setup.targets,
   };
-  const registrations = { resources: setup.resources, tools: setup.tools ?? [] };
+  const registrations = {
+    resources: setup.resources,
+    tools: setup.tools ?? [],
+    prompts: setup.prompts ?? [],
+  };
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const handle = startStdioTransport({
     serverTier: setup.tier ?? "full",

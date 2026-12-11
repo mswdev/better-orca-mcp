@@ -100,9 +100,10 @@ image_up() {
 
 # Removes the product containers and their data volumes, so the suite pairs fresh ones.
 reset_products() {
-  compose --profile image rm --stop --force product product-observe >/dev/null 2>&1 || true
-  docker volume rm --force "${PROJECT_NAME}_product-data" "${PROJECT_NAME}_product-observe-data" \
+  compose --profile image rm --stop --force product product-observe product-message \
     >/dev/null 2>&1 || true
+  docker volume rm --force "${PROJECT_NAME}_product-data" "${PROJECT_NAME}_product-observe-data" \
+    "${PROJECT_NAME}_product-message-data" >/dev/null 2>&1 || true
 }
 
 # The host driver holds the tokens and pairing links in memory and pipes them to the containers.
@@ -153,7 +154,7 @@ case "${1:-all}" in
     trap 'rm -f "$ENV_FILE"' EXIT
     trap 'exit 130' INT TERM
     write_image_build_args
-    compose --profile image build product product-observe
+    compose --profile image build product product-observe product-message
     reset_products
     run_image_suite
     ;;

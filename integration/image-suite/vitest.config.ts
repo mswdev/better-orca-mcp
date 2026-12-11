@@ -18,6 +18,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["integration/image-suite/**/*.image.test.ts"],
+    globalSetup: ["integration/image-suite/global-setup.ts"],
     testTimeout: IMAGE_TEST_TIMEOUT_MS,
     hookTimeout: IMAGE_TEST_TIMEOUT_MS,
     // The tests share one Orca server and its stub agents; run them one at a time.
