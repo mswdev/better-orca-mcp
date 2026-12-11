@@ -93,8 +93,13 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("source-control/git/git-commit-action-methods.ts:10"),
   }),
   entry("rpc:git.diff", "read", {
-    reason: "Shows a file's working-tree or staged diff.",
-    source: rpcSource("source-control/git/git-diff-methods.ts:23"),
+    reason:
+      "Shows a file's working-tree or staged diff; the unstaged side reads the worktree file directly and follows symlinks, so a link the worktree holds can lead to any host file.",
+    source: rpcSource(
+      "source-control/git/git-diff-methods.ts:23",
+      "src/main/git/source-control/diffs/file-diff.ts:200",
+      "src/main/git/source-control/diffs/git-blob-read.ts:263",
+    ),
   }),
   entry("rpc:git.discard", "destructive", {
     reason: "Discards uncommitted changes to a file.",
@@ -228,8 +233,14 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("source-control/git/git-task-folder-methods.ts:50"),
   }),
   entry("rpc:git.taskFolderMemberDiff", "read", {
-    reason: "Shows a file's diff in a task folder's member repository.",
-    source: rpcSource("source-control/git/git-task-folder-methods.ts:78"),
+    reason:
+      "Shows a file's diff in a task folder's recorded member repository; the unstaged side follows symlinks, so a link the member holds can lead to any host file.",
+    source: rpcSource(
+      "source-control/git/git-task-folder-methods.ts:78",
+      "src/main/runtime/workspaces/task-folder/project-worktree-companion-actions.ts:272",
+      "src/main/git/source-control/diffs/file-diff.ts:200",
+      "src/main/git/source-control/diffs/git-blob-read.ts:263",
+    ),
   }),
   entry("rpc:git.taskFolderPushMember", "exec", {
     reason:
