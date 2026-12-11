@@ -1,4 +1,34 @@
-import { type ClassificationEntry, entry, self } from "../../classification-row.js";
+import {
+  type ArgumentRule,
+  type ClassificationEntry,
+  entry,
+  self,
+} from "../../classification-row.js";
+
+/** Which `agent send` calls are only a message; steering the running turn is `write`. */
+const AGENT_SEND_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "id",
+      reason:
+        "The chat agent's session id; terminal agents are refused (agent-conversations.ts:50,57).",
+    },
+    { name: "text", reason: "The caller's text (agent-conversations.ts:52)." },
+    {
+      name: "retry-request",
+      reason:
+        "Replays the earlier send's receipt and never sends twice (agent-conversations.ts:60).",
+    },
+  ],
+  otherFlags: [
+    {
+      name: "now",
+      reason:
+        "Steers the running turn, which interrupts its current step (agent-conversations.ts:58; src/main/acp/turns/acp-structured-turns.ts:196; src/main/claude/structured/launch/claude-structured-message-options.ts:218).",
+    },
+  ],
+  otherwise: "write",
+};
 
 /** Classification of `orca agent`, `orca chat` and the Agent Teams entry points, one row per command path and alias. */
 export const AGENT_ROWS: readonly ClassificationEntry[] = [
@@ -40,9 +70,11 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     source: 'src/cli/specs/agent-conversations.ts:33 ("reading never starts it")',
   }),
   entry("cli:agent send", "message", {
-    reason: "Sends a message to an existing chat agent; terminal agents are refused.",
+    reason:
+      "Sends a message to an existing chat agent; terminal agents are refused. Only the plain flags keep it a message.",
     source:
       "src/cli/specs/agent-conversations.ts:50; src/main/runtime/agent-conversations/agent-conversation-send.ts:128",
+    argumentRule: AGENT_SEND_RULE,
   }),
   entry("cli:agent show", "read", {
     reason: "Shows where one agent is.",

@@ -16,6 +16,11 @@ function classOf(name: string): string | undefined {
   return CLASSIFICATION_TABLE.find((row) => row.operation === `cli:${name}`)?.operationClass;
 }
 
+/** The table's row for a CLI command path or alias, if any. */
+function rowOf(name: string) {
+  return CLASSIFICATION_TABLE.find((row) => row.operation === `cli:${name}`);
+}
+
 /** The CLI names the table classifies. */
 function classifiedNames(): string[] {
   return CLASSIFICATION_TABLE.map((row) => parseOperationAddress(row.operation))
@@ -129,5 +134,66 @@ describe("CLASSIFICATION_TABLE", () => {
 
     expect(marked.length).toBeGreaterThan(0);
     expect(wrong.map((command) => command.name)).toEqual([]);
+  });
+});
+
+describe("argument rules", () => {
+  const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
+
+  it("give every message row a rule, so no flag of a message command is trusted by default", () => {
+    const messageRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "message");
+
+    const unruled = messageRows.filter((row) => row.argumentRule === undefined);
+
+    expect(messageRows.length).toBeGreaterThan(0);
+    expect(unruled.map((row) => row.operation)).toEqual([]);
+  });
+
+  it("sort every flag of the command at the pin into plain or not, once each", () => {
+    const mismatched = ruled.filter((row) => {
+      const command = catalog.findCommand(parseOperationAddress(row.operation).name);
+      const rule = row.argumentRule;
+      const listed = [...(rule?.plainFlags ?? []), ...(rule?.otherFlags ?? [])].map((f) => f.name);
+      const expected = (command?.flags ?? []).map((flag) => flag.name);
+      return (
+        listed.length !== new Set(listed).size ||
+        [...listed].sort().join() !== expected.sort().join()
+      );
+    });
+
+    expect(ruled.length).toBeGreaterThan(0);
+    expect(mismatched.map((row) => row.operation)).toEqual([]);
+  });
+
+  it("give every flag a one-line reason", () => {
+    const flags = ruled.flatMap((row) => [
+      ...(row.argumentRule?.plainFlags ?? []),
+      ...(row.argumentRule?.otherFlags ?? []),
+    ]);
+
+    const unexplained = flags.filter(
+      (flag) => flag.reason.trim() === "" || flag.reason.includes("\n"),
+    );
+
+    expect(unexplained.map((flag) => flag.name)).toEqual([]);
+  });
+
+  it("name a stricter class than the row's for calls that are not plain", () => {
+    const lenient = ruled.filter((row) => {
+      const otherwise = row.argumentRule?.otherwise;
+      return otherwise === row.operationClass || otherwise === "read" || otherwise === "message";
+    });
+
+    expect(lenient.map((row) => row.operation)).toEqual([]);
+  });
+
+  it("give every alias its canonical command's rule", () => {
+    const mismatched = catalog.commands
+      .flatMap((command) => command.aliases.map((alias) => ({ alias, canonical: command.name })))
+      .filter(
+        ({ alias, canonical }) => rowOf(alias)?.argumentRule !== rowOf(canonical)?.argumentRule,
+      );
+
+    expect(mismatched).toEqual([]);
   });
 });

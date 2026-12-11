@@ -1,4 +1,5 @@
 import type { ClassificationLookup } from "./classification.js";
+import type { ArgumentRule } from "./classification-row.js";
 import { CLASSIFICATION_TABLE, type ClassificationEntry } from "./classification-table.js";
 import {
   formatOperationAddress,
@@ -12,22 +13,30 @@ import {
  * row fails at startup instead of silently leaving an operation unclassified.
  *
  * @param entries - Table rows; the checked-in {@link CLASSIFICATION_TABLE} by default.
- * @returns A lookup that answers from the rows only. Any other operation is unclassified.
+ * @returns A lookup that answers from the rows only, with each row's argument rule. Any other
+ *   operation is unclassified.
  * @throws Error when a row's address is malformed or appears twice.
  */
 export function createClassificationLookup(
   entries: readonly ClassificationEntry[] = CLASSIFICATION_TABLE,
 ): ClassificationLookup {
   const classes = new Map<string, OperationClass>();
+  const rules = new Map<string, ArgumentRule>();
   for (const row of entries) {
     const key = formatOperationAddress(parseOperationAddress(row.operation));
     if (classes.has(key)) {
       throw new Error(`Duplicate classification for ${key}`);
     }
     classes.set(key, row.operationClass);
+    if (row.argumentRule !== undefined) {
+      rules.set(key, row.argumentRule);
+    }
   }
   // Keys are built the way formatOperationAddress builds them; a malformed address never matches.
-  return { lookup: (address) => classes.get(`${address.surface}:${address.name}`) };
+  return {
+    lookup: (address) => classes.get(`${address.surface}:${address.name}`),
+    argumentRule: (address) => rules.get(`${address.surface}:${address.name}`),
+  };
 }
 
 /** The lookup over the checked-in table, built once. */

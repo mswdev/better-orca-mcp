@@ -18,6 +18,18 @@ describe("describeOperation", () => {
     expect(description?.command?.summary).toBe("List Orca-managed worktrees");
   });
 
+  it("shows which flags keep a message command a message, and the class otherwise", () => {
+    const send = describeOperation({ surface: "cli", name: "orchestration send" });
+    const list = describeOperation({ surface: "cli", name: "worktree list" });
+
+    const plain = send?.argumentRule?.plainFlags.map((flag) => flag.name);
+    expect(send?.operationClass).toBe("message");
+    expect(send?.argumentRule?.otherwise).toBe("write");
+    expect(plain).toEqual(["to", "subject", "body", "priority", "delivery", "retry-request"]);
+    expect(send?.argumentRule?.otherFlags.map((flag) => flag.name)).toContain("interrupt");
+    expect(list?.argumentRule).toBeUndefined();
+  });
+
   it("resolves an alias to its canonical command", () => {
     const description = describeOperation({ surface: "cli", name: "worktree remove" });
 

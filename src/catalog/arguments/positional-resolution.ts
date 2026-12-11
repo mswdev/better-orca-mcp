@@ -48,3 +48,22 @@ export function resolveDispatchedCommand(
     .find((command) => pathsOf(command).some((path) => matchesPath(command, path, words)));
   return match?.name ?? words.join(" ");
 }
+
+/** True for a positional name; false for the gap past a command that takes none. */
+function isName(name: string | undefined): name is string {
+  return name !== undefined;
+}
+
+/**
+ * The flag each positional fills, as Orca maps them: in order, and every extra positional of a
+ * variadic command to its last positional name.
+ *
+ * @param command - The command the positionals belong to.
+ * @param count - How many positionals the call passes.
+ * @returns One flag name per positional that has one, in order.
+ */
+export function positionalFlagNames(command: CliCommandEntry, count: number): string[] {
+  const names = command.positionals;
+  const last = names.length - 1;
+  return Array.from({ length: count }, (_, index) => names[Math.min(index, last)]).filter(isName);
+}

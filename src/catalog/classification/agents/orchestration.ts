@@ -1,4 +1,128 @@
-import { type ClassificationEntry, entry } from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** Lifecycle payload fields for `worker_done` and heartbeats (`message-payload.ts:8-13`). */
+const LIFECYCLE_FIELD_REASON =
+  "A lifecycle payload field that worker_done and heartbeats act on (src/cli/orchestration/messages/message-payload.ts:8-13).";
+
+/**
+ * Which `orchestration send` calls are only a message. Everything else it can do (interrupt a
+ * turn, settle a Dispatch, name a sender, move a file, reach another machine) is `write`.
+ */
+const SEND_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "to",
+      reason:
+        "The recipient, which every send needs (orchestration-send-spec.ts:10); a finished worker's dispatch:<id> starts its follow-up (worker-follow-up.ts:159), which only a rule on the value could see.",
+    },
+    {
+      name: "subject",
+      reason: "The subject line of the caller's message (send-params.ts:29).",
+    },
+    {
+      name: "body",
+      reason:
+        "The caller's text, always read as text, never as a path (readTextOrFileFlag, src/cli/arguments/command-body-input.ts:64).",
+    },
+    {
+      name: "priority",
+      reason:
+        "Only labels the message [HIGH] or [URGENT] and keeps it out of status coalescing (message-formatting.ts:148; structured-mail-coalesce.ts:15).",
+    },
+    {
+      name: "delivery",
+      reason:
+        "queue, the default, or immediate, which refuses busy, held or settled workers instead of waiting or starting a follow-up: it only narrows a send (orchestration-send-spec.ts:27; send-params.ts:63).",
+    },
+    {
+      name: "retry-request",
+      reason:
+        "The idempotency key: a rerun replays the earlier send's receipt and never sends twice (send-methods.ts:55).",
+    },
+  ],
+  otherFlags: [
+    {
+      name: "interrupt",
+      reason:
+        "Stops a busy worker's current turn (orchestration-send-spec.ts:26; worker-turn-interrupt.ts:71).",
+    },
+    {
+      name: "type",
+      reason:
+        "Lifecycle types such as worker_done settle a Dispatch and its Task (orchestration-send-spec.ts:22; attempt-task-settlement.ts:38).",
+    },
+    {
+      name: "from",
+      reason:
+        "Names the sender, which Orca checks only against caller evidence this server never passes (send-methods.ts:47; run-scope.ts); the backend sets it.",
+    },
+    {
+      name: "body-file",
+      reason: "Reads a file on the machine running the CLI (command-body-input.ts:69).",
+    },
+    {
+      name: "file",
+      reason:
+        "With --item, a file the target's runtime reads from its own disk and copies to a bot's computer (orchestration-send-spec.ts:21; send-params.ts:51).",
+    },
+    {
+      name: "item",
+      reason:
+        "Lands mail in the chat that owns a bot's item, or starts a finished worker's follow-up for that item (orchestration-send-spec.ts:21; send-params.ts:47-49).",
+    },
+    {
+      name: "chat",
+      reason:
+        "--chat new starts a new chat on a bot (orchestration-send-spec.ts:20; send-params.ts:44-46).",
+    },
+    {
+      name: "for",
+      reason:
+        "Links the worker to a question the caller took and directs it to answer it (orchestration-send-spec.ts:25; send-params.ts:57-59).",
+    },
+    {
+      name: "thread-id",
+      reason:
+        "Threads the message under a question, which Orca reads as that question's answer (conversation-ask-answer.ts:30; question-answer-delivery.ts:43).",
+    },
+    {
+      name: "payload",
+      reason:
+        "Raw structured data the lifecycle types act on, checked against a Dispatch (orchestration-send-spec.ts:29; send-methods.ts:50).",
+    },
+    { name: "task-id", reason: LIFECYCLE_FIELD_REASON },
+    { name: "dispatch-id", reason: LIFECYCLE_FIELD_REASON },
+    { name: "outcome", reason: LIFECYCLE_FIELD_REASON },
+    { name: "files-modified", reason: LIFECYCLE_FIELD_REASON },
+    { name: "report-path", reason: LIFECYCLE_FIELD_REASON },
+    { name: "phase", reason: LIFECYCLE_FIELD_REASON },
+    {
+      name: "dispatch-capability",
+      reason:
+        "A Dispatch capability token: authority over a Dispatch, not text (src/cli/discovery/command-scoped-flag-help.ts:171).",
+    },
+    {
+      name: "run",
+      reason: "Names the Run the sender acts in (send-methods.ts:50).",
+    },
+    {
+      name: "on",
+      reason:
+        "Mails an agent on another paired server (orchestration-send-spec.ts:31); the backend refuses it.",
+    },
+    {
+      name: "on-client",
+      reason:
+        "Mails a bot on another paired computer (orchestration-send-spec.ts:32); the backend refuses it.",
+    },
+    {
+      name: "full",
+      reason:
+        "Changes only the output; the backend sets it itself (src/cli/specs/orchestration-full-record-flag.ts).",
+    },
+  ],
+  otherwise: "write",
+};
 
 /** Classification of `orca orchestration`, one row per command path and alias. */
 export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
@@ -123,9 +247,10 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:orchestration send", "message", {
     reason:
-      "Stores mail for an existing agent and types only Orca's fixed pointer line, never the caller's text.",
+      "Stores mail for an existing agent and types only Orca's fixed pointer line, never the caller's text; only the plain flags keep it a message.",
     source:
-      "src/cli/specs/orchestration-send-spec.ts:7; src/main/runtime/orchestration/mailbox/formatting/message-formatting.ts:227",
+      "src/cli/specs/orchestration-send-spec.ts:7; src/main/runtime/orchestration/mailbox/formatting/message-formatting.ts:227; src/main/runtime/rpc/methods/orchestration/messaging/send-params.ts; src/main/runtime/rpc/methods/orchestration/messaging/send-methods.ts:45",
+    argumentRule: SEND_RULE,
   }),
   entry("cli:orchestration task-create", "write", {
     reason: "Creates an orchestration task (orchestration.taskCreate).",

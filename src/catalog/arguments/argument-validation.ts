@@ -8,7 +8,7 @@ import type { CliCommandEntry, CliFlag } from "../catalog-entry.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
 import { findLocalPathFlags } from "../local-path-flags.js";
 import { type ArgumentError, flagError, positionalError } from "./argument-error.js";
-import { resolveDispatchedCommand } from "./positional-resolution.js";
+import { positionalFlagNames, resolveDispatchedCommand } from "./positional-resolution.js";
 
 /**
  * Checks a CLI call's arguments against the pinned catalog before the call reaches the policy gate
@@ -113,21 +113,6 @@ function checkPositionalTokens(positionals: readonly string[]): ArgumentError[] 
       ? [positionalError("positional_looks_like_flag", index, "starts with --")]
       : [];
   });
-}
-
-/**
- * The flag each positional fills, as Orca maps them: in order, and every extra positional of a
- * variadic command to its last positional name.
- */
-function positionalFlagNames(command: CliCommandEntry, count: number): string[] {
-  const names = command.positionals;
-  const last = names.length - 1;
-  return Array.from({ length: count }, (_, index) => names[Math.min(index, last)]).filter(isName);
-}
-
-/** True for a positional name; false for the gap past a command that takes none. */
-function isName(name: string | undefined): name is string {
-  return name !== undefined;
 }
 
 /** Errors about the flags the positionals fill: given twice, or a local path. */

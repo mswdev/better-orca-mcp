@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import type { CatalogDocument, CliCommandEntry } from "../catalog-entry.js";
+import type { ClassificationLookup } from "../classification.js";
+import { createClassificationLookup, getClassificationLookup } from "../classification-lookup.js";
+import { type ArgumentRule, entry } from "../classification-row.js";
+import { createCliCatalog, getCliCatalog } from "../cli-catalog.js";
+import type { OperationAddress } from "../operation.js";
+import { type CallArguments, classifyCall } from "./call-class.js";
+
+const lookup = getClassificationLookup();
+const SEND: OperationAddress = { surface: "cli", name: "orchestration send" };
+const AGENT_SEND: OperationAddress = { surface: "cli", name: "agent send" };
+const HANDLE = "term_00000000-0000-4000-8000-000000000001";
+const SESSION = "orca_session_id:00000000-0000-4000-8000-000000000002";
+const PLAIN_MAIL = { to: HANDLE, subject: "Status", body: "hello" };
+
+/** A call's arguments with no execution host. */
+function call(
+  flags: Record<string, unknown> = {},
+  positionals: readonly string[] = [],
+): CallArguments {
+  return { positionals, flags, hasExecutionHost: false };
+}
+
+/** A rule that keeps `message` only for `--text`, and is `write` otherwise. */
+const TEXT_ONLY: ArgumentRule = {
+  plainFlags: [{ name: "text", reason: "The caller's text." }],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** A lookup over one row that classes an operation `message` under {@link TEXT_ONLY}. */
+function lookupWithTextRule(operation: string): ClassificationLookup {
+  return createClassificationLookup([
+    entry(operation, "message", { reason: "A test row.", source: "none", argumentRule: TEXT_ONLY }),
+  ]);
+}
+
+/** A document where `note` takes any number of positionals and is registered before `note add`. */
+function documentWithEarlierVariadicParent(): CatalogDocument {
+  const document = structuredClone(getCliCatalog().document);
+  const template = document.cli.commands.find((command) => command.name === "gmail archive");
+  const base = template as CliCommandEntry;
+  const textFlag = { name: "text", takesValue: true, repeatable: false };
+  const parent = { ...base, name: "note", order: 0, positionals: ["text"], flags: [textFlag] };
+  const child = { ...parent, name: "note add", order: 1, variadicPositional: false };
+  document.cli.commands.push(parent, child);
+  return document;
+}
+
+describe("classifyCall with the checked-in table", () => {
+  it("keeps a plain orchestration send a message", () => {
+    const flags = { ...PLAIN_MAIL, priority: "high", delivery: "queue", "retry-request": "r1" };
+
+    expect(classifyCall(SEND, call(flags), { lookup })).toBe("message");
+  });
+
+  it.each([
+    ["--interrupt", { interrupt: true }],
+    ["--type worker_done", { type: "worker_done", outcome: "succeeded" }],
+    ["--body-file", { "body-file": "notes.md" }],
+    ["--file", { item: "1", file: ["notes.md"] }],
+    ["--payload", { payload: "{}" }],
+    ["--from", { from: HANDLE }],
+    ["--thread-id", { "thread-id": "msg_1" }],
+    ["a flag Orca adds after the pin", { "new-flag": "x" }],
+  ])("classes an orchestration send with %s as write", (_label, extra) => {
+    expect(classifyCall(SEND, call({ ...PLAIN_MAIL, ...extra }), { lookup })).toBe("write");
+  });
+
+  it("classes a call whose arguments are not known with the stricter class", () => {
+    expect(classifyCall(SEND, undefined, { lookup })).toBe("write");
+  });
+
+  it("classes a call that names an execution host with the stricter class", () => {
+    const args = { ...call(PLAIN_MAIL), hasExecutionHost: true };
+
+    expect(classifyCall(SEND, args, { lookup })).toBe("write");
+  });
+
+  it("reads the flags agent send's positionals fill", () => {
+    expect(classifyCall(AGENT_SEND, call({}, [SESSION, "Run the tests"]), { lookup })).toBe(
+      "message",
+    );
+    expect(classifyCall(AGENT_SEND, call({ now: true }, [SESSION, "Now"]), { lookup })).toBe(
+      "write",
+    );
+  });
+
+  it.each([
+    ["more positionals than the command takes", call({}, [SESSION, "a", "b"])],
+    ["a positional spelled like a flag", call({}, ["--now"])],
+    ["an empty positional", call({}, [""])],
+    ["a positional and a flag with the same name", call({ id: SESSION }, [SESSION])],
+  ])("classes agent send with %s with the stricter class", (_label, args) => {
+    expect(classifyCall(AGENT_SEND, args, { lookup })).toBe("write");
+  });
+
+  it("leaves operations without a rule, and unclassified ones, as the lookup has them", () => {
+    const list: OperationAddress = { surface: "cli", name: "worktree list" };
+    const unknown: OperationAddress = { surface: "cli", name: "not a command" };
+
+    expect(classifyCall(list, call({ anything: true }), { lookup })).toBe("read");
+    expect(classifyCall(unknown, call(), { lookup })).toBeUndefined();
+  });
+});
+
+describe("classifyCall with other sources", () => {
+  it("classes by operation alone for a lookup with no argument rules", () => {
+    const operationOnly: ClassificationLookup = { lookup: () => "message" };
+
+    expect(classifyCall(SEND, call({ interrupt: true }), { lookup: operationOnly })).toBe(
+      "message",
+    );
+  });
+
+  it("gives an rpc operation with a rule the stricter class", () => {
+    const rpc: OperationAddress = { surface: "rpc", name: "note.add" };
+
+    const operationClass = classifyCall(rpc, call({ text: "x" }), {
+      lookup: lookupWithTextRule("rpc:note.add"),
+    });
+
+    expect(operationClass).toBe("write");
+  });
+
+  it("gives positionals of a command missing from the catalog the stricter class", () => {
+    const missing: OperationAddress = { surface: "cli", name: "note" };
+    const sources = { lookup: lookupWithTextRule("cli:note") };
+
+    expect(classifyCall(missing, call({ text: "x" }), sources)).toBe("message");
+    expect(classifyCall(missing, call({}, ["x"]), sources)).toBe("write");
+  });
+
+  it("maps every extra positional of a variadic command to its last name", () => {
+    const catalog = createCliCatalog(documentWithEarlierVariadicParent());
+    const note: OperationAddress = { surface: "cli", name: "note" };
+
+    const operationClass = classifyCall(note, call({}, ["one", "two"]), {
+      lookup: lookupWithTextRule("cli:note"),
+      catalog,
+    });
+
+    expect(operationClass).toBe("message");
+  });
+
+  it("gives positionals Orca would hand to another command the stricter class", () => {
+    const catalog = createCliCatalog(documentWithEarlierVariadicParent());
+    const noteAdd: OperationAddress = { surface: "cli", name: "note add" };
+
+    const operationClass = classifyCall(noteAdd, call({}, ["x"]), {
+      lookup: lookupWithTextRule("cli:note add"),
+      catalog,
+    });
+
+    expect(operationClass).toBe("write");
+  });
+});

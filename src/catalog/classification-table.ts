@@ -44,7 +44,11 @@ import type { ClassificationEntry } from "./classification-row.js";
  *   command, launching an agent, running setup scripts, hooks, plugins, automations or webhooks,
  *   and driving a browser, an emulator or the desktop.
  * - `message`: messaging an existing agent. A command that consumes or rebinds another agent's
- *   mail, or answers for it, is not `read` and not `message`; it is `write`.
+ *   mail, or answers for it, is not `read` and not `message`; it is `write`. Every `message` row
+ *   carries an argument rule: the flags that can do no more than deliver the caller's text to an
+ *   existing agent, each with its reason, and the stricter class of every other call (one that
+ *   interrupts, names a lifecycle type, a payload, a file, a sender or another machine, uses a
+ *   flag Orca adds later, or whose arguments are not known). `classifyCall` applies it.
  * - `destructive`: no way back: what it removes, ends or sends cannot be restored or recalled. That
  *   includes any command that removes a stored sign-in, credential, token or saved data, whatever
  *   else it does: only a person can sign in again, and lost data cannot be brought back.
