@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
+import { gitEnvironment } from "./git-environment.js";
 import {
   checkoutDirectory,
   defaultCheckoutDirectory,
@@ -35,19 +37,23 @@ const GIT_TEST_CONFIG = [
   "core.hooksPath=/dev/null",
 ];
 
-/** Runs git in a directory. */
+/**
+ * Runs git in a directory, with the same allow-listed environment as the helper: a `GIT_DIR` set
+ * by `git rebase -x` or a hook must not send a fixture's commit to another repository.
+ */
 function git(directory: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", directory, ...GIT_TEST_CONFIG, ...args], {
     encoding: "utf8",
+    env: gitEnvironment(),
   }).trim();
 }
 
 /** A new repository with one commit, and a pin naming that commit. */
-function committedRepository(parent: string): { directory: string; pin: OrcaPin } {
-  const directory = join(parent, "orca");
+function committedRepository(parent: string, name = "orca"): { directory: string; pin: OrcaPin } {
+  const directory = join(parent, name);
   mkdirSync(directory);
   git(directory, ["init", "--quiet"]);
-  writeFileSync(join(directory, "README.md"), "fixture\n");
+  writeFileSync(join(directory, "README.md"), `${name}\n`);
   git(directory, ["add", "README.md"]);
   git(directory, ["commit", "--quiet", "-m", "fixture"]);
   return { directory, pin: { ...loadOrcaPin(), commit: git(directory, ["rev-parse", "HEAD"]) } };
@@ -183,6 +189,37 @@ describe("verifyCheckout", () => {
     await expect(verifyCheckout(parent, pin)).rejects.toThrow(
       /^git rev-parse failed in the Orca source directory\.$/,
     );
+  });
+});
+
+describe("with git's repository variables naming another repository", () => {
+  let parent: string;
+
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(join(tmpdir(), "orca-checkout-test-")));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it("commits fixtures in and verifies the named checkout, and leaves the other untouched", async () => {
+    const other = committedRepository(parent, "other");
+    const otherIndex = readFileSync(join(other.directory, ".git", "index"));
+    vi.stubEnv("GIT_DIR", join(other.directory, ".git"));
+    vi.stubEnv("GIT_WORK_TREE", other.directory);
+    vi.stubEnv("GIT_INDEX_FILE", join(other.directory, ".git", "index"));
+
+    const { directory, pin } = committedRepository(parent);
+
+    await expect(verifyCheckout(directory, pin)).resolves.toBeUndefined();
+    await expect(verifyCheckout(directory, other.pin)).rejects.toThrow(/at another commit/);
+    vi.unstubAllEnvs();
+    expect(git(other.directory, ["rev-list", "--all"])).toBe(other.pin.commit);
+    expect(git(other.directory, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    expect(readFileSync(join(other.directory, ".git", "index"))).toEqual(otherIndex);
+    expect(git(directory, ["rev-parse", "HEAD"])).toBe(pin.commit);
   });
 });
 

@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
+import { gitEnvironment } from "./git-environment.js";
 
 const run = promisify(execFile);
 
@@ -149,13 +150,17 @@ async function fetchCheckout(directory: string, pin: OrcaPin): Promise<void> {
   }
 }
 
-/** Runs git in a directory and returns its trimmed standard output. */
+/**
+ * Runs git in a directory and returns its trimmed standard output. Git gets an allow-listed
+ * environment, so a `GIT_DIR` or similar inherited from a hook or `git rebase -x` cannot point
+ * it at another repository.
+ */
 async function git(directory: string, args: readonly string[]): Promise<string> {
   try {
     const { stdout } = await run("git", ["-C", directory, ...args], {
       encoding: "utf8",
       maxBuffer: GIT_OUTPUT_LIMIT_BYTES,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: gitEnvironment(),
     });
     return stdout.trim();
   } catch {
