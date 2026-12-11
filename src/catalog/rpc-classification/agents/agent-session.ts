@@ -3,9 +3,9 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of Orca's chats (structured agent sessions), their attachments and agent transcripts: `agentSession`, `agentSessionAttachment` and `nativeChat`. */
 export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:agentSession.accountUsage", "read", {
+  entry("rpc:agentSession.accountUsage", "write", {
     reason:
-      "Reads the chat account's plan and rate limits from its provider with that account's stored credentials, on the chat's connection or a short-lived headless Codex app-server; no credential comes back and nothing changes at the provider.",
+      "Reads the chat account's plan and rate limits from its provider with that account's stored credentials; with no live connection on that account it starts a short-lived headless Codex app-server on the host to ask. No credential comes back.",
     source: rpcSource(
       "structured-sessions/catalog/structured-agent-session-account-usage.ts:85",
       "src/main/codex/structured/session-lifecycle/codex-session-account-usage.ts:38",
