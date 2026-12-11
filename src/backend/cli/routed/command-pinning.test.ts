@@ -3,12 +3,19 @@ import { parseTargetName } from "../../../fleet/target.js";
 import type { CallContext } from "../../_shared/error-shaping.js";
 import { isOrcaBackendError } from "../../errors.js";
 import type { CliFlags } from "../../request.js";
-import { applyCommandPinning, type PinningInput } from "./command-pinning.js";
+import {
+  applyCommandPinning,
+  ORCHESTRATION_SENDER_LABEL,
+  type PinningInput,
+} from "./command-pinning.js";
 
 const CONTEXT: CallContext = {
   target: parseTargetName("harness"),
   operation: { surface: "cli", name: "worktree create" },
 };
+
+/** The `--from` the backend adds to every `orchestration send`. */
+const SENDER = `--from=${ORCHESTRATION_SENDER_LABEL}`;
 
 /** A pinning input for one command path. */
 function input(
@@ -101,8 +108,23 @@ describe("applyCommandPinning", () => {
   });
 
   it("adds --full to every orchestration command", () => {
-    expect(outcome(input("orchestration send", { to: "x" }))).toEqual(["--full"]);
+    expect(outcome(input("orchestration send", { to: "x" }))).toEqual([SENDER, "--full"]);
     expect(outcome(input("orchestration inbox"))).toEqual(["--full"]);
+  });
+
+  it.each(["local", "paired"] as const)(
+    "sends orchestration mail on a %s target as the server, never as the caller's --from",
+    (targetKind) => {
+      const own = outcome(input("orchestration send", { to: "x" }, targetKind));
+      const named = outcome(input("orchestration send", { to: "x", from: "term_x" }, targetKind));
+
+      expect(own).toEqual([SENDER, "--full"]);
+      expect(named).toBe("invalid_arguments");
+    },
+  );
+
+  it("keeps --from on the commands that take a caller identity and are write or stricter", () => {
+    expect(outcome(input("orchestration reply", { id: "m", from: "term_x" }))).toEqual(["--full"]);
   });
 
   it.each(["file", "body-file", "text-file", "values-file"])(
@@ -117,7 +139,7 @@ describe("applyCommandPinning", () => {
   it("allows file flags for the local target, where this machine is the target", () => {
     const flags: CliFlags = { "body-file": "/path/to/file" };
 
-    expect(outcome(input("orchestration send", flags, "local"))).toEqual(["--full"]);
+    expect(outcome(input("orchestration send", flags, "local"))).toEqual([SENDER, "--full"]);
   });
 
   it("does not mistake a flag that merely contains 'file' for a file flag", () => {

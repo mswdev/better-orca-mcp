@@ -5,7 +5,7 @@ import type { OperationClass } from "./operation.js";
  * below the backend in the layer order and cannot import it. `backend-handling.test.ts` runs the
  * backend's own `planCliCall` over every command at the pin and fails when the two disagree.
  *
- * Sources: `PINNING_ROWS` in `src/backend/cli/routed/command-pinning.ts`, `planCliCall` in
+ * Sources: `PINNING_ROWS` and `ORCHESTRATION_SENDER_LABEL` in `src/backend/cli/routed/command-pinning.ts`, `planCliCall` in
  * `src/backend/cli/routed/call-plan.ts`, `TARGET_SELECTION_FLAGS` in `src/backend/request.ts` and
  * `BACKEND_OWNED_FLAGS` in `src/backend/cli/argument-rendering.ts`.
  */
@@ -31,6 +31,29 @@ export const TARGET_SELECTION_FLAG_NAMES: readonly string[] = [
 
 /** Flags the backend sets itself on every call, or that change the answer it parses. */
 export const BACKEND_OWNED_FLAG_NAMES: readonly string[] = ["json", "help", "full"];
+
+/**
+ * Flags the backend sets itself on one command and refuses from a caller: `--from` on
+ * `orchestration send`, so the server sends mail as itself (`ORCHESTRATION_SENDER_LABEL` in
+ * `src/backend/cli/routed/command-pinning.ts`).
+ */
+export const COMMAND_OWNED_FLAG_NAMES: Readonly<Record<string, readonly string[]>> = {
+  "orchestration send": ["from"],
+};
+
+/**
+ * Whether the backend sets a flag itself for a command and refuses it from a caller.
+ *
+ * @param command - A canonical command path.
+ * @param flag - A flag name, without dashes.
+ * @returns True for a flag the backend owns on every command, or on this one.
+ */
+export function isBackendOwnedFlag(command: string, flag: string): boolean {
+  return (
+    BACKEND_OWNED_FLAG_NAMES.includes(flag) ||
+    (COMMAND_OWNED_FLAG_NAMES[command] ?? []).includes(flag)
+  );
+}
 
 /** The class that the backend refuses on a paired target. */
 const ACTS_ON_THIS_MACHINE: OperationClass = "self";
@@ -63,6 +86,9 @@ function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string
   if (hasPinnedFileFlag) {
     refusals.push("--file and --<name>-file on a paired target");
   }
+  for (const flag of COMMAND_OWNED_FLAG_NAMES[command] ?? []) {
+    refusals.push(`--${flag}, which the server sets itself`);
+  }
   return refusals;
 }
 
@@ -71,7 +97,10 @@ function addedFlagsOf(command: string): string[] {
   if (command === "worktree create") {
     return ["--no-parent, when no parent is named"];
   }
-  return command.split(" ")[0] === FULL_RECORD_FAMILY ? ["--full"] : [];
+  const owned = (COMMAND_OWNED_FLAG_NAMES[command] ?? []).map(
+    (flag) => `--${flag} with the server's own value`,
+  );
+  return command.split(" ")[0] === FULL_RECORD_FAMILY ? [...owned, "--full"] : owned;
 }
 
 /**

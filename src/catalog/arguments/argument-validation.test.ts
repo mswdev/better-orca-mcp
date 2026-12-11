@@ -198,6 +198,14 @@ describe("validateCliArguments: positionals", () => {
     expect(result).toEqual({ ok: true, command: "calendar delete" });
   });
 
+  it("refuses --from on orchestration send, which the server sets, and keeps it elsewhere", () => {
+    const send = validateCliArguments("orchestration send", args({ from: "term_x" }), LOCAL);
+    const reply = validateCliArguments("orchestration reply", args({ id: "m", from: "x" }), LOCAL);
+
+    expect(codesOf(send)).toEqual(["backend_owned_flag"]);
+    expect(reply.ok).toBe(true);
+  });
+
   it("refuses positionals Orca would hand to an earlier command", () => {
     const catalog = createCliCatalog(documentWithEarlierVariadicParent());
 

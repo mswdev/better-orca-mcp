@@ -18,6 +18,14 @@ import { renderFlag } from "../argument-rendering.js";
  * the same path (`src/main/runtime/rpc/methods/agent-launch/agent-launch-worktree-creation.ts:80`).
  */
 
+/**
+ * The sender label on all mail this server sends with `orchestration send`. The backend sets
+ * `--from` to it on every send and refuses a caller's own `--from`, so the server always sends mail
+ * as itself and never as another agent. The label carries no Orca address prefix, so it names no
+ * terminal, chat or bot.
+ */
+export const ORCHESTRATION_SENDER_LABEL = "better-orca-mcp";
+
 /** What the table needs to know about a call. */
 export interface PinningInput {
   /** Every command path Orca might dispatch (see `commandCandidates`). */
@@ -139,6 +147,18 @@ const PINNING_ROWS: readonly PinningRow[] = [
     // `--no-parent` wins over it anyway.
     pin: (input) =>
       needsNoParent(input.flags) ? { kind: "add", tokens: [renderFlag("no-parent", true)] } : KEEP,
+  },
+  {
+    command: "orchestration send",
+    source:
+      "src/cli/specs/orchestration-send-spec.ts:12; src/main/runtime/rpc/methods/orchestration/messaging/send-methods.ts:45-51; src/main/runtime/rpc/methods/orchestration/runs/run-scope.ts (assertCallerHandleMatchesEvidence)",
+    // The runtime takes the sender from --from and checks it only against caller evidence, which
+    // the CLI builds from ambient variables this backend withholds: a caller's --from would send as
+    // any agent, for example a worker's worker_done. The server sends as itself instead.
+    pin: (input) =>
+      input.flags.from === undefined
+        ? { kind: "add", tokens: [renderFlag("from", ORCHESTRATION_SENDER_LABEL)] }
+        : refuse("invalid_arguments", "--from is set by this server, which sends mail as itself."),
   },
   {
     command: "orchestration",

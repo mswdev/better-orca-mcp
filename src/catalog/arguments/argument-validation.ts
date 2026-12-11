@@ -1,7 +1,7 @@
 import type { TargetKind } from "../../fleet/target.js";
 import {
-  BACKEND_OWNED_FLAG_NAMES,
   BACKEND_REFUSED_COMMANDS,
+  isBackendOwnedFlag,
   TARGET_SELECTION_FLAG_NAMES,
 } from "../backend-handling.js";
 import type { CliCommandEntry, CliFlag } from "../catalog-entry.js";
@@ -40,7 +40,11 @@ const PASSTHROUGH = "passthrough";
 const DISPATCHES_ELSEWHERE = "Orca would run another command for these positionals.";
 
 /** The errors for a flag the catalog's command does not accept, or undefined when it does. */
-function refuseUnacceptedFlag(name: string, spec: CliFlag | undefined): ArgumentError | undefined {
+function refuseUnacceptedFlag(
+  command: CliCommandEntry,
+  name: string,
+  spec: CliFlag | undefined,
+): ArgumentError | undefined {
   if (TARGET_SELECTION_FLAG_NAMES.includes(name)) {
     return flagError(
       "target_selection_flag",
@@ -48,7 +52,7 @@ function refuseUnacceptedFlag(name: string, spec: CliFlag | undefined): Argument
       "selects a target, which only the backend does",
     );
   }
-  if (BACKEND_OWNED_FLAG_NAMES.includes(name)) {
+  if (isBackendOwnedFlag(command.name, name)) {
     return flagError("backend_owned_flag", name, "is set by the backend");
   }
   return spec ? undefined : flagError("unknown_flag", name, "is not a flag of this command");
@@ -96,7 +100,7 @@ function checkFlags(scope: ValidationScope, args: CatalogCliArguments): Argument
   return Object.entries(args.flags).flatMap(([name, value]) => {
     const spec = scope.command.flags.find((flag) => flag.name === name);
     const error =
-      refuseUnacceptedFlag(name, spec) ??
+      refuseUnacceptedFlag(scope.command, name, spec) ??
       (spec && refuseValue(name, spec, value)) ??
       refuseLocalPath(scope, name);
     return error ? [error] : [];
