@@ -57,12 +57,23 @@ describe("searchCommands", () => {
   });
 
   it("finds an unclassified method, with an empty summary and no class", () => {
-    const pending = PENDING_RPC_METHODS.find((name) => name.startsWith("browser.")) ?? "";
+    const pending = PENDING_RPC_METHODS[0] ?? "";
 
     const results = searchCommands(pending, { includeMethods: true, limit: MAX_SEARCH_LIMIT });
 
     const found = results.find((result) => result.name === pending);
     expect(found).toMatchObject({ surface: "rpc", summary: "", operationClass: undefined });
+  });
+
+  it("ranks a browser method after the top-level command it backs", () => {
+    const query = "click a button on the web page";
+
+    const names = searchCommands(query, { includeMethods: true, limit: MAX_SEARCH_LIMIT }).map(
+      (result) => result.name,
+    );
+
+    expect(names.indexOf("click")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("click")).toBeLessThan(names.indexOf("browser.click"));
   });
 
   it("finds a command by one of its aliases", () => {

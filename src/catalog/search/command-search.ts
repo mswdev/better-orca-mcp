@@ -37,6 +37,11 @@ const METHOD_SCORE_FACTOR = 0.64;
  * `worktree show`: the command calls it, so the command answers the request first.
  */
 const COMMAND_NAMED_METHOD_FACTOR = 0.3;
+/**
+ * Method families whose CLI commands leave the family name off: `orca click` calls
+ * `browser.click`, and `orca tab list` calls `browser.tabList`.
+ */
+const TOP_LEVEL_COMMAND_FAMILIES: ReadonlySet<string> = new Set(["browser"]);
 /** The prefix of a runtime method's address in the classification table. */
 const RPC_PREFIX = "rpc:";
 /** A lower-case letter or digit followed by a capital: where a camel-case method name splits. */
@@ -134,6 +139,16 @@ function methodWords(name: string): string {
   return name.replace(CAMEL_CASE_BOUNDARY, "$1 $2");
 }
 
+/**
+ * A method's name as its CLI command says it: without the family for a family whose commands are
+ * top-level, so `browser.click` reads as the `click` command it backs.
+ */
+function commandWordsOf(methodName: string): string {
+  const [family = "", ...rest] = methodName.split(".");
+  const spoken = TOP_LEVEL_COMMAND_FAMILIES.has(family) ? rest.join(".") : methodName;
+  return methodWords(spoken);
+}
+
 /** The distinct search terms of a text, sorted: equal for names that say the same. */
 function termKey(text: string): string {
   return [...new Set(toSearchTerms(text))].sort().join(" ");
@@ -191,7 +206,7 @@ function rankMethods(query: string, catalog: CliCatalog): RankedDocument<Searcha
   return methodIndexFor()
     .rank(methodWords(query), MAX_QUERY_TERMS)
     .map((ranked) => {
-      const isCommandNamed = commandNames.has(termKey(methodWords(ranked.document.name)));
+      const isCommandNamed = commandNames.has(termKey(commandWordsOf(ranked.document.name)));
       const factor = isCommandNamed ? COMMAND_NAMED_METHOD_FACTOR : METHOD_SCORE_FACTOR;
       return { ...ranked, score: ranked.score * factor };
     });
