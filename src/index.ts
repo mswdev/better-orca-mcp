@@ -1,5 +1,6 @@
 import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
+import { type OAuthService, openOAuthService } from "./auth/oauth/web/provider/oauth-service.js";
 import { SurfaceBackendRouter } from "./backend/backend-router.js";
 import { createOrcaAccess } from "./backend/orca-access.js";
 import { getClassificationLookup } from "./catalog/classification-lookup.js";
@@ -18,6 +19,7 @@ import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
 import { startHttpTransport } from "./transport/http/http-transport.js";
 import { HttpRouteTable } from "./transport/http/route-registry.js";
 import { installShutdownHandlers, type TransportHandle } from "./transport/lifecycle.js";
+import type { HttpRoute } from "./transport/routes.js";
 import { createServerEvents, type ServerEvents } from "./transport/server-events.js";
 import { startStdioTransport } from "./transport/stdio.js";
 import { SERVER_VERSION } from "./version.js";
@@ -30,6 +32,8 @@ const READY_MESSAGE = "better-orca-mcp ready";
 interface Composition {
   readonly env: Env;
   readonly logger: Logger;
+  /** The data directory's layout, when `ORCA_MCP_DATA_DIR` is set; OAuth keeps its store there. */
+  readonly dataLayout: DataLayout | undefined;
   readonly events: ServerEvents;
   readonly createServer: CallerServerFactory;
   /** Finishes what the composition opened (the audit log), after the transport has closed. */
@@ -46,8 +50,9 @@ async function main(): Promise<void> {
     process.stdout.write(`${SERVER_VERSION}\n`);
     return;
   }
-  // Operator commands (`pair`, `doctor`) are dispatched here, before the server's configuration
-  // is loaded and before any transport starts: they need no transport or authentication settings.
+  // Operator commands (`pair`, `doctor`, `grants`, `oauth`) are dispatched here, before the
+  // server's configuration is loaded and before any transport starts: they need no transport or
+  // authentication settings.
   if (isOperatorCommand(argv)) {
     process.exitCode = await runOperatorCommand(
       argv,
@@ -63,7 +68,7 @@ async function main(): Promise<void> {
     env.ORCA_MCP_DATA_DIR === undefined ? undefined : await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
   // Everything is built before a transport starts: an invalid ORCA_MCP_TARGETS or ORCA_MCP_DENY
   // stops the process here, with a message naming the entry, before any client can connect.
-  await serve(compose(env, logger, dataLayout));
+  await serve({ ...compose(env, logger, dataLayout), dataLayout });
 }
 
 /** A started transport and the fields its ready line carries. */
@@ -91,7 +96,11 @@ async function serve(composition: Composition): Promise<void> {
  * with its audit log, the target registry tools see, the event bus and the per-caller server
  * factory. Building a server instance (once per HTTP request) only registers tools on it.
  */
-function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): Composition {
+function compose(
+  env: Env,
+  logger: Logger,
+  dataLayout: DataLayout | undefined,
+): Omit<Composition, "dataLayout"> {
   const policyConfig = createPolicyConfig(env);
   const access = createOrcaAccess(env);
   const audit = createAuditLog({ logger, ...(dataLayout === undefined ? {} : { dataLayout }) });
@@ -135,9 +144,14 @@ function closingAlso(transport: TransportHandle, close: () => Promise<void>): Tr
   };
 }
 
-/** Starts Streamable HTTP; the caller logs the ready line once the shutdown handlers are in place. */
+/**
+ * Starts Streamable HTTP, with the OAuth server mounted when `MCP_OAUTH_ENABLED=true`; the caller
+ * logs the ready line once the shutdown handlers are in place. Closing stops the transport first,
+ * then the OAuth sweep and store.
+ */
 async function startHttp(composition: Composition): Promise<StartedTransport> {
   const { env, logger, events, createServer } = composition;
+  const oauth = await openOAuthIfEnabled(composition);
   const allowedHosts = resolveAllowedHosts({
     allowedHosts: env.MCP_HTTP_ALLOWED_HOSTS,
     publicUrl: env.MCP_PUBLIC_URL,
@@ -146,8 +160,8 @@ async function startHttp(composition: Composition): Promise<StartedTransport> {
     host: env.MCP_HTTP_HOST,
     port: env.MCP_HTTP_PORT,
     allowedHosts,
-    authenticators: createAuthenticators(env, logger),
-    routes: new HttpRouteTable(),
+    authenticators: createAuthenticators(env, logger, oauth?.authenticator),
+    routes: routeTableWith(oauth?.routes ?? []),
     bus: events.bus,
     serverTier: env.ORCA_MCP_TIER,
     createServer,
@@ -155,14 +169,46 @@ async function startHttp(composition: Composition): Promise<StartedTransport> {
   });
   const address = `${env.MCP_HTTP_HOST}:${handle.port}`;
   return {
-    handle,
-    readyFields: { transport: "http", address, allowedHosts, tier: env.ORCA_MCP_TIER },
+    handle: oauth === undefined ? handle : closingAlso(handle, async () => oauth.close()),
+    readyFields: {
+      transport: "http",
+      address,
+      allowedHosts,
+      tier: env.ORCA_MCP_TIER,
+      oauth: oauth !== undefined,
+    },
   };
+}
+
+/** Opens the OAuth server when `MCP_OAUTH_ENABLED=true`, with its store in the data directory. */
+async function openOAuthIfEnabled(composition: Composition): Promise<OAuthService | undefined> {
+  const { env, logger, dataLayout } = composition;
+  if (!env.MCP_OAUTH_ENABLED) {
+    return undefined;
+  }
+  if (dataLayout === undefined) {
+    throw new Error("MCP_OAUTH_ENABLED=true needs ORCA_MCP_DATA_DIR");
+  }
+  return await openOAuthService({ env, dataLayout, logger });
+}
+
+/** A route table holding the given routes. */
+function routeTableWith(routes: readonly HttpRoute[]): HttpRouteTable {
+  const table = new HttpRouteTable();
+  for (const route of routes) {
+    table.register(route);
+  }
+  return table;
 }
 
 /** Starts stdio; the caller logs the ready line (to stderr, like every log line). */
 function startStdio(composition: Composition): StartedTransport {
   const { env, logger, events, createServer } = composition;
+  if (env.MCP_OAUTH_ENABLED) {
+    logger.warn(
+      "MCP_OAUTH_ENABLED=true is ignored: OAuth protects the HTTP transport, and MCP_TRANSPORT=stdio",
+    );
+  }
   const handle = startStdioTransport({
     serverTier: env.ORCA_MCP_TIER,
     createServer,

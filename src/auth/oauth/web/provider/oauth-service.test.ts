@@ -1,0 +1,202 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pino } from "pino";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  DATA_FILE_MODE,
+  type DataLayout,
+  ensureDataLayout,
+} from "../../../../config/data-layout.js";
+import { databaseFiles, permissionsOf } from "../../../../test-support/oauth-storage.js";
+import { createModelAdapterFactory } from "../../model-adapter.js";
+import { openOAuthDatabase } from "../../oauth-database.js";
+import { OAUTH_PATHS } from "../oauth-urls.js";
+import {
+  OAUTH_SWEEP_INTERVAL_MS,
+  type OAuthEnv,
+  openOAuthService,
+  type RepeatingTimer,
+} from "./oauth-service.js";
+
+const ENV: OAuthEnv = {
+  MCP_PUBLIC_URL: "https://orca.example.com",
+  MCP_OAUTH_OPERATOR_PASSWORD: "fake-operator-password-for-tests",
+  MCP_OAUTH_REDIRECT_URIS: ["https://client.example.com/oauth/callback"],
+  MCP_OAUTH_CLIENT_METADATA_HOSTS: ["client.example.com"],
+  MCP_OAUTH_DYNAMIC_REGISTRATION: false,
+  ORCA_MCP_TIER: "observe",
+};
+/** Long enough ago that a record stored then with a one-second lifetime has expired. */
+const AN_HOUR_AGO_MS = 3_600_000;
+const ONE_SECOND_S = 1;
+
+let directory: string;
+let dataLayout: DataLayout;
+
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), "oauth-service-test-"));
+  dataLayout = await ensureDataLayout(join(directory, "data"));
+});
+
+afterEach(() => {
+  rmSync(directory, { recursive: true, force: true });
+});
+
+/** A timer that runs nothing on its own; the test runs the task and sees whether it was stopped. */
+function manualTimer() {
+  const timer = { task: () => {}, intervalMs: 0, isStopped: false };
+  const repeat: RepeatingTimer = (task, intervalMs) => {
+    timer.task = task;
+    timer.intervalMs = intervalMs;
+    return () => {
+      timer.isStopped = true;
+    };
+  };
+  return { timer, repeat };
+}
+
+/** Stores one record that expired an hour ago, through a connection of its own. */
+async function storeExpiredRecord(id: string): Promise<void> {
+  const database = openOAuthDatabase(dataLayout.oauthDatabase);
+  const adapterFor = createModelAdapterFactory({
+    database,
+    now: () => Date.now() - AN_HOUR_AGO_MS,
+  });
+  await adapterFor("Grant").upsert(id, { clientId: "client" }, ONE_SECOND_S);
+  database.close();
+}
+
+/** How many records the store holds. */
+function recordCount(): number {
+  const database = openOAuthDatabase(dataLayout.oauthDatabase);
+  const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_record").get() as {
+    count: number;
+  };
+  database.close();
+  return row.count;
+}
+
+describe("openOAuthService", () => {
+  it("creates the store and keys with mode 0600 and serves the OAuth routes", async () => {
+    const { repeat } = manualTimer();
+
+    const service = await openOAuthService({
+      env: ENV,
+      dataLayout,
+      logger: pino({ level: "silent" }),
+      repeat,
+    });
+    const paths = service.routes.map((route) => route.path);
+    service.close();
+
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        OAUTH_PATHS.authorization,
+        OAUTH_PATHS.token,
+        OAUTH_PATHS.revocation,
+      ]),
+    );
+    expect(paths).not.toContain(OAUTH_PATHS.registration);
+    for (const file of [dataLayout.oauthKeys, ...databaseFiles(dataLayout.oauthDatabase)]) {
+      expect(permissionsOf(file)).toBe(DATA_FILE_MODE);
+    }
+  });
+
+  it("sweeps expired records at start and on every tick of its interval", async () => {
+    const { timer, repeat } = manualTimer();
+    await storeExpiredRecord("expired-before-start");
+
+    const service = await openOAuthService({
+      env: ENV,
+      dataLayout,
+      logger: pino({ level: "silent" }),
+      repeat,
+    });
+    const afterStart = recordCount();
+    await storeExpiredRecord("expired-later");
+    timer.task();
+    const afterTick = recordCount();
+    service.close();
+
+    expect(afterStart).toBe(0);
+    expect(afterTick).toBe(0);
+    expect(timer.intervalMs).toBe(OAUTH_SWEEP_INTERVAL_MS);
+  });
+
+  it("logs a failed sweep and goes on", async () => {
+    const { timer, repeat } = manualTimer();
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino(
+      { level: "trace" },
+      { write: (line: string) => lines.push(JSON.parse(line)) },
+    );
+    const service = await openOAuthService({ env: ENV, dataLayout, logger, repeat });
+    service.close();
+
+    timer.task();
+
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        level: 50,
+        msg: "The OAuth store sweep failed; it runs again later",
+      }),
+    );
+  });
+
+  it("stops the sweep and closes the store when closed", async () => {
+    const { timer, repeat } = manualTimer();
+    const service = await openOAuthService({
+      env: ENV,
+      dataLayout,
+      logger: pino({ level: "silent" }),
+      repeat,
+    });
+
+    service.close();
+
+    expect(timer.isStopped).toBe(true);
+    expect(() => timer.task()).not.toThrow();
+  });
+
+  it("repeats the sweep on a timer of its own by default", async () => {
+    const service = await openOAuthService({
+      env: ENV,
+      dataLayout,
+      logger: pino({ level: "silent" }),
+    });
+
+    expect(() => service.close()).not.toThrow();
+  });
+
+  it.each([
+    ["the public URL", { MCP_PUBLIC_URL: undefined }],
+    ["the operator password", { MCP_OAUTH_OPERATOR_PASSWORD: undefined }],
+  ])("refuses to start without %s, creating nothing", async (_label, missing) => {
+    const options = { env: { ...ENV, ...missing }, dataLayout, logger: pino({ level: "silent" }) };
+
+    await expect(openOAuthService(options)).rejects.toThrow(
+      /MCP_PUBLIC_URL and MCP_OAUTH_OPERATOR_PASSWORD/,
+    );
+    expect(existsSync(dataLayout.oauthDatabase)).toBe(false);
+    expect(existsSync(dataLayout.oauthKeys)).toBe(false);
+  });
+
+  it("passes the registration switch and leaves the redirect allow-list to its defaults when unset", async () => {
+    const env = {
+      ...ENV,
+      MCP_OAUTH_DYNAMIC_REGISTRATION: true,
+      MCP_OAUTH_REDIRECT_URIS: undefined,
+    };
+
+    const service = await openOAuthService({
+      env,
+      dataLayout,
+      logger: pino({ level: "silent" }),
+      repeat: manualTimer().repeat,
+    });
+    service.close();
+
+    expect(service.routes.map((route) => route.path)).toContain(OAUTH_PATHS.registration);
+  });
+});

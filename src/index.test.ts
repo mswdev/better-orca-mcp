@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -57,6 +58,11 @@ const SIGNAL_ON_READY_PRELOAD = [
   "  return stream;",
   "};",
 ].join("\n");
+
+/** A fake operator password, long enough for the configuration's minimum. */
+const FAKE_OPERATOR_PASSWORD = "fake-operator-password-for-tests";
+const PERMISSION_BITS = 0o777;
+const PRIVATE_FILE_MODE = 0o600;
 
 /** How long to wait for the audit file to show a record. */
 const AUDIT_WAIT_MS = 10_000;
@@ -326,5 +332,88 @@ describe("the built entry point serving HTTP, run from another directory", () =>
     expect(run.stderr).toContain("better-orca-mcp ready");
     expect(run.stderr).toContain('"signal":"SIGTERM","msg":"Shutting down"');
     expect(run.stderr).toContain("Stopped");
+  });
+});
+
+/** A built HTTP server, running until stopped. */
+interface RunningServer {
+  /** What it has written to stderr so far. */
+  stderr(): string;
+  /** Sends SIGTERM and resolves with the exit status. */
+  stop(): Promise<number | null>;
+}
+
+/** Starts the built entry point and resolves once it logs ready; rejects if it exits first. */
+async function startBuiltServer(env: Record<string, string>): Promise<RunningServer> {
+  const child = spawn(process.execPath, [join(buildDirectory, "index.js")], {
+    cwd: tmpdir(),
+    env,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  const exited = new Promise<number | null>((resolveExit) => child.on("close", resolveExit));
+  await new Promise<void>((resolveReady, rejectReady) => {
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+      if (stderr.includes("better-orca-mcp ready")) resolveReady();
+    });
+    exited.then(() => rejectReady(new Error("the server exited before it was ready")));
+  });
+  return {
+    stderr: () => stderr,
+    stop: async () => {
+      child.kill("SIGTERM");
+      return await exited;
+    },
+  };
+}
+
+describe("the built entry point serving HTTP with OAuth, run from another directory", () => {
+  it("asks for a token on /mcp, points at its metadata, and keeps its store private", async () => {
+    const port = await freeLoopbackPort();
+    const origin = `http://127.0.0.1:${port}`;
+    const env = stdioVariables({
+      MCP_TRANSPORT: "http",
+      MCP_HTTP_PORT: String(port),
+      MCP_OAUTH_ENABLED: "true",
+      MCP_PUBLIC_URL: origin,
+      MCP_OAUTH_OPERATOR_PASSWORD: FAKE_OPERATOR_PASSWORD,
+    });
+    const server = await startBuiltServer(env);
+    const dataDirectory = env.ORCA_MCP_DATA_DIR ?? "";
+
+    const mcp = await fetch(`${origin}/mcp`, { method: "POST", body: "{}" });
+    const resource = await fetch(`${origin}/.well-known/oauth-protected-resource/mcp`);
+    const issuer = await fetch(`${origin}/.well-known/oauth-authorization-server`);
+    const status = await server.stop();
+
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get("www-authenticate")).toContain(
+      `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+    );
+    expect(resource.status).toBe(200);
+    expect(((await issuer.json()) as { issuer?: string }).issuer).toBe(origin);
+    for (const file of ["oauth.sqlite", "keys.json"]) {
+      expect(statSync(join(dataDirectory, "oauth", file)).mode & PERMISSION_BITS).toBe(
+        PRIVATE_FILE_MODE,
+      );
+    }
+    expect(server.stderr()).toContain('"oauth":true');
+    expect(server.stderr()).not.toContain(FAKE_OPERATOR_PASSWORD);
+    expect(status).toBe(0);
+  });
+
+  it("ignores OAuth on stdio, and says so", async () => {
+    const env = stdioVariables({
+      MCP_OAUTH_ENABLED: "true",
+      MCP_PUBLIC_URL: "https://orca.example.com",
+      MCP_OAUTH_OPERATOR_PASSWORD: FAKE_OPERATOR_PASSWORD,
+    });
+
+    const run = await runSignalledOnReady(env);
+
+    expect(run).toMatchObject({ status: 0, signal: null });
+    expect(run.stderr).toContain("MCP_OAUTH_ENABLED=true is ignored");
+    expect(existsSync(join(env.ORCA_MCP_DATA_DIR ?? "", "oauth", "oauth.sqlite"))).toBe(false);
   });
 });
