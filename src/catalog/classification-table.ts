@@ -29,6 +29,7 @@ import { WORKTREE_ROWS } from "./classification/workspaces/worktree.js";
 import type { ClassificationEntry } from "./classification-row.js";
 import { RPC_AGENT_ROWS } from "./rpc-classification/agents/agent.js";
 import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-session.js";
+import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
@@ -133,6 +134,7 @@ export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
 export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/agent", rows: RPC_AGENT_ROWS },
   { name: "agents/agent-session", rows: RPC_AGENT_SESSION_ROWS },
+  { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
