@@ -240,14 +240,15 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
   }),
   valueReach("agentSession.modelCatalog", "relist", {
     kind: "switch",
-    raisesTo: "write",
-    detail: "lists again, which can start the agent's CLI headless",
+    raisesTo: "exec",
+    detail: "lists again, which can start the agent's CLI headless and save the new catalog",
     source: "src/main/native-chat/agent-model-catalog/agent-model-catalog-lookup.ts:57",
   }),
   valueReach("agentSession.modelCatalog", "waitForListing", {
     kind: "switch",
-    raisesTo: "write",
-    detail: "waits for a listing, which can start the agent's CLI headless",
+    raisesTo: "exec",
+    detail:
+      "waits for a listing, which can start the agent's CLI headless and save the new catalog",
     source:
       "src/main/runtime/rpc/methods/structured-sessions/catalog/structured-agent-session-options-read.ts:88",
   }),
@@ -465,6 +466,13 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     selector: "other-machine",
     detail: "a paired server or computer the call is sent to",
     source: "src/main/runtime/rpc/methods/orchestration/worker/worker-list-method.ts:36",
+  }),
+  valueReach("orchestration.workerList", "terminalState", {
+    kind: "switch",
+    raisesTo: "write",
+    detail: "keeps a paging snapshot in a small shared store, which can push out another caller's",
+    source:
+      "src/main/runtime/rpc/methods/orchestration/worker/fleet/worker-list-snapshot-store.ts:27",
   }),
   selectorReach("orchestration.workerStart", "on", {
     selector: "other-machine",

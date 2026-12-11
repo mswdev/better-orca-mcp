@@ -239,8 +239,12 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.workerList", "write", {
     reason:
-      "Lists workers; with on or includeRemote it reads paired servers' workers, reaching another machine.",
-    source: rpcSource("orchestration/worker/worker-list-method.ts:36"),
+      "Lists workers; with on or includeRemote it reads paired servers' workers, reaching another machine, and with terminalState it keeps a paging snapshot in a small shared store, which can push out another caller's.",
+    source: rpcSource(
+      "orchestration/worker/worker-list-method.ts:36",
+      "src/main/runtime/rpc/methods/orchestration/worker/worker-list-method.ts:131",
+      "src/main/runtime/rpc/methods/orchestration/worker/fleet/worker-list-snapshot-store.ts:27",
+    ),
   }),
   entry("rpc:orchestration.workerRead", "read", {
     reason: "Reads a worker's terminal output.",

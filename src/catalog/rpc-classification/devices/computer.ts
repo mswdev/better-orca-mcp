@@ -27,10 +27,11 @@ export const RPC_COMPUTER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:computer.getAppState", "exec", {
     reason:
-      "Captures an app window's accessibility tree and a screenshot, which show whatever that app has on screen; `restoreWindow` restores a minimised window, which drives the desktop.",
+      "Captures an app window's accessibility tree and a screenshot, which show whatever that app has on screen, and replaces the element list and tree-diff baseline that later actions on that app use; `restoreWindow` restores a minimised window, which drives the desktop.",
     source: rpcSource(
       "computer/computer.ts:93",
       "src/shared/rpc-contract/computer/computer-schemas-params.ts:35",
+      "src/main/computer/computer-snapshot-tree-diff.ts:153",
     ),
   }),
   entry("rpc:computer.hotkey", "destructive", {
