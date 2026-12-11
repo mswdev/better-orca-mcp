@@ -1,7 +1,7 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
-/** Classification of file access in a worktree and on the host (`files`). Worktree paths are relative; the runtime refuses absolute paths and `..`, but follows symlinks the worktree holds. */
+/** Classification of file access in a worktree and on the host (`files`). Worktree paths are relative; the runtime refuses absolute paths and `..`, resolves symlinks, and refuses a real path outside Orca's allowed roots. */
 export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:files.browseServerDir", "write", {
     reason: "Lists a caller-named folder on the host; names only.",
@@ -61,10 +61,11 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:files.read", "read", {
     reason:
-      "Reads a worktree file's text; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
+      "Reads a worktree file's text; the runtime resolves symlinks and refuses a real path outside Orca's allowed roots (its repositories, worktrees, project folders and workspace folder), so a link can reach another of those but not the rest of the host.",
     source: rpcSource(
       "files/files.ts:101",
-      "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
+      "src/main/runtime/files/file-reads.ts:291",
+      "src/main/ipc/filesystem/access/filesystem-auth.ts:104",
     ),
   }),
   entry("rpc:files.readChatImage", "write", {
@@ -74,10 +75,11 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:files.readChunk", "read", {
     reason:
-      "Reads raw bytes of a worktree file in chunks; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
+      "Reads raw bytes of a worktree file in chunks; the runtime resolves symlinks and refuses a real path outside Orca's allowed roots (its repositories, worktrees, project folders and workspace folder), so a link can reach another of those but not the rest of the host.",
     source: rpcSource(
       "files/files.ts:179",
-      "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
+      "src/main/runtime/files/file-reads.ts:205",
+      "src/main/ipc/filesystem/access/filesystem-auth.ts:104",
     ),
   }),
   entry("rpc:files.readDir", "read", {
@@ -86,26 +88,29 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:files.readDocPreview", "read", {
     reason:
-      "Reads a worktree document for preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
+      "Reads a worktree document for preview; its real path must stay inside the worktree, and the file is opened without following links.",
     source: rpcSource(
       "files/files.ts:109",
-      "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
+      "src/shared/document-preview/doc-preview-file-access.ts:109",
+      "src/shared/document-preview/doc-preview-file-access.ts:115",
     ),
   }),
   entry("rpc:files.readDocPreviewChunk", "read", {
     reason:
-      "Reads a worktree document or its media in chunks for preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
+      "Reads a worktree document or its media in chunks for preview; its real path must stay inside the worktree, and the file is opened without following links.",
     source: rpcSource(
       "files/files.ts:123",
-      "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
+      "src/shared/document-preview/doc-preview-file-access.ts:109",
+      "src/shared/document-preview/doc-preview-file-access.ts:115",
     ),
   }),
   entry("rpc:files.readPreview", "read", {
     reason:
-      "Reads a worktree file's preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
+      "Reads a worktree file's preview; the runtime resolves symlinks and refuses a real path outside Orca's allowed roots (its repositories, worktrees, project folders and workspace folder), so a link can reach another of those but not the rest of the host.",
     source: rpcSource(
       "files/files.ts:155",
-      "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
+      "src/main/runtime/files/file-reads.ts:94",
+      "src/main/ipc/filesystem/access/filesystem-auth.ts:104",
     ),
   }),
   entry("rpc:files.readTerminalArtifact", "exec", {
@@ -154,8 +159,11 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("src/main/runtime/rpc/methods/files/files-staged-save-methods.ts:42"),
   }),
   entry("rpc:files.search", "read", {
-    reason: "Searches a worktree's file contents; symlinks are not followed.",
-    source: rpcSource("files/files-search-methods.ts:9"),
+    reason: "Searches a worktree's file contents with ripgrep, which does not follow symlinks.",
+    source: rpcSource(
+      "files/files-search-methods.ts:9",
+      "src/shared/file-search/text-search.ts:48",
+    ),
   }),
   entry("rpc:files.searchPaths", "read", {
     reason: "Searches a worktree's file paths; names only.",
