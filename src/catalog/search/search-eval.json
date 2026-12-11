@@ -1,0 +1,334 @@
+{
+  "about": "Plain-language requests and the commands a search should find for them, written before the ranking was tuned. A case passes when an expected command is among the first five results.",
+  "cases": [
+    {
+      "request": "show me all my worktrees",
+      "expected": ["worktree list"]
+    },
+    {
+      "request": "make a new worktree for a feature branch",
+      "expected": ["worktree create"]
+    },
+    {
+      "request": "delete a worktree I no longer need",
+      "expected": ["worktree rm"]
+    },
+    {
+      "request": "remove worktree",
+      "expected": ["worktree rm"]
+    },
+    {
+      "request": "what is each worktree and its agents doing right now",
+      "expected": ["worktree ps"]
+    },
+    {
+      "request": "read the output of a terminal",
+      "expected": ["terminal read"]
+    },
+    {
+      "request": "type a command into a running terminal",
+      "expected": ["terminal send"]
+    },
+    {
+      "request": "open a new terminal in this worktree",
+      "expected": ["terminal create"]
+    },
+    {
+      "request": "list running terminals",
+      "expected": ["terminal list"]
+    },
+    {
+      "request": "wait until the terminal command finishes",
+      "expected": ["terminal wait"]
+    },
+    {
+      "request": "start a claude agent in a workspace",
+      "expected": ["agent launch"]
+    },
+    {
+      "request": "send a message to a chat agent",
+      "expected": ["agent send"]
+    },
+    {
+      "request": "what did the agent reply",
+      "expected": ["agent read"]
+    },
+    {
+      "request": "which coding agents are installed",
+      "expected": ["agent installed"]
+    },
+    {
+      "request": "which models can codex use",
+      "expected": ["agent models"]
+    },
+    {
+      "request": "take a screenshot of the browser page",
+      "expected": ["screenshot", "full-screenshot"]
+    },
+    {
+      "request": "go to a website in the browser",
+      "expected": ["goto"]
+    },
+    {
+      "request": "click a button on the web page",
+      "expected": ["click"]
+    },
+    {
+      "request": "fill in a form field",
+      "expected": ["fill"]
+    },
+    {
+      "request": "run javascript in the page",
+      "expected": ["eval"]
+    },
+    {
+      "request": "list open browser tabs",
+      "expected": ["tab list"]
+    },
+    {
+      "request": "close the browser tab",
+      "expected": ["tab close"]
+    },
+    {
+      "request": "read the page's accessibility tree",
+      "expected": ["snapshot"]
+    },
+    {
+      "request": "show the console log of the page",
+      "expected": ["console"]
+    },
+    {
+      "request": "see the network requests the page made",
+      "expected": ["network"]
+    },
+    {
+      "request": "save the web page as a pdf",
+      "expected": ["pdf"]
+    },
+    {
+      "request": "search my email",
+      "expected": ["gmail search"]
+    },
+    {
+      "request": "write a draft reply to an email",
+      "expected": ["gmail draft"]
+    },
+    {
+      "request": "send the email draft",
+      "expected": ["gmail send"]
+    },
+    {
+      "request": "what meetings do I have tomorrow",
+      "expected": ["calendar list"]
+    },
+    {
+      "request": "schedule a meeting with a colleague",
+      "expected": ["calendar create"]
+    },
+    {
+      "request": "find a free time slot for a meeting",
+      "expected": ["calendar suggest-time"]
+    },
+    {
+      "request": "accept a calendar invitation",
+      "expected": ["calendar respond"]
+    },
+    {
+      "request": "read a google doc",
+      "expected": ["docs read"]
+    },
+    {
+      "request": "create a google doc from markdown",
+      "expected": ["docs create"]
+    },
+    {
+      "request": "upload a file to google drive",
+      "expected": ["drive upload"]
+    },
+    {
+      "request": "find a file in drive",
+      "expected": ["drive search"]
+    },
+    {
+      "request": "read cells from a spreadsheet",
+      "expected": ["sheets read"]
+    },
+    {
+      "request": "add rows to a google sheet",
+      "expected": ["sheets append"]
+    },
+    {
+      "request": "post a message in slack",
+      "expected": ["slack post"]
+    },
+    {
+      "request": "read the messages in a slack channel",
+      "expected": ["slack read"]
+    },
+    {
+      "request": "react with an emoji on slack",
+      "expected": ["slack react"]
+    },
+    {
+      "request": "show my jira issues",
+      "expected": ["jira list"]
+    },
+    {
+      "request": "search jira with jql",
+      "expected": ["jira search"]
+    },
+    {
+      "request": "comment on a jira ticket",
+      "expected": ["jira comment add"]
+    },
+    {
+      "request": "move a jira issue to done",
+      "expected": ["jira status set"]
+    },
+    {
+      "request": "create a linear issue",
+      "expected": ["linear create", "linear save-issue"]
+    },
+    {
+      "request": "change the status of a linear ticket",
+      "expected": ["linear status set"]
+    },
+    {
+      "request": "assign a linear issue to someone",
+      "expected": ["linear assignee set"]
+    },
+    {
+      "request": "list linear teams",
+      "expected": ["linear team list"]
+    },
+    {
+      "request": "add a repository to orca",
+      "expected": ["repo add"]
+    },
+    {
+      "request": "list the projects orca knows",
+      "expected": ["repo list", "project list"]
+    },
+    {
+      "request": "schedule a recurring automation",
+      "expected": ["automations create"]
+    },
+    {
+      "request": "run an automation now",
+      "expected": ["automations run"]
+    },
+    {
+      "request": "see the history of automation runs",
+      "expected": ["automations runs"]
+    },
+    {
+      "request": "message another agent",
+      "expected": ["orchestration send"]
+    },
+    {
+      "request": "check my orchestration inbox",
+      "expected": ["orchestration check", "orchestration inbox"]
+    },
+    {
+      "request": "create an orchestration task",
+      "expected": ["orchestration task-create"]
+    },
+    {
+      "request": "start a supervised worker",
+      "expected": ["orchestration worker-start"]
+    },
+    {
+      "request": "install a plugin",
+      "expected": ["plugin install"]
+    },
+    {
+      "request": "list installed plugins",
+      "expected": ["plugin list"]
+    },
+    {
+      "request": "tap on the ios simulator screen",
+      "expected": ["emulator tap"]
+    },
+    {
+      "request": "list the emulator devices",
+      "expected": ["emulator devices"]
+    },
+    {
+      "request": "click a button in a desktop app",
+      "expected": ["computer click"]
+    },
+    {
+      "request": "list running apps on the computer",
+      "expected": ["computer list-apps"]
+    },
+    {
+      "request": "is orca running and ready",
+      "expected": ["status"]
+    },
+    {
+      "request": "pair a phone with orca",
+      "expected": ["pair"]
+    },
+    {
+      "request": "list saved remote environments",
+      "expected": ["environment list"]
+    },
+    {
+      "request": "which ports are listening in this workspace",
+      "expected": ["ports"]
+    },
+    {
+      "request": "search past agent sessions for some text",
+      "expected": ["search"]
+    },
+    {
+      "request": "sign in to my orca account",
+      "expected": ["auth login"]
+    },
+    {
+      "request": "list the configured mcp servers",
+      "expected": ["mcp list"]
+    },
+    {
+      "request": "set the browser viewport size",
+      "expected": ["viewport"]
+    },
+    {
+      "request": "clean up old workspaces",
+      "expected": ["workspace cleanup run", "workspace cleanup preview"]
+    },
+    {
+      "request": "open a file as a tab in the editor",
+      "expected": ["file open"]
+    },
+    {
+      "request": "set a cookie in the browser",
+      "expected": ["cookie set"]
+    },
+    {
+      "request": "track a deliverable as an item for my owner",
+      "expected": ["bot item add"],
+      "includeHidden": true
+    },
+    {
+      "request": "forget a fact from the bot's memory",
+      "expected": ["bot memory forget"],
+      "includeHidden": true
+    },
+    {
+      "request": "list a bot's webhooks",
+      "expected": ["webhooks list"],
+      "includeHidden": true
+    },
+    {
+      "request": "start claude agent teams",
+      "expected": ["claude-teams"],
+      "includeRefused": true
+    },
+    {
+      "request": "mcp stdio bridge",
+      "expected": ["mcp stdio-bridge"],
+      "includeRefused": true
+    }
+  ]
+}
