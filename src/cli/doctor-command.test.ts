@@ -11,6 +11,8 @@ function recordedStatus(name: string): unknown {
 }
 
 const HARNESS = { id: "id-1", name: "harness" };
+/** The first line of every text report when the CLI is the pinned release. */
+const CLI_LINE = "Orca CLI 1.4.302: the release this server was built and tested against.\n";
 
 describe("doctor", () => {
   it("reports a healthy paired target and exits zero", async () => {
@@ -22,7 +24,7 @@ describe("doctor", () => {
     const exitCode = await doctor([], setup.dependencies);
 
     expect(exitCode).toBe(EXIT_SUCCESS);
-    expect(setup.stdout.text).toBe("harness: healthy, Orca 1.4.302\n");
+    expect(setup.stdout.text).toBe(`${CLI_LINE}harness: healthy, Orca 1.4.302\n`);
   });
 
   it("calls status on each target with the target timeout and a larger output limit", async () => {
@@ -55,6 +57,7 @@ describe("doctor", () => {
     expect(exitCode).toBe(EXIT_FAILURE);
     expect(setup.stdout.text).toBe(
       [
+        CLI_LINE.trimEnd(),
         "local: unhealthy, target_unreachable: The target's Orca runtime is not running.",
         "gone: unhealthy, target_unauthenticated: Refused.",
         "harness: healthy, Orca 1.5.0, newer than this server's catalog",
@@ -72,6 +75,13 @@ describe("doctor", () => {
     await doctor(["--json"], setup.dependencies);
 
     expect(JSON.parse(setup.stdout.text)).toEqual({
+      orcaCli: {
+        found: true,
+        version: "1.4.302",
+        pinnedVersion: "1.4.302",
+        comparedWithPin: "same",
+        words: CLI_LINE.trimEnd(),
+      },
       targets: [
         {
           target: "harness",
@@ -95,7 +105,9 @@ describe("doctor", () => {
 
     await doctor([], setup.dependencies);
 
-    expect(setup.stdout.text).toBe("harness: unhealthy, orca_error: bad\\u001b[2Jthing\n");
+    expect(setup.stdout.text).toBe(
+      `${CLI_LINE}harness: unhealthy, orca_error: bad\\u001b[2Jthing\n`,
+    );
   });
 
   it("hides the message of an unexpected error", async () => {
@@ -114,6 +126,22 @@ describe("doctor", () => {
     const setup = fakeOperatorSetup();
 
     expect(await doctor([], setup.dependencies)).toBe(EXIT_SUCCESS);
-    expect(setup.stdout.text).toBe("No targets.\n");
+    expect(setup.stdout.text).toBe(`${CLI_LINE}No targets.\n`);
+  });
+
+  it("reports the CLI's version through the reader it is given, and a newer CLI in words", async () => {
+    const setup = fakeOperatorSetup({ cliVersion: { status: "found", version: "1.5.0" } });
+
+    await doctor([], setup.dependencies);
+
+    expect(setup.stdout.text).toMatch(/^Orca CLI 1\.5\.0 is newer than 1\.4\.302.*full tier/);
+  });
+
+  it("reports a CLI that could not be started, before listing targets", async () => {
+    const setup = fakeOperatorSetup({ cliVersion: { status: "not_found" } });
+
+    await doctor(["--json"], setup.dependencies);
+
+    expect(JSON.parse(setup.stdout.text).orcaCli).toMatchObject({ found: false });
   });
 });

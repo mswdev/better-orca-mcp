@@ -114,7 +114,12 @@ describe("the built entry point, run from another directory", () => {
 
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
-    expect(JSON.parse(run.stdout)).toEqual({ targets: [] });
+    // The fake CLI prints the same JSON for every command, `--version` included, so its version
+    // is unknown, and what it printed is not shown.
+    const report = JSON.parse(run.stdout);
+    expect(report.targets).toEqual([]);
+    expect(report.orcaCli).toMatchObject({ found: true, comparedWithPin: "unknown" });
+    expect(run.stdout).not.toContain("environments");
   });
 
   it("runs pair list --json without transport settings and lists nothing", () => {

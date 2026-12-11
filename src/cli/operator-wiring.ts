@@ -1,6 +1,7 @@
 import { createOrcaAccess } from "../backend/orca-access.js";
 import type { OperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
+import { orcaCliVersionReader } from "../policy/access/doctor-checks.js";
 import type { OperatorDependencies, TextSink } from "./operator-context.js";
 import type { PairingCodeSource } from "./pairing-code-input.js";
 
@@ -14,7 +15,8 @@ export interface OperatorWiring {
  * Builds the real dependencies of the operator commands from the same Orca access the server
  * builds (`createOrcaAccess`): one CLI invoker shared by the machine-scoped path (pairings,
  * registry) and the routed CLI backend (`doctor`'s status calls), plus the bundled pin's Orca
- * version. Nothing runs until a command does.
+ * version and the process-wide reader of the CLI's own version. Nothing runs until a command
+ * does.
  *
  * @param env - Validated configuration from `loadOperatorEnv`.
  * @param wiring - Optional streams; the process's own by default.
@@ -36,6 +38,7 @@ export function createOperatorDependencies(
     backend,
     pinnedOrcaVersion: loadOrcaPin().version,
     targetTimeoutMs: env.ORCA_MCP_TARGET_TIMEOUT_MS,
+    readCliVersion: orcaCliVersionReader(env.ORCA_CLI_PATH),
   };
 }
 

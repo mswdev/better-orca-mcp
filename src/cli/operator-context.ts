@@ -3,6 +3,7 @@ import type { NewPairing, SavedPairing } from "../backend/cli/machine/machine-cl
 import type { TargetInventory } from "../fleet/saved-target-registry.js";
 import type { TargetName } from "../fleet/target.js";
 import type { SavedEnvironment } from "../fleet/target-naming.js";
+import type { CliVersionReader } from "../policy/access/doctor-checks.js";
 import type { PairingCodeSource } from "./pairing-code-input.js";
 
 /** Exit code: the command did what was asked. */
@@ -47,4 +48,6 @@ export interface OperatorDependencies {
   readonly pinnedOrcaVersion: string;
   /** How long each target gets to answer `doctor` (`ORCA_MCP_TARGET_TIMEOUT_MS`). */
   readonly targetTimeoutMs: number;
+  /** Reads the Orca CLI's version for `doctor`, as the `orca://doctor` resource does. */
+  readonly readCliVersion: CliVersionReader;
 }

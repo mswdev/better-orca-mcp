@@ -10,6 +10,7 @@ import type { PairingCodeSource } from "../cli/pairing-code-input.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import type { TargetName } from "../fleet/target.js";
 import type { SavedEnvironment } from "../fleet/target-naming.js";
+import type { CliVersionReading } from "../policy/access/doctor-checks.js";
 
 /** Collects written text. */
 export class TextCollector implements TextSink {
@@ -116,7 +117,8 @@ export interface FakeOperatorSetup {
 /**
  * Builds operator dependencies over fakes.
  *
- * @param options - Saved environments, status answers, standard input and whether `local` exists.
+ * @param options - Saved environments, status answers, standard input, whether `local` exists,
+ *   and what the CLI says about its version (the pinned release by default).
  * @returns The dependencies and the fakes behind them.
  */
 export function fakeOperatorSetup(
@@ -125,6 +127,7 @@ export function fakeOperatorSetup(
     statuses?: Record<string, unknown>;
     stdin?: PairingCodeSource;
     includeLocal?: boolean;
+    cliVersion?: CliVersionReading;
   } = {},
 ): FakeOperatorSetup {
   const stdout = new TextCollector();
@@ -143,6 +146,7 @@ export function fakeOperatorSetup(
     backend: new FakeStatusBackend(options.statuses ?? {}),
     pinnedOrcaVersion: "1.4.302",
     targetTimeoutMs: 1000,
+    readCliVersion: async () => options.cliVersion ?? { status: "found", version: "1.4.302" },
   };
   return { dependencies, stdout, stderr, pairings };
 }
