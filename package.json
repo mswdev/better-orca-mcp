@@ -40,6 +40,8 @@
     "integration": "sh integration/run.sh",
     "image:smoke": "tsc -p docker && tsx docker/smoke/main.ts",
     "orca-source": "tsc -p scripts && tsx scripts/fetch-orca-source/main.ts",
+    "vendor": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts",
+    "vendor:check": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts --check",
     "lint": "biome check .",
     "format": "biome check --write ."
   },
@@ -48,6 +50,8 @@
     "@modelcontextprotocol/server": "^2.5.0",
     "oidc-provider": "9.16.1",
     "pino": "^10.4.0",
+    "tweetnacl": "1.0.3",
+    "ws": "8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -56,6 +60,7 @@
     "@types/node": "^24.19.5",
     "@types/oidc-provider": "9.16.1",
     "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "0.28.2",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

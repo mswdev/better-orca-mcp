@@ -1,0 +1,230 @@
+{
+  "generated": "Do not edit; run `npm run vendor`. Checked by `npm run vendor:check`.",
+  "orca": {
+    "version": "1.4.302",
+    "tag": "v1.4.302",
+    "commit": "e83ff258fc5826a63feb2948c9f6f9b7800d029a"
+  },
+  "esbuild": "0.28.2",
+  "bundle": {
+    "file": "orca-client.js",
+    "bytes": 219631,
+    "sha256": "0301b74fca4950b4704a9307a17d7f500e5ea990223da82324c63a25d238cb04"
+  },
+  "entries": [
+    {
+      "module": "src/shared/remote-runtime/host-store/runtime-environment-store-file.ts",
+      "exports": {
+        "readPersistedEnvironmentStore": "9f13b38d2ff4ba2b0caf3971e7443a289733b061b323f2475f06640505519033"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/host-store/runtime-environment-selection.ts",
+      "exports": {
+        "resolveEnvironmentFromStore": "49004335b13cf84f02ec04d2f528cdcfd7b4134522c468a27e16469ecf48ae69"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/host-store/runtime-environment-store-records.ts",
+      "exports": {
+        "RuntimeEnvironmentStoreError": "f23565a9db550733843c546f4bc1b75f455eb64ab06ce41809f9e5805070e16e",
+        "setEnvironmentStoreWarningSink": "93cdc8512195d3ed11bd8c9fd21383f700c6e124fbf03c12a128c4477a255c76"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/host-catalog/runtime-environments.ts",
+      "exports": {
+        "getPreferredPairedRuntimeConnection": "8982816d410f84697ad368558e9f833382293cddb70f8e78546b3060448b98b7"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/e2ee/node/remote-runtime-e2ee-v2-host-latch.ts",
+      "exports": {
+        "configureRemoteRuntimeE2EEV2HostLatch": "ca68fb1723a38e6b76a7627108ee221fe6618692b349daf2a7e2e9c65d6e3f76"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-socket.ts",
+      "exports": {
+        "sendRemoteRuntimeRequestOnSocket": "67eece8795fd48cefaa88a2d6e522b7cb27585784a629353f4552d4e2bc83fed"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts",
+      "exports": {
+        "readRuntimeRpcStagedReply": "688103f0af2b9cff115ccfbe98b05cd8f340c886cb569030546557e6ea3fedc7"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts",
+      "exports": {
+        "RUNTIME_RPC_READ_STAGED_REPLY_METHOD": "bcee820f616b95699bb7f2b93e8c0ff1803d7cbcc1aeacaad6624051a9f3c34b",
+        "RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY": "55edb4ffe082b9358a5e52b2a2a6e7ea2945b0edaf8bf3808fa05e53c82f5469"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-subscription-transport.ts",
+      "exports": {
+        "subscribeRemoteRuntimeTransport": "df399f1fa5da25fa825962db00cfdceb29240e357203ebf26d686640671f8937"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/control/remote-runtime-shared-control-protocol.ts",
+      "exports": {
+        "isEndResult": "c36b63dc750e913526799e0a05c0ba54bbe75a62a73d329b1ef309edde59d4ff"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/remote-runtime-client-error.ts",
+      "exports": {
+        "RemoteRuntimeClientError": "f537a500ecc2fb117db3bf269fa73981333186779161d5c6a346a5ca9117a9ce"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/protocol/protocol-compat.ts",
+      "exports": {
+        "describeRuntimeCompatBlock": "35d4a65dca105d40dd0b37e5d8a147d01aa4e239d8dbe1056b0da265be7c04c5",
+        "evaluateRuntimeCompat": "12ea3dfbf69cf187f11b0a864022852bc64a6f0183c17711819b65645c1b5f3a"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/protocol/protocol-version.ts",
+      "exports": {
+        "MIN_COMPATIBLE_RUNTIME_SERVER_VERSION": "cb6dbb12a936a052c5d9d9fb114e54d1dd1ce42637a3b2205cd298b82411a49d",
+        "RUNTIME_PROTOCOL_VERSION": "ab63d955ddcf76c7907bca7d0579ec4b112a64132ec7c18d116adfdbc295ee72"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/cli-agent-caller-capability.ts",
+      "exports": {
+        "CLI_AGENT_CALLER_CLIENT_CAPABILITY": "ed315627051de3bbfcdec5b4a2b5527c551622cc82df493a6fdf513ab3d4766d"
+      }
+    },
+    {
+      "module": "src/shared/agent-launch/contracts/agent-launch-runtime-capability.ts",
+      "exports": {
+        "AGENT_LAUNCH_RUNTIME_CAPABILITY": "0394eb3a782579017f6d3480c3a59588d6b38c5bac79799f0f12fefa1261e536"
+      }
+    },
+    {
+      "module": "src/shared/orchestration/orchestration-compatibility-evidence.ts",
+      "exports": {
+        "redactOrchestrationCompatibilitySecrets": "6b262876b3dc88b532689b9a184a31b10cdd93928e21d7abec73c26765c907bf"
+      }
+    },
+    {
+      "module": "src/cli/runtime/connection/transport.ts",
+      "exports": {
+        "sendRequest": "fb55b78698c60490a1cec626ecaabdf039bda603dbb25f168277d81f7986a27e"
+      }
+    },
+    {
+      "module": "src/cli/runtime/profile/metadata.ts",
+      "exports": {
+        "readMetadata": "8e93ce9ba3fec2523666ae0ed615bed781871316a2eb083d4bcdb59b9bcdffe5"
+      }
+    },
+    {
+      "module": "src/cli/runtime/connection/types.ts",
+      "exports": {
+        "RuntimeClientError": "69e3c4542614f033c4112d7b5b4f2a14de355bd38df07714bacf3d33278db11b"
+      }
+    }
+  ],
+  "facadeTypes": [
+    {
+      "module": "src/shared/remote-runtime/pairing/paired-runtime-connection.ts",
+      "exports": {
+        "PairedRuntimeConnection": "3947827d4b3feb4b80795cf2b29ce3f004c8a1738c18299eccb617e7014410b6"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts",
+      "exports": {
+        "RuntimeRpcFailure": "0d559251735c1a17502178ceb9febcd503a4ff5d60e3352d77ab7dea1c8a633e",
+        "RuntimeRpcResponse": "8f395a1c665c2f5a5916f35b15222f8cadff000026e121fb80a8731f19cfca4d",
+        "RuntimeRpcSuccess": "a149ef63103f05bca2495b23155b2bd9f2eabcbc9a30c33f27649277174620c5"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-subscription-contract.ts",
+      "exports": {
+        "RemoteRuntimeSubscriptionOptions": "9a27d187f274559d1b3ef7b9627c0e06024dba8c4665e2af8c01a0f92a3ffc0a",
+        "RemoteRuntimeTransportSubscription": "7f283ee49c33092017d9845c13b0bf1e7e776d5e3e9b7ba87ae1b4ae7106e661",
+        "RemoteRuntimeTransportSubscriptionCallbacks": "8cabc7b2dc792ae86b325054002501ab313de44f2aee152cdf8c7e7d959062c6"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/protocol/protocol-compat.ts",
+      "exports": {
+        "RuntimeCompatVerdict": "46b5f7cb84bc488e0f0bc6c05e988d4c43a7ff3e5947bba8a27d5577aed9c7c6"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/remote-runtime-client-error.ts",
+      "exports": {
+        "RemoteRuntimePairingStage": "0563ee52939db3a84da43212a9e287be52aa1868b00c5550a21affdbc7b7851a"
+      }
+    }
+  ],
+  "externals": [
+    {
+      "name": "tweetnacl",
+      "orcaLocked": "1.0.3",
+      "installed": "1.0.3"
+    },
+    {
+      "name": "ws",
+      "orcaLocked": "8.23.1",
+      "installed": "8.23.1",
+      "orcaPatch": "config/patches/ws@8.23.1.patch",
+      "patchDecision": "Not applied. Orca's config/patches/ws@8.23.1.patch makes Sender.sendFrame skip a zero-length socket.write, which fails with EFAULT under Electron on arm64 kernels with 39-bit virtual addresses (stablyai/orca#23398). The frame header already encodes the zero length, so the bytes on the wire are the same either way, and this server runs in plain Node, not Electron. The unpatched npm release is installed at the exact locked version, and the integration tests exercise it against the pinned server."
+    },
+    {
+      "name": "zod",
+      "orcaLocked": "4.6.7",
+      "installed": "4.6.7"
+    }
+  ],
+  "streamingMethods": [
+    "accounts.antigravityChatSignInSubscribe",
+    "accounts.antigravityLoginSubscribe",
+    "accounts.subscribe",
+    "agentCliUpdate.subscribe",
+    "agentSession.subscribe",
+    "agentSession.subscribeAvailability",
+    "agentSession.subscribeStatus",
+    "agentSession.subscribeTurnCompletions",
+    "agentSessionAttachment.uploadStream",
+    "browser.clientHost.attach",
+    "browser.downloadCopyStream",
+    "browser.grab.watch",
+    "browser.screencast",
+    "desktopBrowserBridge.attach",
+    "files.watch",
+    "jira.attachmentImage",
+    "jira.getIssueStream",
+    "jira.issueCommentsStream",
+    "layout.subscribe",
+    "managedRuntime.subscribe",
+    "nativeChat.subscribe",
+    "network.browserTunnel",
+    "network.portForward",
+    "notifications.subscribe",
+    "orcaAccount.subscribe",
+    "orchestration.workerApprovalsSubscribe",
+    "orchestration.workerDockSubscribe",
+    "runtime.clientEvents.subscribe",
+    "session.tabs.subscribe",
+    "session.tabs.subscribeAll",
+    "terminal.multiplex",
+    "terminal.subscribe",
+    "terminal.subscribeClaudeAgentViews",
+    "workspaceCleanup.scanStream"
+  ],
+  "registryMethodCount": 1296,
+  "notes": {
+    "fingerprints": "Each value under entries and facadeTypes is the SHA-256 of that Orca declaration's source text with whitespace collapsed (scripts/vendor-orca-client/signature-fingerprints.ts).",
+    "streamingMethods": "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): the client cannot tell a streamed reply from a whole one, so the backend uses this list."
+  }
+}

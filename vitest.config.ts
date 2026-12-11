@@ -19,6 +19,8 @@ export default defineConfig({
         "src/test-support/**",
         // Process entry point: reads the environment and wires everything together.
         "src/index.ts",
+        // Generated from Orca by scripts/vendor-orca-client; checked by npm run vendor:check.
+        "src/backend/native/vendored/**",
       ],
       reporter: ["text-summary"],
       thresholds: {

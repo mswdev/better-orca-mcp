@@ -1,0 +1,149 @@
+import type { Metafile } from "esbuild";
+import { describe, expect, it } from "vitest";
+import {
+  BUNDLE_BUDGET_BYTES,
+  checkBundle,
+  electronImports,
+  environmentReads,
+  localPaths,
+  mainProcessInputs,
+  oversize,
+  unexpectedExternals,
+} from "./bundle-checks.js";
+
+const LOCATION = { checkout: "/path/to/orca-checkout", repositoryRoot: "/path/to/repository" };
+
+/** A metafile with the given inputs (each with its imports) and output imports. */
+function metafile(
+  inputs: Record<string, string[]>,
+  outputImports: { path: string; external: boolean }[] = [],
+): Metafile {
+  const metafileInputs = Object.fromEntries(
+    Object.entries(inputs).map(([name, imports]) => [
+      name,
+      { bytes: 1, imports: imports.map((path) => ({ path, kind: "import-statement" })) },
+    ]),
+  );
+  const output = { bytes: 1, inputs: {}, imports: outputImports, exports: [] };
+  return { inputs: metafileInputs, outputs: { "out.js": output } } as unknown as Metafile;
+}
+
+describe("mainProcessInputs", () => {
+  it("allows the two daemon path helpers and refuses any other main-process input", () => {
+    const built = metafile({
+      "src/main/daemon/endpoint/publication/daemon-socket-endpoint-path.ts": [],
+      "src/main/daemon/endpoint/publication/daemon-private-file-modes.ts": [],
+      "src/main/runtime/rpc/server.ts": [],
+      "src/shared/remote-runtime/client.ts": [],
+    });
+
+    expect(mainProcessInputs(built)).toEqual([
+      "input from Orca's main process: src/main/runtime/rpc/server.ts",
+    ]);
+  });
+});
+
+describe("electronImports", () => {
+  it("finds electron among the inputs' imports and in the output text", () => {
+    const built = metafile({ "src/shared/a.ts": ["electron", "@electron/remote", "node:fs"] });
+
+    const problems = electronImports({ code: 'const e = require("electron");', metafile: built });
+
+    expect(problems).toEqual([
+      "electron import: electron",
+      "electron import: @electron/remote",
+      "electron import in the output",
+    ]);
+  });
+
+  it("passes a bundle without electron", () => {
+    expect(
+      electronImports({ code: "const fs = 1;", metafile: metafile({ "src/a.ts": ["node:fs"] }) }),
+    ).toEqual([]);
+  });
+});
+
+describe("unexpectedExternals", () => {
+  it("allows Node modules and the locked packages, and refuses anything else", () => {
+    const built = metafile({}, [
+      { path: "node:fs", external: true },
+      { path: "crypto", external: true },
+      { path: "ws", external: true },
+      { path: "zod/v4", external: true },
+      { path: "tweetnacl", external: true },
+      { path: "left-pad", external: true },
+      { path: "@scope/thing/sub", external: true },
+      { path: "./bundled.js", external: false },
+    ]);
+
+    expect(unexpectedExternals(built)).toEqual([
+      "unexpected external: left-pad",
+      "unexpected external: @scope/thing/sub",
+    ]);
+  });
+});
+
+describe("localPaths", () => {
+  it("finds quoted absolute paths, home paths and the build's own paths", () => {
+    const code = [
+      'const a = "/etc/orca.conf";',
+      'const b = "C:\\\\tools\\\\orca";',
+      "// see /home/someone/notes",
+      `const c = "${LOCATION.checkout}/src/x.ts";`,
+    ].join("\n");
+
+    const problems = localPaths(code, LOCATION);
+
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        "local or absolute path in the output: /etc/orca.conf",
+        "local or absolute path in the output: /home/someone",
+        `local or absolute path in the output: ${LOCATION.checkout}`,
+      ]),
+    );
+  });
+
+  it("allows Orca's daemon socket prefix and relative text", () => {
+    const code = 'const dir = "/tmp/.orca-daemon-"; const rel = "./file.js";';
+
+    expect(localPaths(code, LOCATION)).toEqual([]);
+  });
+});
+
+describe("environmentReads", () => {
+  it("allows the listed variables and refuses others and whole-object use", () => {
+    const code = [
+      "process.env.CODEX_SANDBOX",
+      "process.env.ORCA_DISABLE_MOBILE_COMPRESSED_FRAMES",
+      "process.env.ORCA_ENVIRONMENT",
+      "process?.env?.ORCA_PAIRING_CODE",
+      "const all = process.env;",
+    ].join("\n");
+
+    expect(environmentReads(code)).toEqual([
+      "environment read outside the allow-list: ORCA_ENVIRONMENT",
+      "environment read outside the allow-list: ORCA_PAIRING_CODE",
+      "environment read outside the allow-list: process.env",
+    ]);
+  });
+});
+
+describe("oversize", () => {
+  it("refuses a bundle over the budget", () => {
+    expect(oversize("x".repeat(BUNDLE_BUDGET_BYTES))).toEqual([]);
+    expect(oversize("x".repeat(BUNDLE_BUDGET_BYTES + 1))).toHaveLength(1);
+  });
+});
+
+describe("checkBundle", () => {
+  it("passes a clean bundle and collects every problem of a bad one", () => {
+    const clean = {
+      code: 'import { WebSocket } from "ws";',
+      metafile: metafile({ "src/shared/a.ts": ["ws"] }),
+    };
+    const bad = { code: 'process.env.HOME; "/etc/x"', metafile: metafile({ "src/main/x.ts": [] }) };
+
+    expect(checkBundle(clean, LOCATION)).toEqual([]);
+    expect(checkBundle(bad, LOCATION)).toHaveLength(3);
+  });
+});
