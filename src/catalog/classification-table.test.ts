@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { isBackendOwnedFlag, TARGET_SELECTION_FLAG_NAMES } from "./backend-handling.js";
 import type { ClassificationEntry, RuleFlag } from "./classification-row.js";
-import { CLASSIFICATION_FAMILIES, CLASSIFICATION_TABLE } from "./classification-table.js";
+import {
+  CLASSIFICATION_FAMILIES,
+  CLASSIFICATION_TABLE,
+  RPC_CLASSIFICATION_FAMILIES,
+} from "./classification-table.js";
 import { getCliCatalog } from "./cli-catalog.js";
 import { findLocalPathFlags } from "./local-path-flags.js";
 import { isOperationClass, parseOperationAddress } from "./operation.js";
@@ -74,14 +78,28 @@ describe("CLASSIFICATION_TABLE", () => {
     expect(unfit).toEqual([]);
   });
 
-  it("orders its rows by family, then by operation", () => {
-    const names = CLASSIFICATION_FAMILIES.map((family) => family.name);
-    const expected = CLASSIFICATION_FAMILIES.flatMap((family) =>
-      family.rows.map((row) => row.operation).sort(),
-    );
+  it("orders its rows by family, CLI families first, then by operation", () => {
+    const families = [...CLASSIFICATION_FAMILIES, ...RPC_CLASSIFICATION_FAMILIES];
+    const expected = families.flatMap((family) => family.rows.map((row) => row.operation).sort());
 
-    expect(names).toEqual([...names].sort());
+    for (const list of [CLASSIFICATION_FAMILIES, RPC_CLASSIFICATION_FAMILIES]) {
+      const names = list.map((family) => family.name);
+      expect(names).toEqual([...names].sort());
+    }
     expect(CLASSIFICATION_TABLE.map((row) => row.operation)).toEqual(expected);
+  });
+
+  it("keeps each surface's rows in its own families", () => {
+    const misplaced = [
+      ...CLASSIFICATION_FAMILIES.flatMap((family) =>
+        family.rows.filter((row) => !row.operation.startsWith("cli:")),
+      ),
+      ...RPC_CLASSIFICATION_FAMILIES.flatMap((family) =>
+        family.rows.filter((row) => !row.operation.startsWith("rpc:")),
+      ),
+    ];
+
+    expect(misplaced.map((row) => row.operation)).toEqual([]);
   });
 
   it("classes every command path, alias and pre-parser entry point at the pin (default deny)", () => {
@@ -175,7 +193,13 @@ describe("argument rules", () => {
   });
 
   it("give every read row a rule, so no flag of a read command is trusted by default", () => {
-    const readRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "read");
+    // Runtime-method rows carry no rule: a method is classed at the strictest class its parameters
+    // allow. The parameter-reach table reviews every switch of a read method and every parameter
+    // whose name says it selects, names a path, carries a secret or names a command; other
+    // parameters (ids, cursors, limits, queries) are not reviewed one by one.
+    const readRows = CLASSIFICATION_TABLE.filter(
+      (row) => row.operationClass === "read" && row.operation.startsWith("cli:"),
+    );
 
     const unruled = readRows.filter((row) => row.argumentRule === undefined);
 

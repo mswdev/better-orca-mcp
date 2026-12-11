@@ -329,6 +329,30 @@
       "request": "mcp stdio bridge",
       "expected": ["mcp stdio-bridge"],
       "includeRefused": true
+    },
+    {
+      "request": "show the diff of a changed file in my worktree",
+      "expected": ["rpc:git.diff", "rpc:git.branchDiff"]
+    },
+    {
+      "request": "list the files in a worktree folder",
+      "expected": ["rpc:files.readDir", "rpc:files.listAll", "rpc:files.list"]
+    },
+    {
+      "request": "subscribe to agent status updates",
+      "expected": ["rpc:agentSession.subscribeStatus"]
+    },
+    {
+      "request": "read a file's contents from a worktree",
+      "expected": ["rpc:files.read", "rpc:files.readChunk", "rpc:files.readPreview"]
+    },
+    {
+      "request": "show git blame for a file",
+      "expected": ["rpc:git.blame"]
+    },
+    {
+      "request": "show a worktree's commit history",
+      "expected": ["rpc:git.history"]
     }
   ]
 }

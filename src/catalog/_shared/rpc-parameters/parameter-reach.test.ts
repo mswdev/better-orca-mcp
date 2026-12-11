@@ -1,0 +1,602 @@
+import { describe, expect, it } from "vitest";
+import { CLASSIFICATION_TABLE } from "../../classification-table.js";
+import type { OperationClass } from "../../operation.js";
+import { getRpcCatalog } from "../rpc-catalog.js";
+import { COMMON_SELECTORS, findParameterReach, RPC_PARAMETER_REACH } from "./parameter-reach.js";
+import { PATH_SCOPES, type RpcParameterReach } from "./reach-row.js";
+
+const catalog = getRpcCatalog();
+const RPC_PREFIX = "rpc:";
+
+/** Each classified runtime method's class, by method name. */
+const CLASSES: ReadonlyMap<string, OperationClass> = new Map(
+  CLASSIFICATION_TABLE.filter((entry) => entry.operation.startsWith(RPC_PREFIX)).map((entry) => [
+    entry.operation.slice(RPC_PREFIX.length),
+    entry.operationClass,
+  ]),
+);
+
+/** Parameter names that look like a selector, a path, a secret or a command. */
+const CANDIDATE_NAMES = [
+  /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i,
+  /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination)$/i,
+  /(token|tokens|secret|secrets|password|apikey|credential|credentials|literalvalue|pairingcode|privatekey|passphrase|cookie|cookies|env|auth|authorization|headers|^key|^code)$/i,
+  /(command|commands|cmd|cmdoverrides|commandoverride|script|scripts|hook|hooks|args|argv)$/i,
+];
+
+/**
+ * Parameters whose names match a candidate pattern but that reach nothing, reviewed at the pin.
+ * Each is `method parameter`, with why.
+ */
+const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "agentSession.conversationCommand command":
+    "an agent conversation command name, such as compact, not a host command",
+  "agentSession.setOption key": "the name of the chat option to set",
+  "browser.back expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.check expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.click expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.clientHost.attach pageInventory[].currentUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.commandResult result.expectedUrlMismatch.actualUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.commandResult result.expectedUrlMismatch.expectedUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.fileChannel.begin documentUrl":
+    "the page's address, recorded with the download",
+  "browser.clientHost.pageMetadata faviconUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.pageMetadata url":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.cookie.delete url": "chooses which cookie is deleted; nothing is fetched",
+  "browser.cookie.get url": "chooses which cookies are returned; nothing is fetched",
+  "browser.cookie.set path": "a cookie's path attribute, not a file",
+  "browser.dblclick expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dialogAccept expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dialogDismiss expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.download expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.drag expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dropFiles expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.eval expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.fill expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.find expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.focus expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.forward expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.goto expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.grab.viewportBridge token":
+    "pairs a viewer's overlay messages with its own bridge; not a credential",
+  "browser.hover expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keyboardInsertText expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keypress expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keypress key": "a key name, not a secret",
+  "browser.mouseClick expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseDown expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseMove expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseUp expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseWheel expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.profileImportFromBrowser supportsPartitionSkippedCookies":
+    "says the client can show skipped cookies; not a secret",
+  "browser.reload expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.scroll expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.scrollIntoView expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.select expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.selectAll expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.get key": "a storage entry's name, not a secret",
+  "browser.storage.local.set expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.set key": "a storage entry's name, not a secret",
+  "browser.storage.session.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.session.get key": "a storage entry's name, not a secret",
+  "browser.storage.session.set expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.session.set key": "a storage entry's name, not a secret",
+  "browser.type expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.upload expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.wait url": "a URL pattern the page must reach; nothing is fetched",
+  "computer.hotkey key": "the key or key combination to press, not a secret",
+  "computer.pressKey key": "the key or key combination to press, not a secret",
+  "files.listAll excludePaths": "a glob that filters names out of the listing",
+  "files.open relativePath": "opens a tab; the editor reads the file later through files.read",
+  "files.openDiff oldPath": "opens a tab; the editor reads the file later through files.read",
+  "files.openDiff relativePath": "opens a tab; the editor reads the file later through files.read",
+  "files.readDir after.isDirectory": "a paging cursor flag",
+  "files.searchPaths excludePaths": "a glob that filters names out of the listing",
+  "folderWorkspace.delete allowFailedArchiveHook":
+    "a switch that tolerates a failed hook; it runs nothing itself",
+  "folderWorkspace.update updates.deliveredDiffCommentSnapshots[].filePath":
+    "stored review data that names a file; nothing is opened",
+  "folderWorkspace.update updates.diffCommentsBase[].filePath":
+    "stored review data that names a file; nothing is opened",
+  "folderWorkspace.update updates.diffCommentsBase[].oldPath":
+    "stored review data that names a file; nothing is opened",
+  "folderWorkspace.update updates.diffComments[].filePath":
+    "stored review data that names a file; nothing is opened",
+  "folderWorkspace.update updates.diffComments[].oldPath":
+    "stored review data that names a file; nothing is opened",
+  "git.history historyToken": "a paging cursor, not a credential",
+  "git.remoteFileUrl relativePath": "builds a web URL for the file; nothing is opened",
+  "github.addPRReviewComment path": "a file path in the pull request at GitHub, not on disk",
+  "github.addPRReviewCommentReply path": "a file path in the pull request at GitHub, not on disk",
+  "github.prCheckDetails url": "echoed back in the answer; never fetched",
+  "github.prFileContents oldPath": "a file path in the pull request at GitHub, not on disk",
+  "github.prFileContents path": "a file path in the pull request at GitHub, not on disk",
+  "github.setPRFileViewed path": "a file path in the pull request at GitHub, not on disk",
+  "gitlab.addIssueComment projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.addMRComment projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.addMRInlineComment input.oldPath": "a project or file path at GitLab, not on disk",
+  "gitlab.addMRInlineComment input.path": "a project or file path at GitLab, not on disk",
+  "gitlab.addMRInlineComment projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.jobTrace projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.mergeMR projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.resolveMRDiscussion projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.retryJob projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.updateIssue projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.updateMR projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.updateMRReviewers projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.updateMRState projectRef.path": "a project or file path at GitLab, not on disk",
+  "gitlab.workItemByPath path": "a project or file path at GitLab, not on disk",
+  "gitlab.workItemDetails projectRef.path": "a project or file path at GitLab, not on disk",
+  "google.bot.set basedOn.on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.bot.set on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.calendar.list pageToken": "a paging cursor, not a credential",
+  "google.docs.comment on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.drive.list folder":
+    "a Drive folder to list or move into, not a path on disk; the move's class already covers its sharing",
+  "google.drive.list pageToken": "a paging cursor, not a credential",
+  "google.drive.move folder":
+    "a Drive folder to list or move into, not a path on disk; the move's class already covers its sharing",
+  "google.drive.search pageToken": "a paging cursor, not a credential",
+  "google.gmail.search pageToken": "a paging cursor, not a credential",
+  "google.sheets.upsert key": "the column that identifies the row, not a secret",
+  "jira.addIssueComment key": "a Jira issue key, not a credential",
+  "jira.getIssue key": "a Jira issue key, not a credential",
+  "jira.getIssueStream key": "a Jira issue key, not a credential",
+  "jira.issueComments key": "a Jira issue key, not a credential",
+  "jira.issueCommentsStream key": "a Jira issue key, not a credential",
+  "jira.listAssignableUsers key": "a Jira issue key, not a credential",
+  "jira.listTransitions key": "a Jira issue key, not a credential",
+  "jira.lookupIssueSummary key": "a Jira issue key, not a credential",
+  "jira.updateIssue key": "a Jira issue key, not a credential",
+  "linear.issueAttachLink url": "a link Linear stores on the issue; Orca does not open it",
+  "orchestration.ask compatibilityCliCommand": "only text in the hints the reply shows",
+  "orchestration.ask compatibilityWindowsCommand": "only text in the hints the reply shows",
+  "orchestration.check compatibilityCliCommand": "only text in the hints the reply shows",
+  "orchestration.federationAck settlements[].lifecycle.code":
+    "a lifecycle status code the remote runtime reports",
+  "project.setSecretBinding profile": "a secret provider profile name",
+  "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
+    "an AWS profile name",
+  "session.tabs.createTerminal resumeProviderSession.key":
+    "names which provider field holds the session id, such as session_id",
+  "session.tabs.openFile oldPath":
+    "opens a tab; the editor reads the file later through files.read",
+  "session.tabs.openFile relativePath":
+    "opens a tab; the editor reads the file later through files.read",
+  "session.tabs.updatePaneLayout root": "the root of a pane layout tree, not a path",
+  "terminal.ackOutput streamToken":
+    "a cursor into the caller's own output stream, not a credential",
+  "terminal.adoptOrphans topology.tabs[].root": "the root of a pane layout tree, not a path",
+  "terminal.create resumeProviderSession.key":
+    "names which provider field holds the session id, such as session_id",
+  "terminal.ensureAgentSession providerSession.key":
+    "names which provider field holds the session id, such as session_id",
+  "terminal.split inheritCwd": "an object; its fallback is the folder the split terminal starts in",
+  "terminal.subscribe resume.streamToken":
+    "a cursor into the caller's own output stream, not a credential",
+  "webhooks.check filters.where[].path": "a path into a call's JSON payload, not a file",
+  "worktree.rm allowFailedArchiveHook":
+    "a switch that tolerates a failed hook; it runs nothing itself",
+  "worktree.set deliveredDiffCommentSnapshots[].filePath":
+    "stored review data that names a file; nothing is opened",
+  "worktree.set diffCommentsBase[].filePath":
+    "stored review data that names a file; nothing is opened",
+  "worktree.set diffCommentsBase[].oldPath":
+    "stored review data that names a file; nothing is opened",
+  "worktree.set diffComments[].filePath": "stored review data that names a file; nothing is opened",
+  "worktree.set diffComments[].oldPath": "stored review data that names a file; nothing is opened",
+  "worktree.set mobileDiffReview.files": "stored review state keyed by file; nothing is opened",
+  "worktree.set mobileDiffReview.files{}.filePath":
+    "stored review data that names a file; nothing is opened",
+  "worktree.set mobileDiffReview.files{}.key":
+    "stored review state keyed by file; nothing is opened",
+  "worktree.set mobileDiffReview.files{}.oldPath":
+    "stored review data that names a file; nothing is opened",
+};
+
+/**
+ * Every boolean and enum parameter of a method classed `read`, reviewed at the pin: none raises
+ * the method's class. A switch that would is a row in the table instead, and its method is not
+ * `read`.
+ */
+const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
+  "agent.list": ["state"],
+  "agentSession.find": ["firstOnly", "foldSearchVariants"],
+  "agentSession.history": ["direction"],
+  "agentSession.subscribe": ["capabilities.liveTextViewer.shown"],
+  "agentSession.subscribeTurnCompletions": ["includePrompts"],
+  "aiVault.listSessions": ["includeAntigravityIdeSessions", "unlimited", "force", "scopeOnly"],
+  "browser.grab.pickedPresent": ["interactive"],
+  "files.listAll": ["includeIgnored", "followSymlinks"],
+  "files.readDir": ["followSymlinks", "after.isDirectory"],
+  "files.readDocPreviewChunk": ["media"],
+  "files.search": ["caseSensitive", "wholeWord", "useRegex"],
+  "files.searchPaths": ["allowLegacyIncludeIgnored", "includeIgnored", "followSymlinks"],
+  "files.stat": ["followSymlinks"],
+  "files.watch": ["batchCadence"],
+  "git.branchDiff": ["encoding.fileEncoding", "encoding.guessFileEncoding"],
+  "git.commitDiff": ["encoding.fileEncoding", "encoding.guessFileEncoding"],
+  "git.diff": [
+    "staged",
+    "compareAgainstHead",
+    "encoding.fileEncoding",
+    "encoding.guessFileEncoding",
+  ],
+  "git.history": ["branchOnly", "branchListOnly"],
+  "git.status": [
+    "includeIgnored",
+    "includeLineStats",
+    "bypassEffectiveUpstreamNegativeCache",
+    "reuseLineStats",
+  ],
+  "git.submoduleStatus": ["area"],
+  "git.taskFolderMemberDiff": ["untracked"],
+  "git.upstreamStatus": ["pushTarget.remoteCreated"],
+  "github.listBindableAccounts": ["refreshCapability"],
+  "github.listWorkItems": ["noCache"],
+  "github.prChecks": ["noCache", "userRefresh"],
+  "github.prFileContents": ["status"],
+  "github.prForBranch": [
+    "userRefresh",
+    "acceptRevalidationOnly",
+    "selected",
+    "acceptMergedFallbackPR",
+  ],
+  "github.project.listViews": ["ownerType"],
+  "github.project.viewTable": ["ownerType"],
+  "github.rateLimit": ["force"],
+  "github.repoIssueSource": ["preference"],
+  "github.workItem": ["type"],
+  "github.workItemByOwnerRepo": ["type", "preview"],
+  "gitlab.listMRs": ["state", "involvement"],
+  "gitlab.listWorkItems": ["state"],
+  "hostedReview.forBranch": ["force", "userRefresh", "reportReadOutcome", "active"],
+  "jira.getIssue": ["strict"],
+  "jira.getIssueStream": ["strict"],
+  "jira.issueComments": ["strict"],
+  "jira.issueCommentsStream": ["strict"],
+  "jira.listAssignableUsers": ["strict"],
+  "jira.listCreateFields": ["strict"],
+  "jira.listIssueTypes": ["strict"],
+  "jira.listIssues": ["filter", "strict", "filters.currentSprint"],
+  "jira.listPriorities": ["strict"],
+  "jira.listProjects": ["strict"],
+  "jira.listTransitions": ["strict"],
+  "jira.lookupIssueSummary": ["strict"],
+  "jira.searchIssues": ["strict"],
+  "jira.testConnection": ["strict"],
+  "linear.agentIssueList": ["filter"],
+  "linear.getCustomView": ["model", "force"],
+  "linear.getProject": ["force"],
+  "linear.listCustomViewIssues": ["force"],
+  "linear.listCustomViewProjects": ["force"],
+  "linear.listCustomViews": ["model", "force"],
+  "linear.listIssues": ["orderBy", "includeArchived", "filter"],
+  "linear.listProjectIssues": ["force"],
+  "linear.listProjects": ["force"],
+  "linear.mcpListIssues": ["orderBy", "includeArchived"],
+  "orchestration.dispatchShow": ["preamble", "devMode"],
+  "orchestration.federationFleetSnapshot": ["includeModelWait"],
+  "orchestration.federationPull": ["replayUnacknowledged"],
+  "orchestration.federationReadOutput": ["source"],
+  "orchestration.gateList": ["status"],
+  "orchestration.runShow": ["removed"],
+  "orchestration.taskList": ["status", "ready", "brief"],
+  "orchestration.workerDockSubscribe": ["includeRows", "currentOnly"],
+  "orchestration.workerRead": ["source"],
+  "preflight.check": ["force"],
+  "preflight.installedAgents": ["configuredWindowsRuntime"],
+  "terminal.inspectProcess": ["scanChildProcesses"],
+  "terminal.read": ["screen"],
+  "terminal.resolveActive": ["requireUnambiguous"],
+  "webhooks.check": ["filters.where[].op"],
+  "worktree.detectedList": ["acceptRepoCatalogKind"],
+  "worktree.listRetiredNames": ["acceptRepoCatalogKind"],
+  "worktree.ps": ["acceptRowDelta", "supportsWorktreeVisibilitySourceDefaults", "includeAgentWait"],
+  "worktree.resolveCallerParent": ["cwdParentAmbiguous"],
+  "worktree.show": ["matchFolderWorkspaces"],
+};
+
+/** Each class's rank for tier purposes: a tier that allows one class of a rank allows them all. */
+const TIER_RANK: Readonly<Record<OperationClass, number>> = {
+  read: 0,
+  message: 1,
+  write: 2,
+  exec: 2,
+  admin: 2,
+  self: 2,
+  destructive: 3,
+};
+
+/** One JSON Schema object, as the generated catalog holds it. */
+type Schema = Readonly<Record<string, unknown>>;
+
+/** The value as a schema object, or `undefined`. */
+function asSchema(value: unknown): Schema | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Schema)
+    : undefined;
+}
+
+/** The schemas nested in a schema without a property name, with the prefix each one adds. */
+function nestedSchemas(schema: Schema, prefix: string): readonly [unknown, string][] {
+  const branches = ["anyOf", "oneOf", "allOf"].flatMap((key) => {
+    const value = schema[key];
+    return Array.isArray(value) ? value.map((branch): [unknown, string] => [branch, prefix]) : [];
+  });
+  const items: [unknown, string][] = schema.items ? [[schema.items, `${prefix}[]`]] : [];
+  const map: [unknown, string][] = asSchema(schema.additionalProperties)
+    ? [[schema.additionalProperties, `${prefix}{}`]]
+    : [];
+  return [...branches, ...items, ...map];
+}
+
+/** Every property in a schema, as `[path, schema]`, with `.`, `[]` and `{}` as in the table. */
+function schemaEntries(value: unknown, prefix = ""): [string, Schema][] {
+  const schema = asSchema(value);
+  if (!schema) {
+    return [];
+  }
+  const properties = Object.entries(asSchema(schema.properties) ?? {});
+  const named = properties.flatMap(([name, child]): [string, Schema][] => {
+    const path = prefix ? `${prefix}.${name}` : name;
+    return [[path, asSchema(child) ?? {}], ...schemaEntries(child, path)];
+  });
+  const nested = nestedSchemas(schema, prefix).flatMap(([child, path]) =>
+    schemaEntries(child, path),
+  );
+  return [...named, ...nested];
+}
+
+/** A method's parameter entries, or none when Orca declares no schema. */
+function methodEntries(method: string): [string, Schema][] {
+  const params = catalog.findMethod(method)?.params;
+  return params?.kind === "schema" ? schemaEntries(params.jsonSchema) : [];
+}
+
+/** A property path's last name, without `[]` or `{}`. */
+function leafName(path: string): string {
+  return (path.split(".").at(-1) ?? path).replace(/\[\]|\{\}/g, "");
+}
+
+/**
+ * True when the schema is a boolean or a fixed set of values, alone or with null: `type` may list
+ * `boolean`, and every non-null branch of an `anyOf` may be a switch or a single constant.
+ */
+function isSwitch(schema: Schema): boolean {
+  const types: unknown[] = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (types.includes("boolean") || Array.isArray(schema.enum)) {
+    return true;
+  }
+  const branches = Array.isArray(schema.anyOf) ? schema.anyOf.map(asSchema) : [];
+  const choices = branches.filter((branch) => branch?.type !== "null");
+  return (
+    choices.length > 0 &&
+    choices.every((branch) => branch !== undefined && ("const" in branch || isSwitch(branch)))
+  );
+}
+
+/** `method parameter`, the key both reviewed lists use. */
+function keyOf(method: string, parameter: string): string {
+  return `${method} ${parameter}`;
+}
+
+/** Every candidate parameter of every classified method. */
+function candidateKeys(): string[] {
+  return [...CLASSES.keys()].flatMap((method) =>
+    [...new Set(methodEntries(method).map(([path]) => path))]
+      .filter((path) => !(leafName(path) in COMMON_SELECTORS))
+      .filter((path) => CANDIDATE_NAMES.some((pattern) => pattern.test(leafName(path))))
+      .map((path) => keyOf(method, path)),
+  );
+}
+
+/** The class of a row's method. */
+function classOf(row: RpcParameterReach): OperationClass | undefined {
+  return CLASSES.get(row.method);
+}
+
+/** The rows that match, as keys, for a readable failure. */
+function keysWhere(predicate: (row: RpcParameterReach) => boolean): string[] {
+  return RPC_PARAMETER_REACH.filter(predicate).map((row) => keyOf(row.method, row.parameter));
+}
+
+describe("RPC_PARAMETER_REACH", () => {
+  it("names only classified methods and parameters they take", () => {
+    const unknown = keysWhere(
+      (row) => !methodEntries(row.method).some(([path]) => path === row.parameter) || !classOf(row),
+    );
+
+    expect(unknown).toEqual([]);
+  });
+
+  it("lists each parameter once", () => {
+    const keys = RPC_PARAMETER_REACH.map((row) => keyOf(row.method, row.parameter));
+
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("covers every candidate parameter of a classified method, as a row or reviewed", () => {
+    const candidates = candidateKeys();
+    const listed = new Set(keysWhere(() => true));
+
+    const unreviewed = candidates.filter(
+      (key) => !listed.has(key) && !(key in REVIEWED_NOT_REACHING),
+    );
+    const stale = Object.keys(REVIEWED_NOT_REACHING).filter((key) => !candidates.includes(key));
+    const both = Object.keys(REVIEWED_NOT_REACHING).filter((key) => listed.has(key));
+
+    expect(unreviewed).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(both).toEqual([]);
+  });
+
+  it("gives every row a source in the Orca repository", () => {
+    expect(keysWhere((row) => !row.source.startsWith("src/"))).toEqual([]);
+  });
+
+  it("keeps a method that writes a path or starts a process in it off read", () => {
+    const offending = keysWhere(
+      (row) => (row.access === "write" || row.access === "run-in") && classOf(row) === "read",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("keeps a method that opens a host path off read", () => {
+    const hostScopes = new Set(["host", "ssh-host"]);
+
+    const offending = keysWhere(
+      (row) => hostScopes.has(row.scope ?? "") && row.access !== "probe" && classOf(row) === "read",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("keeps a method that reaches another machine off read", () => {
+    const offending = keysWhere(
+      (row) => row.selector === "other-machine" && classOf(row) === "read",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("keeps a method that takes a secret off read, unless the secret only says who the caller is", () => {
+    const offending = keysWhere(
+      (row) => row.kind === "secret" && row.callerOnly !== true && classOf(row) === "read",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("marks only secrets as saying who the caller is", () => {
+    expect(keysWhere((row) => row.callerOnly === true && row.kind !== "secret")).toEqual([]);
+  });
+
+  it("classes a method that runs a caller-named command as exec, admin or destructive", () => {
+    const running = new Set<OperationClass>(["exec", "admin", "destructive"]);
+
+    const offending = keysWhere(
+      (row) => row.kind === "command" && !running.has(classOf(row) ?? "read"),
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("classes a method at least as high as each of its switches", () => {
+    const offending = keysWhere(
+      (row) =>
+        row.raisesTo !== undefined && TIER_RANK[classOf(row) ?? "read"] < TIER_RANK[row.raisesTo],
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("classes a write through a link that can leave the worktree as exec or destructive", () => {
+    const offending = keysWhere(
+      (row) =>
+        row.access === "write" &&
+        PATH_SCOPES[row.scope ?? "host"].links === "followed" &&
+        classOf(row) !== "exec" &&
+        classOf(row) !== "destructive",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("says whether a relative path refuses `..` and follows links, with a source", () => {
+    const relative = Object.values(PATH_SCOPES).filter((scope) => scope.absoluteRefused);
+
+    expect(relative.every((scope) => scope.parentRefused && scope.source.startsWith("src/"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("REVIEWED_READ_SWITCHES", () => {
+  it("lists every boolean and enum parameter of a method classed read", () => {
+    const found = Object.fromEntries(
+      [...CLASSES]
+        .filter(([, operationClass]) => operationClass === "read")
+        .map(([method]) => [
+          method,
+          [
+            ...new Set(
+              methodEntries(method)
+                .filter(([, schema]) => isSwitch(schema))
+                .map(([path]) => path),
+            ),
+          ],
+        ])
+        .filter(([, paths]) => paths.length > 0),
+    );
+
+    expect(found).toEqual(REVIEWED_READ_SWITCHES);
+  });
+});
+
+describe("COMMON_SELECTORS", () => {
+  it("names parameters that classified methods take", () => {
+    const taken = new Set(
+      [...CLASSES.keys()].flatMap((method) => methodEntries(method).map(([path]) => path)),
+    );
+
+    expect(Object.keys(COMMON_SELECTORS).filter((name) => !taken.has(name))).toEqual([]);
+  });
+});
+
+describe("findParameterReach", () => {
+  it("finds the rows of one method", () => {
+    const rows = findParameterReach("git.push");
+
+    expect(rows.map((row) => row.parameter)).toContain("forceWithLease");
+    expect(rows.every((row) => row.method === "git.push")).toBe(true);
+  });
+
+  it("finds no rows for a method without any", () => {
+    expect(findParameterReach("status.get")).toEqual([]);
+  });
+});
