@@ -49,6 +49,12 @@ const STRING_TERMINATOR = `${ESCAPE}\\`;
 /** Bracketed-paste markers Orca may wrap typed text in. */
 const PASTE_MARKERS = [`${ESCAPE}[200~`, `${ESCAPE}[201~`];
 const ENTER = "\r";
+/**
+ * Shows the cursor. Claude shows it once its composer has redrawn typed input, and Orca waits for
+ * it (then a quiet spell) before pressing Enter on a pasted prompt, up to an 8 s cap
+ * (`CLAUDE_AGENT_PROMPT_RENDER_MARKER` in `src/main/runtime/terminal/input/terminal-agent-prompt-render.ts`).
+ */
+const SHOW_CURSOR = `${ESCAPE}[?25h`;
 
 /** Removes bracketed-paste markers, which are framing, not prompt text. */
 function withoutPasteMarkers(text: string): string {
@@ -257,6 +263,7 @@ async function askForAnswer(kind: "permission" | "question"): Promise<void> {
 async function receiveInput(chunk: Buffer): Promise<void> {
   const text = chunk.toString("utf8");
   printRecord("typed", text);
+  process.stdout.write(SHOW_CURSOR);
   if (session.pending === "answer") {
     session.pending = "none";
     await finishTurn("Stub answered: the person replied.");
