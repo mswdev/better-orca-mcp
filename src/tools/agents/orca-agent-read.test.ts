@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CliArgs } from "../../backend/request.js";
 import type { ResolvedAgent } from "../../policy/access/agents/agent-resolution.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
-import { recordedAgentRows, recordedUuid } from "../../test-support/agents/recorded-answers.js";
+import {
+  loadRecordedResult,
+  recordedAgentRows,
+  recordedUuid,
+} from "../../test-support/agents/recorded-answers.js";
 import {
   agentGate,
   matchingPsRow,
@@ -121,6 +125,25 @@ describe("orca_agent_read", () => {
         ],
       },
     });
+  });
+
+  it("marks the error a cut-short turn ended with, as recorded from Orca", async () => {
+    const aborted = loadRecordedResult("agent-read-chat-aborted");
+    const gate = chatsAndTerminalGate({
+      alpha: { agents: CHATS, overrides: { "agent read": (call) => succeeded(call, aborted) } },
+    });
+
+    const result = await callRead(gate, { agent: CHAT_REFERENCE });
+
+    expect(outputOf(result).conversation).toMatchObject({
+      limited: false,
+      entries: [
+        { kind: "message", role: "user" },
+        { kind: "message", role: "assistant" },
+        { kind: "error", failedTurn: true, untrusted: { text: "Stub run aborted on purpose." } },
+      ],
+    });
+    expect(outputOf(result).conversation).not.toHaveProperty("unreadableEntryCount");
   });
 
   it("resolves with two calls, then reads by the agent's own id with the caller's limit", async () => {

@@ -220,7 +220,7 @@ describe("orca_fleet_status", () => {
     );
 
     const output = outputOf(result);
-    expect(JSON.stringify(result.content).length).toBeLessThanOrEqual(4096 * 2);
+    expect(resultBytes(toolResult(output))).toBeLessThanOrEqual(4096);
     expect(output.cut).toBe(true);
     expect(output.machinesNotShown).toBeGreaterThan(0);
     expect(output.seeMore).toEqual([SEE_MORE_WAITING, SEE_MORE_MACHINES]);

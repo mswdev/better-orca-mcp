@@ -130,37 +130,40 @@ export function toScreen(answer: TerminalScreenAnswer): Screen {
 /** One entry: its kind and flags as words, its text and tool names as untrusted text. */
 function toConversationEntry(entry: AgentReadEntry): ConversationEntry {
   const shortened = entry.shortened === true || isLongerThanBound(entry);
-  const base = { ...(shortened ? { shortened: true as const } : {}) };
+  const mark = shortened ? { shortened: true as const } : {};
   switch (entry.kind) {
     case "message":
-      return {
-        kind: entry.kind,
-        role: toKeyword(entry.role),
-        ...base,
-        untrusted: { text: textOf(entry.text), ...toolNamesOf(entry.tools) },
-      };
+      return { ...messageEntry(entry), ...mark };
     case "tool":
-      return {
-        kind: entry.kind,
-        ...(entry.state === undefined ? {} : { toolState: toKeyword(entry.state) }),
-        ...base,
-        untrusted: toolNamesOf([entry]),
-      };
+      return { ...toolEntry(entry), ...mark };
     case "error":
-      return {
-        kind: entry.kind,
-        failedTurn: true,
-        ...base,
-        untrusted: { text: textOf(entry.text) },
-      };
+      return { kind: "error", failedTurn: true, ...mark, untrusted: { text: textOf(entry.text) } };
     default:
       return {
         kind: entry.kind,
         pending: entry.pending,
-        ...base,
+        ...mark,
         untrusted: { text: textOf(entry.text) },
       };
   }
+}
+
+/** A message: who wrote it, its text and the tools it called. */
+function messageEntry(entry: Extract<AgentReadEntry, { kind: "message" }>): ConversationEntry {
+  return {
+    kind: "message",
+    role: toKeyword(entry.role),
+    untrusted: { text: textOf(entry.text), ...toolNamesOf(entry.tools) },
+  };
+}
+
+/** A tool call: its state, when Orca says, and its name. */
+function toolEntry(entry: Extract<AgentReadEntry, { kind: "tool" }>): ConversationEntry {
+  return {
+    kind: "tool",
+    ...(entry.state === undefined ? {} : { toolState: toKeyword(entry.state) }),
+    untrusted: toolNamesOf([entry]),
+  };
 }
 
 /** Whether this server will cut the entry's text. */

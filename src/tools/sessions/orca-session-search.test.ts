@@ -17,12 +17,10 @@ import {
   errorOf,
   type ToolClient,
 } from "../../test-support/gate/tool-client.js";
-import {
-  ORCA_SESSION_SEARCH_TOOL,
-  ORCA_SESSION_SEARCH_TOOL_NAME,
-  UNAVAILABLE_HINTS,
-} from "./orca-session-search.js";
+import { resultBytes, toolResult } from "../_shared/tool-result.js";
+import { ORCA_SESSION_SEARCH_TOOL, ORCA_SESSION_SEARCH_TOOL_NAME } from "./orca-session-search.js";
 import { MAX_SNIPPET_LENGTH } from "./search-hits.js";
+import { NOT_PAGEABLE_HINT, UNAVAILABLE_HINTS } from "./search-output.js";
 
 const ALPHA_AND_BETA = new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("beta")]);
 const ORCA_CURSOR = `ss2.${Buffer.from(JSON.stringify({ v: 2, offset: 2 })).toString("base64url")}`;
@@ -76,6 +74,97 @@ function outputOf(result: { structuredContent?: unknown }) {
 function flagsOf(calls: readonly PolicyCall[]): object[] {
   return calls.map((call) => (call.args as CliArgs).flags);
 }
+
+/** A cursor in Orca's shape for the page that ends after `offset` hits, padded to a length. */
+function cursorAt(offset: number, padding = 0): string {
+  const body = JSON.stringify({ v: 2, o: offset, pad: "p".repeat(padding) });
+  return `ss2.${Buffer.from(body).toString("base64url")}`;
+}
+
+/**
+ * A gate answering like Orca over `total` long hits: each call returns up to its limit, and a
+ * cursor to the next hit when there are more.
+ */
+function longHitsGate(total: number, cursorPadding: (limit: number) => number = () => 0) {
+  const [hit] = FIRST_PAGE.hits;
+  return searchGate((call) => {
+    const limit = Number((call.args as CliArgs).flags.limit);
+    const count = Math.min(limit, total);
+    const hits = Array.from({ length: count }, (_unused, index) => ({
+      ...hit,
+      title: `hit ${index}`,
+      evidence: { snippet: "s".repeat(MAX_SNIPPET_LENGTH), role: "user", timestamp: null },
+    }));
+    const hasMore = count < total;
+    const cursor = hasMore ? cursorAt(count, cursorPadding(limit)) : null;
+    return succeeded(call, { kind: "results", hits, page: { cursor, hasMore } });
+  });
+}
+
+/** Calls the tool with an output limit. */
+async function callWithin(gate: PolicyGate, limitBytes: number, args: Record<string, unknown>) {
+  const connection = await connectToolClient({
+    tools: [ORCA_SESSION_SEARCH_TOOL],
+    gate,
+    targets: ALPHA_AND_BETA,
+    variables: { ORCA_MCP_OUTPUT_LIMIT_BYTES: String(limitBytes) },
+    tier: "observe",
+  });
+  opened.push(connection);
+  return connection.client.callTool({
+    name: ORCA_SESSION_SEARCH_TOOL_NAME,
+    arguments: { target: "alpha", query: "probe", ...args },
+  });
+}
+
+describe("orca_session_search within the output limit", () => {
+  const LIMIT_BYTES = 8192;
+
+  it("asks again for as many hits as fit, and gives out Orca's cursor for that smaller page", async () => {
+    const gate = longHitsGate(20);
+
+    const result = await callWithin(gate, LIMIT_BYTES, { limit: 20 });
+
+    const output = outputOf(result);
+    const limits = gate.calls.map((call) => Number((call.args as CliArgs).flags.limit));
+    expect(result.isError).toBeFalsy();
+    expect(resultBytes(toolResult(output))).toBeLessThanOrEqual(LIMIT_BYTES);
+    expect(limits).toEqual([20, output.hits.length]);
+    expect(output.hits.length).toBeGreaterThan(0);
+    expect(String(output.nextCursor)).toContain(cursorAt(output.hits.length));
+    expect(output.hasMore).toBe(true);
+  });
+
+  it("asks again when even the last page does not fit, so the rest can still be paged to", async () => {
+    const gate = longHitsGate(10);
+
+    const output = outputOf(await callWithin(gate, LIMIT_BYTES, { limit: 10 }));
+
+    expect(gate.calls).toHaveLength(2);
+    expect(output.nextCursor).toBeDefined();
+  });
+
+  it("returns the hits that fit without a cursor, and says so, when the cursor alone is too large", async () => {
+    const gate = longHitsGate(30, () => LIMIT_BYTES);
+
+    const output = outputOf(await callWithin(gate, LIMIT_BYTES, { limit: 20 }));
+
+    expect(gate.calls).toHaveLength(1);
+    expect(output).toMatchObject({ hasMore: true, hint: NOT_PAGEABLE_HINT });
+    expect(output.nextCursor).toBeUndefined();
+    expect(resultBytes(toolResult(output))).toBeLessThanOrEqual(LIMIT_BYTES);
+  });
+
+  it("falls back the same way when the smaller page's cursor has grown past the limit", async () => {
+    const gate = longHitsGate(30, (limit) => (limit === 20 ? 0 : LIMIT_BYTES));
+
+    const output = outputOf(await callWithin(gate, LIMIT_BYTES, { limit: 20 }));
+
+    expect(gate.calls).toHaveLength(2);
+    expect(output).toMatchObject({ hasMore: true, hint: NOT_PAGEABLE_HINT });
+    expect(output.nextCursor).toBeUndefined();
+  });
+});
 
 describe("orca_session_search", () => {
   it("returns the hits, typed, with session text under untrusted", async () => {
@@ -197,12 +286,13 @@ describe("orca_session_search", () => {
     expect(errorOf(result)).toMatchObject({ code: "unexpected_answer" });
   });
 
-  it("offers no next page when Orca's cursor is not in its own shape", async () => {
+  it("says more hits match, with a hint, when Orca's cursor is not in its own shape", async () => {
     const page = firstPage({ page: { cursor: "--limit=1", hasMore: true } });
     const gate = searchGate((call) => succeeded(call, page));
 
     const output = outputOf(await callSearch(gate, {}));
 
+    expect(output).toMatchObject({ hasMore: true, hint: NOT_PAGEABLE_HINT });
     expect(output.nextCursor).toBeUndefined();
   });
 

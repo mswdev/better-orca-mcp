@@ -36,6 +36,10 @@ const CALLS: readonly { name: string; args: (target: string) => Record<string, u
   { name: "orca_fleet_status", args: (target) => ({ target }) },
   { name: "orca_agent_list", args: (target) => ({ target }) },
   { name: "orca_agent_read", args: (target) => ({ target, agent: `s.${SESSION_ID}` }) },
+  {
+    name: "orca_agent_read",
+    args: (target) => ({ target, agent: `s.${SESSION_ID}`, mode: "screen" }),
+  },
   { name: "orca_session_search", args: (target) => ({ target, query: "probe" }) },
 ];
 const opened: ToolClient[] = [];
@@ -55,6 +59,8 @@ function recordedAnswer(request: BackendRequest): unknown {
       return worktreePsAnswer([matchingPsRow()]);
     case "agent read":
       return loadRecordedResult("agent-read-transcript");
+    case "terminal read":
+      return { terminal: { status: "running", tail: ["$"], truncated: false, source: "screen" } };
     default:
       return loadRecordedResult("search-first-page");
   }
@@ -83,11 +89,15 @@ async function connectAt(tier: Tier): Promise<{ connection: ToolClient; backend:
 describe.each(TIERS)("the agent read tools at %s", (tier) => {
   it.each(CALLS)("allow $name", async ({ name, args }) => {
     const { connection, backend } = await connectAt(tier);
+    const named = args("alpha");
 
-    const result = await connection.client.callTool({ name, arguments: args("alpha") });
+    const result = await connection.client.callTool({ name, arguments: named });
 
     expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
     expect(backend.requests.length).toBeGreaterThan(0);
+    if (named.mode === "screen") {
+      expect(backend.requests.at(-1)?.operation.name).toBe("terminal read");
+    }
   });
 
   it.each(CALLS)(
