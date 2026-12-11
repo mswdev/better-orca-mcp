@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { isBackendOwnedFlag, TARGET_SELECTION_FLAG_NAMES } from "./backend-handling.js";
+import type { ClassificationEntry, RuleFlag } from "./classification-row.js";
 import { CLASSIFICATION_FAMILIES, CLASSIFICATION_TABLE } from "./classification-table.js";
 import { getCliCatalog } from "./cli-catalog.js";
+import { findLocalPathFlags } from "./local-path-flags.js";
 import { isOperationClass, parseOperationAddress } from "./operation.js";
 
 /**
@@ -8,6 +11,137 @@ import { isOperationClass, parseOperationAddress } from "./operation.js";
  * (`src/cli/index.ts`, `src/cli/cli-main.ts`). They are the only rows allowed to name no command.
  */
 const PRE_PARSER_ENTRY_POINTS: readonly string[] = ["agent-teams-tmux", "mcp stdio-bridge"];
+
+/**
+ * The `read` rows whose flags are still being sorted. The list only shrinks: a row leaves it when
+ * its rule lands, and the count below keeps it from growing.
+ */
+const PENDING_READ_ROWS: readonly string[] = [
+  "cli:automations list",
+  "cli:automations runs",
+  "cli:automations show",
+  "cli:automations trigger-options",
+  "cli:bot chats",
+  "cli:bot google-setup show",
+  "cli:bot import sources",
+  "cli:bot item list",
+  "cli:bot item show",
+  "cli:bot list",
+  "cli:bot tools",
+  "cli:bot work list",
+  "cli:browser identity get",
+  "cli:browser identity show",
+  "cli:calendar get",
+  "cli:calendar list",
+  "cli:calendar show",
+  "cli:calendar suggest-time",
+  "cli:computer capabilities",
+  "cli:computer list-apps",
+  "cli:computer list-windows",
+  "cli:computer wait",
+  "cli:console",
+  "cli:contacts find",
+  "cli:diagnostics memory",
+  "cli:docs read",
+  "cli:drive list",
+  "cli:drive search",
+  "cli:emulator ax",
+  "cli:emulator devices",
+  "cli:emulator list",
+  "cli:emulator logcat",
+  "cli:extension list",
+  "cli:full-screenshot",
+  "cli:get",
+  "cli:gmail search",
+  "cli:intercept list",
+  "cli:is",
+  "cli:jira assignee list",
+  "cli:jira comment list",
+  "cli:jira connection",
+  "cli:jira issue",
+  "cli:jira list",
+  "cli:jira priority list",
+  "cli:jira project fields",
+  "cli:jira project list",
+  "cli:jira project types",
+  "cli:jira search",
+  "cli:jira status list",
+  "cli:linear issue",
+  "cli:linear list",
+  "cli:linear list-issues",
+  "cli:linear project list",
+  "cli:linear search",
+  "cli:linear team labels",
+  "cli:linear team list",
+  "cli:linear team members",
+  "cli:linear team states",
+  "cli:linear view issues",
+  "cli:linear view list",
+  "cli:linear view projects",
+  "cli:linear view show",
+  "cli:mcp list",
+  "cli:network",
+  "cli:orchestration dispatch-show",
+  "cli:orchestration gate-list",
+  "cli:orchestration inbox",
+  "cli:orchestration request-show",
+  "cli:orchestration run-current",
+  "cli:orchestration run-list",
+  "cli:orchestration run-show",
+  "cli:orchestration task-list",
+  "cli:orchestration worker-list",
+  "cli:orchestration worker-read",
+  "cli:orchestration worker-show",
+  "cli:pdf",
+  "cli:plugin catalog list",
+  "cli:plugin list",
+  "cli:plugin logs",
+  "cli:ports",
+  "cli:project list",
+  "cli:project setups",
+  "cli:reference find",
+  "cli:reference list",
+  "cli:repo list",
+  "cli:repo search-refs",
+  "cli:repo show",
+  "cli:screenshot",
+  "cli:search",
+  "cli:sheets read",
+  "cli:skills get",
+  "cli:skills list",
+  "cli:skills show",
+  "cli:slack find",
+  "cli:snapshot",
+  "cli:speech openai-key status",
+  "cli:status",
+  "cli:tab annotations",
+  "cli:tab current",
+  "cli:tab list",
+  "cli:tab profile list",
+  "cli:tab profile show",
+  "cli:tab show",
+  "cli:terminal list",
+  "cli:terminal read",
+  "cli:terminal show",
+  "cli:terminal wait",
+  "cli:terminal-daemon status",
+  "cli:webhooks calls",
+  "cli:webhooks check",
+  "cli:webhooks list",
+  "cli:webhooks show",
+  "cli:workspace cleanup preview",
+  "cli:workspace cleanup report",
+  "cli:worktree current",
+  "cli:worktree list",
+  "cli:worktree ps",
+  "cli:worktree show",
+];
+
+/** How many rows {@link PENDING_READ_ROWS} may hold. Lower it as rows get their rules. */
+const PENDING_READ_ROW_LIMIT = 118;
+
+/** A flag reason names the Orca source it was checked against: a TypeScript file. */
+const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
 
 const catalog = getCliCatalog();
 
@@ -137,6 +271,17 @@ describe("CLASSIFICATION_TABLE", () => {
   });
 });
 
+/** Every flag a row's rule names, plain first. */
+function ruleFlagsOf(row: ClassificationEntry): readonly RuleFlag[] {
+  return [...(row.argumentRule?.plainFlags ?? []), ...(row.argumentRule?.otherFlags ?? [])];
+}
+
+/** The canonical command a row names. */
+function commandNameOf(row: ClassificationEntry): string {
+  const name = parseOperationAddress(row.operation).name;
+  return catalog.findCommand(name)?.name ?? name;
+}
+
 describe("argument rules", () => {
   const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
 
@@ -157,6 +302,22 @@ describe("argument rules", () => {
     expect(unruled.map((row) => row.operation)).toEqual([]);
   });
 
+  it("give every read row a rule, except the rows still pending, so no flag of a read command is trusted by default", () => {
+    const readRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "read");
+    const pending = new Set(PENDING_READ_ROWS);
+
+    const unruled = readRows.filter((row) => row.argumentRule === undefined);
+    const unlisted = unruled.filter((row) => !pending.has(row.operation));
+    const done = PENDING_READ_ROWS.filter(
+      (operation) => !unruled.some((row) => row.operation === operation),
+    );
+
+    expect(readRows.length).toBeGreaterThan(0);
+    expect(unlisted.map((row) => row.operation)).toEqual([]);
+    expect(done).toEqual([]);
+    expect(PENDING_READ_ROWS.length).toBeLessThanOrEqual(PENDING_READ_ROW_LIMIT);
+  });
+
   it("sort every flag of the command at the pin into plain or not, once each", () => {
     const mismatched = ruled.filter((row) => {
       const command = catalog.findCommand(parseOperationAddress(row.operation).name);
@@ -173,17 +334,36 @@ describe("argument rules", () => {
     expect(mismatched.map((row) => row.operation)).toEqual([]);
   });
 
-  it("give every flag a one-line reason", () => {
-    const flags = ruled.flatMap((row) => [
-      ...(row.argumentRule?.plainFlags ?? []),
-      ...(row.argumentRule?.otherFlags ?? []),
-    ]);
-
-    const unexplained = flags.filter(
-      (flag) => flag.reason.trim() === "" || flag.reason.includes("\n"),
+  it("give every flag a one-line reason that names the Orca source", () => {
+    const flags = ruled.flatMap((row) =>
+      ruleFlagsOf(row).map((flag) => ({ operation: row.operation, ...flag })),
     );
 
-    expect(unexplained.map((flag) => flag.name)).toEqual([]);
+    const unexplained = flags.filter(
+      (flag) =>
+        flag.reason.trim() === "" ||
+        flag.reason.includes("\n") ||
+        !NAMES_ORCA_SOURCE.test(flag.reason),
+    );
+
+    expect(unexplained.map((flag) => `${flag.operation} --${flag.name}`)).toEqual([]);
+  });
+
+  it("never make plain a flag the backend sets or refuses, or one the CLI opens as a path here", () => {
+    const wrong = ruled.flatMap((row) => {
+      const command = commandNameOf(row);
+      const localPaths = findLocalPathFlags(command).map((path) => path.flag);
+      return (row.argumentRule?.plainFlags ?? [])
+        .filter(
+          (flag) =>
+            TARGET_SELECTION_FLAG_NAMES.includes(flag.name) ||
+            isBackendOwnedFlag(command, flag.name) ||
+            localPaths.includes(flag.name),
+        )
+        .map((flag) => `${row.operation} --${flag.name}`);
+    });
+
+    expect(wrong).toEqual([]);
   });
 
   it("name a stricter class than the row's for calls that are not plain", () => {
