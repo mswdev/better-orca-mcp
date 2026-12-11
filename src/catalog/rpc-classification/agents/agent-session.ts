@@ -3,7 +3,7 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of Orca's chats (structured agent sessions), their attachments and agent transcripts: `agentSession`, `agentSessionAttachment` and `nativeChat`. */
 export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:agentSession.accountUsage", "write", {
+  entry("rpc:agentSession.accountUsage", "exec", {
     reason:
       "Reads the chat account's plan and rate limits from its provider with that account's stored credentials; with no live connection on that account it starts a short-lived headless Codex app-server on the host to ask. No credential comes back.",
     source: rpcSource(
@@ -134,9 +134,9 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
     reason: "Manages a chat agent's MCP servers, which run commands.",
     source: rpcSource("structured-sessions/catalog/structured-agent-session-mcp.ts:24"),
   }),
-  entry("rpc:agentSession.modelCatalog", "write", {
+  entry("rpc:agentSession.modelCatalog", "exec", {
     reason:
-      "Lists the models a chat's agent offers; a relist, a wait for listing or a stale catalog can start the agent's CLI headless, such as a short-lived Codex app-server.",
+      "Lists the models a chat's agent offers; a relist, a wait for listing or a stale catalog can start the agent's CLI headless, such as a short-lived Codex app-server, and save the new catalog.",
     source: rpcSource(
       "structured-sessions/catalog/structured-agent-session-options-read.ts:88",
       "src/main/native-chat/agent-model-catalog/agent-model-catalog-lookup.ts:57",
