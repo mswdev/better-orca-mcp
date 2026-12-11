@@ -40,6 +40,9 @@ interface Composition {
   readonly close: () => Promise<void>;
 }
 
+/** What `compose` builds; the entry point adds the data layout beside it. */
+type Composed = Omit<Composition, "dataLayout">;
+
 /**
  * Process entry point: prints the version on `--version`; otherwise loads the configuration,
  * starts the transport `MCP_TRANSPORT` names, and stops cleanly on `SIGTERM` or `SIGINT`.
@@ -96,11 +99,7 @@ async function serve(composition: Composition): Promise<void> {
  * with its audit log, the target registry tools see, the event bus and the per-caller server
  * factory. Building a server instance (once per HTTP request) only registers tools on it.
  */
-function compose(
-  env: Env,
-  logger: Logger,
-  dataLayout: DataLayout | undefined,
-): Omit<Composition, "dataLayout"> {
+function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): Composed {
   const policyConfig = createPolicyConfig(env);
   const access = createOrcaAccess(env);
   const audit = createAuditLog({ logger, ...(dataLayout === undefined ? {} : { dataLayout }) });
