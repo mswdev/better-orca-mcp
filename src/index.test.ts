@@ -235,6 +235,10 @@ describe("the built entry point serving stdio, run from another directory", () =
         "orca_agent_list",
         "orca_agent_read",
         "orca_session_search",
+        "orca_agent_send",
+        "orca_agent_wait",
+        "orca_agent_respond",
+        "orca_work_start",
       ]);
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toMatchObject({

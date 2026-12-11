@@ -1,10 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.js";
+import { ORCA_AGENT_RESPOND_TOOL } from "./agent-messaging/orca-agent-respond.js";
+import { ORCA_AGENT_SEND_TOOL } from "./agent-messaging/orca-agent-send.js";
+import { ORCA_AGENT_WAIT_TOOL } from "./agent-messaging/orca-agent-wait.js";
 import { ORCA_AGENT_LIST_TOOL } from "./agents/orca-agent-list.js";
 import { ORCA_AGENT_READ_TOOL } from "./agents/orca-agent-read.js";
 import { ORCA_FLEET_STATUS_TOOL } from "./agents/orca-fleet-status.js";
 import { ORCA_SESSION_SEARCH_TOOL } from "./sessions/orca-session-search.js";
 import { ORCA_TARGETS_TOOL } from "./targets/orca-targets.js";
+import { ORCA_WORK_START_TOOL } from "./work-start/orca-work-start.js";
 import { ORCA_WORKTREE_LIST_TOOL } from "./worktrees/orca-worktree-list.js";
 
 export type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.js";
@@ -21,6 +25,10 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
   ORCA_AGENT_LIST_TOOL,
   ORCA_AGENT_READ_TOOL,
   ORCA_SESSION_SEARCH_TOOL,
+  ORCA_AGENT_SEND_TOOL,
+  ORCA_AGENT_WAIT_TOOL,
+  ORCA_AGENT_RESPOND_TOOL,
+  ORCA_WORK_START_TOOL,
 ];
 
 /**

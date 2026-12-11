@@ -94,6 +94,42 @@ const COMPLETE_ANNOTATIONS: ToolAnnotations = {
   openWorldHint: false,
 };
 
+/** The annotations of a tool that sends, types or starts something: its worst case. */
+const ACTING_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+/** The tools that only read. */
+const READ_ONLY_TOOL_NAMES = [
+  "orca_targets",
+  "orca_worktree_list",
+  "orca_fleet_status",
+  "orca_agent_list",
+  "orca_agent_read",
+  "orca_session_search",
+  "orca_agent_wait",
+];
+
+/** The tools that act. */
+const ACTING_TOOL_NAMES = ["orca_agent_send", "orca_agent_respond", "orca_work_start"];
+
+/** Every product tool, in registration order. */
+const PRODUCT_TOOL_NAMES = [
+  "orca_targets",
+  "orca_worktree_list",
+  "orca_fleet_status",
+  "orca_agent_list",
+  "orca_agent_read",
+  "orca_session_search",
+  "orca_agent_send",
+  "orca_agent_wait",
+  "orca_agent_respond",
+  "orca_work_start",
+];
+
 /** A test-only tool that registers with the config given. */
 function testTool(config: ToolConfig): ToolRegistration {
   return (server) => {
@@ -167,21 +203,24 @@ describe("registerTools", () => {
   it("registers the product tools by default", () => {
     const tools = recordToolConfigs();
 
-    expect(tools.map((tool) => tool.name)).toEqual([
-      "orca_targets",
-      "orca_worktree_list",
-      "orca_fleet_status",
-      "orca_agent_list",
-      "orca_agent_read",
-      "orca_session_search",
-    ]);
+    expect(tools.map((tool) => tool.name)).toEqual(PRODUCT_TOOL_NAMES);
   });
 
-  it("declares every product tool read-only, non-destructive, idempotent and closed-world", () => {
-    const tools = recordToolConfigs(TOOL_REGISTRATIONS);
+  it.each(READ_ONLY_TOOL_NAMES)(
+    "declares %s read-only, non-destructive, idempotent and closed-world",
+    (name) => {
+      const tool = recordToolConfigs(TOOL_REGISTRATIONS).find((each) => each.name === name);
 
-    for (const tool of tools) {
-      expect(tool.config.annotations).toEqual(COMPLETE_ANNOTATIONS);
-    }
-  });
+      expect(tool?.config.annotations).toEqual(COMPLETE_ANNOTATIONS);
+    },
+  );
+
+  it.each(ACTING_TOOL_NAMES)(
+    "declares %s at its worst case: not read-only, destructive, not idempotent, closed-world",
+    (name) => {
+      const tool = recordToolConfigs(TOOL_REGISTRATIONS).find((each) => each.name === name);
+
+      expect(tool?.config.annotations).toEqual(ACTING_ANNOTATIONS);
+    },
+  );
 });
