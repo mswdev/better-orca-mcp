@@ -1,5 +1,9 @@
 import { isValidTargetName, LOCAL_TARGET_NAME, type PairedTarget } from "../fleet/target.js";
-import { deriveTargetName, type SavedEnvironment } from "../fleet/target-naming.js";
+import {
+  deriveTargetName,
+  isEnvironmentId,
+  type SavedEnvironment,
+} from "../fleet/target-naming.js";
 import { OperatorUsageError, parseOperatorOptions, requireName } from "./operator-arguments.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, type OperatorDependencies } from "./operator-context.js";
 import { readPairingCode } from "./pairing-code-input.js";
@@ -27,10 +31,7 @@ export async function pairAdd(
   if (!isValidTargetName(name) || name === LOCAL_TARGET_NAME) {
     throw new OperatorUsageError(INVALID_NAME_MESSAGE);
   }
-  const environments = await dependencies.pairings.listEnvironments();
-  if (environments.some((environment) => claimsName(environment, name))) {
-    throw new OperatorUsageError(`A pairing named ${name} already exists.`);
-  }
+  assertNameAvailable(await dependencies.pairings.listEnvironments(), name);
   const pairingCode = await readPairingCode(dependencies.stdin);
   await dependencies.pairings.addEnvironment({ name, pairingCode });
   dependencies.stdout.write(`Paired ${name}.\n`);
@@ -99,6 +100,21 @@ export async function pairRemove(
   await dependencies.pairings.removeEnvironment(target);
   dependencies.stdout.write(`Removed ${target.name}.\n`);
   return EXIT_SUCCESS;
+}
+
+/**
+ * Refuses a name a saved environment already claims, or one that is a saved environment's id,
+ * which Orca would select by that id instead (see `name_is_other_id` in `SkipReason`).
+ */
+function assertNameAvailable(environments: readonly SavedEnvironment[], name: string): void {
+  if (environments.some((environment) => claimsName(environment, name))) {
+    throw new OperatorUsageError(`A pairing named ${name} already exists.`);
+  }
+  if (isEnvironmentId(environments, name)) {
+    throw new OperatorUsageError(
+      `${name} is the id of a saved environment, which Orca would select instead; choose another name.`,
+    );
+  }
 }
 
 /** True when a saved environment already has this name, or would make this target name. */

@@ -19,9 +19,20 @@ export interface SavedEnvironment {
  * - `reserved_name`: its name means `local`, which Orca keeps for its own machine.
  * - `duplicate_name`: another saved environment has the same name in Orca's comparison, so
  *   Orca itself refuses the name as ambiguous.
+ * - `name_is_other_id`: its name is exactly the id of a different saved environment. Orca
+ *   resolves `--environment <selector>` by exact id first, then by name
+ *   (`findEnvironmentByName` in `src/cli/hosts/host-selector-alternatives.ts:45-55` and
+ *   `resolveEnvironmentFromStore` in
+ *   `src/shared/remote-runtime/host-store/runtime-environment-selection.ts:23-33`, pinned
+ *   release), so routing by this name would reach the other environment.
  * - `name_collision`: another environment's name makes the same target name.
  */
-export type SkipReason = "invalid_name" | "reserved_name" | "duplicate_name" | "name_collision";
+export type SkipReason =
+  | "invalid_name"
+  | "reserved_name"
+  | "duplicate_name"
+  | "name_is_other_id"
+  | "name_collision";
 
 /** A saved environment left out of the targets. */
 export interface SkippedEnvironment {
@@ -78,7 +89,8 @@ export function deriveTargetName(environmentName: string): string | undefined {
 export function derivePairedTargets(environments: readonly SavedEnvironment[]): DerivedTargets {
   const skipped: SkippedEnvironment[] = [];
   const unique = withoutSharedKeys(environments, BY_ORCA_NAME, skipped);
-  const named = unique.flatMap((environment) => {
+  const selectable = withoutOtherIds(unique, environments, skipped);
+  const named = selectable.flatMap((environment) => {
     const target = targetFor(environment);
     if (typeof target === "string") {
       skipped.push({ environment, reason: target });
@@ -140,6 +152,38 @@ function withoutSharedKeys<Item>(
     skipped.push({ environment: grouping.environmentOf(item), reason: grouping.reason });
     return false;
   });
+}
+
+/**
+ * Keeps the candidates whose name is not the id of a different saved environment, recording the
+ * others as skipped. Ids are compared exactly, as Orca compares them; every saved environment
+ * counts, skipped or not, because Orca's lookup sees them all.
+ */
+function withoutOtherIds(
+  candidates: readonly SavedEnvironment[],
+  environments: readonly SavedEnvironment[],
+  skipped: SkippedEnvironment[],
+): SavedEnvironment[] {
+  const ids = new Set(environments.map((environment) => environment.id));
+  return candidates.filter((environment) => {
+    if (environment.name === environment.id || !ids.has(environment.name)) {
+      return true;
+    }
+    skipped.push({ environment, reason: "name_is_other_id" });
+    return false;
+  });
+}
+
+/**
+ * True when a name is exactly the id of a saved environment, so Orca would select that
+ * environment by it (see {@link SkipReason}).
+ *
+ * @param environments - Orca's saved environments.
+ * @param name - A name to route by.
+ * @returns Whether any saved environment has that id.
+ */
+export function isEnvironmentId(environments: readonly SavedEnvironment[], name: string): boolean {
+  return environments.some((environment) => environment.id === name);
 }
 
 /** The target for one environment, or why there is none. */

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TARGET_NAME_LENGTH } from "./target.js";
-import { derivePairedTargets, deriveTargetName, type SavedEnvironment } from "./target-naming.js";
+import {
+  derivePairedTargets,
+  deriveTargetName,
+  isEnvironmentId,
+  type SavedEnvironment,
+} from "./target-naming.js";
 
 /** A saved environment with a placeholder id. */
 function saved(name: string, id = `id-${name}`): SavedEnvironment {
@@ -76,6 +81,59 @@ describe("derivePairedTargets", () => {
     expect(backward).toEqual(forward);
   });
 
+  it("leaves out an environment named exactly as another environment's id", () => {
+    const real = saved("build", "00000000-0000-4000-8000-000000000001");
+    const shadowing = saved("00000000-0000-4000-8000-000000000001", "id-2");
+
+    const derived = derivePairedTargets([shadowing, real]);
+
+    expect(derived.targets.map((target) => target.environmentName)).toEqual(["build"]);
+    expect(derived.skipped).toEqual([{ environment: shadowing, reason: "name_is_other_id" }]);
+  });
+
+  it("keeps an environment whose name is its own id, or another id in other case", () => {
+    const own = saved(
+      "00000000-0000-4000-8000-00000000000a",
+      "00000000-0000-4000-8000-00000000000a",
+    );
+    const upper = saved("00000000-0000-4000-8000-00000000000B", "id-3");
+    const other = saved("other", "00000000-0000-4000-8000-00000000000b");
+
+    const derived = derivePairedTargets([own, upper, other]);
+
+    expect(derived.targets).toHaveLength(3);
+    expect(derived.skipped).toEqual([]);
+  });
+
+  it("checks ids against every saved environment, even one left out for its name", () => {
+    const skippedForName = saved("local", "00000000-0000-4000-8000-000000000001");
+    const shadowing = saved("00000000-0000-4000-8000-000000000001", "id-2");
+
+    const derived = derivePairedTargets([skippedForName, shadowing]);
+
+    expect(derived.targets).toEqual([]);
+    expect(derived.skipped.map((entry) => entry.reason).sort()).toEqual([
+      "name_is_other_id",
+      "reserved_name",
+    ]);
+  });
+
+  it("gives the same id skips whatever order the environments come in", () => {
+    const environments = [
+      saved("id-a", "id-b"),
+      saved("id-b", "id-c"),
+      saved("id-c", "id-a"),
+      saved("plain", "id-d"),
+    ];
+
+    const forward = derivePairedTargets(environments);
+    const backward = derivePairedTargets([...environments].reverse());
+
+    expect(backward).toEqual(forward);
+    expect(forward.targets.map((target) => target.name)).toEqual(["plain"]);
+    expect(forward.skipped.map((entry) => entry.reason)).toEqual(Array(3).fill("name_is_other_id"));
+  });
+
   it("orders skipped environments with the same name by id", () => {
     const later = saved("dup", "id-b");
     const earlier = saved("dup", "id-a");
@@ -95,5 +153,15 @@ describe("derivePairedTargets", () => {
     const environment = saved(name);
 
     expect(derivePairedTargets([environment]).skipped).toEqual([{ environment, reason }]);
+  });
+});
+
+describe("isEnvironmentId", () => {
+  it("matches a saved environment's id exactly", () => {
+    const environments = [saved("build", "00000000-0000-4000-8000-00000000000b")];
+
+    expect(isEnvironmentId(environments, "00000000-0000-4000-8000-00000000000b")).toBe(true);
+    expect(isEnvironmentId(environments, "00000000-0000-4000-8000-00000000000B")).toBe(false);
+    expect(isEnvironmentId(environments, "build")).toBe(false);
   });
 });

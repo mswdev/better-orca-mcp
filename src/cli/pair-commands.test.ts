@@ -47,6 +47,19 @@ describe("pairAdd", () => {
     expect(setup.pairings.added).toEqual([]);
   });
 
+  it("refuses a name that is a saved environment's id, before reading the code", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const setup = fakeOperatorSetup({
+      environments: [{ id, name: "build" }],
+      stdin: pipedInput(FAKE_CODE),
+    });
+
+    await expect(pairAdd(["--name", id], setup.dependencies)).rejects.toThrow(
+      /is the id of a saved environment/,
+    );
+    expect(setup.pairings.added).toEqual([]);
+  });
+
   it("refuses a missing name", async () => {
     const setup = fakeOperatorSetup();
 
@@ -90,6 +103,23 @@ describe("pairList", () => {
         { name: "build-server", kind: "paired", environmentName: "Build Server" },
       ],
       skipped: [{ environmentName: "Local", reason: "reserved_name" }],
+    });
+  });
+
+  it("lists an environment named as another's id as skipped, with its reason", async () => {
+    const environments = [
+      { id: "00000000-0000-4000-8000-000000000001", name: "build" },
+      { id: "id-2", name: "00000000-0000-4000-8000-000000000001" },
+    ];
+    const setup = fakeOperatorSetup({ environments });
+
+    await pairList(["--json"], setup.dependencies);
+
+    expect(JSON.parse(setup.stdout.text)).toEqual({
+      targets: [{ name: "build", kind: "paired", environmentName: "build" }],
+      skipped: [
+        { environmentName: "00000000-0000-4000-8000-000000000001", reason: "name_is_other_id" },
+      ],
     });
   });
 
