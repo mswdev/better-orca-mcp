@@ -346,6 +346,21 @@ describe("isCredentialKey", () => {
       expect(isCredentialKey(key)).toBe(false);
     },
   );
+
+  it.each(["attachmentId", "connectionIncarnation"])(
+    "treats %s as an ordinary id at the content level only",
+    (key) => {
+      expect(isCredentialKey(key, "strict")).toBe(true);
+      expect(isCredentialKey(key, "content")).toBe(false);
+    },
+  );
+
+  it.each(["compatibilityEvidence", "orchestrationCompatibilityEvidence", "deviceToken", "qr"])(
+    "still treats %s as a credential at the content level",
+    (key) => {
+      expect(isCredentialKey(key, "content")).toBe(true);
+    },
+  );
 });
 
 describe("redactValue levels", () => {
@@ -376,6 +391,43 @@ describe("redactValue levels", () => {
   it("is strict by default", () => {
     expect(redactValue({ stdout: "token = fake-value" })).toEqual({
       stdout: `token = ${REDACTED}`,
+    });
+  });
+
+  it("keeps workspace attachment and chat image ids at the content level", () => {
+    const value = {
+      attachments: [{ attachmentId: "attachment-1", name: "notes.md" }],
+      image: { attachmentId: "image-1" },
+      connectionIncarnation: "incarnation-1",
+    };
+
+    expect(redactValue(value, "content")).toEqual(value);
+  });
+
+  it("replaces those ids at the strict level", () => {
+    const value = { attachments: [{ attachmentId: "attachment-1" }], connectionIncarnation: "x" };
+
+    expect(redactValue(value, "strict")).toEqual({
+      attachments: [{ attachmentId: REDACTED }],
+      connectionIncarnation: REDACTED,
+    });
+  });
+
+  it("still replaces compatibility evidence whole at the content level", () => {
+    const value = {
+      orchestrationCompatibilityEvidence: {
+        attachmentId: "fake-a",
+        connectionIncarnation: "fake-c",
+      },
+      compatibilityEvidence: [{ attachmentId: "fake-b" }],
+    };
+
+    expect(redactValue(value, "content")).toEqual({
+      orchestrationCompatibilityEvidence: {
+        attachmentId: REDACTED,
+        connectionIncarnation: REDACTED,
+      },
+      compatibilityEvidence: [{ attachmentId: REDACTED }],
     });
   });
 });

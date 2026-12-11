@@ -36,6 +36,9 @@
 /** Replaces every redacted value. No pattern below matches it, so redaction is idempotent. */
 export const REDACTED = "[redacted]";
 
+/** How hard to redact: see the module documentation. */
+export type RedactionLevel = "strict" | "content";
+
 /**
  * Every `orca://` link, whatever its host: pairing links carry the pairing code, and other links
  * (bot access requests, connector returns) carry single-use tokens. The scheme is matched in any
@@ -124,7 +127,8 @@ const CREDENTIAL_KEY_WORDS = [
 /**
  * Exact keys, compared the same way, that carry a credential without saying so: the pairing
  * offer's `publicKeyB64` and QR text, the web client link, a saved pairing, and the fields in
- * Orca's own `SECRET_KEYS` (orchestration compatibility evidence).
+ * Orca's own `SECRET_KEYS` (orchestration compatibility evidence; its `launchToken` is caught by
+ * its word). Two of those fields are ordinary ids elsewhere: see {@link EVIDENCE_ONLY_KEYS}.
  */
 const CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
   "qr",
@@ -139,6 +143,19 @@ const CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
   "orcaorchestrationcompatibilityattachment",
   "orcaorchestrationcompatibilityhostincarnation",
 ]);
+
+/**
+ * Keys in Orca's `SECRET_KEYS` that are secret only inside orchestration compatibility evidence.
+ * Elsewhere `attachmentId` names workspace attachments and chat images, which a client may need
+ * to send back, so the content level treats these two as ordinary ids. The evidence containers
+ * (`compatibilityEvidence`, `orchestrationCompatibilityEvidence`) stay credential keys at both
+ * levels, so the evidence itself is still replaced whole. The strict level keeps all of them.
+ *
+ * Orca reference (pinned commit): `SECRET_KEYS` in
+ * `src/shared/orchestration/orchestration-compatibility-evidence.ts`; attachment ids in
+ * `src/shared/workspace-attachments/` and `src/shared/native-chat/attachments/`.
+ */
+const EVIDENCE_ONLY_KEYS: ReadonlySet<string> = new Set(["attachmentid", "connectionincarnation"]);
 
 /** Registered literal secrets, longest first so a secret that contains another goes whole. */
 let registeredSecrets: readonly string[] = [];
@@ -235,28 +252,42 @@ export function redactContentText(text: string): string {
 /**
  * Whether an object key names a credential, by {@link CREDENTIAL_KEY_WORDS} or
  * {@link CREDENTIAL_KEYS}. Bare `code` is not one: Orca's error envelopes use it for error codes.
+ * At the content level the {@link EVIDENCE_ONLY_KEYS} (`attachmentId`, `connectionIncarnation`)
+ * are ordinary ids.
  *
  * @param key - An object key.
- * @returns True when the key's string value must be redacted outright.
+ * @param level - The redaction level; `strict` by default.
+ * @returns True when every string under the key must be redacted outright.
  */
-export function isCredentialKey(key: string): boolean {
+export function isCredentialKey(key: string, level: RedactionLevel = "strict"): boolean {
   const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (level === "content" && EVIDENCE_ONLY_KEYS.has(normalized)) {
+    return false;
+  }
   return (
     CREDENTIAL_KEYS.has(normalized) ||
     CREDENTIAL_KEY_WORDS.some((word) => normalized.includes(word))
   );
 }
 
-/** How hard to redact free text: see the module documentation. */
-export type RedactionLevel = "strict" | "content";
-
 /** Redacts one string of a JSON-like value. */
 type StringRedactor = (text: string) => string;
 
-/** The free-text redactor of each level. */
-const TEXT_REDACTORS: Readonly<Record<RedactionLevel, StringRedactor>> = {
-  strict: redactText,
-  content: redactContentText,
+/** What one level does to a JSON-like value. */
+interface LevelRules {
+  /** Redacts every free string and every key. */
+  readonly redactText: StringRedactor;
+  /** Whether every string under a key is replaced whole. */
+  readonly isCredentialKey: (key: string) => boolean;
+}
+
+/** The rules of each level. */
+const LEVEL_RULES: Readonly<Record<RedactionLevel, LevelRules>> = {
+  strict: { redactText, isCredentialKey: (key) => isCredentialKey(key, "strict") },
+  content: {
+    redactText: redactContentText,
+    isCredentialKey: (key) => isCredentialKey(key, "content"),
+  },
 };
 
 /** Replaces any string outright: used for everything under a credential-named key. */
@@ -264,9 +295,9 @@ const redactWholeString: StringRedactor = () => REDACTED;
 
 /**
  * Removes secrets from a JSON-like value (as `JSON.parse` returns), without changing its shape.
- * At both levels every string anywhere under a credential-named key is replaced outright,
- * whether the key holds a string, an array or an object; every other string, and every key, goes
- * through the level's text redactor. Numbers, booleans and null are kept, so counts such as
+ * At both levels every string anywhere under a credential-named key ({@link isCredentialKey} at
+ * that level) is replaced outright, whether the key holds a string, an array or an object; every
+ * other string, and every key, goes through the level's text redactor. Numbers, booleans and null are kept, so counts such as
  * `inputTokens: 1200` survive. The input is not modified.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
@@ -276,32 +307,28 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
 export function redactValue(value: unknown, level: RedactionLevel = "strict"): unknown {
-  const redactLevelText = TEXT_REDACTORS[level];
-  return redactValueWith(value, redactLevelText, redactLevelText);
+  const rules = LEVEL_RULES[level];
+  return redactValueWith(value, rules.redactText, rules);
 }
 
 /**
- * Walks a JSON-like value, redacting each string with `redactString` and each key with
- * `redactKey`; below a credential-named key every string is replaced whole.
+ * Walks a JSON-like value, redacting each string with `redactString` and each key with the
+ * level's text redactor; below a credential-named key every string is replaced whole.
  */
-function redactValueWith(
-  value: unknown,
-  redactString: StringRedactor,
-  redactKey: StringRedactor,
-): unknown {
+function redactValueWith(value: unknown, redactString: StringRedactor, rules: LevelRules): unknown {
   if (typeof value === "string") {
     return redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactValueWith(item, redactString, redactKey));
+    return value.map((item) => redactValueWith(item, redactString, rules));
   }
   if (value === null || typeof value !== "object") {
     return value;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
-      redactKey(key),
-      redactValueWith(entry, isCredentialKey(key) ? redactWholeString : redactString, redactKey),
+      rules.redactText(key),
+      redactValueWith(entry, rules.isCredentialKey(key) ? redactWholeString : redactString, rules),
     ]),
   );
 }
