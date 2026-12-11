@@ -199,4 +199,8 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
       "Tests a Linear workspace's key, replacing the stored key on success and dropping one Linear refuses.",
     source: rpcSource("integrations/linear/linear.ts:67"),
   }),
+  entry("rpc:linear.updateIssue", "write", {
+    reason: "Changes a Linear issue's fields.",
+    source: rpcSource("integrations/linear/linear.ts:117"),
+  }),
 ];
