@@ -156,14 +156,15 @@ function withOAuthStore(
   }
 }
 
-/** The grant id to revoke, or `--all`; refuses anything else without echoing it. */
+/**
+ * The grant id to revoke, or `--all`; refuses anything else without echoing it. Only `--all` is
+ * an option: the library's grant ids are random base64url and may begin with `-`, so any other
+ * single argument is taken as an id.
+ */
 function readRevokeTarget(args: readonly string[]): string {
   const [target] = args;
   if (args.length !== 1 || target === undefined || target.length === 0) {
     throw new OperatorUsageError("Give one grant id, or --all.");
-  }
-  if (target.startsWith("-") && target !== REVOKE_ALL_OPTION) {
-    throw new OperatorUsageError("This command does not take that option.");
   }
   return target;
 }

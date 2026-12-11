@@ -202,6 +202,15 @@ describe("grants revoke", () => {
     expect(one.stdout).toBe("Revoked 1 grant.\n");
   });
 
+  it("takes an id that begins with a dash as an id, since the library's ids may", async () => {
+    await storeGrant("-dash-grant", "observe");
+
+    const { exitCode } = await run(["grants", "revoke", "-dash-grant"]);
+
+    expect(exitCode).toBe(EXIT_SUCCESS);
+    expect((await run(["grants", "list"])).stdout).toBe("No grants.\n");
+  });
+
   it("fails for an unknown id without printing it back", async () => {
     const { exitCode, stdout, stderr } = await run(["grants", "revoke", UNKNOWN_GRANT_ID]);
 
@@ -214,7 +223,6 @@ describe("grants revoke", () => {
     ["nothing", []],
     ["two ids", ["grant-a", "grant-b"]],
     ["an empty id", [""]],
-    ["another option", ["--json"]],
   ])("refuses %s as a usage error", async (_label, args) => {
     const { exitCode, stderr } = await run(["grants", "revoke", ...args]);
 
