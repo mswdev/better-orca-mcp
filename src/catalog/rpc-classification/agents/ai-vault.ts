@@ -39,9 +39,14 @@ export const RPC_AI_VAULT_ROWS: readonly ClassificationEntry[] = [
       "src/main/ai-vault/session-titles/session-title-resolver.ts:17",
     ),
   }),
-  entry("rpc:aiVault.searchSessions", "read", {
-    reason: "Searches the host's agent session index.",
-    source: rpcSource("history/ai-vault.ts:48"),
+  entry("rpc:aiVault.searchSessions", "write", {
+    reason:
+      "Searches the host's agent session index; with `freshness: \"wait-until-current\"` it first runs a full reindex of the host's agent sessions, which rewrites the index.",
+    source: rpcSource(
+      "history/ai-vault.ts:48",
+      "src/main/ai-vault-search/session-search-service-registry.ts:75",
+      "src/main/ai-vault-search/session-search-service.ts:32",
+    ),
   }),
   entry("rpc:aiVault.searchStatus", "read", {
     reason: "Reports the session search index's status.",
