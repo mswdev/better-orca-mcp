@@ -1,0 +1,167 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CLIENT_METADATA_HOST,
+  LOCAL_CLIENT_ID,
+} from "../../../../test-support/oauth/client-metadata-documents.js";
+import { OAuthBrowser } from "../../../../test-support/oauth/oauth-browser.js";
+import {
+  authorizationUrl,
+  LOCAL_REDIRECT_URI,
+  listTools,
+  pkcePair,
+  postForm,
+  refreshTokens,
+  signInManually,
+} from "../../../../test-support/oauth/oauth-requests.js";
+import {
+  FAKE_OPERATOR_PASSWORD,
+  type OAuthTestServer,
+  startOAuthTestServer,
+} from "../../../../test-support/oauth/oauth-test-server.js";
+import { OAUTH_PATHS } from "../oauth-urls.js";
+import { CEILING_WINDOW_MS, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE } from "../request-ceiling.js";
+
+/** Requests past the ceiling in the flood tests. */
+const EXTRA_REQUESTS = 6;
+const servers: OAuthTestServer[] = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const server of servers.splice(0)) {
+    await server.close();
+  }
+});
+
+/** A server whose clock the test moves. */
+async function startWithClock() {
+  const clock = { time: Date.now() };
+  const server = await startOAuthTestServer({ now: () => clock.time });
+  servers.push(server);
+  return { server, clock };
+}
+
+/** A client id on the allowed host that no document answers; never cached. */
+function unknownClientId(index: number): string {
+  return `https://${CLIENT_METADATA_HOST}/oauth/flood-${index}.json`;
+}
+
+/** One request to the authorization, token or revocation endpoint naming a client. */
+type ClientRequest = (origin: string, clientId: string) => Promise<Response>;
+
+const authorize: ClientRequest = (origin, clientId) =>
+  fetch(authorizationUrl(origin, pkcePair(), { client_id: clientId }), { redirect: "manual" });
+
+const exchangeCode: ClientRequest = (origin, clientId) =>
+  postForm(`${origin}${OAUTH_PATHS.token}`, {
+    grant_type: "authorization_code",
+    code: "fake-code",
+    redirect_uri: LOCAL_REDIRECT_URI,
+    code_verifier: pkcePair().verifier,
+    client_id: clientId,
+  });
+
+const revoke: ClientRequest = (origin, clientId) =>
+  postForm(`${origin}${OAUTH_PATHS.revocation}`, { token: "fake-token", client_id: clientId });
+
+const PATHS: readonly [string, ClientRequest][] = [
+  ["authorization", authorize],
+  ["token", exchangeCode],
+  ["revocation", revoke],
+];
+
+/** Sends requests naming new unknown clients, taking turns among the three endpoints. */
+async function flood(server: OAuthTestServer, count: number, first = 0): Promise<void> {
+  for (let index = first; index < first + count; index += 1) {
+    const [, send] = PATHS[index % PATHS.length] ?? PATHS[0];
+    await send(server.origin, unknownClientId(index));
+  }
+}
+
+describe("the metadata-document fetch ceiling", () => {
+  it.each(PATHS)("holds on the %s endpoint once the others have spent it", async (_name, send) => {
+    const { server } = await startWithClock();
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+
+    const response = await send(server.origin, unknownClientId(-1));
+
+    expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("puts the global fetch under the ceiling when the server is given no fetch", async () => {
+    const networkFetch = globalThis.fetch;
+    const documentUrls: string[] = [];
+    // Stands in for the network: document requests are answered here, never sent.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.hostname !== CLIENT_METADATA_HOST) {
+        return await networkFetch(input, init);
+      }
+      documentUrls.push(url.href);
+      return new Response("not found", { status: 404 });
+    });
+    const server = await startOAuthTestServer({ realFetch: true, now: () => 0 });
+    servers.push(server);
+
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + EXTRA_REQUESTS);
+
+    expect(documentUrls).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+  });
+
+  it("lets fetches out again in the next minute", async () => {
+    const { server, clock } = await startWithClock();
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + EXTRA_REQUESTS);
+
+    clock.time += CEILING_WINDOW_MS;
+    await flood(server, 1, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + EXTRA_REQUESTS);
+
+    expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + 1);
+  });
+
+  it("counts fetches, not requests: a cached document needs none", async () => {
+    const { server } = await startWithClock();
+    const browser = new OAuthBrowser(server.origin);
+    await signInManually(server.origin, browser, {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+    });
+
+    for (let count = 0; count < MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE; count += 1) {
+      await authorize(server.origin, LOCAL_CLIENT_ID);
+    }
+
+    expect(server.documents.fetched).toEqual([LOCAL_CLIENT_ID]);
+  });
+
+  it("keeps a client whose document is cached working while the ceiling is full", async () => {
+    const { server } = await startWithClock();
+    const { tokens } = await signInManually(server.origin, new OAuthBrowser(server.origin), {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+    });
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + EXTRA_REQUESTS);
+
+    const refreshed = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+    const fresh = (await refreshed.clone().json()) as { access_token?: string };
+    const again = await signInManually(server.origin, new OAuthBrowser(server.origin), {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+    });
+    const revoked = await revoke(server.origin, LOCAL_CLIENT_ID);
+
+    expect(refreshed.status).toBe(200);
+    expect((await listTools(server.mcpUrl, fresh.access_token)).status).toBe(200);
+    expect(again.tokens?.access_token).toBeDefined();
+    expect(revoked.status).toBe(200);
+    expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+  });
+
+  it("shows a person whose client is new the unknown-client page while the ceiling is full", async () => {
+    const { server } = await startWithClock();
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+
+    const response = await authorize(server.origin, LOCAL_CLIENT_ID);
+    const page = await response.text();
+
+    expect(response.status).toBe(400);
+    expect(page).toContain("<h1>Unknown client</h1>");
+    expect(page).toContain("its metadata document could not be used");
+  });
+});

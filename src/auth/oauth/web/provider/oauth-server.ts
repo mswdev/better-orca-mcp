@@ -1,6 +1,6 @@
 import type { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
-import Provider, { type AdapterFactory, type Configuration, type errors } from "oidc-provider";
+import Provider, { type AdapterFactory, type errors } from "oidc-provider";
 import type { Logger } from "pino";
 import type { Tier } from "../../../../policy/tier.js";
 import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
@@ -14,6 +14,7 @@ import { protectedResourceMetadataRoutes } from "../protected-resource-metadata.
 import { RedirectAllowList } from "../redirect-allow-list.js";
 import { writeOAuthRefusal } from "../request-body.js";
 import {
+  MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
   MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
   MAX_NEW_REGISTRATIONS_PER_MINUTE,
   RequestCeiling,
@@ -22,7 +23,11 @@ import { createAuthorizationHandler, createResumeHandler } from "./authorization
 import { InteractionFormGuard } from "./form-token.js";
 import { InteractionPages } from "./interaction-handlers.js";
 import { renderLibraryError } from "./interaction-page.js";
-import { createProviderConfiguration } from "./provider-configuration.js";
+import {
+  createProviderConfiguration,
+  type DocumentFetch,
+  limitDocumentFetches,
+} from "./provider-configuration.js";
 import { createProviderHandler } from "./provider-mount.js";
 import { PROVIDER_ROUTES, RESUME_SEGMENT_PATTERN } from "./provider-routes.js";
 
@@ -69,8 +74,8 @@ export interface OAuthServerOptions {
    * to see which models the library reaches.
    */
   readonly adapter?: AdapterFactory;
-  /** Fetches client metadata documents (tests only; the library's guarded fetch otherwise). */
-  readonly fetch?: Configuration["fetch"];
+  /** Fetches client metadata documents; the global `fetch` (the library's default) when unset. */
+  readonly fetch?: DocumentFetch;
   /** The clock, in milliseconds since the epoch. */
   readonly now?: () => number;
 }
@@ -133,6 +138,9 @@ function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions
   return { forward, authorize, resume, register: registrationHandler(options, forward, now) };
 }
 
+/** The global `fetch`, as the library's default calls it (`lib/helpers/defaults.js`). */
+const globalFetch: DocumentFetch = (input, init) => globalThis.fetch(input, init);
+
 /** The library, configured, trusting the forwarding headers the mount pins. */
 function createProvider(
   options: OAuthServerOptions,
@@ -150,7 +158,10 @@ function createProvider(
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
     renderError: renderLibraryError,
-    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    fetch: limitDocumentFetches(
+      options.fetch ?? globalFetch,
+      new RequestCeiling(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, options.now ?? Date.now),
+    ),
   });
   const provider = new Provider(urls.issuer, configuration);
   provider.proxy = true;

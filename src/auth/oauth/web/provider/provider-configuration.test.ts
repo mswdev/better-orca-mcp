@@ -12,6 +12,7 @@ import { renderLibraryError } from "./interaction-page.js";
 import {
   createProviderConfiguration,
   INTERACTION_TTL_SECONDS,
+  limitDocumentFetches,
   OPERATOR_ACCOUNT_ID,
 } from "./provider-configuration.js";
 
@@ -31,6 +32,7 @@ function configuration(clientMetadataHosts: readonly string[] = []) {
     clientMetadataHosts,
     dynamicRegistration: false,
     renderError: renderLibraryError,
+    fetch: () => Promise.reject(new Error("No network in this test")),
   });
 }
 
@@ -101,5 +103,40 @@ describe("the flood ceilings", () => {
     expect(MAX_NEW_REGISTRATIONS_PER_MINUTE * (windowsPerInteraction + 1)).toBeLessThan(
       MAX_REGISTERED_CLIENTS,
     );
+  });
+});
+
+describe("limitDocumentFetches", () => {
+  it("passes the library's URL and options through unchanged while the ceiling has room", async () => {
+    const calls: [unknown, unknown][] = [];
+    const options = { method: "GET", signal: AbortSignal.timeout(MILLISECONDS_PER_SECOND) };
+    const limited = limitDocumentFetches(
+      async (input, init) => {
+        calls.push([input, init]);
+        return new Response("{}");
+      },
+      { tryTake: () => true },
+    );
+
+    await limited("https://client.example.com/oauth/client.json", options);
+
+    expect(calls).toEqual([["https://client.example.com/oauth/client.json", options]]);
+    expect(calls[0]?.[1]).toBe(options);
+  });
+
+  it("fails without fetching once the ceiling is full", async () => {
+    let fetches = 0;
+    const limited = limitDocumentFetches(
+      async () => {
+        fetches += 1;
+        return new Response("{}");
+      },
+      { tryTake: () => false },
+    );
+
+    await expect(limited("https://client.example.com/oauth/client.json")).rejects.toThrow(
+      /Too many client metadata documents/,
+    );
+    expect(fetches).toBe(0);
   });
 });
