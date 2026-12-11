@@ -46,10 +46,14 @@ class AnsweringFetch {
 function limited() {
   const clock = { time: START_MS };
   const ceiling = new SwitchCeiling();
-  const memory = new RememberedDocuments(() => clock.time);
+  const approved = new Set<string>();
+  const memory = new RememberedDocuments({
+    now: () => clock.time,
+    isApproved: (url) => approved.has(url),
+  });
   const network = new AnsweringFetch();
   const fetch = limitDocumentFetches(network.fetch, { ceiling, memory });
-  return { clock, ceiling, memory, network, fetch };
+  return { clock, ceiling, memory, network, fetch, approved };
 }
 
 describe("limitDocumentFetches", () => {
@@ -61,7 +65,10 @@ describe("limitDocumentFetches", () => {
         calls.push([input, init]);
         return new Response("{}");
       },
-      { ceiling: new SwitchCeiling(), memory: new RememberedDocuments(() => START_MS) },
+      {
+        ceiling: new SwitchCeiling(),
+        memory: new RememberedDocuments({ now: () => START_MS, isApproved: () => false }),
+      },
     );
 
     await fetch(KNOWN_URL, options);
@@ -240,6 +247,38 @@ describe("RememberedDocuments", () => {
     await expect(fetch("https://client.example.com/oauth/client-1.json")).rejects.toThrow(
       /Too many client metadata documents/,
     );
+  });
+
+  it("keeps an approved client's document while made-up addresses fill it", async () => {
+    const { ceiling, memory, fetch, approved } = limited();
+    approved.add(KNOWN_URL);
+    await fetch(KNOWN_URL);
+    for (let index = 0; index < 2 * MAX_REMEMBERED_DOCUMENTS; index += 1) {
+      await fetch(`https://client.example.com/oauth/made-up-${index}/client.json`);
+    }
+    ceiling.isFull = true;
+
+    const remembered = await fetch(KNOWN_URL);
+
+    expect(memory.size).toBe(MAX_REMEMBERED_DOCUMENTS);
+    expect(remembered.status).toBe(200);
+  });
+
+  it("pushes out the least recently used when every client remembered is approved", async () => {
+    const { ceiling, memory, fetch, approved } = limited();
+    const urls = Array.from(
+      { length: MAX_REMEMBERED_DOCUMENTS + 1 },
+      (_unused, index) => `https://client.example.com/oauth/approved-${index}.json`,
+    );
+    for (const url of urls) {
+      approved.add(url);
+      await fetch(url);
+    }
+    ceiling.isFull = true;
+
+    expect(memory.size).toBe(MAX_REMEMBERED_DOCUMENTS);
+    await expect(fetch(urls[0] ?? "")).rejects.toThrow(/Too many client metadata documents/);
+    expect((await fetch(urls[1] ?? "")).status).toBe(200);
   });
 });
 

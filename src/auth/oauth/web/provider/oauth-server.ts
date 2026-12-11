@@ -5,6 +5,7 @@ import type { Logger } from "pino";
 import type { Tier } from "../../../../policy/tier.js";
 import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
 import { findLiveAccessToken } from "../../access-token-lookup.js";
+import { clientHoldsGrant } from "../../grant-records.js";
 import { createModelAdapterFactory } from "../../model-adapter.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
 import {
@@ -143,11 +144,16 @@ function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions
 /** The global `fetch`, as the library's default calls it (`lib/helpers/defaults.js`). */
 const globalFetch: DocumentFetch = (input, init) => globalThis.fetch(input, init);
 
-/** The fetch ceiling and the memory of good answers, on one clock. */
-function documentFetchLimits(now: () => number = Date.now): DocumentFetchLimits {
+/**
+ * The fetch ceiling and the memory of good answers, on one clock. The memory keeps the documents
+ * of clients that hold a grant in the store before any other.
+ */
+function documentFetchLimits(options: OAuthServerOptions): DocumentFetchLimits {
+  const now = options.now ?? Date.now;
+  const isApproved = (url: string) => clientHoldsGrant(options.database, url, now());
   return {
     ceiling: new RequestCeiling(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, now),
-    memory: new RememberedDocuments(now),
+    memory: new RememberedDocuments({ now, isApproved }),
   };
 }
 
@@ -168,7 +174,7 @@ function createProvider(
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
     renderError: renderLibraryError,
-    fetch: limitDocumentFetches(options.fetch ?? globalFetch, documentFetchLimits(options.now)),
+    fetch: limitDocumentFetches(options.fetch ?? globalFetch, documentFetchLimits(options)),
   });
   const provider = new Provider(urls.issuer, configuration);
   provider.proxy = true;

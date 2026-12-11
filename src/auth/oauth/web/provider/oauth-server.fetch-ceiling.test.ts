@@ -18,6 +18,7 @@ import {
   type OAuthTestServer,
   startOAuthTestServer,
 } from "../../../../test-support/oauth/oauth-test-server.js";
+import { MAX_REMEMBERED_DOCUMENTS } from "../document-fetches.js";
 import { OAUTH_PATHS } from "../oauth-urls.js";
 import { CEILING_WINDOW_MS, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE } from "../request-ceiling.js";
 import { MIN_DOCUMENT_CACHE_SECONDS } from "./provider-configuration.js";
@@ -66,6 +67,30 @@ async function signInLocalClient(server: OAuthTestServer) {
   return await signInManually(server.origin, new OAuthBrowser(server.origin), {
     input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
   });
+}
+
+/**
+ * Answers every document address on the test host with a valid document naming that address, as
+ * chatgpt.com does for `/oauth/<anything>/client.json`; every other request goes to the network
+ * (the server on loopback). Returns the addresses asked for.
+ */
+function answerEveryAddress(): string[] {
+  const networkFetch = globalThis.fetch;
+  const asked: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname !== CLIENT_METADATA_HOST) {
+      return await networkFetch(input, init);
+    }
+    asked.push(url.href);
+    return Response.json({
+      client_id: url.href,
+      client_name: "Any address",
+      redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"],
+      token_endpoint_auth_method: "none",
+    });
+  });
+  return asked;
 }
 
 /** One request to the authorization, token or revocation endpoint naming a client. */
@@ -179,6 +204,34 @@ describe("the metadata-document fetch ceiling", () => {
     expect(unknown.status).toBe(400);
     expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
     expect(server.documents.fetched.filter((url) => url === LOCAL_CLIENT_ID)).toHaveLength(1);
+  });
+
+  it("keeps an approved client's last good document while a host answering any address floods it", async () => {
+    const asked = answerEveryAddress();
+    const clock = { time: Date.now() };
+    const server = await startOAuthTestServer({ realFetch: true, now: () => clock.time });
+    servers.push(server);
+    const approvedId = `https://${CLIENT_METADATA_HOST}/oauth/approved/client.json`;
+    const { tokens } = await signInManually(server.origin, new OAuthBrowser(server.origin), {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+      params: { client_id: approvedId },
+    });
+    for (
+      let sent = 0;
+      sent < 2 * MAX_REMEMBERED_DOCUMENTS;
+      sent += MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE
+    ) {
+      clock.time += CEILING_WINDOW_MS;
+      await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, sent);
+    }
+    moveLibraryClock(DOCUMENT_CACHE_MS + ONE_MINUTE_MS);
+    clock.time += CEILING_WINDOW_MS;
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, 2 * MAX_REMEMBERED_DOCUMENTS);
+
+    const refreshed = await refreshTokens(server.origin, tokens?.refresh_token ?? "", approvedId);
+
+    expect(refreshed.status).toBe(200);
+    expect(asked.filter((url) => url === approvedId)).toHaveLength(1);
   });
 
   it("keeps a client whose document is cached working while the ceiling is full", async () => {

@@ -152,8 +152,8 @@ Two ceilings, each for the whole server and each a fixed one-minute window, stop
 - **30 new sign-ins a minute.** Past it, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on.
 - **10 client metadata documents fetched a minute.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
   - The server keeps a fetched document for at least an hour, or longer if its publisher allows, up to a day. So a refresh every ten minutes needs no fetch, and **a client that changes its own document is seen within the hour**.
-  - While the ceiling is full, a client whose document has run out of that hour gets the last good copy the server fetched, if that copy is no more than a day old. A copy is never used in place of a fetch that failed, and a document found removed is forgotten.
-  - A flood that lasts longer than a day can still stop a client you approved, until one of its fetches gets through.
+  - While the ceiling is full, a client whose document has run out of that hour gets the last good copy the server fetched, if that copy is no more than a day old. The server keeps a few dozen copies, those of clients you approved before any other. A copy is never used in place of a fetch that failed, and a document found removed is forgotten.
+  - A flood that lasts longer than a day, or a restart during one (copies are kept in memory only), can still stop a client you approved until one of its fetches gets through.
 
 With dynamic registration on, a third ceiling allows 8 registrations a minute; past it, registration answers `429`.
 

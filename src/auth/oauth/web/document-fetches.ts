@@ -11,9 +11,10 @@ const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
 const HOURS_PER_DAY = 24;
 
 /**
- * Most documents remembered at once, the least recently used going first. A server has a handful
- * of hosted clients; only a document that names its own address is remembered (see
- * {@link RememberedDocuments.record}), so requests naming made-up addresses cannot push them out.
+ * Most documents remembered at once. A server has a handful of hosted clients. When it is full,
+ * the least recently used document of a client that holds no grant goes first, because a host
+ * may answer any made-up address with a document naming it (chatgpt.com does, for
+ * `/oauth/<anything>/client.json`), and such requests must not push out approved clients.
  */
 export const MAX_REMEMBERED_DOCUMENTS = 32;
 /**
@@ -31,6 +32,14 @@ export type DocumentFetch = NonNullable<Configuration["fetch"]>;
 export interface FetchCeiling {
   /** Takes one slot; false when the window is full. */
   tryTake(): boolean;
+}
+
+/** What the memory works with. */
+export interface RememberedDocumentsOptions {
+  /** The clock, in milliseconds; the same one the ceiling uses. */
+  readonly now: () => number;
+  /** Whether the client a document address names holds a grant: the operator approved it. */
+  readonly isApproved: (url: string) => boolean;
 }
 
 /** What a limited fetch works with. */
@@ -60,12 +69,14 @@ interface RememberedAnswer {
 export class RememberedDocuments {
   readonly #answers = new Map<string, RememberedAnswer>();
   readonly #now: () => number;
+  readonly #isApproved: (url: string) => boolean;
 
   /**
-   * @param now - The clock, in milliseconds; the same one the ceiling uses.
+   * @param options - The clock, and how to tell an approved client.
    */
-  constructor(now: () => number) {
-    this.#now = now;
+  constructor(options: RememberedDocumentsOptions) {
+    this.#now = options.now;
+    this.#isApproved = options.isApproved;
   }
 
   /** How many answers are remembered. */
@@ -116,14 +127,18 @@ export class RememberedDocuments {
     });
   }
 
-  /** Removes the least recently used answers beyond {@link MAX_REMEMBERED_DOCUMENTS}. */
+  /**
+   * Removes one answer once there are more than {@link MAX_REMEMBERED_DOCUMENTS} (each record adds
+   * at most one): the least recently used of a client that holds no grant, or, when every client
+   * remembered holds one, the least recently used of all.
+   */
   #evictOverflow(): void {
-    for (const url of this.#answers.keys()) {
-      if (this.#answers.size <= MAX_REMEMBERED_DOCUMENTS) {
-        return;
-      }
-      this.#answers.delete(url);
+    if (this.#answers.size <= MAX_REMEMBERED_DOCUMENTS) {
+      return;
     }
+    const [leastRecentlyUsed] = this.#answers.keys();
+    const unapproved = [...this.#answers.keys()].find((url) => !this.#isApproved(url));
+    this.#answers.delete(unapproved ?? leastRecentlyUsed);
   }
 }
 

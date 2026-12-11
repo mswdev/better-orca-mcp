@@ -70,6 +70,25 @@ export function listGrants(database: DatabaseSync, now: number): GrantRecord[] {
 }
 
 /**
+ * Whether a client holds a grant that has not expired, that is, whether the operator approved it
+ * and has not revoked it since.
+ *
+ * @param database - The open OAuth database.
+ * @param clientId - The client id; for a metadata-document client, its document's address.
+ * @param now - The current time in milliseconds.
+ * @returns True when the client holds at least one such grant.
+ */
+export function clientHoldsGrant(database: DatabaseSync, clientId: string, now: number): boolean {
+  const row = database
+    .prepare(
+      `SELECT 1 FROM oauth_record WHERE model = 'Grant' AND client_id = ?
+         AND (expires_at IS NULL OR expires_at > ?) LIMIT 1`,
+    )
+    .get(clientId, now);
+  return row !== undefined;
+}
+
+/**
  * Records the name of the client a grant was given to, cleaned as the consent page shows it.
  *
  * @param database - The open OAuth database.
