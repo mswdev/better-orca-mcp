@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { parseTargetName } from "../../../fleet/target.js";
+import { isOrcaBackendError } from "../../errors.js";
+import type { CliFlags } from "../../request.js";
+import type { CallContext } from "../error-mapping.js";
+import { applyCommandPinning, type PinningInput } from "./command-pinning.js";
+
+const CONTEXT: CallContext = {
+  target: parseTargetName("harness"),
+  operation: { surface: "cli", name: "worktree create" },
+};
+
+/** A pinning input for one command path. */
+function input(
+  command: string,
+  flags: CliFlags = {},
+  targetKind: "local" | "paired" = "paired",
+): PinningInput {
+  const words = command.split(" ");
+  return {
+    candidates: words.map((_, index) => words.slice(0, index + 1).join(" ")),
+    flags,
+    targetKind,
+  };
+}
+
+/** The error code pinning throws, or the tokens it adds. */
+function outcome(pinning: PinningInput): string | string[] {
+  try {
+    return applyCommandPinning(pinning, CONTEXT);
+  } catch (error) {
+    return isOrcaBackendError(error) ? `${error.code}` : "unexpected";
+  }
+}
+
+describe("applyCommandPinning", () => {
+  it("leaves an ordinary command alone", () => {
+    expect(outcome(input("worktree list", { limit: "5" }))).toEqual([]);
+  });
+
+  it.each(["mcp stdio-bridge", "agent-teams-tmux", "claude-teams"])(
+    "refuses %s, which bypasses Orca's parser",
+    (command) => {
+      expect(outcome(input(command))).toBe("not_supported");
+    },
+  );
+
+  it("refuses --since on worktree ps, which lists other targets too", () => {
+    expect(outcome(input("worktree ps", { since: "1h" }))).toBe("invalid_arguments");
+    expect(outcome(input("worktree ps", { limit: "5" }))).toEqual([]);
+  });
+
+  it.each(["active", "current", " Active "])(
+    "refuses --parent-worktree %j on worktree create and set",
+    (parent) => {
+      expect(outcome(input("worktree create", { "parent-worktree": parent }))).toBe(
+        "invalid_arguments",
+      );
+      expect(outcome(input("worktree set", { "parent-worktree": parent }))).toBe(
+        "invalid_arguments",
+      );
+    },
+  );
+
+  it.each<[string, CliFlags]>([
+    [
+      "a list whose last item is caller-relative",
+      { "parent-worktree": ["worktree:abc", "active"] },
+    ],
+    ["an empty value", { "parent-worktree": "" }],
+    ["a blank value", { "parent-worktree": "  " }],
+    ["no value", { "parent-worktree": true }],
+  ])("refuses %s for --parent-worktree", (_label, flags) => {
+    expect(outcome(input("worktree create", flags))).toBe("invalid_arguments");
+    expect(outcome(input("worktree set", flags))).toBe("invalid_arguments");
+  });
+
+  it.each<[string, CliFlags]>([
+    ["an empty --parent-worktree list", { "parent-worktree": [] }],
+    ["an empty --no-parent list", { "no-parent": [] }],
+    ["a --no-parent with a value", { "no-parent": "false" }],
+  ])("still adds --no-parent for %s, which renders no usable parent", (_label, flags) => {
+    expect(outcome(input("worktree create", flags))).toEqual(["--no-parent"]);
+  });
+
+  it("adds --no-parent to worktree create when no parent is named", () => {
+    expect(outcome(input("worktree create", { name: "x" }))).toEqual(["--no-parent"]);
+    expect(outcome(input("worktree create", { name: "x" }, "local"))).toEqual(["--no-parent"]);
+  });
+
+  it("keeps a named parent or an explicit --no-parent as given", () => {
+    const named = input("worktree create", { "parent-worktree": "worktree:abc" });
+    const noParent = input("worktree create", { "no-parent": true });
+
+    expect(outcome(named)).toEqual([]);
+    expect(outcome(noParent)).toEqual([]);
+  });
+
+  it("does not add --no-parent to worktree set", () => {
+    expect(outcome(input("worktree set", { worktree: "id:x" }))).toEqual([]);
+  });
+
+  it("adds --full to every orchestration command", () => {
+    expect(outcome(input("orchestration send", { to: "x" }))).toEqual(["--full"]);
+    expect(outcome(input("orchestration inbox"))).toEqual(["--full"]);
+  });
+
+  it.each(["file", "body-file", "text-file", "values-file"])(
+    "refuses the file flag --%s for a paired target",
+    (name) => {
+      const flags: CliFlags = { [name]: "/path/to/file" };
+
+      expect(outcome(input("orchestration send", flags, "paired"))).toBe("invalid_arguments");
+    },
+  );
+
+  it("allows file flags for the local target, where this machine is the target", () => {
+    const flags: CliFlags = { "body-file": "/path/to/file" };
+
+    expect(outcome(input("orchestration send", flags, "local"))).toEqual(["--full"]);
+  });
+
+  it("does not mistake a flag that merely contains 'file' for a file flag", () => {
+    expect(outcome(input("worktree list", { profile: "x", "files-modified": true }))).toEqual([]);
+  });
+});

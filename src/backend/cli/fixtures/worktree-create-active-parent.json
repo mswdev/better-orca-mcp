@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"environment_unavailable\",\n    \"message\": \"local didn't answer, so the parent couldn't be checked. Nothing was changed. (Could not read Orca runtime metadata at /path/to/data/orca/orca-runtime.json.)\",\n    \"data\": {\n      \"environment\": \"local\",\n      \"nextSteps\": [\n        \"orca status --environment local --json\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

@@ -1,0 +1,250 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { parseTargetName } from "../../fleet/target.js";
+import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
+import { loadCliFixture, replayingProcessRunner } from "../../test-support/cli-fakes.js";
+import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
+import { OrcaBackendError } from "../errors.js";
+import {
+  type CliInvocation,
+  CliInvoker,
+  createCliInvoker,
+  MAX_CLI_STDOUT_BYTES,
+} from "./cli-invocation.js";
+import { ConcurrencyLimiter } from "./concurrency-limiter.js";
+import type { ProcessOutcome, ProcessRunner } from "./process-runner.js";
+
+const INVOCATION: CliInvocation = {
+  context: { target: parseTargetName("harness"), operation: { surface: "cli", name: "status" } },
+  argv: ["status", "--json", "--environment=harness"],
+  queueKey: "harness",
+  timeoutMs: 5000,
+};
+
+/** An invoker over a fake process runner. */
+function invokerWith(runProcess: ProcessRunner, limit = 1): CliInvoker {
+  return new CliInvoker({
+    executable: "/path/to/orca-ide",
+    environment: { PATH: "/usr/bin" },
+    workingDirectory: "/",
+    limiter: new ConcurrencyLimiter(limit),
+    runProcess,
+  });
+}
+
+/** A runner that ends every run with an outcome other than a normal exit. */
+function endingWith(outcome: ProcessOutcome): ProcessRunner {
+  return async () => ({ outcome, exitCode: null, stdout: "", stderr: "" });
+}
+
+/** The error an invocation throws. */
+async function failureOf(invoker: CliInvoker, invocation = INVOCATION): Promise<OrcaBackendError> {
+  const error = await invoker.invoke(invocation).catch((caught: unknown) => caught);
+  if (!(error instanceof OrcaBackendError)) {
+    throw new Error("expected an OrcaBackendError");
+  }
+  return error;
+}
+
+afterEach(() => clearSecretValues());
+
+describe("CliInvoker", () => {
+  it("runs the argument list with the configured program, environment and directory", async () => {
+    const { runner, requests } = replayingProcessRunner(loadCliFixture("status-paired"));
+
+    await invokerWith(runner).invoke({ ...INVOCATION, signal: new AbortController().signal });
+
+    expect(requests[0]).toMatchObject({
+      executable: "/path/to/orca-ide",
+      args: INVOCATION.argv,
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      timeoutMs: 5000,
+      maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("returns the result and runtime id of a success", async () => {
+    const { runner } = replayingProcessRunner(loadCliFixture("status-paired"));
+
+    const outcome = await invokerWith(runner).invoke(INVOCATION);
+
+    expect(outcome.runtimeId).toBe("00000000-0000-4000-8000-000000000002");
+    expect(outcome.result).toMatchObject({ runtime: { appVersion: "1.4.302" } });
+  });
+
+  it("omits the runtime id when Orca names none", async () => {
+    const { runner } = replayingProcessRunner(loadCliFixture("environment-list"));
+
+    const outcome = await invokerWith(runner).invoke(INVOCATION);
+
+    expect(outcome).not.toHaveProperty("runtimeId");
+  });
+
+  it("treats ok: true as success whatever the exit code", async () => {
+    const fixture = {
+      exitCode: 2,
+      stdout: '{"ok":true,"result":{"status":"timed_out"}}',
+      stderr: "",
+    };
+    const { runner } = replayingProcessRunner(fixture);
+
+    const outcome = await invokerWith(runner).invoke(INVOCATION);
+
+    expect(outcome.result).toEqual({ status: "timed_out" });
+  });
+
+  it("treats ok: false as failure whatever the exit code", async () => {
+    const fixture = { exitCode: 0, stdout: '{"ok":false,"error":{"code":"x_failed"}}', stderr: "" };
+    const { runner } = replayingProcessRunner(fixture);
+
+    const error = await failureOf(invokerWith(runner));
+
+    expect(error.code).toBe("orca_error");
+  });
+
+  it.each([
+    [1, "plugin_invalid"],
+    [3, "approval_required"],
+  ])("maps a failure envelope with exit code %i", async (exitCode, orcaCode) => {
+    const stdout = JSON.stringify({ ok: false, error: { code: orcaCode, message: "m" } });
+    const { runner } = replayingProcessRunner({ exitCode, stdout, stderr: "" });
+
+    const error = await failureOf(invokerWith(runner));
+
+    expect(error.orcaCode).toBe(orcaCode);
+  });
+
+  it("redacts the result at the content level", async () => {
+    registerSecretValues(["fake-registered-secret"]);
+    const stdout = JSON.stringify({
+      ok: true,
+      result: { tail: ["token = abc", "fake-registered-secret", "orca://pair?code=x"] },
+    });
+    const { runner } = replayingProcessRunner({ exitCode: 0, stdout, stderr: "" });
+
+    const outcome = await invokerWith(runner).invoke(INVOCATION);
+
+    expect(outcome.result).toEqual({ tail: ["token = abc", REDACTED, REDACTED] });
+  });
+
+  it("maps a failure envelope through the error table", async () => {
+    const { runner } = replayingProcessRunner(loadCliFixture("worktree-list-local-unavailable"));
+
+    const error = await failureOf(invokerWith(runner));
+
+    expect(error.code).toBe("target_unreachable");
+    expect(error.target).toBe("harness");
+  });
+
+  it("reports output that is not an envelope as internal, without the output", async () => {
+    const fixture = { exitCode: 1, stdout: "", stderr: "fake-secret leaked to stderr" };
+    const { runner } = replayingProcessRunner(fixture);
+
+    const error = await failureOf(invokerWith(runner));
+
+    expect(error.code).toBe("internal");
+    expect(error.message).toBe("The Orca CLI printed no JSON envelope (exit 1).");
+  });
+
+  it("names a signal when a malformed run has no exit code", async () => {
+    const runner: ProcessRunner = async () => ({
+      outcome: "exited",
+      exitCode: null,
+      stdout: "not json",
+      stderr: "",
+    });
+
+    const error = await failureOf(invokerWith(runner));
+
+    expect(error.message).toContain("exit signal");
+  });
+
+  it.each([
+    ["timed_out", "timeout"],
+    ["cancelled", "cancelled"],
+    ["output_overflow", "internal"],
+    ["spawn_failed", "backend_unavailable"],
+  ] as const)("maps a run that %s to %s", async (outcome, code) => {
+    const error = await failureOf(invokerWith(endingWith(outcome)));
+
+    expect(error.code).toBe(code);
+  });
+
+  it("maps an abort while queued to cancelled, and never spawns it", async () => {
+    let release = () => {};
+    let spawned = 0;
+    const runner: ProcessRunner = async () => {
+      spawned += 1;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { outcome: "exited", exitCode: 0, stdout: '{"ok":true}', stderr: "" };
+    };
+    const invoker = invokerWith(runner);
+    const controller = new AbortController();
+
+    const first = invoker.invoke(INVOCATION);
+    const queued = failureOf(invoker, { ...INVOCATION, signal: controller.signal });
+    controller.abort();
+    const error = await queued;
+    release();
+    await first;
+
+    expect(error.code).toBe("cancelled");
+    expect(spawned).toBe(1);
+  });
+
+  it("passes on an unexpected error from the runner", async () => {
+    const runner: ProcessRunner = async () => {
+      throw new TypeError("unexpected");
+    };
+
+    await expect(invokerWith(runner).invoke(INVOCATION)).rejects.toThrow(TypeError);
+  });
+});
+
+describe("createCliInvoker", () => {
+  /** An invocation that makes a Node child print its own environment and directory. */
+  const PRINT_ENVIRONMENT: CliInvocation = {
+    ...INVOCATION,
+    argv: [
+      "-e",
+      "process.stdout.write(JSON.stringify({ ok: true, result: { env: process.env, cwd: process.cwd() } }))",
+    ],
+  };
+
+  it("starts the CLI with only the allow-listed environment, in a neutral directory", async () => {
+    const variables: Record<string, string> = { PATH: "/usr/bin", NODE_OPTIONS: "--x" };
+    for (const name of AMBIENT_SELECTION_VARIABLES) {
+      variables[name] = "fake-ambient";
+    }
+    const invoker = createCliInvoker({
+      concurrency: 2,
+      cliPath: process.execPath,
+      orcaUserDataPath: "/path/to/data/orca",
+      variables,
+    });
+
+    const outcome = await invoker.invoke(PRINT_ENVIRONMENT);
+
+    const child = outcome.result as { env: Record<string, string>; cwd: string };
+    expect(child.env).toMatchObject({
+      PATH: "/usr/bin",
+      ORCA_USER_DATA_PATH: "/path/to/data/orca",
+    });
+    for (const name of [...AMBIENT_SELECTION_VARIABLES, "NODE_OPTIONS"]) {
+      expect(child.env).not.toHaveProperty(name);
+    }
+    expect(child.cwd).toMatch(/^(\/|[A-Za-z]:\\)$/);
+  });
+
+  it("falls back to the server's own environment, filtered, and Orca's default data directory", async () => {
+    const invoker = createCliInvoker({ concurrency: 1, cliPath: process.execPath });
+
+    const outcome = await invoker.invoke(PRINT_ENVIRONMENT);
+
+    const child = outcome.result as { env: Record<string, string> };
+    expect(Object.keys(child.env).filter((name) => name.startsWith("ORCA_"))).toEqual([]);
+  });
+});

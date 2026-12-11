@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"message\": \"Missing subcommand for: orca-ide worktree\",\n    \"data\": {\n      \"suggestions\": [],\n      \"nextSteps\": [\n        \"Run `orca-ide worktree --help` to list its commands.\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"message\": \"Unknown SSH target in --host ssh:ssh-1-abc: this Orca host has no SSH target named or with id ssh-1-abc.\",\n    \"data\": {\n      \"knownSshTargets\": [],\n      \"knownEnvironments\": [\n        {\n          \"id\": \"00000000-0000-4000-8000-000000000003\",\n          \"name\": \"harness\"\n        }\n      ],\n      \"nextSteps\": [\n        \"This Orca host has no SSH targets registered.\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

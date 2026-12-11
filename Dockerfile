@@ -18,7 +18,8 @@ COPY package.json package-lock.json ./
 RUN test -n "$APP_VERSION" \
   && test "$(node -p 'require("./package.json").version')" = "$APP_VERSION"
 RUN npm ci --ignore-scripts --no-audit --no-fund
-COPY tsconfig.json tsup.config.ts ./
+# orca-pin.json is inlined into the bundle here; the runtime stage does not need it.
+COPY tsconfig.json tsup.config.ts orca-pin.json ./
 COPY src ./src
 RUN npm run build
 

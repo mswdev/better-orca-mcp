@@ -1,0 +1,241 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { parseTargetName } from "../../fleet/target.js";
+import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
+import { loadCliFixture } from "../../test-support/cli-fakes.js";
+import { type CliFailure, parseCliEnvelope } from "./envelope.js";
+import {
+  type CallContext,
+  callError,
+  MAX_ORCA_DATA_BYTES,
+  MAX_ORCA_MESSAGE_LENGTH,
+  mapCliFailure,
+} from "./error-mapping.js";
+
+const CONTEXT: CallContext = {
+  target: parseTargetName("harness"),
+  operation: { surface: "cli", name: "worktree list" },
+};
+
+/** The failure recorded in a fixture. */
+function recordedFailure(name: string): CliFailure {
+  const envelope = parseCliEnvelope(loadCliFixture(name));
+  if (envelope.kind !== "failure") {
+    throw new Error(`${name} is not a failure`);
+  }
+  return envelope;
+}
+
+/** A failure built from Orca's source, for codes the harness cannot produce. */
+function failure(code: string, message: string, data?: unknown): CliFailure {
+  return { kind: "failure", code, message, ...(data === undefined ? {} : { data }) };
+}
+
+afterEach(() => clearSecretValues());
+
+describe("mapCliFailure: recorded failures", () => {
+  it.each([
+    ["unknown-command", "not_supported", "invalid_argument"],
+    ["unknown-subcommand", "not_supported", "invalid_argument"],
+    ["missing-subcommand", "not_supported", "invalid_argument"],
+    ["environment-show-without-subject", "not_supported", "invalid_argument"],
+    ["status-never-paired", "target_unauthenticated", "invalid_argument"],
+    ["unknown-flag", "invalid_arguments", "invalid_argument"],
+    ["agent-wait-bad-receipt", "invalid_arguments", "invalid_argument"],
+    ["worktree-create-unknown-ssh-host", "invalid_arguments", "invalid_argument"],
+    ["environment-add-already-paired", "invalid_arguments", "invalid_argument"],
+    ["worktree-list-local-unavailable", "target_unreachable", "runtime_unavailable"],
+    ["terminal-read-stale-handle", "orca_error", "terminal_handle_stale"],
+    ["orchestration-send-full-failure", "orca_error", "no_active_sender_terminal"],
+    ["worktree-create-active-parent", "orca_error", "environment_unavailable"],
+  ])("maps %s to %s, keeping Orca's code", (fixture, code, orcaCode) => {
+    const mapped = mapCliFailure(recordedFailure(fixture), CONTEXT);
+
+    expect(mapped.code).toBe(code);
+    expect(mapped.orcaCode).toBe(orcaCode);
+    expect(mapped.target).toBe("harness");
+    expect(mapped.operation).toEqual(CONTEXT.operation);
+  });
+
+  it("drops data naming other pairings when an environment is unknown", () => {
+    const mapped = mapCliFailure(recordedFailure("status-never-paired"), CONTEXT);
+
+    expect(mapped.orcaData).toBeUndefined();
+    expect(mapped.message).not.toContain("never-paired");
+  });
+
+  it("drops knownEnvironments and nextSteps but keeps the rest of Orca's data", () => {
+    const mapped = mapCliFailure(recordedFailure("worktree-create-unknown-ssh-host"), CONTEXT);
+
+    expect(mapped.orcaData).toEqual({ knownSshTargets: [] });
+  });
+
+  it("keeps Orca's message for an ordinary argument error", () => {
+    const mapped = mapCliFailure(recordedFailure("unknown-flag"), CONTEXT);
+
+    expect(mapped.message).toBe("Unknown flag --bogus for command: worktree list");
+    expect(mapped.orcaData).toMatchObject({ validFlags: expect.any(Array) });
+  });
+
+  it("takes a reduced failure's code from stderr", () => {
+    const mapped = mapCliFailure(
+      parseCliEnvelope({
+        stdout: '{"ok":false}',
+        stderr: "error: runtime_unavailable: x\n",
+      }) as CliFailure,
+      CONTEXT,
+    );
+
+    expect(mapped.code).toBe("target_unreachable");
+  });
+});
+
+describe("mapCliFailure: failures from Orca's source", () => {
+  it.each([
+    ["remote_runtime_unavailable", "target_unreachable"],
+    ["remote_runtime_busy", "target_unreachable"],
+    ["runtime_busy", "target_unreachable"],
+    ["runtime_rpc_queue_overloaded", "target_unreachable"],
+    ["reconnecting", "target_unreachable"],
+    ["unauthorized", "target_unauthenticated"],
+    ["runtime_timeout", "timeout"],
+    ["timeout", "timeout"],
+    ["method_not_found", "not_supported"],
+    ["invalid_params", "invalid_arguments"],
+    ["forbidden", "orca_error"],
+  ])("maps %s to %s", (orcaCode, code) => {
+    expect(mapCliFailure(failure(orcaCode, "message"), CONTEXT).code).toBe(code);
+  });
+
+  it("maps a refused pairing code to target_unauthenticated", () => {
+    const refused = failure("unauthorized", "The host refused this pairing code.");
+
+    const mapped = mapCliFailure(refused, CONTEXT);
+
+    expect(mapped.code).toBe("target_unauthenticated");
+    expect(mapped.retryable).toBe(false);
+  });
+
+  it.each([
+    "This Orca client is too old for the selected server. Update Orca on this machine.",
+    "The selected Orca server is too old for this client. Update Orca on the server.",
+  ])("maps the protocol gate's refusal to incompatible_protocol", (message) => {
+    expect(mapCliFailure(failure("incompatible_runtime", message), CONTEXT).code).toBe(
+      "incompatible_protocol",
+    );
+  });
+
+  it("maps a feature an older target lacks to not_supported", () => {
+    const missing = failure("incompatible_runtime", "This host's Orca is too old for that.");
+
+    expect(mapCliFailure(missing, CONTEXT).code).toBe("not_supported");
+  });
+
+  it("maps an ambiguous environment name like an unknown one", () => {
+    const ambiguous = failure(
+      "invalid_argument",
+      "Ambiguous Orca server in --environment x: 2 paired servers are named x.",
+      { knownEnvironments: [{ id: "a", name: "x" }] },
+    );
+
+    const mapped = mapCliFailure(ambiguous, CONTEXT);
+
+    expect(mapped.code).toBe("target_unauthenticated");
+    expect(mapped.orcaData).toBeUndefined();
+  });
+
+  it("maps a failure with no code to orca_error without orcaCode", () => {
+    const mapped = mapCliFailure({ kind: "failure" }, CONTEXT);
+
+    expect(mapped.code).toBe("orca_error");
+    expect(mapped.orcaCode).toBeUndefined();
+    expect(mapped.message).toBe("Orca reported an error.");
+  });
+
+  it("uses the default message for an empty one", () => {
+    expect(mapCliFailure(failure("x_failed", "  "), CONTEXT).message).toBe(
+      "Orca reported an error.",
+    );
+  });
+});
+
+describe("mapCliFailure: redaction and bounds", () => {
+  it("redacts Orca's message at the strict level and cuts it", () => {
+    registerSecretValues(["fake-pairing-secret"]);
+    const long = `pair with fake-pairing-secret ${"x".repeat(MAX_ORCA_MESSAGE_LENGTH)}`;
+
+    const mapped = mapCliFailure(failure("bad_pairing", long), CONTEXT);
+
+    expect(mapped.message).toContain(REDACTED);
+    expect(mapped.message).not.toContain("fake-pairing-secret");
+    expect(mapped.message.length).toBe(MAX_ORCA_MESSAGE_LENGTH);
+  });
+
+  it("redacts Orca's data at the content level, keeping ids and cursors", () => {
+    const data = {
+      deviceToken: "fake-token-value",
+      link: "orca://pair?code=fake",
+      orchestrationRequestId: "req-1",
+      cursor: "eyJwYWdlIjoyfQ",
+    };
+
+    const mapped = mapCliFailure(failure("x_failed", "m", data), CONTEXT);
+
+    expect(mapped.orcaData).toEqual({
+      deviceToken: REDACTED,
+      link: REDACTED,
+      orchestrationRequestId: "req-1",
+      cursor: "eyJwYWdlIjoyfQ",
+    });
+  });
+
+  it("keeps only the retry-safety keys of oversized data", () => {
+    const data = {
+      effectsApplied: false,
+      requestSent: true,
+      orchestrationRequestId: "req-1",
+      originalCommand: ["x".repeat(MAX_ORCA_DATA_BYTES)],
+    };
+
+    const mapped = mapCliFailure(failure("x_failed", "m", data), CONTEXT);
+
+    expect(mapped.orcaData).toEqual({
+      effectsApplied: false,
+      requestSent: true,
+      orchestrationRequestId: "req-1",
+      truncated: true,
+    });
+  });
+
+  it("marks oversized non-object data as truncated", () => {
+    const data = "x".repeat(MAX_ORCA_DATA_BYTES + 1);
+
+    const mapped = mapCliFailure(failure("x_failed", "m", data), CONTEXT);
+
+    expect(mapped.orcaData).toEqual({ truncated: true });
+  });
+
+  it("keeps small non-object data whole", () => {
+    expect(mapCliFailure(failure("x_failed", "m", ["a"]), CONTEXT).orcaData).toEqual(["a"]);
+  });
+});
+
+describe("callError", () => {
+  it("fills in the call's target and operation", () => {
+    const error = callError(CONTEXT, "timeout", "Too slow.");
+
+    expect(error.toClientError()).toEqual({
+      code: "timeout",
+      message: "Too slow.",
+      retryable: true,
+      target: "harness",
+      operation: CONTEXT.operation,
+    });
+  });
+
+  it("uses the code's default message and allows no target", () => {
+    const error = callError({ operation: CONTEXT.operation }, "cancelled");
+
+    expect(error.message).toBe("The call to Orca was cancelled.");
+    expect(error.target).toBeUndefined();
+  });
+});

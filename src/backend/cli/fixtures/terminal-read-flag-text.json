@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\n  \"id\": \"00000000-0000-4000-8000-000000000013\",\n  \"ok\": true,\n  \"result\": {\n    \"terminal\": {\n      \"handle\": \"term_00000000-0000-4000-8000-000000000006\",\n      \"status\": \"running\",\n      \"tail\": [\n        \"user@orca.example.com:~/project$--environment=never-paired\",\n        \"bash: --environment=never-paired: command not found\",\n        \"user@orca.example.com:~/project$\"\n      ],\n      \"truncated\": false,\n      \"limited\": false,\n      \"oldestCursor\": \"0\",\n      \"nextCursor\": \"2\",\n      \"latestCursor\": \"2\",\n      \"returnedLineCount\": 3,\n      \"source\": \"stream\"\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": \"00000000-0000-4000-8000-000000000002\"\n  }\n}\n",
+  "stderr": ""
+}

@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\n  \"id\": \"local-status\",\n  \"ok\": true,\n  \"result\": {\n    \"target\": {\n      \"kind\": \"local\"\n    },\n    \"app\": {\n      \"running\": false,\n      \"pid\": null\n    },\n    \"runtime\": {\n      \"state\": \"not_running\",\n      \"reachable\": false,\n      \"runtimeId\": null\n    },\n    \"graph\": {\n      \"state\": \"not_running\"\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": \"none\"\n  }\n}\n",
+  "stderr": ""
+}

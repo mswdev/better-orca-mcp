@@ -32,6 +32,8 @@ export interface OneOffRun {
   entrypoint?: string;
   /** User to run as instead of the image's own, as `uid:gid`. */
   user?: string;
+  /** Working directory instead of the image's own. */
+  workdir?: string;
   /** Arguments after the image name. */
   command?: string[];
   /** `-e NAME=value` pairs; never secrets. */
@@ -111,6 +113,9 @@ export function runOneOff(run: SmokeRun, oneOff: OneOffRun): DockerResult {
   }
   if (oneOff.user !== undefined) {
     args.push("--user", oneOff.user);
+  }
+  if (oneOff.workdir !== undefined) {
+    args.push("--workdir", oneOff.workdir);
   }
   for (const [name, value] of Object.entries(oneOff.variables ?? {})) {
     args.push("--env", `${name}=${value}`);

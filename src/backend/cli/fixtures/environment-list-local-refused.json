@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"message\": \"--environment local names this machine's own Orca, not a saved environment, so `orca environment list` cannot act on it.\",\n    \"data\": {\n      \"nextSteps\": [\n        \"Run `orca environment list` to see saved environments.\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

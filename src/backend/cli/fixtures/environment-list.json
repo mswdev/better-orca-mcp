@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": true,\n  \"result\": {\n    \"environments\": [\n      {\n        \"id\": \"00000000-0000-4000-8000-000000000003\",\n        \"name\": \"harness\",\n        \"createdAt\": 1700000000000,\n        \"updatedAt\": 1700000000000,\n        \"pairingRevision\": 1700000000000,\n        \"pairedDeviceId\": \"00000000-0000-4000-8000-000000000004\",\n        \"lastUsedAt\": 1700000000000,\n        \"runtimeId\": \"00000000-0000-4000-8000-000000000002\",\n        \"endpoints\": [\n          {\n            \"id\": \"ws-00000000-0000-4000-8000-000000000003\",\n            \"kind\": \"websocket\",\n            \"label\": \"WebSocket\",\n            \"endpoint\": \"ws://orca.example.com:6768\"\n          }\n        ],\n        \"preferredEndpointId\": \"ws-00000000-0000-4000-8000-000000000003\"\n      }\n    ]\n  },\n  \"_meta\": {\n    \"runtimeId\": \"local\"\n  }\n}\n",
+  "stderr": ""
+}

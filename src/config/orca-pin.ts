@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+// Imported, not read at run time: the bundler inlines it, so the built server carries its pin
+// wherever it is installed, with no loose file to ship or find.
+import BUNDLED_PIN from "../../orca-pin.json" with { type: "json" };
 
 /** A full 40-character git commit SHA (Orca uses SHA-1 object ids). */
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -38,16 +41,17 @@ export const OrcaPinSchema = z
 /** The pinned Orca release. */
 export type OrcaPin = z.infer<typeof OrcaPinSchema>;
 
-/** Location of the pin file relative to this module (`src/config/` → repository root). */
-const DEFAULT_PIN_URL = new URL("../../orca-pin.json", import.meta.url);
-
 /**
- * Reads and validates the pin file.
+ * Returns the validated pin: the copy bundled at build time, or a pin file when one is named.
  *
- * @param location - Path or file URL of the pin file; the repository root's `orca-pin.json` by default.
+ * @param location - Path or file URL of a pin file to read instead (tests, tooling); omitted, the
+ *   bundled copy of the repository root's `orca-pin.json` is used, so no file is read at run time.
  * @returns The validated pin.
- * @throws Error when the file is missing, is not JSON, or does not match {@link OrcaPinSchema}.
+ * @throws Error when the named file is missing or not JSON, or the pin does not match
+ *   {@link OrcaPinSchema}.
  */
-export function loadOrcaPin(location: string | URL = DEFAULT_PIN_URL): OrcaPin {
-  return OrcaPinSchema.parse(JSON.parse(readFileSync(location, "utf8")));
+export function loadOrcaPin(location?: string | URL): OrcaPin {
+  const raw: unknown =
+    location === undefined ? BUNDLED_PIN : JSON.parse(readFileSync(location, "utf8"));
+  return OrcaPinSchema.parse(raw);
 }

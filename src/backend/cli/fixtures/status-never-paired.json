@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"message\": \"Unknown Orca server in --environment never-paired: no paired Orca server is named or has id never-paired.\",\n    \"data\": {\n      \"knownEnvironments\": [\n        {\n          \"id\": \"00000000-0000-4000-8000-000000000003\",\n          \"name\": \"harness\"\n        }\n      ],\n      \"knownSshTargets\": [],\n      \"nextSteps\": [\n        \"Run `orca host list` to see every machine you can target and the flag for each.\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

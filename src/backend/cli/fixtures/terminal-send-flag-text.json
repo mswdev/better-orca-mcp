@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\n  \"id\": \"00000000-0000-4000-8000-000000000010\",\n  \"ok\": true,\n  \"result\": {\n    \"send\": {\n      \"handle\": \"term_00000000-0000-4000-8000-000000000006\",\n      \"accepted\": true,\n      \"bytesWritten\": 27,\n      \"prompt\": {\n        \"requestId\": \"00000000-0000-4000-8000-000000000011\",\n        \"stages\": [\n          \"input_accepted\"\n        ],\n        \"provider\": \"unsupported\",\n        \"observation\": \"unsupported\",\n        \"processIncarnation\": \"00000000-0000-4000-8000-000000000012\",\n        \"generation\": 1,\n        \"baselineWorkingSequence\": 0\n      }\n    },\n    \"mutation\": {\n      \"requestId\": \"00000000-0000-4000-8000-000000000011\",\n      \"replayed\": false\n    },\n    \"warnings\": [\n      \"input was accepted, but this provider cannot report delivery. Inspect the terminal before retrying.\"\n    ]\n  },\n  \"_meta\": {\n    \"runtimeId\": \"00000000-0000-4000-8000-000000000002\"\n  }\n}\n",
+  "stderr": ""
+}

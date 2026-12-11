@@ -3,7 +3,7 @@
 #
 #   sh integration/run.sh            build, start, pair, test, and always tear down
 #   sh integration/run.sh up         build and start the containers, then pair the runner
-#   sh integration/run.sh test       run the integration tests in a running stack
+#   sh integration/run.sh test       run the integration tests in a running stack (repeatable)
 #   sh integration/run.sh down       remove the containers, network, volume and images
 #
 # Everything runs in throwaway containers on a private network: no published ports, no host
@@ -49,8 +49,26 @@ pair() {
   compose exec -T orca-server rm -f /pairing/offer.json /pairing/offer.err
 }
 
+# A fresh offer for each test run, for the operator `pair add` test, which pairs it into a store
+# of its own. Written straight to a 0600 file; pair.ts masks it on GitHub Actions before use.
+create_operator_offer() {
+  compose exec -T orca-server sh -c \
+    'umask 077; orca-ide pair --address orca-server --json >/pairing/operator-offer.json 2>/pairing/operator-offer.err'
+  compose exec -T -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" runner \
+    npx --no-install tsx integration/runner/pair.ts --mask-operator-offer
+}
+
+# Spent or not, the offer leaves the volume when the tests end.
+remove_operator_offer() {
+  compose exec -T orca-server rm -f /pairing/operator-offer.json /pairing/operator-offer.err
+}
+
 run_tests() {
-  compose exec -T runner npm run test:integration
+  create_operator_offer
+  test_status=0
+  compose exec -T runner npm run test:integration || test_status=$?
+  remove_operator_offer
+  return "$test_status"
 }
 
 show_diagnostics() {
@@ -86,7 +104,9 @@ case "${1:-all}" in
     up
     ;;
   test)
-    trap 'rm -f "$ENV_FILE"' EXIT
+    # Also removes the offer when the run is interrupted or the offer step itself fails.
+    trap 'remove_operator_offer >/dev/null 2>&1 || true; rm -f "$ENV_FILE"' EXIT
+    trap 'exit 130' INT TERM
     run_tests
     ;;
   down)

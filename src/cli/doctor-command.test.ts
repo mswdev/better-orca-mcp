@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { OrcaBackendError } from "../backend/errors.js";
+import { loadCliFixture } from "../test-support/cli-fakes.js";
+import { type FakeStatusBackend, fakeOperatorSetup } from "../test-support/operator-fakes.js";
+import { DOCTOR_STATUS_OUTPUT_LIMIT_BYTES, doctor } from "./doctor-command.js";
+import { EXIT_FAILURE, EXIT_SUCCESS } from "./operator-context.js";
+
+/** The `result` of a recorded status run. */
+function recordedStatus(name: string): unknown {
+  return (JSON.parse(loadCliFixture(name).stdout) as { result: unknown }).result;
+}
+
+const HARNESS = { id: "id-1", name: "harness" };
+
+describe("doctor", () => {
+  it("reports a healthy paired target and exits zero", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS],
+      statuses: { harness: recordedStatus("status-paired") },
+    });
+
+    const exitCode = await doctor([], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_SUCCESS);
+    expect(setup.stdout.text).toBe("harness: healthy, Orca 1.4.302\n");
+  });
+
+  it("calls status on each target with the target timeout and a larger output limit", async () => {
+    const setup = fakeOperatorSetup({ environments: [HARNESS], statuses: { harness: {} } });
+
+    await doctor([], setup.dependencies);
+
+    const backend = setup.dependencies.backend as FakeStatusBackend;
+    expect(backend.requests[0]).toMatchObject({
+      operation: { surface: "cli", name: "status" },
+      args: { kind: "cli", positionals: [], flags: {} },
+      options: { timeoutMs: 1000, outputLimitBytes: DOCTOR_STATUS_OUTPUT_LIMIT_BYTES },
+    });
+    expect(backend.requests[0]?.options?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("exits non-zero and explains when any target is unhealthy", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS, { id: "id-2", name: "gone" }],
+      includeLocal: true,
+      statuses: {
+        local: recordedStatus("status-local-offline"),
+        harness: { runtime: { reachable: true, appVersion: "1.5.0" } },
+        gone: new OrcaBackendError({ code: "target_unauthenticated", message: "Refused." }),
+      },
+    });
+
+    const exitCode = await doctor([], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_FAILURE);
+    expect(setup.stdout.text).toBe(
+      [
+        "local: unhealthy, target_unreachable: The target's Orca runtime is not running.",
+        "gone: unhealthy, target_unauthenticated: Refused.",
+        "harness: healthy, Orca 1.5.0, newer than this server's catalog",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints every TargetHealth as JSON with --json", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS],
+      statuses: { harness: recordedStatus("status-paired") },
+    });
+
+    await doctor(["--json"], setup.dependencies);
+
+    expect(JSON.parse(setup.stdout.text)).toEqual({
+      targets: [
+        {
+          target: "harness",
+          reachable: true,
+          authenticated: true,
+          protocolCompatible: true,
+          orcaVersion: "1.4.302",
+          catalogOlderThanRuntime: false,
+        },
+      ],
+    });
+  });
+
+  it("escapes control characters in text from the target", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS],
+      statuses: {
+        harness: new OrcaBackendError({ code: "orca_error", message: "bad\u001b[2Jthing" }),
+      },
+    });
+
+    await doctor([], setup.dependencies);
+
+    expect(setup.stdout.text).toBe("harness: unhealthy, orca_error: bad\\u001b[2Jthing\n");
+  });
+
+  it("hides the message of an unexpected error", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS],
+      statuses: { harness: new Error("fake-secret") },
+    });
+
+    await doctor([], setup.dependencies);
+
+    expect(setup.stdout.text).not.toContain("fake-secret");
+    expect(setup.stdout.text).toContain("internal");
+  });
+
+  it("succeeds with no targets", async () => {
+    const setup = fakeOperatorSetup();
+
+    expect(await doctor([], setup.dependencies)).toBe(EXIT_SUCCESS);
+    expect(setup.stdout.text).toBe("No targets.\n");
+  });
+});
