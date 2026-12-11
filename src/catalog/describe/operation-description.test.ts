@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { checkRequest } from "../../backend/native/backend/request-checks.js";
+import { isStreamingMethod } from "../../backend/native/streaming-methods.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { parseTargetName } from "../../fleet/target.js";
+import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
 import { entry } from "../classification-row.js";
 import { CLASSIFICATION_TABLE } from "../classification-table.js";
 import { getCliCatalog } from "../cli-catalog.js";
 import { CURATED_OPERATIONS } from "../curated-operations.js";
-import { describeOperation, RPC_BACKEND_HANDLING } from "./operation-description.js";
+import {
+  describeOperation,
+  RPC_BACKEND_HANDLING,
+  RPC_STREAM_BACKEND_HANDLING,
+} from "./operation-description.js";
 
 /** The checked-in sources, spelled out so a test can replace one. */
 const DEFAULT_SOURCES = {
@@ -156,5 +162,20 @@ describe("RPC_BACKEND_HANDLING", () => {
 
     expect(() => checkRequest(request("runtime:env-1"))).toThrow(/another runtime/);
     expect(() => checkRequest(request("ssh:build-box"))).not.toThrow();
+  });
+
+  it("gives a streaming method the stream handling, as the native backend streams it", () => {
+    const stream = describeOperation({ surface: "rpc", name: "terminal.subscribe" });
+
+    expect(stream?.method?.streaming).toBe(true);
+    expect(stream?.backend).toBe(RPC_STREAM_BACKEND_HANDLING);
+  });
+
+  it("agrees with the native backend on which methods stream", () => {
+    const disagreeing = getRpcCatalog()
+      .methods.filter((method) => method.streaming !== isStreamingMethod(method.name))
+      .map((method) => method.name);
+
+    expect(disagreeing).toEqual([]);
   });
 });

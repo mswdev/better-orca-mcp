@@ -67,20 +67,36 @@ export interface DescriptionSources {
   readonly rpcCatalog?: RpcCatalog;
 }
 
+/** The parameters the native backend refuses on every runtime method. */
+const ANOTHER_RUNTIME_REFUSAL =
+  "a parameter whose name holds `host` and whose value names another runtime (`runtime:<id>`)";
+
 /**
- * How the native backend treats every runtime method, copied from `src/backend/` because the
- * catalog sits below the backend in the layer order. It refuses parameters that name another
- * runtime as the execution host (`checkRequest` in `src/backend/native/backend/request-checks.ts`)
- * and adds nothing. No method is refused outright, and none is `self`, so none is refused on a
- * paired target.
+ * How the native backend treats a runtime method that answers once, copied from `src/backend/`
+ * because the catalog sits below the backend in the layer order. It refuses parameters that name
+ * another runtime as the execution host (`checkRequest` in
+ * `src/backend/native/backend/request-checks.ts`) and adds nothing. No method is refused outright,
+ * and none is `self`, so none is refused on a paired target.
  */
 export const RPC_BACKEND_HANDLING: BackendHandling = {
   alwaysRefused: false,
   refusedOnPairedTargets: false,
-  refusedArguments: [
-    "a parameter whose name holds `host` and whose value names another runtime (`runtime:<id>`)",
-  ],
+  refusedArguments: [ANOTHER_RUNTIME_REFUSAL],
   addedFlags: [],
+};
+
+/**
+ * How the native backend treats a runtime method that streams: as {@link RPC_BACKEND_HANDLING},
+ * and it refuses a plain call, since a stream is reached only by subscribing, and a subscription
+ * on the local target, whose socket answers single calls only (`NativeBackend` in
+ * `src/backend/native/backend/native-backend.ts`).
+ */
+export const RPC_STREAM_BACKEND_HANDLING: BackendHandling = {
+  ...RPC_BACKEND_HANDLING,
+  refusedArguments: [
+    ANOTHER_RUNTIME_REFUSAL,
+    "a plain call: it streams, so it is reached only by subscribing, and only on a paired target",
+  ],
 };
 
 const CHECKED_IN_SOURCES: DescriptionSources = {
@@ -142,7 +158,7 @@ function describeMethod(
     curated: isCurated(sources, canonical),
     command: undefined,
     preParserEntryPoint: undefined,
-    backend: RPC_BACKEND_HANDLING,
+    backend: method.streaming ? RPC_STREAM_BACKEND_HANDLING : RPC_BACKEND_HANDLING,
     localPathFlags: [],
     notes: [],
     method,
