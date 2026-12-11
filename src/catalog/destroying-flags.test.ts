@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { classifyCall } from "./arguments/call-class.js";
+import { getClassificationLookup } from "./classification-lookup.js";
 import type { ClassificationEntry } from "./classification-row.js";
 import { CLASSIFICATION_TABLE } from "./classification-table.js";
 import { getCliCatalog } from "./cli-catalog.js";
-import { parseOperationAddress } from "./operation.js";
+import { type OperationClass, parseOperationAddress } from "./operation.js";
 
 const catalog = getCliCatalog();
 
@@ -100,5 +102,43 @@ describe("destroying-sounding flags", () => {
 
     expect(matched).toEqual(names);
     expect(DESTROYING_FLAG.test("enforce")).toBe(false);
+  });
+});
+
+/** The computer actions that send a key, whose guard against system shortcuts a flag lifts. */
+const KEY_ACTIONS: readonly string[] = ["computer hotkey", "computer press-key"];
+
+/** The class the checked-in table gives one call of a command. */
+function classOfCall(
+  command: string,
+  flags: Readonly<Record<string, unknown>>,
+  hasExecutionHost = false,
+): OperationClass | undefined {
+  const operation = { surface: "cli", name: command } as const;
+  const args = { positionals: [], flags, hasExecutionHost };
+  return classifyCall(operation, args, { lookup: getClassificationLookup() });
+}
+
+describe("a computer key action", () => {
+  const ordinary = { app: "Finder", key: "cmd+c", "window-index": "0", "no-screenshot": true };
+
+  it("stays exec with the flags of an ordinary key press", () => {
+    const classes = KEY_ACTIONS.map((command) => classOfCall(command, ordinary));
+
+    expect(classes).toEqual(["exec", "exec"]);
+  });
+
+  it("needs destructive when it lifts Orca's guard against system shortcuts", () => {
+    const flags = { ...ordinary, "allow-system-shortcut": true };
+
+    const classes = KEY_ACTIONS.map((command) => classOfCall(command, flags));
+
+    expect(classes).toEqual(["destructive", "destructive"]);
+  });
+
+  it("needs destructive when it names an execution host, which Orca refuses for it anyway", () => {
+    const classes = KEY_ACTIONS.map((command) => classOfCall(command, ordinary, true));
+
+    expect(classes).toEqual(["destructive", "destructive"]);
   });
 });
