@@ -44,6 +44,7 @@ import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
 import { RPC_GIT_ROWS } from "./rpc-classification/source-control/git.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
 import { RPC_JIRA_ROWS } from "./rpc-classification/trackers/jira.js";
+import { RPC_LINEAR_ROWS } from "./rpc-classification/trackers/linear.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
 /**
@@ -157,6 +158,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "source-control/git", rows: RPC_GIT_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
   { name: "trackers/jira", rows: RPC_JIRA_ROWS },
+  { name: "trackers/linear", rows: RPC_LINEAR_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
 
