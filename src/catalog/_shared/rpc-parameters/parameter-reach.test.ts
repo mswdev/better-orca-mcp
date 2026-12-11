@@ -79,12 +79,12 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "google.bot.set on": "a switch or the text a comment is anchored to; it names no machine",
   "google.calendar.list pageToken": "a paging cursor, not a credential",
   "google.docs.comment on": "a switch or the text a comment is anchored to; it names no machine",
-  "google.docs.create folder": "a Drive folder, not a path on disk",
-  "google.drive.list folder": "a Drive folder, not a path on disk",
+  "google.drive.list folder":
+    "a Drive folder to list or move into, not a path on disk; the move's class already covers its sharing",
   "google.drive.list pageToken": "a paging cursor, not a credential",
-  "google.drive.move folder": "a Drive folder, not a path on disk",
+  "google.drive.move folder":
+    "a Drive folder to list or move into, not a path on disk; the move's class already covers its sharing",
   "google.drive.search pageToken": "a paging cursor, not a credential",
-  "google.drive.upload folder": "a Drive folder, not a path on disk",
   "google.gmail.search pageToken": "a paging cursor, not a credential",
   "google.sheets.upsert key": "the column that identifies the row, not a secret",
   "jira.addIssueComment key": "a Jira issue key, not a credential",

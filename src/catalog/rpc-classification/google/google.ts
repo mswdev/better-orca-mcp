@@ -1,7 +1,7 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
-/** Classification of Google (`google`): Gmail, Calendar, Contacts, Drive, Docs and Sheets, called as an account signed in on the host with its stored OAuth tokens. `account` only picks a connected account. A `botToken` only narrows a call to that bot's accounts; without one, or from a paired device, the caller acts as the owner (`src/main/bots/bot-of-caller.ts:42`). Mail, files and events are what those accounts hold; a read hands out no token or signed link. Writes that reach other people (sending mail, invitations, sharing) cannot be recalled, so they are destructive, as Orca's CLI rows class them. */
+/** Classification of Google (`google`): Gmail, Calendar, Contacts, Drive, Docs and Sheets, called as an account signed in on the host with its stored OAuth tokens. `account` only picks a connected account. A `botToken` only narrows a call to that bot's accounts; without one, or from a paired device, the caller acts as the owner (`src/main/bots/bot-of-caller.ts:42`). Mail, files and events are what those accounts hold; a read hands out no token or signed link. Writes that reach other people cannot be recalled, so they are destructive: sending mail, invitations, sharing, and putting a file in a folder, where it takes the folder's sharing. Editing a file others can already see keeps its audience, so it stays write. */
 export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:google.bot.connected", "write", {
     reason:
@@ -76,9 +76,10 @@ export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
     reason: "Comments on a Google Doc as the account.",
     source: rpcSource("google-files.ts:154"),
   }),
-  entry("rpc:google.docs.create", "write", {
-    reason: "Creates a Google Doc.",
-    source: rpcSource("google-files.ts:128"),
+  entry("rpc:google.docs.create", "destructive", {
+    reason:
+      "Creates a Google Doc; in a `folder` it takes that folder's sharing, so the folder's people can see it, which cannot be taken back.",
+    source: rpcSource("google-files.ts:128", "src/main/google/google-docs.ts:101"),
   }),
   entry("rpc:google.docs.read", "read", {
     reason: "Reads a Google Doc's text.",
@@ -96,9 +97,10 @@ export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists a Drive folder.",
     source: rpcSource("google-files.ts:58"),
   }),
-  entry("rpc:google.drive.mkdir", "write", {
-    reason: "Makes a Drive folder.",
-    source: rpcSource("google-files.ts:92"),
+  entry("rpc:google.drive.mkdir", "destructive", {
+    reason:
+      "Makes a Drive folder; made `in` another folder it takes that folder's sharing, so the folder's people can see it, which cannot be taken back.",
+    source: rpcSource("google-files.ts:92", "src/main/google/google-drive.ts:148"),
   }),
   entry("rpc:google.drive.move", "destructive", {
     reason:
@@ -118,9 +120,10 @@ export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
       "Grants people access to a Drive file and can notify them; what they saw cannot be taken back.",
     source: rpcSource("google-files.ts:110"),
   }),
-  entry("rpc:google.drive.upload", "write", {
-    reason: "Uploads data the caller sends as a Drive file.",
-    source: rpcSource("google-files.ts:81"),
+  entry("rpc:google.drive.upload", "destructive", {
+    reason:
+      "Uploads data the caller sends as a Drive file; in a `folder` it takes that folder's sharing, so the folder's people can see it, which cannot be taken back.",
+    source: rpcSource("google-files.ts:81", "src/main/google/google-drive.ts:112"),
   }),
   entry("rpc:google.finishSignIn", "admin", {
     reason:
