@@ -41,7 +41,7 @@ const LOG_TAIL_LINES = 30;
 const OCTAL = 8;
 const DIRECTORY_MODE = DATA_DIRECTORY_MODE.toString(OCTAL);
 const FILE_MODE = DATA_FILE_MODE.toString(OCTAL);
-const PROCESS_USERS_URL = new URL("./process-users.mjs", import.meta.url);
+const PROCESS_USERS_URL = new URL("./in-container/process-users.mjs", import.meta.url);
 /** PID 1 and the server process, as the image's entrypoint starts them. */
 const INIT_COMMAND = "/usr/bin/tini --";
 const SERVER_COMMAND = "node /app/dist/index.js";

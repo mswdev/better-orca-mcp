@@ -33,7 +33,7 @@ const REFUSAL_TIMEOUT_MS = 30_000;
 /** The variable the refusal must name. */
 const BEARER_TOKEN_VARIABLE = "MCP_HTTP_BEARER_TOKEN";
 /** Exercises the health probe against a fake endpoint inside the image. */
-const HEALTHCHECK_CASES_URL = new URL("./healthcheck-cases.mjs", import.meta.url);
+const HEALTHCHECK_CASES_URL = new URL("./in-container/healthcheck-cases.mjs", import.meta.url);
 const EXPECTED_HEALTHCHECK = ["CMD", "node", "/app/healthcheck.mjs"];
 const BYTES_PER_MEGABYTE = 1_000_000;
 /** `du` counts in units of this many bytes with `--block-size=1M`. */
