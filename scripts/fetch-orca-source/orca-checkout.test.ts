@@ -1,0 +1,223 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
+import {
+  checkoutDirectory,
+  defaultCheckoutDirectory,
+  ensureOrcaCheckout,
+  ensurePrivateParent,
+  ORCA_SOURCE_DIR_ENV,
+  REPOSITORY_ROOT,
+  verifyCheckout,
+} from "./orca-checkout.js";
+
+/** Git settings for the throwaway repositories, independent of the machine's own config. */
+const GIT_TEST_CONFIG = [
+  "-c",
+  "user.name=Test",
+  "-c",
+  "user.email=test@example.com",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+];
+
+/** Runs git in a directory. */
+function git(directory: string, args: readonly string[]): string {
+  return execFileSync("git", ["-C", directory, ...GIT_TEST_CONFIG, ...args], {
+    encoding: "utf8",
+  }).trim();
+}
+
+/** A new repository with one commit, and a pin naming that commit. */
+function committedRepository(parent: string): { directory: string; pin: OrcaPin } {
+  const directory = join(parent, "orca");
+  mkdirSync(directory);
+  git(directory, ["init", "--quiet"]);
+  writeFileSync(join(directory, "README.md"), "fixture\n");
+  git(directory, ["add", "README.md"]);
+  git(directory, ["commit", "--quiet", "-m", "fixture"]);
+  return { directory, pin: { ...loadOrcaPin(), commit: git(directory, ["rev-parse", "HEAD"]) } };
+}
+
+describe("defaultCheckoutDirectory", () => {
+  it("is under the temp directory and named after the pinned commit", () => {
+    const pin = loadOrcaPin();
+
+    const directory = defaultCheckoutDirectory(pin);
+
+    expect(directory).toBe(join(tmpdir(), "better-orca-mcp", `orca-${pin.commit}`));
+  });
+});
+
+describe("checkoutDirectory", () => {
+  const pin = loadOrcaPin();
+
+  it("uses the default when the variable is unset or blank", () => {
+    expect(checkoutDirectory(pin, {})).toBe(defaultCheckoutDirectory(pin));
+    expect(checkoutDirectory(pin, { [ORCA_SOURCE_DIR_ENV]: "  " })).toBe(
+      defaultCheckoutDirectory(pin),
+    );
+  });
+
+  it("uses the configured directory, trimmed", () => {
+    const configured = join(tmpdir(), "orca-source");
+
+    const directory = checkoutDirectory(pin, { [ORCA_SOURCE_DIR_ENV]: ` ${configured} ` });
+
+    expect(directory).toBe(configured);
+  });
+
+  it("refuses this repository and anything inside it", () => {
+    const inside = { [ORCA_SOURCE_DIR_ENV]: join(REPOSITORY_ROOT, "orca") };
+    const root = { [ORCA_SOURCE_DIR_ENV]: REPOSITORY_ROOT };
+
+    expect(() => checkoutDirectory(pin, inside)).toThrow(/outside this repository/);
+    expect(() => checkoutDirectory(pin, root)).toThrow(/outside this repository/);
+  });
+
+  it("accepts a sibling whose name starts with the repository's", () => {
+    const sibling = `${REPOSITORY_ROOT}-orca`;
+
+    expect(checkoutDirectory(pin, { [ORCA_SOURCE_DIR_ENV]: sibling })).toBe(sibling);
+  });
+});
+
+describe("ensurePrivateParent", () => {
+  let parent: string;
+
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(join(tmpdir(), "orca-checkout-test-")));
+  });
+
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it("creates a missing parent that only this user can use", () => {
+    const checkout = join(parent, "cache", "orca");
+
+    ensurePrivateParent(checkout);
+
+    expect(statSync(join(parent, "cache")).mode & 0o777).toBe(0o700);
+  });
+
+  it("accepts an existing parent owned by this user that others cannot write to", () => {
+    chmodSync(parent, 0o755);
+
+    expect(() => ensurePrivateParent(join(parent, "orca"))).not.toThrow();
+  });
+
+  it("refuses a parent that the group or others can write to", () => {
+    const shared = join(parent, "shared");
+    mkdirSync(shared);
+    chmodSync(shared, 0o777);
+
+    expect(() => ensurePrivateParent(join(shared, "orca"))).toThrow(/owned by this user/);
+  });
+
+  it("refuses a parent that is a symlink", () => {
+    const real = join(parent, "real");
+    mkdirSync(real);
+    symlinkSync(real, join(parent, "link"));
+
+    expect(() => ensurePrivateParent(join(parent, "link", "orca"))).toThrow(/owned by this user/);
+  });
+});
+
+describe("verifyCheckout", () => {
+  let parent: string;
+
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(join(tmpdir(), "orca-checkout-test-")));
+  });
+
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it("accepts a clean checkout of the pinned commit", async () => {
+    const { directory, pin } = committedRepository(parent);
+
+    await expect(verifyCheckout(directory, pin)).resolves.toBeUndefined();
+  });
+
+  it("refuses a checkout at another commit", async () => {
+    const { directory, pin } = committedRepository(parent);
+    const otherPin = { ...pin, commit: "0".repeat(pin.commit.length) };
+
+    await expect(verifyCheckout(directory, otherPin)).rejects.toThrow(/at another commit/);
+  });
+
+  it("refuses untracked files and local changes", async () => {
+    const { directory, pin } = committedRepository(parent);
+    writeFileSync(join(directory, "extra.txt"), "untracked\n");
+
+    await expect(verifyCheckout(directory, pin)).rejects.toThrow(/local changes/);
+  });
+
+  it("refuses a directory inside a checkout", async () => {
+    const { directory, pin } = committedRepository(parent);
+    const nested = join(directory, "nested");
+    mkdirSync(nested);
+
+    await expect(verifyCheckout(nested, pin)).rejects.toThrow(/not the root/);
+  });
+
+  it("names only the git subcommand when git fails", async () => {
+    const pin = loadOrcaPin();
+
+    await expect(verifyCheckout(parent, pin)).rejects.toThrow(
+      /^git rev-parse failed in the Orca source directory\.$/,
+    );
+  });
+});
+
+describe("ensureOrcaCheckout", () => {
+  let parent: string;
+
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(join(tmpdir(), "orca-checkout-test-")));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it("verifies and returns an existing checkout without fetching", async () => {
+    const { directory, pin } = committedRepository(parent);
+    vi.stubEnv(ORCA_SOURCE_DIR_ENV, directory);
+
+    await expect(ensureOrcaCheckout(pin)).resolves.toBe(directory);
+  });
+
+  it("refuses a checkout whose parent others can write to, before reading it", async () => {
+    const { directory, pin } = committedRepository(parent);
+    chmodSync(parent, 0o777);
+    vi.stubEnv(ORCA_SOURCE_DIR_ENV, directory);
+
+    await expect(ensureOrcaCheckout(pin)).rejects.toThrow(/owned by this user/);
+  });
+
+  it("refuses an existing directory that is not the pinned checkout", async () => {
+    const { directory, pin } = committedRepository(parent);
+    writeFileSync(join(directory, "extra.txt"), "untracked\n");
+    vi.stubEnv(ORCA_SOURCE_DIR_ENV, directory);
+
+    await expect(ensureOrcaCheckout(pin)).rejects.toThrow(/local changes/);
+  });
+});

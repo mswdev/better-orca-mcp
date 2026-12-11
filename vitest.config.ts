@@ -7,7 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
     // Integration tests reach a real Orca and run only inside the container harness.
     exclude: ["src/**/*.integration.test.ts"],
     coverage: {
