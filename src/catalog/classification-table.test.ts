@@ -31,15 +31,7 @@ const PENDING_READ_ROWS: readonly string[] = [
   "cli:bot work list",
   "cli:browser identity get",
   "cli:browser identity show",
-  "cli:computer capabilities",
-  "cli:computer list-apps",
-  "cli:computer list-windows",
-  "cli:computer wait",
   "cli:console",
-  "cli:emulator ax",
-  "cli:emulator devices",
-  "cli:emulator list",
-  "cli:emulator logcat",
   "cli:extension list",
   "cli:full-screenshot",
   "cli:get",
@@ -87,7 +79,7 @@ const PENDING_READ_ROWS: readonly string[] = [
 ];
 
 /** How many rows {@link PENDING_READ_ROWS} may hold. Lower it as rows get their rules. */
-const PENDING_READ_ROW_LIMIT = 67;
+const PENDING_READ_ROW_LIMIT = 59;
 
 /** A flag reason names the Orca source it was checked against: a TypeScript file. */
 const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
