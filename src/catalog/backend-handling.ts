@@ -81,6 +81,9 @@ function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string
   if (command === "worktree ps") {
     refusals.push("--since, which lists other targets too");
   }
+  if (command === "get") {
+    refusals.push("--what cdp-url, which returns the address that controls the browser");
+  }
   if (PARENT_PINNED_COMMANDS.includes(command)) {
     refusals.push("--parent-worktree that is empty, active or current");
   }

@@ -3,7 +3,7 @@ import { getCliCatalog } from "../../../catalog/cli-catalog.js";
 import type { TargetKind } from "../../../fleet/target.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
-import type { CliFlags } from "../../request.js";
+import type { CliFlags, CliFlagValue } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
 
 /**
@@ -116,6 +116,38 @@ function isFileFlag(name: string): boolean {
 /** Separates the words of a command path. */
 const WORD_SEPARATOR = " ";
 
+/** The `get --what` value that returns the browser debugging address, with punctuation removed. */
+const DEBUGGING_ADDRESS_PROPERTY = "cdpurl";
+
+/** The string values a flag was given: none for a bare switch or an absent flag. */
+function stringValuesOf(value: CliFlagValue | undefined): readonly string[] {
+  if (value === undefined || value === true) {
+    return [];
+  }
+  return typeof value === "string" ? [value] : value;
+}
+
+/** A `--what` value with case and punctuation removed, so `CDP-URL` and `cdp_url` match too. */
+function normalizedProperty(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Refuses `get --what cdp-url`, which returns the address of the browser's debugging proxy: a
+ * loopback address whose path is the token that controls the browser. A repeated `--what` is
+ * refused if any of its values asks for it.
+ */
+function refuseDebuggingAddress(input: PinningInput): PinningEffect {
+  return stringValuesOf(input.flags.what).some(
+    (value) => normalizedProperty(value) === DEBUGGING_ADDRESS_PROPERTY,
+  )
+    ? refuse(
+        "not_supported",
+        "This server does not hand out browser-control addresses; drive the browser through Orca's browser commands.",
+      )
+    : KEEP;
+}
+
 /**
  * The local-path flags (`LOCAL_PATH_FLAGS` in the catalog) a call would use if Orca dispatched one
  * candidate: the flags it passes, and the ones the words after the candidate's path fill as
@@ -155,6 +187,13 @@ const PINNING_ROWS: readonly PinningRow[] = [
     // These run before Orca's parser: no --json envelope and no --environment routing.
     pin: () => refuse("not_supported", "This command bypasses Orca's command parser."),
   })),
+  {
+    command: "get",
+    source:
+      "src/cli/browser/browser-interact.ts:191; src/main/orcad/browser-providers/chromium/external-chromium-page-cdp.ts:44; src/main/browser/cdp/transport/cdp-ws-proxy.ts:29,183",
+    // The debugging address carries the token that controls the browser.
+    pin: refuseDebuggingAddress,
+  },
   {
     command: "worktree ps",
     source: "src/cli/workspaces/worktree-ps.ts:24-35; src/cli/workspaces/worktree-ps-fleet.ts:1-3",

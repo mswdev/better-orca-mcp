@@ -53,6 +53,21 @@ describe("applyCommandPinning", () => {
     },
   );
 
+  it.each([["cdp-url"], ["CDP-URL"], ["cdp_url"], [["url", "cdp-url"]]])(
+    "refuses get --what %o, which returns the address that controls the browser",
+    (what) => {
+      expect(outcome(input("get", { what }, "local"))).toBe("not_supported");
+      expect(outcome(input("get", { what }, "paired"))).toBe("not_supported");
+    },
+  );
+
+  it("keeps get for every other property, and a bare --what", () => {
+    expect(outcome(input("get", { what: "url" }))).toEqual([]);
+    expect(outcome(input("get", { what: "title", element: "@e1" }))).toEqual([]);
+    expect(outcome(input("get", { what: true }))).toEqual([]);
+    expect(outcome(input("get"))).toEqual([]);
+  });
+
   it("refuses --since on worktree ps, which lists other targets too", () => {
     expect(outcome(input("worktree ps", { since: "1h" }))).toBe("invalid_arguments");
     expect(outcome(input("worktree ps", { limit: "5" }))).toEqual([]);
