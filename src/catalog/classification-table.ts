@@ -103,10 +103,7 @@ export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
 
 /** Orders two rows by operation, comparing UTF-16 code units so the order is the same everywhere. */
 function compareOperations(left: ClassificationEntry, right: ClassificationEntry): number {
-  if (left.operation === right.operation) {
-    return 0;
-  }
-  return left.operation < right.operation ? -1 : 1;
+  return Number(left.operation > right.operation) - Number(left.operation < right.operation);
 }
 
 /** The whole table: by family, then by operation. Every operation appears once. */
