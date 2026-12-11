@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readPairingOffer } from "./pairing-offer.js";
+import { parsePairingOffer, readPairingOffer } from "./pairing-offer.js";
 
 const FAKE_LINK = "orca://pair?code=fake-pairing-code&v=1";
 
@@ -36,6 +36,23 @@ describe("readPairingOffer", () => {
     const path = writeOffer({ result: { available: false, pairingUrl: FAKE_LINK } });
 
     expect(() => readPairingOffer(path)).toThrow(
+      "the harness server did not produce a pairing offer",
+    );
+  });
+});
+
+describe("parsePairingOffer", () => {
+  it("reads the same offer from printed text", () => {
+    const text = JSON.stringify({ result: { available: true, pairingUrl: FAKE_LINK } });
+
+    expect(parsePairingOffer(text)).toEqual({
+      pairingUrl: FAKE_LINK,
+      secrets: [FAKE_LINK, "fake-pairing-code"],
+    });
+  });
+
+  it("refuses text with no offer, without quoting it", () => {
+    expect(() => parsePairingOffer(JSON.stringify({ result: {} }))).toThrow(
       "the harness server did not produce a pairing offer",
     );
   });

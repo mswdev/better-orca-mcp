@@ -57,8 +57,10 @@ ENTRYPOINT ["/usr/local/bin/orca-harness-server"]
 # --- Pure Orca client (CLI only) plus this repository, where integration tests run.
 FROM node:24-bookworm-slim AS runner
 COPY --from=orca-fetch /opt/orca /opt/orca
-RUN mkdir -p /pairing /data /workspace \
-  && chown node:node /pairing /data /workspace && chmod 0700 /data \
+# /run/image-secrets is the image suite's token volume: owned by node here, so a fresh volume
+# mounted on it is too, and the runner can write the tokens the product containers read.
+RUN mkdir -p /pairing /data /workspace /run/image-secrets \
+  && chown node:node /pairing /data /workspace /run/image-secrets && chmod 0700 /data \
   && touch /etc/better-orca-mcp-integration-runner
 WORKDIR /workspace
 COPY --chown=node:node package.json package-lock.json ./

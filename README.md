@@ -212,6 +212,15 @@ sh integration/run.sh down   # remove containers, network, volume and images
 
 Set `BETTER_ORCA_MCP_HARNESS_PROJECT` to run more than one harness on the same Docker host.
 
+### Image suite
+
+```bash
+sh integration/run.sh image        # build, start, pair, run the image suite, remove everything
+sh integration/run.sh image-test   # run it again in a stack `up` or `image` started
+```
+
+The image suite runs the production image built from this repository's `Dockerfile` on the same private network, twice: at the default tier and at `observe`, each with its own `/data` volume and bearer token. Each container pairs with the harness server through its own `pair add`, reading the one-time link on standard input. The runner then drives both over HTTP with a real MCP client against the server's stub agents, and the host checks the health probe, the modes and owner of everything under `/data`, the audit log, and that no token or pairing code appears in the containers' logs, the audit logs, `docker inspect`, `docker ps`, any result or the test output. The tokens and links stay in the driver's memory (`integration/image-suite/drive.ts`) and are masked on GitHub Actions.
+
 ## License
 
 [MIT](LICENSE)
