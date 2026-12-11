@@ -40,6 +40,8 @@
     "integration": "sh integration/run.sh",
     "image:smoke": "tsc -p docker && tsx docker/smoke/main.ts",
     "orca-source": "tsc -p scripts && tsx scripts/fetch-orca-source/main.ts",
+    "catalog": "tsc -p scripts && tsx scripts/build-catalog/main.ts",
+    "catalog:check": "tsc -p scripts && tsx scripts/build-catalog/main.ts --check",
     "vendor": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts",
     "vendor:check": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts --check",
     "lint": "biome check .",
