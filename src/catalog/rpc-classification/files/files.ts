@@ -59,9 +59,9 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports which worktree paths exist.",
     source: rpcSource("files/files.ts:250"),
   }),
-  entry("rpc:files.read", "write", {
+  entry("rpc:files.read", "read", {
     reason:
-      "Reads a worktree file's text; the runtime follows symlinks, which can lead outside the worktree.",
+      "Reads a worktree file's text; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
     source: rpcSource(
       "files/files.ts:101",
       "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
@@ -72,9 +72,9 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
       "Reads an image by a caller-named path, inside the project or anywhere the chat image rule allows; images only.",
     source: rpcSource("files/files.ts:168"),
   }),
-  entry("rpc:files.readChunk", "write", {
+  entry("rpc:files.readChunk", "read", {
     reason:
-      "Reads raw bytes of a worktree file in chunks; the runtime follows symlinks, which can lead outside the worktree.",
+      "Reads raw bytes of a worktree file in chunks; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
     source: rpcSource(
       "files/files.ts:179",
       "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
@@ -84,25 +84,25 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists a worktree folder, optionally through symlinks; names and types only.",
     source: rpcSource("files/files.ts:192"),
   }),
-  entry("rpc:files.readDocPreview", "write", {
+  entry("rpc:files.readDocPreview", "read", {
     reason:
-      "Reads a worktree document for preview; the runtime follows symlinks, which can lead outside the worktree.",
+      "Reads a worktree document for preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
     source: rpcSource(
       "files/files.ts:109",
       "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
     ),
   }),
-  entry("rpc:files.readDocPreviewChunk", "write", {
+  entry("rpc:files.readDocPreviewChunk", "read", {
     reason:
-      "Reads a worktree document or its media in chunks for preview; the runtime follows symlinks, which can lead outside the worktree.",
+      "Reads a worktree document or its media in chunks for preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
     source: rpcSource(
       "files/files.ts:123",
       "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
     ),
   }),
-  entry("rpc:files.readPreview", "write", {
+  entry("rpc:files.readPreview", "read", {
     reason:
-      "Reads a worktree file's preview; the runtime follows symlinks, which can lead outside the worktree.",
+      "Reads a worktree file's preview; the runtime opens it without O_NOFOLLOW, so a symlink in the worktree can lead outside it.",
     source: rpcSource(
       "files/files.ts:155",
       "src/main/filesystem/local-file-io/local-regular-file-read.ts:15",
