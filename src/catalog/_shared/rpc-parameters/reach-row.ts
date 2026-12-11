@@ -180,6 +180,12 @@ export interface RpcParameterReach {
   readonly scope?: PathScopeName;
   /** For a switch: the class the method has when it is set. */
   readonly raisesTo?: OperationClass;
+  /**
+   * For a secret: it only says who the caller is, such as a bot's tool token. The runtime checks it
+   * to narrow what the call may do, and never stores, forwards or returns it, so it does not keep
+   * a read method from being read.
+   */
+  readonly callerOnly?: true;
 }
 
 /** How a path row reads: the access, the scope, and when they differ from the scope's, a detail and a source. */
@@ -243,7 +249,8 @@ export function selectorReach(
  *
  * @param method - The runtime method name.
  * @param parameter - The parameter's property path.
- * @param spec - Its kind, detail and source, and for a switch the class it raises the method to.
+ * @param spec - Its kind, detail and source; for a switch the class it raises the method to, and for
+ *   a secret that only says who the caller is, `callerOnly`.
  * @returns The row.
  */
 export function valueReach(
@@ -252,6 +259,7 @@ export function valueReach(
   spec: ReachNote & {
     readonly kind: "secret" | "command" | "switch";
     readonly raisesTo?: OperationClass;
+    readonly callerOnly?: true;
   },
 ): RpcParameterReach {
   return { method, parameter, ...spec };

@@ -36,6 +36,7 @@ import { RPC_BOTS_ROWS } from "./rpc-classification/bots/bots.js";
 import { RPC_WEBHOOKS_ROWS } from "./rpc-classification/bots/webhooks.js";
 import { RPC_COMPUTER_ROWS } from "./rpc-classification/devices/computer.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
+import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
 import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
@@ -154,6 +155,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "bots/webhooks", rows: RPC_WEBHOOKS_ROWS },
   { name: "devices/computer", rows: RPC_COMPUTER_ROWS },
   { name: "files/files", rows: RPC_FILES_ROWS },
+  { name: "google/google", rows: RPC_GOOGLE_ROWS },
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
   { name: "host/ssh", rows: RPC_SSH_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
