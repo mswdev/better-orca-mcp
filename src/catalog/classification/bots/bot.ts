@@ -196,7 +196,8 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
     argumentRule: BOT_ITEM_SHOW_RULE,
   }),
   entry("cli:bot list", "read", {
-    reason: "Lists the bots the caller can reach (bots.roster).",
+    reason:
+      "Lists the bots the caller can reach (bots.roster), the bots of the servers the target is paired with included, whose roster it keeps for the next list; a target is an Orca runtime and what it fronts, so reading through the target is reading the target (src/main/runtime/rpc/methods/bots.ts:136-141).",
     source: "src/cli/specs/bot.ts:42; src/cli/bots/bot.ts",
     argumentRule: BOT_NO_FLAGS_RULE,
   }),

@@ -30,17 +30,15 @@ const AGENT_SEND_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/**
- * Selecting a workspace reads which one is meant and nothing more: the CLI resolves the selector
- * through `worktree.show` and `worktree.list`, and the runtime reads that workspace's own host,
- * forwarding the same read to the runtime that owns it.
- */
-const WORKSPACE_SELECTOR_REASON =
-  "Selects the workspace whose host is read; resolving it calls only worktree.show and worktree.list (src/cli/workspace-selection/workspace-selector.ts:98; src/main/runtime/rpc/methods/preflight/installed-agents.ts:36).";
-
 /** Which `agent installed` calls only read: the flag picks the workspace whose host is listed. */
 const AGENT_INSTALLED_RULE: ArgumentRule = {
-  plainFlags: [{ name: "worktree", reason: WORKSPACE_SELECTOR_REASON }],
+  plainFlags: [
+    {
+      name: "worktree",
+      reason:
+        "Selects the workspace whose host is read, resolved by worktree.show and worktree.list. A workspace hosted on a runtime the target manages is read from that runtime; a target is an Orca runtime and what it fronts, so reading through the target is reading the target (src/cli/workspace-selection/workspace-selector.ts:98; src/main/runtime/rpc/methods/preflight/installed-agents.ts:62-92).",
+    },
+  ],
   otherFlags: [],
   otherwise: "write",
 };

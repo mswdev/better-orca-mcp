@@ -352,7 +352,7 @@ const WORKER_READ_RULE: ArgumentRule = {
     {
       name: "dispatch",
       reason:
-        "The worker Dispatch whose output is read (src/main/runtime/rpc/methods/orchestration/worker/worker-control.ts:91-128).",
+        "The worker Dispatch whose output is read. A federated Dispatch is read from the paired server that runs it; a target is an Orca runtime and what it fronts, so reading through the target is reading the target (src/main/runtime/rpc/methods/orchestration/worker/worker-control.ts:106-117; src/main/runtime/orchestration/legacy-remote-home/federated-worker-read.ts).",
     },
     {
       name: "limit",
@@ -375,7 +375,7 @@ const WORKER_SHOW_RULE: ArgumentRule = {
     {
       name: "dispatch",
       reason:
-        "The worker Dispatch to show (src/main/runtime/rpc/methods/orchestration/worker/worker-control.ts:38-88).",
+        "The worker Dispatch to show. A federated Dispatch is shown by the paired server that runs it; a target is an Orca runtime and what it fronts, so reading through the target is reading the target (src/main/runtime/rpc/methods/orchestration/worker/worker-control.ts:52-61; src/main/runtime/orchestration/legacy-remote-home/federated-worker-show.ts).",
     },
   ],
   otherFlags: [FULL_RECORD_FLAG],

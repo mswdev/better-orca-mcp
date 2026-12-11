@@ -83,3 +83,20 @@ describe("commands that are not reads", () => {
     expectDecided(calls);
   });
 });
+
+describe("reads the target forwards to what it fronts", () => {
+  it("stay reads: a workspace or dispatch the target owns, and the paired servers' bot rosters", () => {
+    const calls: DecidedCall[] = [
+      {
+        command: "agent installed",
+        flags: { worktree: "id:repo-1::/path/to/data" },
+        expected: "read",
+      },
+      { command: "orchestration worker-read", flags: { dispatch: "ctx_0001" }, expected: "read" },
+      { command: "orchestration worker-show", flags: { dispatch: "ctx_0001" }, expected: "read" },
+      { command: "bot list", flags: {}, expected: "read" },
+    ];
+
+    expectDecided(calls);
+  });
+});
