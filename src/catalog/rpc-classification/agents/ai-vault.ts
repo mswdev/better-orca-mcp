@@ -15,12 +15,15 @@ export const RPC_AI_VAULT_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:aiVault.prepareSessionHandoff", "write", {
     reason:
-      "Reads a caller-named session transcript or database and saves a context snapshot in Orca's data; it can boot a stopped WSL distro.",
-    source: rpcSource("history/ai-vault.ts:189"),
+      "Opens a caller-named path, not limited to agent folders, as an agent's session database and saves that session's messages as a snapshot in Orca's data; only the snapshot path comes back. It can boot a stopped WSL distro.",
+    source: rpcSource(
+      "history/ai-vault.ts:189",
+      "src/main/ai-vault/session-handoff-snapshot.ts:57",
+    ),
   }),
   entry("rpc:aiVault.prepareSessionHandoffPrompt", "write", {
     reason:
-      "Saves a context snapshot of a caller-named session and returns hand-off prompts; launching is separate.",
+      "Saves a snapshot of a caller-named session database, as prepareSessionHandoff does, and returns hand-off prompts; launching is separate.",
     source: rpcSource("history/ai-vault.ts:196"),
   }),
   entry("rpc:aiVault.prepareSessionResume", "write", {
@@ -29,8 +32,12 @@ export const RPC_AI_VAULT_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("history/ai-vault.ts:153"),
   }),
   entry("rpc:aiVault.resolveSessionTitles", "write", {
-    reason: "Reads titles from caller-named transcript paths; only the titles come back.",
-    source: rpcSource("history/ai-vault.ts:100"),
+    reason:
+      "Reads titles from caller-named `.jsonl` transcript paths, not limited to agent folders; only the titles come back.",
+    source: rpcSource(
+      "history/ai-vault.ts:100",
+      "src/main/ai-vault/session-titles/session-title-resolver.ts:17",
+    ),
   }),
   entry("rpc:aiVault.searchSessions", "read", {
     reason: "Searches the host's agent session index.",
