@@ -9,7 +9,7 @@ import { PENDING_RPC_METHODS } from "./rpc-pending.js";
  * The most names the pending list may hold. Lower it when a family lands; raising it needs a
  * reviewed reason, such as a new pin that registers new methods.
  */
-const PENDING_CEILING = 961;
+const PENDING_CEILING = 943;
 
 const catalog = getRpcCatalog();
 

@@ -32,6 +32,8 @@ import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-sessio
 import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
+import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
+import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
@@ -137,6 +139,8 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
+  { name: "host/settings", rows: RPC_SETTINGS_ROWS },
+  { name: "host/ssh", rows: RPC_SSH_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
   { name: "projects/project", rows: RPC_PROJECT_ROWS },
   { name: "projects/repo", rows: RPC_REPO_ROWS },
