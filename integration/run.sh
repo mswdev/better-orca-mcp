@@ -11,8 +11,7 @@
 # a shared volume and is never printed. Do not add `set -x` to this script.
 set -eu
 
-# Override to run more than one harness at a time on the same Docker host.
-PROJECT_NAME=${BETTER_ORCA_MCP_HARNESS_PROJECT:-better-orca-mcp-integration}
+PROJECT_NAME=better-orca-mcp-integration
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 COMPOSE_FILE="$ROOT_DIR/integration/compose.yaml"
 ENV_FILE=$(mktemp)
