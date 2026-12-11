@@ -17,19 +17,22 @@ export const BEARER_CLIENT_ID = "bearer";
  */
 const BEARER_CREDENTIALS_PATTERN = /^Bearer +(\S+) *$/i;
 
+/** HTTP's status for a request without valid credentials. */
+const HTTP_UNAUTHORIZED = 401;
+
 /** Hash both sides before comparing, so the comparison always sees equal lengths. */
 const DIGEST_ALGORITHM = "sha256";
 
 /** The answer to a request with no bearer token (RFC 6750 section 3: no error code). */
 const MISSING_TOKEN_CHALLENGE: AuthenticationChallenge = {
-  status: 401,
+  status: HTTP_UNAUTHORIZED,
   wwwAuthenticate: `Bearer realm="${SERVER_NAME}"`,
   message: "Authentication required",
 };
 
 /** The answer to a wrong token. The same whatever is wrong with it: length, any character, form. */
 const INVALID_TOKEN_CHALLENGE: AuthenticationChallenge = {
-  status: 401,
+  status: HTTP_UNAUTHORIZED,
   wwwAuthenticate: `Bearer realm="${SERVER_NAME}", error="invalid_token"`,
   message: "Invalid bearer token",
 };

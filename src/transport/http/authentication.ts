@@ -7,10 +7,11 @@ import type {
   AuthenticationResult,
   RequestAuthenticator,
 } from "../authenticator.js";
+import { HTTP_STATUS } from "./responses.js";
 
 /** Answered when no authenticator is configured; the transport refuses to start that way anyway. */
 const NO_AUTHENTICATOR_CHALLENGE: AuthenticationChallenge = {
-  status: 401,
+  status: HTTP_STATUS.unauthorized,
   message: "Authentication required",
 };
 
@@ -42,7 +43,7 @@ export async function authenticateRequest(
 
 /** The first `403`, else the first challenge, else a generic `401`. */
 function chooseChallenge(challenges: readonly AuthenticationChallenge[]): AuthenticationChallenge {
-  const forbidden = challenges.find((challenge) => challenge.status === 403);
+  const forbidden = challenges.find((challenge) => challenge.status === HTTP_STATUS.forbidden);
   return forbidden ?? challenges[0] ?? NO_AUTHENTICATOR_CHALLENGE;
 }
 

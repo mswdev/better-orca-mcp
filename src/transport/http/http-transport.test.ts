@@ -17,6 +17,8 @@ import { HttpRouteTable } from "./route-registry.js";
 /** Obviously fake, and as long as the configuration requires. */
 const FAKE_TOKEN = "fake-bearer-token-for-tests-0123456789";
 const LOOPBACK = "127.0.0.1";
+/** pino's level number for `warn`. */
+const WARN_LEVEL = 40;
 
 /** Headers of a `2026-07-28` `tools/list` request. */
 const MODERN_HEADERS = {
@@ -162,7 +164,7 @@ describe("startHttpTransport", () => {
 
     expect(response.status).toBe(500);
     expect(built).toBe(0);
-    expect(lines.filter((line) => line.level === 40)).not.toEqual([]);
+    expect(lines.filter((line) => line.level === WARN_LEVEL)).not.toEqual([]);
   });
 
   it("refuses to start without an authenticator", async () => {

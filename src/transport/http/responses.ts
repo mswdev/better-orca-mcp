@@ -3,6 +3,7 @@ import type { AuthenticationChallenge } from "../authenticator.js";
 
 /** HTTP statuses the transport answers with itself. */
 export const HTTP_STATUS = {
+  unauthorized: 401,
   forbidden: 403,
   notFound: 404,
   methodNotAllowed: 405,
