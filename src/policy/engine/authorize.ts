@@ -1,11 +1,18 @@
 import type { BackendArgs } from "../../backend/request.js";
 import { type CallArguments, classifyCall } from "../../catalog/arguments/call-class.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
+import { type CliCatalog, getCliCatalog } from "../../catalog/cli-catalog.js";
 import { formatOperationAddress, type OperationClass } from "../../catalog/operation.js";
 import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
 import type { PolicyDecision, PolicyDenialReason, PolicyDenied, PolicyRequest } from "../gate.js";
 import { capTier } from "../tier.js";
-import { listCommandPaths } from "./command-paths.js";
+import {
+  type ArgumentCheck,
+  type ArgumentRefusal,
+  checkCallArguments,
+  classWithLocalPathFloor,
+} from "./argument-check.js";
+import { listCommandPaths, withEverySpelling } from "./command-paths.js";
 import { type DenialContext, describeDenial } from "./denial-messages.js";
 import { matchesDenyPattern } from "./deny-patterns.js";
 import { isTargetAllowed, type PolicyConfig } from "./policy-config.js";
@@ -20,6 +27,8 @@ export interface AuthorizeDependencies {
   readonly lookup: ClassificationLookup;
   /** The operator's policy settings. */
   readonly config: PolicyConfig;
+  /** The pinned CLI catalog every `cli:` call's arguments are checked against; the checked-in one by default. */
+  readonly catalog?: CliCatalog;
 }
 
 /**
@@ -67,17 +76,21 @@ const UNCONFIRMED_REASONS: Readonly<
 
 /**
  * Decides whether a request may run. Checks run in this order and the first refusal wins:
- * the operator's target allow-list, the operator's deny patterns, then the tier matrix for the
- * caller's effective tier (never above the server's) and the class of the call, then a human
- * confirmation where the matrix asks for one.
+ * the operator's target allow-list, the operator's deny patterns, then the call's arguments and
+ * transport (`checkCallArguments`: arguments the pinned catalog refuses, an uncatalogued command or
+ * a local-path flag over HTTP), then the request's class limit (the call's class must be exactly
+ * `classLimit`, when the request sets one), then the tier matrix for the caller's effective tier (never above
+ * the server's) and the class of the call, then a human confirmation where the matrix asks for one.
+ * Nothing refused for its arguments ever reaches a confirmation prompt.
  *
  * The class of the call is the operation's checked-in class, or the stricter class its argument
  * rule names when the call uses a flag that is not plain, when its positionals cannot be mapped,
- * or when its arguments are not known (`classifyCall`). The decision carries that class, so the
- * audit record shows the class that was applied. Nothing the caller sends counts as a
- * confirmation, and nothing it sends can lower a class: arguments are read only to match deny
- * patterns against the command paths they could turn the operation into (see `listCommandPaths`)
- * and to find the class of the call.
+ * or when its arguments are not known (`classifyCall`). A call that opens a path on this machine
+ * (over stdio, on the `local` target: anywhere else it is refused) is raised to at least `exec`.
+ * The decision carries the class applied, so the audit record shows it. Nothing the caller sends
+ * counts as a confirmation, and nothing it sends can lower a class: arguments are read only to
+ * check them, to match deny patterns against the command paths they could turn the operation into
+ * (see `listCommandPaths`) and to find the class of the call.
  *
  * @param request - Caller, transport, origin, target and operation, and the arguments if known.
  * @param dependencies - The classification lookup and the policy settings.
@@ -88,17 +101,20 @@ export async function authorize(
   request: AuthorizeRequest,
   dependencies: AuthorizeDependencies,
 ): Promise<PolicyDecision> {
-  const operationClass = classifyCall(request.operation, callArgumentsOf(request.args), {
-    lookup: dependencies.lookup,
-  });
+  const catalog = dependencies.catalog ?? getCliCatalog();
+  const check = checkCallArguments(request, catalog);
+  const operationClass = classOfCall(request, { ...dependencies, catalog }, check);
   const context: DecisionContext = {
     tier: capTier(request.auth.tier, dependencies.config.serverTier),
     column: operationClass ?? "unclassified",
     operationClass,
   };
-  const operatorReason = findOperatorRefusal(request, dependencies.config);
-  if (operatorReason !== undefined) {
-    return deny(operatorReason, context);
+  const refusal = findRefusal(request, { config: dependencies.config, catalog }, check);
+  if (refusal !== undefined) {
+    return deny(refusal.reason, { ...context, detail: refusal.detail });
+  }
+  if (request.classLimit !== undefined && operationClass !== request.classLimit) {
+    return deny("class_limit", { ...context, classLimit: request.classLimit });
   }
   const rule = TIER_MATRIX[request.mode][context.tier][context.column];
   if (rule === "confirm") {
@@ -107,15 +123,45 @@ export async function authorize(
   return decideByRule(rule, context);
 }
 
-/** The operator's own refusals, which win over everything else. */
+/** The class of the call: by operation and argument rule, raised when it opens a local path. */
+function classOfCall(
+  request: AuthorizeRequest,
+  sources: { readonly lookup: ClassificationLookup; readonly catalog: CliCatalog },
+  check: ArgumentCheck,
+): OperationClass | undefined {
+  const callClass = classifyCall(request.operation, callArgumentsOf(request.args), sources);
+  return check.opensLocalPath ? classWithLocalPathFloor(callClass) : callClass;
+}
+
+/** What the operator's refusals are read from. */
+interface OperatorSources {
+  readonly config: PolicyConfig;
+  readonly catalog: CliCatalog;
+}
+
+/** The first refusal before the matrix: the operator's own, then the arguments' and transport's. */
+function findRefusal(
+  request: AuthorizeRequest,
+  sources: OperatorSources,
+  check: ArgumentCheck,
+): ArgumentRefusal | undefined {
+  const operatorReason = findOperatorRefusal(request, sources);
+  return operatorReason === undefined ? check.refusal : { reason: operatorReason };
+}
+
+/**
+ * The operator's own refusals, which win over everything else. A deny pattern is matched against
+ * every command path the call could run, in every spelling Orca accepts for it.
+ */
 function findOperatorRefusal(
   request: AuthorizeRequest,
-  config: PolicyConfig,
+  sources: OperatorSources,
 ): PolicyDenialReason | undefined {
+  const { config, catalog } = sources;
   if (!isTargetAllowed(config, request.target.name)) {
     return "target_not_allowed";
   }
-  const paths = listCommandPaths(request.operation, request.args);
+  const paths = withEverySpelling(listCommandPaths(request.operation, request.args), catalog);
   if (paths.some((path) => matchesDenyPattern(config.denyPatterns, path))) {
     return "denied_by_pattern";
   }

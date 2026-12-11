@@ -8,8 +8,9 @@
  *   content.
  * - **Content** ({@link redactContentText}, `redactValue(value, "content")`): removes only what can
  *   be recognised with certainty (registered secrets, `orca://` links raw or percent-encoded, the
- *   web client's `pairing=` parameter, base64 JSON that holds a credential-named key or a value
- *   this level would remove, such as a bare pairing code, and JWTs). For result payloads that carry observed content (terminal
+ *   web client's `pairing=` parameter, the token in a loopback browser debugging address, base64
+ *   JSON that holds a credential-named key or a value this level would remove, such as a bare
+ *   pairing code, and JWTs). For result payloads that carry observed content (terminal
  *   output, file contents, diffs, session text) and values a client sends back (Orca's base64 JSON
  *   page cursors), which the heuristics would corrupt: `const token = load()` and a cursor must
  *   reach the client unchanged. Observed content can still hold other secrets; this level does
@@ -25,7 +26,9 @@
  * percent-encoded in `#pairing=` (`createWebClientUrl` in
  * `src/main/runtime/rpc/server/runtime-rpc-pairing-types.ts`); other `orca://` links carry
  * single-use tokens in `?t=` (`src/shared/bot-deep-link.ts`). Credential field names come from
- * the pairing offer and saved environment schemas and Orca's own `SECRET_KEYS`.
+ * the pairing offer and saved environment schemas and Orca's own `SECRET_KEYS`. Orca's browser
+ * debugging proxy listens on `ws://127.0.0.1:<port>/<token>`, a 64-character hex token that
+ * controls the browser (`CdpWsProxy` in `src/main/browser/cdp/transport/cdp-ws-proxy.ts`).
  *
  * Every pattern is linear-time. Two regular-expression traps are avoided on purpose: a key or
  * token pattern may start only where a run of its characters begins (the `(?<!…)` lookbehinds),
@@ -69,6 +72,22 @@ const URL_PARAMETER_PATTERN = /([?&#;](?:code|t|pairing)=)([^\s&#"'<>[\]]+)/gi;
  * only mention them. The value cannot start with `[`, so a redacted parameter stays as it is.
  */
 const PAIRING_URL_PARAMETER_PATTERN = /([?&#;]pairing=)([^\s&#"'<>[\]]+)/gi;
+
+/**
+ * The token in a loopback browser debugging address: any `ws`, `wss`, `http` or `https` address on
+ * `127.0.0.1`, `localhost` or `[::1]` whose first, second or third path segment is 32 or more hex
+ * characters.
+ * Orca's debugging proxy answers on `ws://127.0.0.1:<port>/<64 hex characters>`, and whoever holds
+ * the address controls the browser (`CdpWsProxy` in
+ * `src/main/browser/cdp/transport/cdp-ws-proxy.ts:29,183`; `orca get --what cdp-url` returns it,
+ * `src/main/orcad/browser-providers/chromium/external-chromium-page-cdp.ts:44`). Scheme, host,
+ * port and the segments before it are kept; the hex segment is replaced. At most two segments of
+ * up to 64 characters may come before it, as in `/devtools/browser/<id>`: that bound keeps the
+ * match linear-time over text that repeats such addresses, and leaves deeper paths, such as a
+ * commit page's `/<org>/<repo>/commit/<sha>`, alone.
+ */
+const LOOPBACK_DEBUGGING_TOKEN_PATTERN =
+  /(\b(?:wss?|https?):\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?\/(?:[^\s/"'<>`\\?#]{0,64}\/){0,2})[0-9a-f]{32}[0-9a-f]*(?![0-9a-z_-])/gi;
 
 /**
  * Command-line flags whose value is a credential, spaced or with `=`: `--pairing-code <code>`,
@@ -224,8 +243,8 @@ function redactedLike(value: string): string {
 
 /**
  * The strict level: everything {@link redactContentText} removes, plus heuristics. Removes
- * secrets from text: registered literal values, `orca://` links (raw or percent-encoded),
- * credential URL parameters and command-line flags, credential headers, credential-named
+ * secrets from text: registered literal values, `orca://` links (raw or percent-encoded), the
+ * token in a loopback browser debugging address, credential URL parameters and command-line flags, credential headers, credential-named
  * key-value pairs, bearer credentials, and base64 JSON (bare pairing codes, JWTs). Idempotent and
  * linear-time. For JSON, parse it and use {@link redactValue} instead: an escaped quote inside a
  * serialized string can end a quoted value early and leave the rest of a secret behind.
@@ -239,6 +258,7 @@ export function redactText(text: string): string {
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
+    .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
     .replace(SECRET_FLAG_PATTERN, `$1${REDACTED}`)
     .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
     .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
@@ -248,8 +268,8 @@ export function redactText(text: string): string {
 
 /**
  * The content level. Removes only what can be recognised with certainty: registered literal
- * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, JWTs,
- * and base64 JSON that holds a credential-named key or a value this level would remove (bare
+ * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, the
+ * token in a loopback browser debugging address, JWTs, and base64 JSON that holds a credential-named key or a value this level would remove (bare
  * pairing codes, whole or cut short, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
  * alone). It leaves code, configuration and prose alone, so `token = value`, `password: x` and an
  * `Authorization` header in a code sample pass unchanged, and it keeps Orca's base64 JSON page
@@ -264,6 +284,7 @@ export function redactContentText(text: string): string {
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
+    .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
     .replace(ENCODED_JSON_PATTERN, redactEncodedJsonRun);
 }
 

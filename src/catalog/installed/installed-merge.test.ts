@@ -92,7 +92,10 @@ describe("mergeInstalledCatalog with drift", () => {
 
 describe("mergeInstalledCatalog inputs", () => {
   it("reads classes through the lookup it is given", () => {
-    const lookup: ClassificationLookup = { lookup: () => undefined };
+    const lookup: ClassificationLookup = {
+      lookup: () => undefined,
+      argumentRule: () => undefined,
+    };
 
     const { commands } = mergeInstalledCatalog(pinned, recorded, lookup);
 

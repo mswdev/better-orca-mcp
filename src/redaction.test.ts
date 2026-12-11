@@ -533,6 +533,52 @@ describe("redactContentText on base64 JSON", () => {
   });
 });
 
+describe("the token in a loopback browser debugging address", () => {
+  /** A fake 64-character hex token, the shape of Orca's debugging proxy token. */
+  const TOKEN = "0123456789abcdef".repeat(4);
+
+  it.each([
+    ["Orca's debugging proxy address", `ws://127.0.0.1:41235/${TOKEN}`, "ws://127.0.0.1:41235/"],
+    ["an https address on localhost", `see https://localhost/${TOKEN}.`, "see https://localhost/"],
+    ["an [::1] address", `http://[::1]:9222/json/${TOKEN}`, "http://[::1]:9222/json/"],
+    [
+      "a DevTools-style path",
+      `wss://LOCALHOST:9222/devtools/browser/${TOKEN.toUpperCase()}`,
+      "wss://LOCALHOST:9222/devtools/browser/",
+    ],
+  ])("removes the token from %s at both levels", (_name, text, kept) => {
+    for (const redacted of [redactText(text), redactContentText(text)]) {
+      expect(redacted).not.toContain(TOKEN);
+      expect(redacted.toLowerCase()).not.toContain(TOKEN);
+      expect(redacted).toContain(`${kept}${REDACTED}`);
+    }
+  });
+
+  it("removes it from a JSON answer and from a terminal screen", () => {
+    const answer = { result: { cdpUrl: `ws://127.0.0.1:41235/${TOKEN}` } };
+    const screen = `$ orca get --what cdp-url\nws://127.0.0.1:41235/${TOKEN}\n$ `;
+
+    const redacted = JSON.stringify(redactValue(answer, "content")) + redactContentText(screen);
+
+    expect(redacted).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ["a remote host", `ws://192.0.2.10:9222/${TOKEN}`],
+    ["a short hex segment", "http://localhost:5173/assets/0123abcd.js"],
+    ["a commit page deeper in the path", `http://localhost:3000/org/repo/commit/${TOKEN}`],
+    ["a hex run that is part of a longer word", `ws://127.0.0.1:1/${TOKEN}g`],
+  ])("keeps %s", (_name, text) => {
+    expect(redactContentText(text)).toBe(text);
+  });
+
+  it("is idempotent", () => {
+    const once = redactText(`ws://127.0.0.1:41235/${TOKEN}`);
+
+    expect(redactText(once)).toBe(once);
+  });
+});
+
 describe("registerSecretValues", () => {
   it("is additive, so one caller cannot drop another's secrets", () => {
     registerSecretValues([FAKE_PASSWORD]);
@@ -755,6 +801,8 @@ describe("redaction time on large inputs", () => {
     ["a long key before a colon", `${"x".repeat(ONE_MEGABYTE)}token${" ".repeat(ONE_MEGABYTE)}`],
     ["repeated pairing flags", "--pairing-code ".repeat(ONE_MEGABYTE / 15)],
     ["repeated pairing parameters", "?pairing=".repeat(ONE_MEGABYTE / 9)],
+    ["repeated loopback addresses", "ws://127.0.0.1:1/a/".repeat(ONE_MEGABYTE / 19)],
+    ["a loopback address before a long hex run", `ws://localhost/${"a".repeat(FIVE_MEGABYTES)}g`],
     ["many runs just under the decode bound", `eyJ${"a".repeat(130_000)} `.repeat(38)],
     [
       "many key names in decoded runs",

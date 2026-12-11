@@ -1,4 +1,5 @@
 import type { BackendArgs } from "../../backend/request.js";
+import type { CliCatalog } from "../../catalog/cli-catalog.js";
 import { isValidOperationAddress, type OperationAddress } from "../../catalog/operation.js";
 
 /** Orca reads every argument that starts with this as a flag, and has no end-of-options marker. */
@@ -57,4 +58,30 @@ export function listCommandPaths(
     paths.push(longer);
   }
   return paths;
+}
+
+/**
+ * Every spelling of each path: the path itself and, for a command the pinned catalog has, its
+ * canonical name and every alias. Orca runs an alias exactly as its command (`findCommand`), so
+ * an operator's deny pattern on one spelling must stop them all: a pattern on `cli:worktree rm`
+ * stops `cli:worktree remove`, and the reverse.
+ *
+ * @param paths - Command paths, from {@link listCommandPaths}.
+ * @param catalog - The pinned CLI catalog.
+ * @returns The paths and their other spellings, each spelling once, in a fixed order.
+ */
+export function withEverySpelling(
+  paths: readonly OperationAddress[],
+  catalog: CliCatalog,
+): OperationAddress[] {
+  const names = new Map<string, OperationAddress>();
+  for (const path of paths) {
+    const command = path.surface === "cli" ? catalog.findCommand(path.name) : undefined;
+    const spellings = command === undefined ? [] : [command.name, ...command.aliases];
+    names.set(`${path.surface}:${path.name}`, path);
+    for (const name of spellings) {
+      names.set(`cli:${name}`, { surface: "cli", name });
+    }
+  }
+  return [...names.values()];
 }

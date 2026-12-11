@@ -89,7 +89,7 @@ function steppingClock(): () => number {
 }
 
 function lookupAnswering(operationClass: OperationClass | undefined): ClassificationLookup {
-  return { lookup: () => operationClass };
+  return { lookup: () => operationClass, argumentRule: () => undefined };
 }
 
 interface Harness {
@@ -343,6 +343,7 @@ describe("AuditedPolicyGate.execute: refusals", () => {
   it("refuses positional arguments that turn the operation into a classified one", async () => {
     const lookup: ClassificationLookup = {
       lookup: (address) => (address.name === "auth login" ? "self" : undefined),
+      argumentRule: () => undefined,
     };
     const { gate, router, audit } = buildHarness({ lookup });
     const call = buildCall({
@@ -369,6 +370,7 @@ describe("AuditedPolicyGate.execute: refusals", () => {
   it("refuses a positional argument Orca would read as a flag", async () => {
     const lookup: ClassificationLookup = {
       lookup: (address) => (address.name === "auth login" ? "self" : undefined),
+      argumentRule: () => undefined,
     };
     const { gate, router } = buildHarness({ lookup });
     const call = buildCall({
@@ -387,11 +389,12 @@ describe("AuditedPolicyGate.execute: refusals", () => {
 
   it("runs a call whose positional arguments name no other known operation", async () => {
     const lookup: ClassificationLookup = {
-      lookup: (address) => (address.name === "worktree rm" ? "destructive" : undefined),
+      lookup: (address) => (address.name === "agent show" ? "read" : undefined),
+      argumentRule: () => undefined,
     };
     const { gate, backend } = buildHarness({ lookup });
     const call = buildCall({
-      operation: parseOperationAddress("cli:worktree rm"),
+      operation: parseOperationAddress("cli:agent show"),
       args: { kind: "cli", positionals: ["feature-x"], flags: {} },
     });
 
@@ -429,6 +432,7 @@ describe("AuditedPolicyGate.execute: never rejects", () => {
       lookup: () => {
         throw new Error("lookup broke");
       },
+      argumentRule: () => undefined,
     };
     const { gate, router, audit } = buildHarness({ lookup });
 
@@ -479,6 +483,7 @@ describe("AuditedPolicyGate.execute: order of steps", () => {
           steps.push("classify");
           return "read";
         },
+        argumentRule: () => undefined,
       },
       config: createPolicyConfig({
         ORCA_MCP_TIER: "full",

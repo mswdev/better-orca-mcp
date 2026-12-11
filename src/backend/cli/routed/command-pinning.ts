@@ -1,7 +1,9 @@
+import { findLocalPathUses } from "../../../catalog/arguments/local-path-uses.js";
+import { getCliCatalog } from "../../../catalog/cli-catalog.js";
 import type { TargetKind } from "../../../fleet/target.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
-import type { CliFlags } from "../../request.js";
+import type { CliFlags, CliFlagValue } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
 
 /**
@@ -30,6 +32,8 @@ export const ORCHESTRATION_SENDER_LABEL = "better-orca-mcp";
 export interface PinningInput {
   /** Every command path Orca might dispatch (see `commandCandidates`). */
   readonly candidates: readonly string[];
+  /** The operation's words followed by the caller's positionals, as Orca reads them. */
+  readonly words: readonly string[];
   /** The caller's flags. */
   readonly flags: CliFlags;
   /** Whether the call goes to the local runtime or a paired one. */
@@ -109,6 +113,73 @@ function isFileFlag(name: string): boolean {
   return name === FILE_FLAG_NAME || name.endsWith(FILE_FLAG_SUFFIX);
 }
 
+/** Separates the words of a command path. */
+const WORD_SEPARATOR = " ";
+
+/** The `get --what` value that returns the browser debugging address, with punctuation removed. */
+const DEBUGGING_ADDRESS_PROPERTY = "cdpurl";
+
+/** The string values a flag was given: none for a bare switch or an absent flag. */
+function stringValuesOf(value: CliFlagValue | undefined): readonly string[] {
+  if (value === undefined || value === true) {
+    return [];
+  }
+  return typeof value === "string" ? [value] : value;
+}
+
+/** A `--what` value with case and punctuation removed, so `CDP-URL` and `cdp_url` match too. */
+function normalizedProperty(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Refuses `get --what cdp-url`, which returns the address of the browser's debugging proxy: a
+ * loopback address whose path is the token that controls the browser. A repeated `--what` is
+ * refused if any of its values asks for it.
+ */
+function refuseDebuggingAddress(input: PinningInput): PinningEffect {
+  return stringValuesOf(input.flags.what).some(
+    (value) => normalizedProperty(value) === DEBUGGING_ADDRESS_PROPERTY,
+  )
+    ? refuse(
+        "not_supported",
+        "This server does not hand out browser-control addresses; drive the browser through Orca's browser commands.",
+      )
+    : KEEP;
+}
+
+/**
+ * The local-path flags (`LOCAL_PATH_FLAGS` in the catalog) a call would use if Orca dispatched one
+ * candidate: the flags it passes, and the ones the words after the candidate's path fill as
+ * positionals. A candidate the catalog does not have uses none.
+ */
+function localPathUsesOf(candidate: string, input: PinningInput): string[] {
+  const command = getCliCatalog().findCommand(candidate);
+  if (command === undefined) {
+    return [];
+  }
+  const positionals = input.words.slice(candidate.split(WORD_SEPARATOR).length);
+  return findLocalPathUses(command, { positionals, flags: input.flags });
+}
+
+/**
+ * Refuses, on a paired target, a call that makes the CLI open a path on this machine: every flag
+ * of the catalog's local-path list, and every positional that fills one, checked against each
+ * command Orca might dispatch. The policy gate refuses the same calls first; this keeps the
+ * backend safe for any caller.
+ */
+function refuseLocalPathsOnPaired(input: PinningInput): PinningEffect {
+  if (input.targetKind !== "paired") {
+    return KEEP;
+  }
+  const opensLocalPath = input.candidates.some(
+    (candidate) => localPathUsesOf(candidate, input).length > 0,
+  );
+  return opensLocalPath
+    ? refuse("invalid_arguments", "This call opens a file on this server, not on the target.")
+    : KEEP;
+}
+
 const PINNING_ROWS: readonly PinningRow[] = [
   ...["mcp stdio-bridge", "agent-teams-tmux", "claude-teams"].map((command) => ({
     command,
@@ -116,6 +187,13 @@ const PINNING_ROWS: readonly PinningRow[] = [
     // These run before Orca's parser: no --json envelope and no --environment routing.
     pin: () => refuse("not_supported", "This command bypasses Orca's command parser."),
   })),
+  {
+    command: "get",
+    source:
+      "src/cli/browser/browser-interact.ts:191; src/main/orcad/browser-providers/chromium/external-chromium-page-cdp.ts:44; src/main/browser/cdp/transport/cdp-ws-proxy.ts:29,183",
+    // The debugging address carries the token that controls the browser.
+    pin: refuseDebuggingAddress,
+  },
   {
     command: "worktree ps",
     source: "src/cli/workspaces/worktree-ps.ts:24-35; src/cli/workspaces/worktree-ps-fleet.ts:1-3",
@@ -175,6 +253,14 @@ const PINNING_ROWS: readonly PinningRow[] = [
       input.targetKind === "paired" && Object.keys(input.flags).some(isFileFlag)
         ? refuse("invalid_arguments", "File flags read this server's files; pass the text instead.")
         : KEEP,
+  },
+  {
+    command: EVERY_COMMAND,
+    source:
+      "LOCAL_PATH_FLAGS in src/catalog/local-path-flags.ts (each row's own source); normalizeCommandPositionals in src/cli/arguments/args.ts",
+    // Download, out, attach, path and dir flags open a path where the CLI runs, by flag or by
+    // the positional Orca maps onto them.
+    pin: refuseLocalPathsOnPaired,
   },
 ];
 

@@ -1,9 +1,4 @@
-import {
-  type ArgumentRule,
-  type ClassificationEntry,
-  entry,
-  self,
-} from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** `--account` on a Google read: which signed-in account reads. */
 const ACCOUNT_REASON =
@@ -41,6 +36,27 @@ const DRIVE_SEARCH_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
+/** `drive read` reads a file's text unless a flag saves the file to the CLI's machine. */
+const DRIVE_READ_RULE: ArgumentRule = {
+  plainFlags: [
+    { name: "ref", reason: "The Drive file to read (google-files.ts:159)." },
+    { name: "offset", reason: "Where in the text to start (google-files.ts:160)." },
+    { name: "account", reason: ACCOUNT_REASON },
+  ],
+  otherFlags: [
+    {
+      name: "download",
+      reason:
+        "Saves the file on the machine running the CLI, under its own name when --out is absent (google-files.ts:139,147).",
+    },
+    {
+      name: "out",
+      reason: "Names the path the download is saved to on the CLI's machine (google-files.ts:147).",
+    },
+  ],
+  otherwise: "exec",
+};
+
 /** Classification of `orca drive`, one row per command path and alias. */
 export const DRIVE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:drive list", "read", {
@@ -56,11 +72,12 @@ export const DRIVE_ROWS: readonly ClassificationEntry[] = [
     reason: "Moves a Drive file into a folder (google.drive.move).",
     source: "src/cli/specs/google-files.ts:78; src/cli/google/google-files.ts",
   }),
-  self("cli:drive read", {
+  entry("cli:drive read", "read", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--download, --out).",
+      "Reads a Drive file's text (google.drive.read); --download and --out save it on the CLI's machine instead.",
     source:
-      "src/cli/specs/google-files.ts:41; src/cli/google/google-files.ts; src/cli/google/google-files.ts:147",
+      "src/cli/specs/google-files.ts:41; src/cli/google/google-files.ts:137; src/cli/google/google-files.ts:147",
+    argumentRule: DRIVE_READ_RULE,
   }),
   entry("cli:drive search", "read", {
     reason: "Searches Drive (google.drive.search).",
@@ -72,10 +89,10 @@ export const DRIVE_ROWS: readonly ClassificationEntry[] = [
       "Grants people access to a Drive file and notifies them; what they saw cannot be taken back (google.drive.share).",
     source: "src/cli/specs/google-files.ts:87; src/cli/google/google-files.ts",
   }),
-  self("cli:drive upload", {
+  entry("cli:drive upload", "write", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--path).",
+      "Uploads a file to Drive (google.drive.upload); its --path is a local path, which the gate refuses on a paired target and raises to exec on local.",
     source:
-      "src/cli/specs/google-files.ts:56; src/cli/google/google-files.ts; src/cli/google/google-files.ts:169",
+      "src/cli/specs/google-files.ts:56; src/cli/google/google-files.ts:168; src/cli/google/google-files.ts:173",
   }),
 ];

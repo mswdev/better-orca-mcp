@@ -97,6 +97,12 @@ describe("describeBackendHandling", () => {
     ]);
     expect(handlingOf("jira create").refusedArguments).toEqual([
       "--file and --<name>-file on a paired target",
+      "on a paired target, the flags that open a path on this server, also as positionals: --body-file",
+    ]);
+    expect(plan(LOCAL, "get", { what: "cdp-url" })).toBeUndefined();
+    expect(plan(LOCAL, "get", { what: "url" })).toBeDefined();
+    expect(handlingOf("get").refusedArguments).toEqual([
+      "--what cdp-url, which returns the address that controls the browser",
     ]);
     expect(handlingOf("status").refusedArguments).toEqual([]);
   });
