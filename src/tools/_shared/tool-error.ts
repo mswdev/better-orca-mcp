@@ -23,6 +23,15 @@ import { boundText } from "./untrusted-text.js";
  * - `policy_denied`: the policy gate refused the call (`reason` says why);
  * - `unknown_target`: no target this client may use has that name;
  * - `agent_not_found`: no agent on the target has the reference the client sent;
+ * - `agent_not_live`: the agent's terminal is not reported as hosting a live agent, so nothing
+ *   is sent or typed into it;
+ * - `agent_not_waiting`: the agent is not waiting on a question or a permission prompt;
+ * - `prompt_not_reported`: the agent waits for a person, but Orca does not say for what;
+ * - `input_refused`: Orca refused terminal input without an error, and wrote nothing;
+ * - `repository_not_found`, `worktree_not_found`: the target has no such repository or worktree;
+ * - `worktree_exists`: the repository already has a worktree with that name;
+ * - `agent_not_installed`: the agent CLI is not installed on the target;
+ * - `model_not_available`: the agent offers no such model, or the model no such effort;
  * - `invalid_arguments`: the arguments break the tool's rules;
  * - `unexpected_answer`: Orca answered in a form this server does not read;
  * - every `OrcaBackendError` code (`target_unreachable`, `timeout`, `orca_error`, ...), and
@@ -32,7 +41,28 @@ export type ToolErrorCode =
   | "policy_denied"
   | "unknown_target"
   | "agent_not_found"
+  | "agent_not_live"
+  | "agent_not_waiting"
+  | "prompt_not_reported"
+  | "input_refused"
+  | "repository_not_found"
+  | "worktree_not_found"
+  | "worktree_exists"
+  | "agent_not_installed"
+  | "model_not_available"
   | GatedFailureCode;
+
+/**
+ * What a failed action did, for a tool that sends, types or starts something:
+ * - `none`: nothing was sent, typed or started (refused before the call, or Orca refused it);
+ * - `unknown`: the call may have taken effect (it timed out, the connection was lost, or Orca
+ *   could not tell): check before you retry, or it may happen twice;
+ * - `partial`: part of it happened; the message says which part.
+ */
+export const ACTION_EFFECTS = ["none", "unknown", "partial"] as const;
+
+/** One of {@link ACTION_EFFECTS}. */
+export type ActionEffect = (typeof ACTION_EFFECTS)[number];
 
 /** What a tool error tells the client. Every field is client-safe: no stack, no raw output. */
 export interface ToolErrorDetails {
@@ -51,6 +81,8 @@ export interface ToolErrorDetails {
   readonly retryable?: boolean;
   /** For `internal`: quote it to the operator, who finds the cause in the server's log. */
   readonly correlationId?: string;
+  /** For a tool that acts: what the failed action did. */
+  readonly effect?: ActionEffect;
 }
 
 /** {@link ToolErrorDetails} as a schema, for output schemas that report a failure per target. */
@@ -63,6 +95,7 @@ export const ToolErrorDetailsSchema = z.object({
   orcaCode: z.string().optional(),
   retryable: z.boolean().optional(),
   correlationId: z.string().optional(),
+  effect: z.enum(ACTION_EFFECTS).optional(),
 });
 
 /**

@@ -19,6 +19,7 @@ import type {
   PolicyDenialReason,
   PolicyExecution,
   PolicyGate,
+  PolicyRequest,
 } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
 
@@ -81,18 +82,34 @@ export class FakeTargetRegistry implements TargetRegistry {
 /** Answers one gated call. */
 export type GateAnswer = (call: PolicyCall) => PolicyExecution | Promise<PolicyExecution>;
 
-/** A gate that records every call and answers each with a given function. */
+const ALLOWED = { allowed: true, operationClass: "read", confirmedByHuman: false } as const;
+
+/** Decides one authorization. */
+export type GateDecision = (request: PolicyRequest) => PolicyDecision;
+
+/**
+ * A gate that records every call and answers each with a given function. Authorizations (asked
+ * by tools that act, before they read anything) are recorded too, and allowed unless a decision
+ * function says otherwise.
+ */
 export class FakePolicyGate implements PolicyGate {
   /** Every call executed, in order. */
   readonly calls: PolicyCall[] = [];
+  /** Every authorization asked for, in order. */
+  readonly authorizations: PolicyRequest[] = [];
 
   /**
    * @param answer - Answers each call.
+   * @param decide - Decides each authorization; allows every one by default.
    */
-  constructor(private readonly answer: GateAnswer) {}
+  constructor(
+    private readonly answer: GateAnswer,
+    private readonly decide: GateDecision = () => ALLOWED,
+  ) {}
 
-  async authorize(): Promise<PolicyDecision> {
-    throw new Error("tools execute; they never only authorize");
+  async authorize(request: PolicyRequest): Promise<PolicyDecision> {
+    this.authorizations.push(request);
+    return this.decide(request);
   }
 
   async execute(call: PolicyCall): Promise<PolicyExecution> {
@@ -100,8 +117,6 @@ export class FakePolicyGate implements PolicyGate {
     return this.answer(call);
   }
 }
-
-const ALLOWED = { allowed: true, operationClass: "read", confirmedByHuman: false } as const;
 
 /**
  * A successful execution.

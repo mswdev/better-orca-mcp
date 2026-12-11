@@ -2,10 +2,10 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets MCP clients observe Orca on this machine and on every Orca runtime the operator has paired with it.
 
-> **Early version.** The server offers six read-only tools: `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read` and `orca_session_search`. More tools, resources and prompts will follow.
+> **Early version.** The server offers ten tools: seven that only read (`orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search` and `orca_agent_wait`) and three that act (`orca_agent_send`, `orca_agent_respond` and `orca_work_start`). More tools, resources and prompts will follow.
 
 > [!WARNING]
-> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. The tools in this version only read, but the tier you set now is the ceiling for every tool added later.
+> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. At `full-confirm` or `full`, the tools in this version can start coding agents and type into their terminals, and the tier you set now is the ceiling for every tool added later.
 
 ## Requirements
 
@@ -129,7 +129,7 @@ With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSO
 
 ## Tools
 
-Every tool is read-only, non-destructive and idempotent. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log).
+The tools that only read are read-only, non-destructive and idempotent; the three that act declare their worst case (not read-only, destructive, not idempotent). Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
 
 ### `orca_targets`
 
@@ -154,6 +154,22 @@ Reads one agent, by `target` and `agent` reference: its conversation, newest ent
 ### `orca_session_search`
 
 Searches inside past agent sessions on one target: sessions whose messages hold the words, best first, with a marked snippet. When session search is turned off on that machine, the result says so (`available: false`) with the reason and how to turn it on. Paged with Orca's own cursor: pass `nextCursor` back as `cursor` with the same target and query.
+
+### `orca_agent_send`
+
+Sends a message to one agent, by `target` and `agent` reference (class `message`). A chat gets it through Orca's `agent send`; the result gives Orca's `requestId` for `orca_agent_wait` and the stage it reached. A terminal agent gets it as orchestration mail from the fixed sender `better-orca-mcp`: Orca types one pointer line into the agent's terminal, never the message itself, and the result gives `sentAt` for `orca_agent_wait`'s `after`. The result only says Orca accepted the message (`status: "accepted"`); mail to an agent showing a prompt is `held: true` until the agent is idle again. A terminal with no live agent is refused (`agent_not_live`), and messages are at most 16 KiB.
+
+### `orca_agent_wait`
+
+Waits for one agent's turn, for at most `timeoutSeconds` (1 to 25, 15 by default), and only reads (class `read`). For a chat, pass the `requestId` from `orca_agent_send`. For a terminal agent, Orca's agent list is read every 2 seconds; pass `after` (the `sentAt` from `orca_agent_send`) so an earlier turn's end is not taken for this one. The `status` is `done` (with `outcome` `success` or `failure` when Orca reports one), `blocked` (with `blockedOn` `question` or `permission`), `timed_out`, or, for a chat, Orca's own `unproven`, `fenced` or `refused` with its `reason`. A timeout is a result, not an error.
+
+### `orca_agent_respond`
+
+Answers a terminal agent's question or permission prompt by typing into its terminal (class `exec`). Only a live agent that Orca reports waiting on a `question` or `permission` is answered: a permission prompt takes `choice`, one option key typed without Enter; a question takes `text`, one line of at most 2 KiB with no control characters, typed and then submitted with one Enter (sent only after a fresh read shows the agent is still there). The only control character this tool sends is that Enter. Chats, idle agents, shells and agents whose prompt Orca does not report are refused with nothing typed. The result says what was typed and the agent's state at one read afterwards; it does not claim the prompt took the answer. Mail held for the agent is released once it is idle.
+
+### `orca_work_start`
+
+Starts a coding agent (`agent`, on `surface` `chat` or `terminal`, with an optional first `prompt`, `model` and `effort`) in a new worktree of a repository (`repository` by id or name, `newWorktreeName`) or in an existing worktree (`existingWorktree`), class `exec`. It checks first that the repository and worktree exist, that the agent is installed and that the model and effort are offered; nothing is created when a check fails. **The agent runs without asking permission by default**, and a new worktree runs the repository's setup scripts unless `runSetupScripts` is `false`. The result says what exists: the worktree, the agent's reference (with `mayChange` while Orca has not named it yet) and Orca's launch receipt. When the launch fails or its answer is lost, one look reports what exists; a worktree created before the failure is reported as created and never deleted.
 
 ## Configuration
 
