@@ -9,7 +9,12 @@ import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
 import { AMBIENT_SELECTION_VARIABLES } from "../backend/ambient-variables.js";
-import { redactLiteralValues, redactText } from "../redaction.js";
+import {
+  type RedactionLevel,
+  redactContentText,
+  redactLiteralValues,
+  redactText,
+} from "../redaction.js";
 
 /** Set by the runner image; both must be present for any Orca command to run. */
 export const RUNNER_SENTINEL_ENV = "BETTER_ORCA_MCP_INTEGRATION_RUNNER";
@@ -40,6 +45,12 @@ export interface OrcaCliOptions {
   secrets?: readonly string[];
   /** Kill the process after this long. */
   timeoutMs?: number;
+  /**
+   * How hard to redact standard output: `strict` (the default) or `content`, for results a test
+   * must read back unchanged, such as Orca's base64 JSON page cursors. Standard error and every
+   * error message stay strict at both levels.
+   */
+  redaction?: RedactionLevel;
 }
 
 /** A harness CLI failure. Its message names the command path only, never argument values. */
@@ -66,6 +77,18 @@ export function assertInsideRunner(): void {
  */
 export function redact(text: string, secrets: readonly string[]): string {
   return redactText(redactLiteralValues(text, secrets));
+}
+
+/**
+ * Removes this run's own secrets, then what the shared redactor's content level recognises
+ * (pairing links, registered secrets, base64 JSON that holds a credential). Page cursors survive.
+ *
+ * @param text - Result text read back from the CLI.
+ * @param secrets - Values to hide; empty strings are ignored.
+ * @returns The text with secrets replaced by the shared marker.
+ */
+export function redactContent(text: string, secrets: readonly string[]): string {
+  return redactContentText(redactLiteralValues(text, secrets));
 }
 
 /**
@@ -97,9 +120,10 @@ export async function runOrcaCli(
   if (run.timedOut) {
     throw new OrcaCliHarnessError(`orca ${commandPath(args)} timed out`);
   }
+  const redactStdout = options.redaction === "content" ? redactContent : redact;
   return {
     exitCode: run.exitCode,
-    stdout: redact(run.stdout, secrets),
+    stdout: redactStdout(run.stdout, secrets),
     stderr: redact(run.stderr, secrets),
   };
 }
