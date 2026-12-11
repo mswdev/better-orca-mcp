@@ -20,12 +20,18 @@ import {
 } from "../../../../test-support/oauth/oauth-test-server.js";
 import { OAUTH_PATHS } from "../oauth-urls.js";
 import { CEILING_WINDOW_MS, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE } from "../request-ceiling.js";
+import { MIN_DOCUMENT_CACHE_SECONDS } from "./provider-configuration.js";
 
 /** Requests past the ceiling in the flood tests. */
 const EXTRA_REQUESTS = 6;
+const MILLISECONDS_PER_SECOND = 1000;
+const ONE_MINUTE_MS = 60 * MILLISECONDS_PER_SECOND;
+/** How long the library keeps a fetched document. */
+const DOCUMENT_CACHE_MS = MIN_DOCUMENT_CACHE_SECONDS * MILLISECONDS_PER_SECOND;
 const servers: OAuthTestServer[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
     await server.close();
@@ -43,6 +49,23 @@ async function startWithClock() {
 /** A client id on the allowed host that no document answers; never cached. */
 function unknownClientId(index: number): string {
   return `https://${CLIENT_METADATA_HOST}/oauth/flood-${index}.json`;
+}
+
+/**
+ * Moves the library's clock (`Date`) on, leaving timers alone; the server's own clock, which the
+ * ceiling reads, stays where the test put it.
+ */
+function moveLibraryClock(milliseconds: number): void {
+  const later = Date.now() + milliseconds;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(later);
+}
+
+/** Signs the local client in, with its document fetched once. */
+async function signInLocalClient(server: OAuthTestServer) {
+  return await signInManually(server.origin, new OAuthBrowser(server.origin), {
+    input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+  });
 }
 
 /** One request to the authorization, token or revocation endpoint naming a client. */
@@ -129,6 +152,17 @@ describe("the metadata-document fetch ceiling", () => {
       await authorize(server.origin, LOCAL_CLIENT_ID);
     }
 
+    expect(server.documents.fetched).toEqual([LOCAL_CLIENT_ID]);
+  });
+
+  it("keeps a document for an hour, so a refresh ten minutes later needs no fetch", async () => {
+    const { server } = await startWithClock();
+    const { tokens } = await signInLocalClient(server);
+    moveLibraryClock(DOCUMENT_CACHE_MS - ONE_MINUTE_MS);
+
+    const refreshed = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+
+    expect(refreshed.status).toBe(200);
     expect(server.documents.fetched).toEqual([LOCAL_CLIENT_ID]);
   });
 

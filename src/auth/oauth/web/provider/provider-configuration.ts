@@ -32,6 +32,15 @@ export const SESSION_TTL_SECONDS = 5 * SECONDS_PER_MINUTE;
 export const GRANT_TTL_SECONDS = 30 * SECONDS_PER_DAY;
 /** A refresh token lasts as long as an approval can; its grant ends it sooner. */
 export const REFRESH_TOKEN_TTL_SECONDS = GRANT_TTL_SECONDS;
+/**
+ * The shortest time a fetched client metadata document is kept, whatever its `Cache-Control`
+ * says (the library's default is 30 seconds). Hosted clients publish five minutes, shorter than
+ * an access token, so most refreshes would fetch again; an hour means a client that changes its
+ * own document is seen within the hour.
+ */
+export const MIN_DOCUMENT_CACHE_SECONDS = 60 * SECONDS_PER_MINUTE;
+/** The longest time a fetched document is kept, the library's default. */
+export const MAX_DOCUMENT_CACHE_SECONDS = SECONDS_PER_DAY;
 /** The library's version of the client metadata document draft that this build implements. */
 const CLIENT_METADATA_DOCUMENT_DRAFT = "draft-03";
 /** The one account: the operator, who signs in with the operator password. */
@@ -226,6 +235,7 @@ function clientMetadataDocumentSettings(settings: ProviderSettings) {
   return {
     enabled: true,
     ack: CLIENT_METADATA_DOCUMENT_DRAFT,
+    cacheDuration: { min: MIN_DOCUMENT_CACHE_SECONDS, max: MAX_DOCUMENT_CACHE_SECONDS },
     // Refuses before any DNS lookup or connection; the library's own address check runs only
     // after it has connected (lib/helpers/fetch_request.js).
     allowFetch: (_context: KoaContextWithOIDC, clientId: string) => {
