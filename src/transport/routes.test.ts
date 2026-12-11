@@ -43,4 +43,27 @@ describe("validateHttpRoute", () => {
   it("refuses an unknown method", () => {
     expect(() => validateHttpRoute(route("TRACE", "/oauth"))).toThrow(/Unsupported route method/);
   });
+
+  it("accepts a prefix route with an anchored, stateless segment pattern", () => {
+    const prefix = { ...route("GET", "/oauth/authorize"), segmentPattern: /^[A-Za-z0-9_-]{1,64}$/ };
+
+    expect(() => validateHttpRoute(prefix)).not.toThrow();
+  });
+
+  it.each([
+    ["not anchored at the start", /[a-z]+$/],
+    ["not anchored at the end", /^[a-z]+/],
+    ["global", /^[a-z]+$/g],
+    ["sticky", /^[a-z]+$/y],
+  ])("refuses a segment pattern that is %s", (_label, segmentPattern) => {
+    const prefix = { ...route("GET", "/oauth/authorize"), segmentPattern };
+
+    expect(() => validateHttpRoute(prefix)).toThrow(/segment pattern must be anchored/);
+  });
+
+  it("refuses a prefix route on the MCP endpoint", () => {
+    const prefix = { ...route("POST", MCP_ENDPOINT_PATH), segmentPattern: /^[a-z]+$/ };
+
+    expect(() => validateHttpRoute(prefix)).toThrow(/cannot be registered/);
+  });
 });
