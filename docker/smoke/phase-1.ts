@@ -13,6 +13,7 @@ import {
 } from "./image.js";
 import { check, expectThat, printSection } from "./report.js";
 import type { SmokeRun } from "./resources.js";
+import { checkSandboxRunsScript } from "./sandbox/sandbox-check.js";
 
 /** The fixed numeric user and group the server runs as; operators chown bind mounts to it. */
 export const SERVER_UID = "10001";
@@ -68,6 +69,7 @@ export async function runPhaseOne(context: PhaseOneContext): Promise<void> {
   await check("pair list answers an empty list without a token", () => checkPairList(run));
   await check("doctor --json reports no targets without a token", () => checkDoctor(run));
   await check("health probe decides correctly", () => checkHealthProbe(run, details));
+  await check("the sandbox runs a script in the image", () => checkSandboxRunsScript(run));
   await check("no secret in environment, labels or history", () =>
     checkNoSecretsInMetadata(run, details),
   );
