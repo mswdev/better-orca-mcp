@@ -6,11 +6,12 @@ import { UnauthenticatedAuthenticator } from "./unauthenticated.js";
 
 /**
  * Builds the HTTP authenticators the configuration asks for, in the order the transport tries
- * them. OAuth, when it exists, goes first: its `401` challenge points clients at the
- * protected-resource metadata, and the chain answers with the first authenticator's challenge.
+ * them. OAuth goes first: its `401` challenge points clients at the protected-resource metadata,
+ * and the chain answers with the first authenticator's challenge.
  *
- * - `MCP_OAUTH_ENABLED=true`: refused for now, because this build has no OAuth; starting without
- *   the scheme the operator asked for would surprise them.
+ * - `MCP_OAUTH_ENABLED=true`: the OAuth authenticator, then the bearer authenticator if a token
+ *   is also configured. `MCP_HTTP_ALLOW_UNAUTHENTICATED` is then ignored, with a warning: an
+ *   authenticator that accepts every request never joins a chain with OAuth.
  * - `MCP_HTTP_BEARER_TOKEN`: the bearer authenticator. `MCP_HTTP_ALLOW_UNAUTHENTICATED` is then
  *   ignored, with a warning.
  * - Otherwise `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`: every request is accepted, with a loud
@@ -18,17 +19,20 @@ import { UnauthenticatedAuthenticator } from "./unauthenticated.js";
  *
  * @param env - The validated configuration.
  * @param logger - Receives the warnings.
+ * @param oauth - The OAuth server's authenticator; required when `MCP_OAUTH_ENABLED=true`.
  * @returns At least one authenticator.
- * @throws Error when OAuth is asked for, or no scheme is configured.
+ * @throws Error when OAuth is on but no OAuth authenticator was given, or no scheme is configured.
  */
-export function createAuthenticators(env: Env, logger: Logger): RequestAuthenticator[] {
+export function createAuthenticators(
+  env: Env,
+  logger: Logger,
+  oauth?: RequestAuthenticator,
+): RequestAuthenticator[] {
   if (env.MCP_OAUTH_ENABLED) {
-    throw new Error(
-      "MCP_OAUTH_ENABLED=true: OAuth is not available in this version; use MCP_HTTP_BEARER_TOKEN",
-    );
+    return oauthChain(env, logger, oauth);
   }
   if (env.MCP_HTTP_BEARER_TOKEN !== undefined) {
-    warnIfOptOutIgnored(env, logger);
+    warnIfOptOutIgnored(env, logger, "a bearer token is configured");
     return [new BearerAuthenticator(env.MCP_HTTP_BEARER_TOKEN, env.ORCA_MCP_TIER)];
   }
   if (env.MCP_HTTP_ALLOW_UNAUTHENTICATED) {
@@ -40,11 +44,25 @@ export function createAuthenticators(env: Env, logger: Logger): RequestAuthentic
   );
 }
 
-/** Says that the opt-out does nothing while a bearer token is configured. */
-function warnIfOptOutIgnored(env: Env, logger: Logger): void {
+/** OAuth first, then the static bearer token if one is configured; never the open opt-out. */
+function oauthChain(
+  env: Env,
+  logger: Logger,
+  oauth: RequestAuthenticator | undefined,
+): RequestAuthenticator[] {
+  if (oauth === undefined) {
+    throw new Error("MCP_OAUTH_ENABLED=true, but the OAuth server was not started");
+  }
+  warnIfOptOutIgnored(env, logger, "OAuth is on");
+  const token = env.MCP_HTTP_BEARER_TOKEN;
+  return token === undefined ? [oauth] : [oauth, new BearerAuthenticator(token, env.ORCA_MCP_TIER)];
+}
+
+/** Says that the opt-out does nothing while a scheme that checks every request is on. */
+function warnIfOptOutIgnored(env: Env, logger: Logger, reason: string): void {
   if (env.MCP_HTTP_ALLOW_UNAUTHENTICATED) {
     logger.warn(
-      "MCP_HTTP_ALLOW_UNAUTHENTICATED=true is ignored: a bearer token is configured, and every request must present it",
+      `MCP_HTTP_ALLOW_UNAUTHENTICATED=true is ignored: ${reason}, and every request must present a valid token`,
     );
   }
 }

@@ -65,7 +65,49 @@ describe("createAuthenticators", () => {
     ]);
   });
 
-  it("refuses OAuth, which this version does not provide", () => {
+  it("puts OAuth first and the bearer token second when both are configured", () => {
+    const oauth = new BearerAuthenticator("fake-oauth-stand-in-token-0123456789", "observe");
+    const env = envWith({ MCP_OAUTH_ENABLED: true, MCP_HTTP_BEARER_TOKEN: FAKE_TOKEN });
+
+    const authenticators = createAuthenticators(env, pino({ level: "silent" }), oauth);
+
+    expect(authenticators).toHaveLength(2);
+    expect(authenticators[0]).toBe(oauth);
+    expect(authenticators[1]).toBeInstanceOf(BearerAuthenticator);
+  });
+
+  it("uses OAuth alone when no bearer token is configured", () => {
+    const oauth = new BearerAuthenticator("fake-oauth-stand-in-token-0123456789", "observe");
+
+    const authenticators = createAuthenticators(
+      envWith({ MCP_OAUTH_ENABLED: true }),
+      pino({ level: "silent" }),
+      oauth,
+    );
+
+    expect(authenticators).toEqual([oauth]);
+  });
+
+  it("never adds the accept-everything authenticator to OAuth, and says the opt-out is ignored", () => {
+    const { logger, lines } = capturingLogger();
+    const oauth = new BearerAuthenticator("fake-oauth-stand-in-token-0123456789", "observe");
+    const env = envWith({ MCP_OAUTH_ENABLED: true, MCP_HTTP_ALLOW_UNAUTHENTICATED: true });
+
+    const authenticators = createAuthenticators(env, logger, oauth);
+
+    expect(authenticators).toEqual([oauth]);
+    expect(authenticators.some((entry) => entry instanceof UnauthenticatedAuthenticator)).toBe(
+      false,
+    );
+    expect(lines).toMatchObject([
+      {
+        level: 40,
+        msg: expect.stringMatching(/ALLOW_UNAUTHENTICATED=true is ignored: OAuth is on/),
+      },
+    ]);
+  });
+
+  it("refuses OAuth when the OAuth server's authenticator is missing", () => {
     const env = envWith({ MCP_OAUTH_ENABLED: true, MCP_HTTP_BEARER_TOKEN: FAKE_TOKEN });
 
     expect(() => createAuthenticators(env, pino({ level: "silent" }))).toThrow(/MCP_OAUTH_ENABLED/);

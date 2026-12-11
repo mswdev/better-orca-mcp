@@ -4,7 +4,13 @@ import {
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
 } from "../../test-support/oauth-storage.js";
-import { listGrants, nameGrantClient, revokeAllGrants, revokeGrant } from "./grant-records.js";
+import {
+  clientHoldsGrant,
+  listGrants,
+  nameGrantClient,
+  revokeAllGrants,
+  revokeGrant,
+} from "./grant-records.js";
 import { createModelAdapterFactory } from "./model-adapter.js";
 
 const START_MS = 1_800_000_000_000;
@@ -114,6 +120,20 @@ describe("grant records", () => {
 
     expect(nameGrantClient(store.database, grantId, name)).toBe(false);
     expect(listGrants(store.database, START_MS)[0]?.clientName).toBeUndefined();
+  });
+
+  it("tells a client that holds an unexpired grant from one that does not", async () => {
+    const approved = "https://client.example.com/oauth/approved.json";
+    const lapsed = "https://client.example.com/oauth/lapsed.json";
+    await adapterFor("Grant").upsert("live", { clientId: approved }, ONE_DAY_S);
+    await adapterFor("Grant").upsert("expired", { clientId: lapsed }, ONE_HOUR_S);
+    const later = START_MS + ONE_HOUR_S * 1000;
+
+    expect(clientHoldsGrant(store.database, approved, later)).toBe(true);
+    expect(clientHoldsGrant(store.database, lapsed, later)).toBe(false);
+    expect(
+      clientHoldsGrant(store.database, "https://client.example.com/oauth/never.json", later),
+    ).toBe(false);
   });
 
   it("reports an unknown grant", () => {

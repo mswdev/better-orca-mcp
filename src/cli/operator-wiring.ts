@@ -1,7 +1,9 @@
 import { createOrcaAccess } from "../backend/orca-access.js";
+import { resolveDataLayout } from "../config/data-layout.js";
 import type { OperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { orcaCliVersionReader } from "../policy/access/doctor-checks.js";
+import { openExistingOAuthStore } from "./oauth-commands.js";
 import type { OperatorDependencies, TextSink } from "./operator-context.js";
 import type { PairingCodeSource } from "./pairing-code-input.js";
 
@@ -39,7 +41,14 @@ export function createOperatorDependencies(
     pinnedOrcaVersion: loadOrcaPin().version,
     targetTimeoutMs: env.ORCA_MCP_TARGET_TIMEOUT_MS,
     readCliVersion: orcaCliVersionReader(env.ORCA_CLI_PATH),
+    oauth: { open: () => openExistingOAuthStore(oauthDatabasePath(env)) },
   };
+}
+
+/** The OAuth database file under `ORCA_MCP_DATA_DIR`, when one is configured. */
+function oauthDatabasePath(env: OperatorEnv): string | undefined {
+  const dataDirectory = env.ORCA_MCP_DATA_DIR;
+  return dataDirectory === undefined ? undefined : resolveDataLayout(dataDirectory).oauthDatabase;
 }
 
 /** This process's own standard streams. */

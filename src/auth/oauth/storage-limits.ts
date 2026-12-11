@@ -28,7 +28,8 @@
  */
 
 const BYTES_PER_KIBIBYTE = 1024;
-const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
+const MILLISECONDS_PER_MINUTE = 60 * 1000;
+const MILLISECONDS_PER_HOUR = 60 * MILLISECONDS_PER_MINUTE;
 const HOURS_PER_DAY = 24;
 
 /** Most authorization requests in progress at once. */
@@ -62,6 +63,15 @@ export const MAX_RECORD_ID_LENGTH = 2048;
  * registration this long, so it can ask for consent again.
  */
 export const UNUSED_CLIENT_RETENTION_MS = HOURS_PER_DAY * MILLISECONDS_PER_HOUR;
+/**
+ * How long a grant that nothing can use any more is kept: one with no live token or code (a
+ * client's own revocation removes its tokens but leaves the grant). Counted from the approval,
+ * because the grant is saved at consent, before the code that the sign-in's last step issues; so
+ * it must outlast a sign-in and its code, which `provider-configuration.test.ts` checks. A token
+ * or code used within this time still counts, because the library marks the old one used before
+ * it saves the new one when it refreshes or exchanges a code.
+ */
+export const UNUSED_GRANT_RETENTION_MS = 15 * MILLISECONDS_PER_MINUTE;
 
 /**
  * What a full model does with a new row: `refuse` it, or `evictOldest` to make room, removing

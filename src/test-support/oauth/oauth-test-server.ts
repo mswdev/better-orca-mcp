@@ -54,7 +54,7 @@ export interface OAuthTestServerOptions {
   readonly redirectUris?: readonly string[];
   /** The port to listen on; a free one by default. A restart test reuses the last one. */
   readonly port?: number;
-  /** Use the library's own network fetch for metadata documents instead of the fixtures. */
+  /** Fetch metadata documents with the global `fetch`, as the server does, not the fixtures. */
   readonly realFetch?: boolean;
   /** Wraps the storage adapter, to watch which models the library reaches. */
   readonly wrapAdapter?: (adapter: AdapterFactory) => AdapterFactory;

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { inTransaction } from "./oauth-database.js";
 
 /**
  * The password check's memory: how many wrong passwords in a row, and until when logins are
@@ -55,4 +56,21 @@ export function writeLoginState(database: DatabaseSync, state: LoginState): void
          locked_until = excluded.locked_until`,
     )
     .run(state.failures, state.lockedUntil ?? null);
+}
+
+/**
+ * Clears the failure count and the lockout, for the operator's unlock command. It runs in one
+ * write transaction, so a password check at the same moment sees either the old state or the
+ * cleared one. The server reads the state from the database on every attempt, so a running
+ * server sees the change at once.
+ *
+ * @param database - The open OAuth database.
+ * @returns The state it replaced.
+ */
+export function clearLoginState(database: DatabaseSync): LoginState {
+  return inTransaction(database, () => {
+    const previous = readLoginState(database);
+    writeLoginState(database, INITIAL_LOGIN_STATE);
+    return previous;
+  });
 }

@@ -11,7 +11,13 @@ import { isLoopbackHost } from "../../../config/oauth-settings.js";
  * the loopback callback that local clients such as Claude Code listen on, at any port.
  */
 export const DEFAULT_REDIRECT_URIS: readonly string[] = [
+  // The one callback of claude.ai, Claude Desktop, mobile and Cowork, and Claude Code's loopback
+  // callbacks at any port ("Callback URLs" in
+  // https://claude.com/docs/connectors/building/authentication).
   "https://claude.ai/api/mcp/auth_callback",
+  // ChatGPT's stable callback, used with an authorization server that returns `iss` and says so
+  // in its metadata, as this one does. Otherwise ChatGPT uses a callback with an id in it
+  // (https://developers.openai.com/apps-sdk/build/auth).
   "https://chatgpt.com/connector_platform_oauth_redirect",
   "http://localhost/callback",
   "http://127.0.0.1/callback",

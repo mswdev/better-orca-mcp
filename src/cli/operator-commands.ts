@@ -1,6 +1,7 @@
 import { isOrcaBackendError } from "../backend/errors.js";
 import { redactText } from "../redaction.js";
 import { doctor } from "./doctor-command.js";
+import { grantsList, grantsRevoke, oauthUnlock } from "./oauth-commands.js";
 import { OperatorUsageError } from "./operator-arguments.js";
 import {
   EXIT_FAILURE,
@@ -23,6 +24,9 @@ const COMMANDS: readonly OperatorCommand[] = [
   { words: ["pair", "list"], run: pairList },
   { words: ["pair", "remove"], run: pairRemove },
   { words: ["doctor"], run: doctor },
+  { words: ["grants", "list"], run: grantsList },
+  { words: ["grants", "revoke"], run: grantsRevoke },
+  { words: ["oauth", "unlock"], run: oauthUnlock },
 ];
 
 /** The first words of every operator command. */
@@ -36,6 +40,9 @@ const USAGE = [
   "  better-orca-mcp pair list [--json]",
   "  better-orca-mcp pair remove --name <name>",
   "  better-orca-mcp doctor [--json]",
+  "  better-orca-mcp grants list [--json]",
+  "  better-orca-mcp grants revoke <grant-id> | --all",
+  "  better-orca-mcp oauth unlock   (clears the sign-in lock and the count of wrong passwords)",
 ].join("\n");
 
 /**
@@ -43,7 +50,7 @@ const USAGE = [
  * start.
  *
  * @param argv - Arguments after the program name.
- * @returns True when the first argument is `pair` or `doctor`.
+ * @returns True when the first argument is `pair`, `doctor`, `grants` or `oauth`.
  */
 export function isOperatorCommand(argv: readonly string[]): boolean {
   return COMMAND_ROOTS.has(argv[0] ?? "");
@@ -53,7 +60,7 @@ export function isOperatorCommand(argv: readonly string[]): boolean {
  * Runs an operator command and reports any failure on standard error. Never throws.
  *
  * @param argv - Arguments after the program name, such as `["pair", "list", "--json"]`.
- * @param dependencies - Streams, the pairing store, the registry and the backend.
+ * @param dependencies - Streams, the pairing store, the registry, the backend and the OAuth store.
  * @returns The exit code: 0 on success, 1 on failure or an unhealthy target, 2 on a usage error.
  * @example process.exitCode = await runOperatorCommand(process.argv.slice(2), dependencies);
  */

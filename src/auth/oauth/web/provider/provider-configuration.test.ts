@@ -1,6 +1,10 @@
 import type { KoaContextWithOIDC } from "oidc-provider";
 import { describe, expect, it } from "vitest";
-import { MAX_INTERACTIONS, MAX_REGISTERED_CLIENTS } from "../../storage-limits.js";
+import {
+  MAX_INTERACTIONS,
+  MAX_REGISTERED_CLIENTS,
+  UNUSED_GRANT_RETENTION_MS,
+} from "../../storage-limits.js";
 import { oauthUrlsFor } from "../oauth-urls.js";
 import { RedirectAllowList } from "../redirect-allow-list.js";
 import {
@@ -10,6 +14,7 @@ import {
 } from "../request-ceiling.js";
 import { renderLibraryError } from "./interaction-page.js";
 import {
+  AUTHORIZATION_CODE_TTL_SECONDS,
   createProviderConfiguration,
   INTERACTION_TTL_SECONDS,
   OPERATOR_ACCOUNT_ID,
@@ -31,6 +36,7 @@ function configuration(clientMetadataHosts: readonly string[] = []) {
     clientMetadataHosts,
     dynamicRegistration: false,
     renderError: renderLibraryError,
+    fetch: () => Promise.reject(new Error("No network in this test")),
   });
 }
 
@@ -101,5 +107,14 @@ describe("the flood ceilings", () => {
     expect(MAX_NEW_REGISTRATIONS_PER_MINUTE * (windowsPerInteraction + 1)).toBeLessThan(
       MAX_REGISTERED_CLIENTS,
     );
+  });
+});
+
+describe("the store's sweep", () => {
+  it("keeps an unused grant longer than a sign-in and its code can take to use it", () => {
+    const signInAndCodeMs =
+      (INTERACTION_TTL_SECONDS + AUTHORIZATION_CODE_TTL_SECONDS) * MILLISECONDS_PER_SECOND;
+
+    expect(UNUSED_GRANT_RETENTION_MS).toBeGreaterThan(signInAndCodeMs);
   });
 });

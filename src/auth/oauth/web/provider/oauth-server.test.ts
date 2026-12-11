@@ -6,6 +6,7 @@ import { pino } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HOSTED_CLIENT_ID,
+  JWT_PREFERRING_CLIENT_ID,
   LOCAL_CLIENT_ID,
   NARROW_SCOPE_CLIENT_ID,
 } from "../../../../test-support/oauth/client-metadata-documents.js";
@@ -498,6 +499,26 @@ describe("the hosted callback", () => {
 
     expect(result.callback?.origin).toBe("https://claude.ai");
     expect(result.tokens?.scope).toBe("orca:observe");
+  });
+
+  it("signs in and refreshes a client that prefers a signed JWT but also offers none", async () => {
+    const server = await start();
+    const params = {
+      client_id: JWT_PREFERRING_CLIENT_ID,
+      redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+    };
+
+    const browser = new OAuthBrowser(server.origin);
+    const result = await signInManually(server.origin, browser, {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+      params,
+    });
+    const refreshToken = result.tokens?.refresh_token ?? "";
+    const refreshed = await refreshTokens(server.origin, refreshToken, JWT_PREFERRING_CLIENT_ID);
+
+    expect(result.callback?.origin).toBe("https://chatgpt.com");
+    expect(result.tokens?.scope).toBe("orca:observe");
+    expect(refreshed.status).toBe(200);
   });
 });
 
