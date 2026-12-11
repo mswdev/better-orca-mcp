@@ -10,6 +10,18 @@ const WIDE_MODE = 0o644;
 const PRIVATE_MODE = 0o600;
 const PERMISSIVE_UMASK = 0;
 
+/** The tables a version 1 build created, as it created them. */
+const VERSION_1_SCHEMA = `
+CREATE TABLE oauth_record (
+  model TEXT NOT NULL, record_key TEXT NOT NULL, grant_id TEXT, client_id TEXT,
+  session_uid TEXT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER,
+  consumed_at INTEGER, active_at INTEGER, PRIMARY KEY (model, record_key)
+) STRICT;
+CREATE TABLE login_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1), failures INTEGER NOT NULL,
+  locked_until INTEGER
+) STRICT;`;
+
 describe("openOAuthDatabase", () => {
   const cleanups: Array<() => void> = [];
 
@@ -84,6 +96,26 @@ describe("openOAuthDatabase", () => {
     const second = open(path);
 
     expect(second.prepare("SELECT failures FROM login_state").get()).toEqual({ failures: 3 });
+  });
+
+  it("upgrades a version 1 database, keeping its records", () => {
+    const path = databasePath();
+    const older = new DatabaseSync(path);
+    older.exec(VERSION_1_SCHEMA);
+    older.exec("PRAGMA user_version = 1");
+    older.exec(
+      "INSERT INTO oauth_record (model, record_key, payload, created_at) VALUES ('Grant', 'g1', '{}', 1)",
+    );
+    older.close();
+
+    const database = open(path);
+
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({
+      user_version: OAUTH_SCHEMA_VERSION,
+    });
+    expect(database.prepare("SELECT record_key, client_name FROM oauth_record").all()).toEqual([
+      { record_key: "g1", client_name: null },
+    ]);
   });
 
   it("refuses a database written by a newer version", () => {

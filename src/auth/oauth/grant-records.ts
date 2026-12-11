@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { cleanClientName } from "./client-name.js";
 import { inTransaction } from "./oauth-database.js";
 import { markClientsActive } from "./record-sweep.js";
 
@@ -15,6 +16,8 @@ export interface GrantRecord {
   readonly grantId: string;
   /** The client it was granted to. */
   readonly clientId: string;
+  /** The client's name as the consent page showed it, if it gave one. */
+  readonly clientName?: string;
   /** The scopes granted for each resource: `{ "<resource>": ["<scope>", …] }`. */
   readonly resourceScopes: Readonly<Record<string, readonly string[]>>;
   /** When the operator approved it, in milliseconds since the epoch. */
@@ -34,6 +37,7 @@ const GrantPayloadSchema = z.object({
 interface GrantRow {
   record_key: string;
   client_id: string;
+  client_name: string | null;
   payload: string;
   created_at: number;
   expires_at: number | null;
@@ -50,8 +54,8 @@ interface GrantRow {
 export function listGrants(database: DatabaseSync, now: number): GrantRecord[] {
   const rows = database
     .prepare(
-      `SELECT grant_record.record_key, grant_record.client_id, grant_record.payload,
-         grant_record.created_at, grant_record.expires_at,
+      `SELECT grant_record.record_key, grant_record.client_id, grant_record.client_name,
+         grant_record.payload, grant_record.created_at, grant_record.expires_at,
          (SELECT COUNT(*) FROM oauth_record AS token
            WHERE token.grant_id = grant_record.record_key
              AND token.model IN ('AccessToken', 'RefreshToken') AND token.consumed_at IS NULL
@@ -63,6 +67,29 @@ export function listGrants(database: DatabaseSync, now: number): GrantRecord[] {
     )
     .all({ now }) as unknown as GrantRow[];
   return rows.map(toGrantRecord);
+}
+
+/**
+ * Records the name of the client a grant was given to, cleaned as the consent page shows it.
+ *
+ * @param database - The open OAuth database.
+ * @param grantId - The grant the operator just approved.
+ * @param clientName - The name as the client gave it; untrusted.
+ * @returns True when the grant exists and the name had something printable to keep.
+ */
+export function nameGrantClient(
+  database: DatabaseSync,
+  grantId: string,
+  clientName: unknown,
+): boolean {
+  const cleaned = cleanClientName(clientName);
+  if (cleaned === undefined) {
+    return false;
+  }
+  const named = database
+    .prepare("UPDATE oauth_record SET client_name = ? WHERE model = 'Grant' AND record_key = ?")
+    .run(cleaned, grantId);
+  return Number(named.changes) > 0;
 }
 
 /**
@@ -108,11 +135,18 @@ function toGrantRecord(row: GrantRow): GrantRecord {
   return {
     grantId: row.record_key,
     clientId: row.client_id,
+    ...namedClient(row.client_name),
     resourceScopes: readResourceScopes(row.payload),
     createdAt: row.created_at,
     ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
     liveTokenCount: row.live_tokens,
   };
+}
+
+/** The client name field of a row, cleaned again in case the file was written by other means. */
+function namedClient(stored: string | null): { clientName?: string } {
+  const clientName = cleanClientName(stored);
+  return clientName === undefined ? {} : { clientName };
 }
 
 /**

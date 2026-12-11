@@ -5,6 +5,7 @@ import {
   type TemporaryOAuthStore,
 } from "../../test-support/oauth-storage.js";
 import { findLiveAccessToken } from "./access-token-lookup.js";
+import { nameGrantClient } from "./grant-records.js";
 import { createModelAdapterFactory } from "./model-adapter.js";
 
 const START_S = 1_800_000_000;
@@ -55,6 +56,15 @@ describe("findLiveAccessToken", () => {
       audiences: [RESOURCE],
       expiresAt: START_MS + ONE_HOUR_MS,
     });
+  });
+
+  it("names the client as its grant records it", async () => {
+    await storeToken();
+    nameGrantClient(store.database, "grant", "Example client");
+
+    const token = findLiveAccessToken(store.database, TOKEN, START_MS);
+
+    expect(token?.clientName).toBe("Example client");
   });
 
   it("reads a token without scope or audience, and one with several audiences", async () => {

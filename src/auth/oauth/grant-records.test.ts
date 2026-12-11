@@ -4,7 +4,7 @@ import {
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
 } from "../../test-support/oauth-storage.js";
-import { listGrants, revokeAllGrants, revokeGrant } from "./grant-records.js";
+import { listGrants, nameGrantClient, revokeAllGrants, revokeGrant } from "./grant-records.js";
 import { createModelAdapterFactory } from "./model-adapter.js";
 
 const START_MS = 1_800_000_000_000;
@@ -86,6 +86,34 @@ describe("grant records", () => {
     expect(await adapterFor("RefreshToken").find("grant-a-new")).toBeUndefined();
     expect(await adapterFor("AuthorizationCode").find("grant-a-code")).toBeUndefined();
     expect(listGrants(store.database, START_MS).map((grant) => grant.grantId)).toEqual(["grant-b"]);
+  });
+
+  it("names a grant's client, and keeps the name when the provider saves the grant again", async () => {
+    await grantWithTokens("grant-a", "client-a");
+
+    const named = nameGrantClient(store.database, "grant-a", "Example client");
+    await adapterFor("Grant").upsert("grant-a", { clientId: "client-a" }, ONE_DAY_S);
+
+    expect(named).toBe(true);
+    expect(listGrants(store.database, START_MS)[0]?.clientName).toBe("Example client");
+  });
+
+  it("keeps the client's name cleaned", async () => {
+    await grantWithTokens("grant-a", "client-a");
+
+    nameGrantClient(store.database, "grant-a", "Example\u202E client\n");
+
+    expect(listGrants(store.database, START_MS)[0]?.clientName).toBe("Example client");
+  });
+
+  it.each([
+    ["an unknown grant", "unknown", "Example client"],
+    ["a name with nothing printable", "grant-a", "\u200B"],
+  ])("names no client for %s", async (_label, grantId, name) => {
+    await grantWithTokens("grant-a", "client-a");
+
+    expect(nameGrantClient(store.database, grantId, name)).toBe(false);
+    expect(listGrants(store.database, START_MS)[0]?.clientName).toBeUndefined();
   });
 
   it("reports an unknown grant", () => {
