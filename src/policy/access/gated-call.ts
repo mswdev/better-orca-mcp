@@ -1,0 +1,200 @@
+/**
+ * One call to Orca on behalf of a tool, resource, prompt or sandbox script, through the policy
+ * gate. See the developer note at the top of `curated-operation.ts` for how tools use it.
+ */
+import type { BackendResult } from "../../backend/backend.js";
+import { MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
+import type { OrcaBackendError, OrcaBackendErrorCode } from "../../backend/errors.js";
+import type { BackendCallOptions, CliArgs } from "../../backend/request.js";
+import { formatOperationAddress, type OperationAddress } from "../../catalog/operation.js";
+import type { Target, TargetName } from "../../fleet/target.js";
+import type { AuthContext } from "../auth-context.js";
+import type { PolicyDenialReason, PolicyExecution, PolicyGate, RequestOrigin } from "../gate.js";
+import type { TransportMode } from "../tier.js";
+import {
+  buildCliArgs,
+  CuratedArgumentError,
+  type CuratedInput,
+  type CuratedOperation,
+} from "./curated-operation.js";
+
+/**
+ * The output limit curated calls ask the backend for. The backend cuts a longer result into
+ * string pages, which no typed tool can read, so curated calls ask for the whole answer and page
+ * it by item themselves. It equals the backend's own cap on what the CLI may print: the result's
+ * compact JSON is always smaller than the indented envelope the CLI printed, so any answer the
+ * backend accepted arrives whole.
+ */
+export const CURATED_ANSWER_LIMIT_BYTES = MAX_CLI_STDOUT_BYTES;
+
+/** Who is calling and on whose behalf; the same for every call one tool call makes. */
+export interface GatedCaller {
+  /** The only path to Orca. */
+  readonly gate: PolicyGate;
+  /** The caller, as the transport established it. */
+  readonly auth: AuthContext;
+  /** How the caller reached this server. */
+  readonly mode: TransportMode;
+  /** The MCP tool, resource or prompt making the call, for the audit log. */
+  readonly tool: string;
+  /** Which part of the server asks; `tool` by default. */
+  readonly origin?: RequestOrigin;
+  /** Aborts the call, for example when the client cancels its request. */
+  readonly signal?: AbortSignal;
+}
+
+/** One call: where, what and with which arguments. */
+export interface GatedRequest<Answer> {
+  /** A target from `resolveTarget`, never built by hand. */
+  readonly target: Target;
+  readonly operation: CuratedOperation<Answer>;
+  readonly input?: CuratedInput;
+  /** Gives up after this long; the configured call timeout by default. */
+  readonly timeoutMs?: number;
+}
+
+/** Every way a gated call can fail: the backend's codes, plus an answer this server cannot read. */
+export type GatedFailureCode = OrcaBackendErrorCode | "unexpected_answer";
+
+/** A failed call, safe to show to a client. */
+export interface GatedFailure {
+  readonly code: GatedFailureCode;
+  /** Client-safe; never raw output. */
+  readonly message: string;
+  /** The operation, when the failure concerns it. */
+  readonly operation?: OperationAddress;
+  /** Orca's own error code, when Orca refused the call. */
+  readonly orcaCode?: string;
+  /** Whether calling again unchanged may succeed. */
+  readonly retryable: boolean;
+}
+
+/** What happened to one gated call. */
+export type GatedOutcome<Answer> =
+  | { readonly status: "succeeded"; readonly target: TargetName; readonly answer: Answer }
+  | {
+      readonly status: "denied";
+      readonly target: TargetName;
+      /** The operation the gate refused. */
+      readonly operation: OperationAddress;
+      /** Why the policy gate refused. */
+      readonly reason: PolicyDenialReason;
+      /** The gate's client-safe explanation. */
+      readonly message: string;
+    }
+  | { readonly status: "failed"; readonly target: TargetName; readonly failure: GatedFailure };
+
+/** A gated outcome other than success. */
+export type GatedRefusal = Exclude<GatedOutcome<unknown>, { readonly status: "succeeded" }>;
+
+/**
+ * Calls one curated operation on one target through the policy gate and reads its answer.
+ * Arguments that break the operation's rules are refused before the gate is called.
+ *
+ * @param caller - Who is calling, for which tool, with the gate and an optional abort signal.
+ * @param request - Target, operation, arguments and an optional timeout.
+ * @returns The parsed answer, the gate's denial, or a client-safe failure. Never rejects for
+ *   any of these.
+ * @example
+ * const outcome = await callGated(caller, { target, operation: WORKTREE_PS_OPERATION });
+ * if (outcome.status === "succeeded") use(outcome.answer.worktrees);
+ */
+export async function callGated<Answer>(
+  caller: GatedCaller,
+  request: GatedRequest<Answer>,
+): Promise<GatedOutcome<Answer>> {
+  const target = request.target.name;
+  const args = tryBuildArgs(request);
+  if (!("kind" in args)) {
+    return { status: "failed", target, failure: args };
+  }
+  const execution = await caller.gate.execute({
+    auth: caller.auth,
+    mode: caller.mode,
+    tool: caller.tool,
+    origin: caller.origin ?? "tool",
+    target: request.target,
+    operation: request.operation.address,
+    args,
+    options: callOptions(caller, request),
+  });
+  return toOutcome(execution, request);
+}
+
+/** The arguments, or the `invalid_arguments` failure that refuses them. */
+function tryBuildArgs(request: GatedRequest<unknown>): CliArgs | GatedFailure {
+  try {
+    return buildCliArgs(request.operation, request.input ?? {});
+  } catch (error) {
+    if (!(error instanceof CuratedArgumentError)) {
+      throw error;
+    }
+    return {
+      code: "invalid_arguments",
+      message: error.message,
+      operation: request.operation.address,
+      retryable: false,
+    };
+  }
+}
+
+/** The whole answer, with the request's timeout and the caller's abort signal. */
+function callOptions(caller: GatedCaller, request: GatedRequest<unknown>): BackendCallOptions {
+  return {
+    outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES,
+    ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
+    ...(caller.signal === undefined ? {} : { signal: caller.signal }),
+  };
+}
+
+/** Turns the gate's execution into an outcome. */
+function toOutcome<Answer>(
+  execution: PolicyExecution,
+  request: GatedRequest<Answer>,
+): GatedOutcome<Answer> {
+  const target = request.target.name;
+  if (execution.status === "denied") {
+    const { reason, message } = execution.decision;
+    return { status: "denied", target, operation: request.operation.address, reason, message };
+  }
+  if (execution.status === "failed") {
+    return { status: "failed", target, failure: fromBackendError(execution.error) };
+  }
+  return readAnswer(execution.result, request);
+}
+
+/** Validates a successful result against the operation's answer schema. */
+function readAnswer<Answer>(
+  result: BackendResult,
+  request: GatedRequest<Answer>,
+): GatedOutcome<Answer> {
+  const target = request.target.name;
+  const operation = request.operation.address;
+  if (result.meta.truncated) {
+    const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;
+    return { status: "failed", target, failure: unexpectedAnswer(operation, message) };
+  }
+  const parsed = request.operation.answer.safeParse(result.data);
+  if (!parsed.success) {
+    const message = `Orca answered ${formatOperationAddress(operation)} in a form this server does not read; the target's Orca may be a different version from the one this server was built for.`;
+    return { status: "failed", target, failure: unexpectedAnswer(operation, message) };
+  }
+  return { status: "succeeded", target, answer: parsed.data };
+}
+
+/** The client-safe fields of a backend error. */
+function fromBackendError(error: OrcaBackendError): GatedFailure {
+  const client = error.toClientError();
+  return {
+    code: client.code,
+    message: client.message,
+    retryable: client.retryable,
+    ...(client.operation === undefined ? {} : { operation: client.operation }),
+    ...(client.orcaCode === undefined ? {} : { orcaCode: client.orcaCode }),
+  };
+}
+
+/** An answer this server cannot read. Retrying the same call would get the same answer. */
+function unexpectedAnswer(operation: OperationAddress, message: string): GatedFailure {
+  return { code: "unexpected_answer", message, operation, retryable: false };
+}
