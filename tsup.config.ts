@@ -1,8 +1,12 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  // The sandbox worker is its own entry point: each script runs in a worker thread started from
+  // `dist/sandbox-worker.js`, beside `dist/index.js`.
+  entry: { index: "src/index.ts", "sandbox-worker": "src/sandbox/worker/entry.ts" },
   format: ["esm"],
+  // One self-contained file per entry point, so each finds the other by its own name.
+  splitting: false,
   target: "node24",
   clean: true,
   sourcemap: false,
