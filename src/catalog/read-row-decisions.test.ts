@@ -67,3 +67,19 @@ describe("orchestration worker-list", () => {
     expectDecided(calls);
   });
 });
+
+describe("commands that are not reads", () => {
+  it("class linear issue as admin, with or without its section flags, and agent models as exec", () => {
+    const calls: DecidedCall[] = [
+      { command: "linear issue", flags: { id: "ENG-1" }, expected: "admin" },
+      {
+        command: "linear issue",
+        flags: { id: "ENG-1", comments: true, children: true, depth: "2" },
+        expected: "admin",
+      },
+      { command: "agent models", flags: { agent: "claude" }, expected: "exec" },
+    ];
+
+    expectDecided(calls);
+  });
+});

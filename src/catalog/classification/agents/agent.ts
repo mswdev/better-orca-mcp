@@ -63,24 +63,6 @@ const AGENT_LIST_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `agent models` calls only read: the flags pick the agent and the workspace's host. */
-const AGENT_MODELS_RULE: ArgumentRule = {
-  plainFlags: [
-    {
-      name: "agent",
-      reason:
-        "Which agent's model catalog to read, refused unless it is installed and enabled (src/cli/agents/agent-models.ts:198; src/main/runtime/rpc/methods/preflight/workspace-agent-models.ts:37).",
-    },
-    {
-      name: "worktree",
-      reason:
-        "Reads the catalog where that workspace runs agents (preflight.agentModels), refused outside the native host (src/cli/agents/agent-models.ts:64-75; src/main/runtime/rpc/methods/preflight/workspace-agent-models.ts:21).",
-    },
-  ],
-  otherFlags: [],
-  otherwise: "write",
-};
-
 /** Which `agent read` calls only read: the conversation and how many entries. */
 const AGENT_READ_RULE: ArgumentRule = {
   plainFlags: [
@@ -160,11 +142,11 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/agent-conversations.ts:6",
     argumentRule: AGENT_LIST_RULE,
   }),
-  entry("cli:agent models", "read", {
+  entry("cli:agent models", "exec", {
     reason:
-      "Lists the models an agent can use; Orca may open a discovery session, but no caller command runs.",
-    source: "src/cli/specs/agent-launch.ts:48",
-    argumentRule: AGENT_MODELS_RULE,
+      "Not a read: when the saved model listing is missing or stale, the runtime starts the agent's provider CLI under the owner's sign-in to fetch a new one and saves it for the model picker (agentSession.modelCatalog with waitForListing).",
+    source:
+      "src/cli/agents/agent-models.ts:100-101; src/main/native-chat/agent-model-catalog/agent-model-catalog-service.ts:118-128; src/main/native-chat/agent-model-catalog/agent-model-catalog-probe-runner.ts:99; src/main/native-chat/agent-model-catalog/agent-model-catalog-entry-lifetime.ts:232,255; src/main/native-chat/agent-model-catalog/agent-model-catalog-persistence.ts:70-77",
   }),
   entry("cli:agent read", "read", {
     reason: "Reads a conversation; never starts the agent.",
