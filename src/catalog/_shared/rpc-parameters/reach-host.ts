@@ -1,6 +1,6 @@
 import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./reach-row.js";
 
-/** What the parameters of the runtime's methods for SSH, settings, preflight, Jira and computer use reach, by method, then by parameter. */
+/** What the parameters of the runtime's methods for SSH, settings, preflight and computer use reach, by method, then by parameter. */
 export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
   valueReach("computer.hotkey", "allowSystemShortcut", {
     kind: "switch",
@@ -15,16 +15,6 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail:
       "lifts the host's refusal of system shortcuts such as emptying the Trash or logging out",
     source: "src/main/computer/action-contracts/computer-blocked-key-combos.ts:166",
-  }),
-  valueReach("jira.connect", "apiToken", {
-    kind: "secret",
-    detail: "a Jira API token the runtime stores on the host",
-    source: "src/main/runtime/rpc/methods/integrations/jira/jira.ts:75",
-  }),
-  selectorReach("jira.connect", "siteUrl", {
-    selector: "third-party",
-    detail: "the Jira site the runtime connects to and stores; the caller chooses the endpoint",
-    source: "src/main/runtime/rpc/methods/integrations/jira/jira.ts:75",
   }),
   selectorReach("preflight.agentModels", "worktreeHostId", {
     selector: "record",
