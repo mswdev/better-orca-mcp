@@ -59,21 +59,40 @@ const EMAIL_SHAPED = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za
 /** A UUID in its usual 8-4-4-4-12 hexadecimal form. */
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 
-/** The kinds of value checked, each with its pattern and allow-list. */
-const CHECKS = [
-  { kind: "an address", pattern: IPV4_ADDRESS, allowed: ORCA_EXAMPLE_ADDRESSES },
-  { kind: "an email-shaped string", pattern: EMAIL_SHAPED, allowed: ORCA_EXAMPLE_EMAILS },
-  { kind: "a UUID", pattern: UUID, allowed: ORCA_EXAMPLE_UUIDS },
-] as const;
-
-/** False for a dotted number with an octet above 255, such as the version `1.4.302.1`. */
-function isPlausibleValue(found: string): boolean {
-  return found.split(".").every((part) => !/^\d+$/.test(part) || Number(part) <= MAX_OCTET);
+/**
+ * True for a dotted quad that is an IPv4 address naming a machine: every octet at most 255 (so not
+ * a version such as `1.4.302.1`), and neither `0.0.0.0` nor loopback.
+ */
+function isIdentifyingAddress(found: string): boolean {
+  const isAddress = found.split(".").every((octet) => Number(octet) <= MAX_OCTET);
+  return isAddress && !NON_IDENTIFYING_ADDRESS.test(found);
 }
 
-/** True when a found value is allowed: listed exactly, or an address that names no machine. */
-function isAllowed(found: string, allowed: readonly OrcaExampleValue[]): boolean {
-  return allowed.some((example) => example.value === found) || NON_IDENTIFYING_ADDRESS.test(found);
+/** Every email-shaped string and every UUID is checked against its list. */
+function isAlwaysChecked(): boolean {
+  return true;
+}
+
+/** The kinds of value checked: each pattern, which matches need a listing, and the list. */
+const CHECKS = [
+  {
+    kind: "an address",
+    pattern: IPV4_ADDRESS,
+    needsListing: isIdentifyingAddress,
+    allowed: ORCA_EXAMPLE_ADDRESSES,
+  },
+  {
+    kind: "an email-shaped string",
+    pattern: EMAIL_SHAPED,
+    needsListing: isAlwaysChecked,
+    allowed: ORCA_EXAMPLE_EMAILS,
+  },
+  { kind: "a UUID", pattern: UUID, needsListing: isAlwaysChecked, allowed: ORCA_EXAMPLE_UUIDS },
+] as const;
+
+/** True when a found value is one of the listed examples, exactly. */
+function isListed(found: string, allowed: readonly OrcaExampleValue[]): boolean {
+  return allowed.some((example) => example.value === found);
 }
 
 /**
@@ -88,7 +107,7 @@ export function assertOnlyExampleValues(text: string): void {
   for (const check of CHECKS) {
     const found = text.match(check.pattern) ?? [];
     const unlisted = found.filter(
-      (value) => isPlausibleValue(value) && !isAllowed(value, check.allowed),
+      (value) => check.needsListing(value) && !isListed(value, check.allowed),
     );
     if (unlisted.length > 0) {
       throw new Error(

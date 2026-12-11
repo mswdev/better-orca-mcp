@@ -49,6 +49,13 @@ describe("assertOnlyExampleValues", () => {
     );
   });
 
+  it.each(["first.2024.last@example.org", "2024.report@example.org"])(
+    "refuses an unlisted email-shaped string whose local part holds a number above 255: %s",
+    (email) => {
+      expect(() => assertOnlyExampleValues(`--with ${email}`)).toThrow(/email-shaped string/);
+    },
+  );
+
   it("refuses an unlisted UUID, in either case", () => {
     expect(() => assertOnlyExampleValues("runtime:00000000-0000-4000-8000-000000000000")).toThrow(
       /UUID/,
