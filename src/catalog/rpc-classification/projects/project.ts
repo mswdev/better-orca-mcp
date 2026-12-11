@@ -88,12 +88,13 @@ export const RPC_PROJECT_ROWS: readonly ClassificationEntry[] = [
     reason: "Scans a caller-named folder for nested repositories; registers nothing.",
     source: rpcSource("projects/project-group-rpc-methods.ts:82"),
   }),
-  entry("rpc:projectGroup.update", "write", {
-    reason: "Changes a project group.",
+  entry("rpc:projectGroup.update", "exec", {
+    reason: "Changes a project group, including the setup script its folder workspaces later run.",
     source: rpcSource("projects/project-group-rpc-methods.ts:40"),
   }),
-  entry("rpc:projectGroup.updateMany", "write", {
-    reason: "Changes several project groups.",
+  entry("rpc:projectGroup.updateMany", "exec", {
+    reason:
+      "Changes several project groups, including the setup scripts their folder workspaces later run.",
     source: rpcSource("projects/project-group-rpc-methods.ts:56"),
   }),
   entry("rpc:projectHostSetup.clone", "exec", {
