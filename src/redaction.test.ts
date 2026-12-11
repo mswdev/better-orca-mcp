@@ -11,18 +11,37 @@ import {
   registerSecretValues,
 } from "./redaction.js";
 
-/** A pairing code built the way Orca's `encodePairingOffer` builds one, from fake values. */
-function fakePairingCode(): string {
-  const offer = {
-    v: 2,
-    endpoint: "ws://orca.example.com:6768",
-    deviceToken: "fake-device-token-for-tests",
-    publicKeyB64: "ZmFrZS1wdWJsaWMta2V5LWZvci10ZXN0cw",
-  };
-  return Buffer.from(JSON.stringify(offer)).toString("base64url");
+/** Base64url JSON, as Orca's `encodePairingOffer` and its cursor encoders build it. */
+function base64urlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
 
-const CODE = fakePairingCode();
+/** A pairing offer with fake values, in the shape of Orca's `PairingOfferSchema`. */
+const FAKE_OFFER = {
+  v: 2,
+  endpoint: "ws://orca.example.com:6768",
+  deviceToken: "fake-device-token-for-tests",
+  publicKeyB64: "ZmFrZS1wdWJsaWMta2V5LWZvci10ZXN0cw",
+};
+
+/** A mobile pairing offer with a relay block, whose `inviteToken` is a credential too. */
+const FAKE_RELAY_OFFER = {
+  ...FAKE_OFFER,
+  scope: "mobile",
+  relay: {
+    v: 1,
+    directorUrl: "https://relay.example.com",
+    cellUrl: "https://cell.example.com",
+    assignmentEpoch: 1,
+    relayHostId: "AAAAAAAAAAAAAAAA",
+    inviteToken: "fake-invite-token-for-tests",
+    e2eeFraming: 2,
+    inviteExpiresAt: 1_700_000_000_000,
+  },
+};
+
+const CODE = base64urlJson(FAKE_OFFER);
+const RELAY_CODE = base64urlJson(FAKE_RELAY_OFFER);
 const LINK = `orca://pair?code=${CODE}`;
 /** The web client link Orca builds with `createWebClientUrl`: the pairing link, percent-encoded. */
 const WEB_CLIENT_LINK = `http://orca.example.com:6768/web-index.html#pairing=${encodeURIComponent(LINK)}`;
@@ -291,6 +310,157 @@ describe("redactContentText", () => {
   });
 });
 
+/** Orca's page cursors at the pinned commit, built the way their encoders build them (fake values). */
+const CURSORS: readonly { name: string; cursor: string }[] = [
+  {
+    name: "a session search cursor",
+    cursor: base64urlJson({ i: "incarnation-1", g: 3, o: 40, k: "AbCdEfGhIjKlMnOp" }),
+  },
+  {
+    name: "a run-list cursor",
+    cursor: base64urlJson({ createdAt: "2026-01-01T00:00:00.000Z", id: "run-1" }),
+  },
+  {
+    name: "a worker-list cursor",
+    cursor: base64urlJson({
+      version: 1,
+      snapshot: { createdAt: "2026-01-01T00:00:00.000Z", dispatchId: "ctx-1" },
+      after: { createdAt: "2026-01-01T00:00:00.000Z", dispatchId: "ctx-2", databaseId: 7 },
+      inventory: { total: 3, counts: { active: 2, released: 1 } },
+    }),
+  },
+  {
+    name: "a prefixed worker-output cursor",
+    cursor: `owr1_${base64urlJson({ v: 1, d: "ctx-1", s: "transcript", i: "source-1", p: 1200, c: "checkpoint-1" })}`,
+  },
+  {
+    name: "a prefixed Linear issue-list cursor",
+    cursor: `orca.linear.v1.${base64urlJson({ workspaceId: "workspace-1", cursor: "provider-cursor" })}`,
+  },
+];
+
+/** Pairing offers in the places content shows them: each must be removed. */
+const OFFER_PLACEMENTS: readonly { name: string; text: string; secret: string }[] = [
+  { name: "a bare pairing code", text: CODE, secret: CODE },
+  { name: "a pairing code after =", text: `ORCA_PAIRING_CODE=${CODE}`, secret: CODE },
+  { name: "a pairing code inside prose", text: `pair with ${CODE} today.`, secret: CODE },
+  { name: "a relay pairing code", text: RELAY_CODE, secret: RELAY_CODE },
+  { name: "a relay pairing code after =", text: `code=${RELAY_CODE}`, secret: RELAY_CODE },
+  {
+    name: "a relay pairing code inside prose",
+    text: `pair with ${RELAY_CODE} today.`,
+    secret: RELAY_CODE,
+  },
+  { name: "a pairing code followed by a path", text: `${CODE}/segment`, secret: CODE },
+];
+
+/** Longer than any pairing code Orca accepts (`PAIRING_CODE_MAX_CHARACTERS`, 128 KiB). */
+const LONGER_THAN_ANY_PAIRING_CODE = 200_000;
+
+/** The base64 of a JSON source map, as an inline `sourceMappingURL` carries it. */
+function inlineSourceMap(sourcesContent: string): string {
+  const map = {
+    version: 3,
+    sources: ["index.ts"],
+    sourcesContent: [sourcesContent],
+    names: [],
+    mappings: "AAAA",
+  };
+  return `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`;
+}
+
+/** JSON nested this many objects deep, to prove the decoded-JSON walk needs no recursion. */
+const DEEP_NESTING = 16_000;
+
+describe("redactContentText on base64 JSON", () => {
+  it.each(CURSORS)("keeps $name unchanged", ({ cursor }) => {
+    expect(redactContentText(cursor)).toBe(cursor);
+  });
+
+  it.each(CURSORS)("keeps $name unchanged inside JSON text", ({ cursor }) => {
+    const text = JSON.stringify({ page: { cursor, hasMore: true } });
+
+    expect(redactContentText(text)).toBe(text);
+  });
+
+  it.each(CURSORS)("keeps $name in a result value at the content level", ({ cursor }) => {
+    const result = { page: { cursor, items: [{ id: "item-1" }] } };
+
+    expect(redactValue(result, "content")).toEqual(result);
+  });
+
+  it.each(CURSORS)("still removes $name at the strict level", ({ cursor }) => {
+    expect(redactText(cursor)).toContain(REDACTED);
+  });
+
+  it.each(OFFER_PLACEMENTS)("removes $name", ({ text, secret }) => {
+    const redacted = redactContentText(text);
+
+    expect(redacted).not.toContain(secret.slice(0, 40));
+    expect(redacted).toContain(REDACTED);
+  });
+
+  it.each(OFFER_PLACEMENTS)("is idempotent on $name", ({ text }) => {
+    const once = redactContentText(text);
+
+    expect(redactContentText(once)).toBe(once);
+  });
+
+  it("removes a pairing code cut short once its device token key shows", () => {
+    const json = JSON.stringify(FAKE_OFFER);
+    const shown = json.indexOf('"deviceToken":"') + '"deviceToken":"fake'.length;
+    const cutShort = CODE.slice(0, Math.ceil(shown / 3) * 4);
+
+    expect(redactContentText(`code ${cutShort}`)).toBe(`code ${REDACTED}`);
+  });
+
+  it("keeps a pairing code cut short before any credential key, which holds no credential", () => {
+    const cutShort = CODE.slice(0, 40);
+
+    expect(redactContentText(cutShort)).toBe(cutShort);
+  });
+
+  it("removes a JWT", () => {
+    const jwt = `${base64urlJson({ alg: "HS256", typ: "JWT" })}.${base64urlJson({ sub: "fake" })}.ZmFrZQ`;
+
+    expect(redactContentText(`bearer ${jwt} end`)).toBe(`bearer ${REDACTED} end`);
+  });
+
+  it("removes base64 JSON with a credential key at any depth", () => {
+    const nested = base64urlJson({
+      data: { items: [{ session: { accessToken: "fake-access" } }] },
+    });
+
+    expect(redactContentText(nested)).toBe(REDACTED);
+  });
+
+  it("keeps an inline source map", () => {
+    const line = inlineSourceMap("const token = load();");
+
+    expect(redactContentText(line)).toBe(line);
+  });
+
+  it("judges a run longer than any pairing code by its decoded start", () => {
+    const longOffer = `${CODE}${"A".repeat(LONGER_THAN_ANY_PAIRING_CODE)}`;
+    const longSourceMap = inlineSourceMap("x".repeat(LONGER_THAN_ANY_PAIRING_CODE));
+
+    expect(redactContentText(longOffer)).toBe(REDACTED);
+    expect(redactContentText(longSourceMap)).toBe(longSourceMap);
+  });
+
+  it("walks deeply nested JSON without recursion", () => {
+    const opening = '{"a":'.repeat(DEEP_NESTING);
+    const closing = "}".repeat(DEEP_NESTING);
+    const deep = Buffer.from(`${opening}1${closing}`).toString("base64url");
+    const deepCredential = Buffer.from(`${opening}{"deviceToken":"fake"}${closing}`).toString(
+      "base64url",
+    );
+
+    expect(redactContentText(deep)).toBe(deep);
+    expect(redactContentText(deepCredential)).toBe(REDACTED);
+  });
+});
+
 describe("registerSecretValues", () => {
   it("is additive, so one caller cannot drop another's secrets", () => {
     registerSecretValues([FAKE_PASSWORD]);
@@ -502,6 +672,19 @@ describe("redaction time on large inputs", () => {
     ["a long key before a colon", `${"x".repeat(ONE_MEGABYTE)}token${" ".repeat(ONE_MEGABYTE)}`],
     ["repeated pairing flags", "--pairing-code ".repeat(ONE_MEGABYTE / 15)],
     ["repeated pairing parameters", "?pairing=".repeat(ONE_MEGABYTE / 9)],
+    ["many runs just under the decode bound", `eyJ${"a".repeat(130_000)} `.repeat(38)],
+    [
+      "many key names in decoded runs",
+      `${Buffer.from(`{${'"x":0,'.repeat(16_000)}`).toString("base64url")} `.repeat(40),
+    ],
+    [
+      "quotes and backslashes in decoded runs",
+      `${Buffer.from(`{"${'\\"'.repeat(40_000)}`).toString("base64url")} `.repeat(40),
+    ],
+    [
+      "many short cursors",
+      `${base64urlJson({ i: "i", g: 1, o: 2, k: "k" })} `.repeat(ONE_MEGABYTE / 40),
+    ],
   ])("handles %s within the time limit at both levels", (_name, text) => {
     for (const redact of [redactText, redactContentText]) {
       const started = performance.now();

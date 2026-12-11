@@ -8,11 +8,12 @@
  *   content.
  * - **Content** ({@link redactContentText}, `redactValue(value, "content")`): removes only what can
  *   be recognised with certainty (registered secrets, `orca://` links raw or percent-encoded, the
- *   web client's `pairing=` parameter, bare pairing codes and anything else shaped like them,
- *   JWTs included). For result payloads that carry observed content (terminal output, file contents,
- *   diffs, session text), which the heuristics would corrupt: `const token = load()` must reach
- *   the client unchanged. Observed content can still hold other secrets; this level does not
- *   pretend otherwise.
+ *   web client's `pairing=` parameter, base64 JSON that holds a credential-named key, such as a
+ *   bare pairing code, and JWTs). For result payloads that carry observed content (terminal
+ *   output, file contents, diffs, session text) and values a client sends back (Orca's base64 JSON
+ *   page cursors), which the heuristics would corrupt: `const token = load()` and a cursor must
+ *   reach the client unchanged. Observed content can still hold other secrets; this level does
+ *   not pretend otherwise.
  *
  * Backends use the content level for result payloads and the strict level for errors; logging
  * and audit use the strict level. At both levels every string under a credential-named key is
@@ -103,6 +104,19 @@ const BEARER_PATTERN = /(?<![\w-])(Bearer[ \t]+)[\w.~+/-]{8}[\w.~+/-]*=*/g;
  * match can fail only within its first 19 characters, and a successful match consumes its run.
  */
 const ENCODED_JSON_PATTERN = /(?<![A-Za-z0-9])eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*/g;
+
+/**
+ * The most characters of one base64 JSON run the content level decodes: Orca's
+ * `PAIRING_CODE_MAX_CHARACTERS` (128 KiB, in
+ * `src/shared/remote-runtime/pairing/mobile-pairing-protocol-limits.ts`), so a whole pairing
+ * code always fits. A longer run is judged by its first this-many characters, as a code cut
+ * short is: removed when the decoded prefix shows a credential key name. A multiple of 4, so the
+ * prefix decodes whole.
+ */
+const MAX_DECODED_RUN_LENGTH = 128 * 1024;
+
+/** A JSON object key in decoded text: a quoted name without escapes, then a colon. Linear-time. */
+const JSON_KEY_PATTERN = /"([^"\\]+)"[ \t\r\n]*:/g;
 
 /**
  * Object keys whose string value is a credential, compared after lowercasing and dropping
@@ -231,11 +245,12 @@ export function redactText(text: string): string {
 
 /**
  * The content level. Removes only what can be recognised with certainty: registered literal
- * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, and
- * base64 JSON (bare pairing codes, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
- * alone; JWTs are caught too). It leaves code, configuration and prose alone, so
- * `token = value`, `password: x` and an `Authorization` header in a code sample pass unchanged.
- * Idempotent and linear-time.
+ * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, JWTs,
+ * and base64 JSON that holds a credential-named key (bare pairing codes, whole or cut short,
+ * whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or alone). It leaves code,
+ * configuration and prose alone, so `token = value`, `password: x` and an `Authorization` header
+ * in a code sample pass unchanged, and it keeps Orca's base64 JSON page cursors, so a client can
+ * send them back. Idempotent and linear-time.
  *
  * @param text - Observed content: terminal output, file contents, diffs, session text.
  * @returns The text with every recognised secret replaced by {@link REDACTED}.
@@ -246,7 +261,68 @@ export function redactContentText(text: string): string {
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
-    .replace(ENCODED_JSON_PATTERN, REDACTED);
+    .replace(ENCODED_JSON_PATTERN, redactEncodedJsonRun);
+}
+
+/**
+ * Decides one base64 JSON run at the content level. A JWT (dot-separated segments) is removed.
+ * Any other run is decoded and removed only when it holds a credential: a credential-named key
+ * at any depth of the decoded JSON or, when that does not parse (a code cut short, or a run
+ * longer than {@link MAX_DECODED_RUN_LENGTH}), a credential key name in the decoded text. Orca's
+ * page cursors (base64url JSON of ids, offsets and hashes, as `encodeSessionSearchCursor`,
+ * `encodeRunListCursor` and `encodeWorkerOutputCursor` build them) hold none, so they pass.
+ */
+function redactEncodedJsonRun(run: string): string {
+  if (run.includes(".")) {
+    return REDACTED;
+  }
+  return holdsCredentialKey(decodeBase64Prefix(run)) ? REDACTED : run;
+}
+
+/** Decodes the first {@link MAX_DECODED_RUN_LENGTH} characters of base64 or base64url text. */
+function decodeBase64Prefix(run: string): string {
+  // Node's base64 decoder reads both alphabets and needs no padding.
+  return Buffer.from(run.slice(0, MAX_DECODED_RUN_LENGTH), "base64").toString("utf8");
+}
+
+/** Whether decoded text holds a content-level credential key, parsed as JSON when it can be. */
+function holdsCredentialKey(text: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return showsCredentialKeyName(text);
+  }
+  return hasCredentialKeyAtAnyDepth(parsed);
+}
+
+/** Whether text that is not whole JSON shows a key, `"name":`, that is a credential key. */
+function showsCredentialKeyName(text: string): boolean {
+  for (const match of text.matchAll(JSON_KEY_PATTERN)) {
+    if (isCredentialKey(match[1], "content")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether parsed JSON has a content-level credential key at any depth. */
+function hasCredentialKeyAtAnyDepth(root: unknown): boolean {
+  // A loop, not recursion: decoded text can nest thousands of levels deep.
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value === null || typeof value !== "object") {
+      continue;
+    }
+    if (Object.keys(value).some((key) => isCredentialKey(key, "content"))) {
+      return true;
+    }
+    for (const child of Object.values(value)) {
+      pending.push(child);
+    }
+  }
+  return false;
 }
 
 /**
