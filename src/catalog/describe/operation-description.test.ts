@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { checkRequest } from "../../backend/native/backend/request-checks.js";
+import type { BackendRequest } from "../../backend/request.js";
+import { parseTargetName } from "../../fleet/target.js";
+import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
 import { entry } from "../classification-row.js";
+import { CLASSIFICATION_TABLE } from "../classification-table.js";
 import { getCliCatalog } from "../cli-catalog.js";
-import { describeOperation } from "./operation-description.js";
+import { CURATED_OPERATIONS } from "../curated-operations.js";
+import { describeOperation, RPC_BACKEND_HANDLING } from "./operation-description.js";
+
+/** The checked-in sources, spelled out so a test can replace one. */
+const DEFAULT_SOURCES = {
+  catalog: getCliCatalog(),
+  table: CLASSIFICATION_TABLE,
+  curated: CURATED_OPERATIONS,
+};
 
 describe("describeOperation", () => {
   it("describes a command with its class, coverage and backend handling", () => {
@@ -84,8 +97,64 @@ describe("describeOperation", () => {
     expect(description?.classReason).toBeUndefined();
   });
 
-  it("knows no unknown command and no rpc: operation yet", () => {
+  it("describes a runtime method with its class, entry and parameter reach", () => {
+    const description = describeOperation({ surface: "rpc", name: "git.diff" });
+
+    expect(description).toMatchObject({
+      address: "rpc:git.diff",
+      requested: "rpc:git.diff",
+      operationClass: "read",
+      argumentRule: undefined,
+      command: undefined,
+      preParserEntryPoint: undefined,
+      backend: RPC_BACKEND_HANDLING,
+      localPathFlags: [],
+    });
+    expect(description?.method?.params.kind).toBe("schema");
+    const filePath = description?.parameterReach.find((row) => row.parameter === "filePath");
+    expect(filePath).toMatchObject({ kind: "path", scope: "worktree-links-followed" });
+  });
+
+  it("marks a runtime method a curated tool calls as curated", () => {
+    const sources = {
+      ...DEFAULT_SOURCES,
+      curated: [{ surface: "rpc" as const, name: "git.diff" }],
+    };
+
+    expect(describeOperation({ surface: "rpc", name: "git.diff" }, sources)?.curated).toBe(true);
+  });
+
+  it("reports a pending runtime method as unclassified", () => {
+    const pending = PENDING_RPC_METHODS[0] ?? "";
+
+    const description = describeOperation({ surface: "rpc", name: pending });
+
+    expect(description?.method?.name).toBe(pending);
+    expect(description?.operationClass).toBeUndefined();
+  });
+
+  it("gives a command no runtime method and no parameter reach", () => {
+    const description = describeOperation({ surface: "cli", name: "worktree list" });
+
+    expect(description?.method).toBeUndefined();
+    expect(description?.parameterReach).toEqual([]);
+  });
+
+  it("knows no unknown command and no unknown runtime method", () => {
     expect(describeOperation({ surface: "cli", name: "no such command" })).toBeUndefined();
-    expect(describeOperation({ surface: "rpc", name: "git.diff" })).toBeUndefined();
+    expect(describeOperation({ surface: "rpc", name: "no.such.method" })).toBeUndefined();
+  });
+});
+
+describe("RPC_BACKEND_HANDLING", () => {
+  it("matches the native backend, which refuses another runtime as the execution host", () => {
+    const request = (hostId: string): BackendRequest => ({
+      target: { kind: "local", name: parseTargetName("local") },
+      operation: { surface: "rpc", name: "git.diff" },
+      args: { kind: "rpc", params: { hostId } },
+    });
+
+    expect(() => checkRequest(request("runtime:env-1"))).toThrow(/another runtime/);
+    expect(() => checkRequest(request("ssh:build-box"))).not.toThrow();
   });
 });
