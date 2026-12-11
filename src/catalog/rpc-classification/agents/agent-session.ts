@@ -3,10 +3,13 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of Orca's chats (structured agent sessions), their attachments and agent transcripts: `agentSession`, `agentSessionAttachment` and `nativeChat`. */
 export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:agentSession.accountUsage", "write", {
+  entry("rpc:agentSession.accountUsage", "read", {
     reason:
-      "Asks the chat's agent provider for account usage with that account's stored credentials.",
-    source: rpcSource("structured-sessions/catalog/structured-agent-session-account-usage.ts:85"),
+      "Reads the chat account's plan and rate limits from its provider with that account's stored credentials, on the chat's connection or a short-lived headless Codex app-server; no credential comes back and nothing changes at the provider.",
+    source: rpcSource(
+      "structured-sessions/catalog/structured-agent-session-account-usage.ts:85",
+      "src/main/codex/structured/session-lifecycle/codex-session-account-usage.ts:38",
+    ),
   }),
   entry("rpc:agentSession.acknowledgeAttention", "write", {
     reason: "Acknowledges a chat's notification attention up to a cursor.",

@@ -30,10 +30,13 @@ export const RPC_PROJECT_ROWS: readonly ClassificationEntry[] = [
     reason: "Changes a folder workspace's Orca metadata.",
     source: rpcSource("workspaces/folder-workspace.ts:48"),
   }),
-  entry("rpc:project.checkSecretsReadiness", "write", {
+  entry("rpc:project.checkSecretsReadiness", "admin", {
     reason:
-      "Resolves a project's secrets from the host vault, AWS Secrets Manager or 1Password with the runtime's own credentials; only readiness comes back. Host owner only.",
-    source: rpcSource("projects/project-runtime-rpc-methods.ts:152"),
+      "Runs the 1Password and AWS CLIs to resolve a project's secrets, which can raise a 1Password biometric prompt on the host; only readiness comes back. Host owner only.",
+    source: rpcSource(
+      "projects/project-runtime-rpc-methods.ts:152",
+      "src/main/credentials/project-secrets/onepassword-secret-provider.ts:90",
+    ),
   }),
   entry("rpc:project.deleteSecretBinding", "destructive", {
     reason:
