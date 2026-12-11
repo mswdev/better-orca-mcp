@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { cleanClientName } from "./client-name.js";
 import { MAX_CLIENT_ID_LENGTH } from "./storage-limits.js";
 import { fromStoredPayload, hashCredential } from "./stored-record.js";
 
@@ -15,6 +16,8 @@ const MILLISECONDS_PER_SECOND = 1000;
 export interface LiveAccessToken {
   /** The client the token was issued to. */
   readonly clientId: string;
+  /** The client's name as stored with its grant, cleaned, if any. It came from the client. */
+  readonly clientName?: string;
   /** The grant it belongs to. */
   readonly grantId: string;
   /** The scopes it carries. */
@@ -62,26 +65,35 @@ export function findLiveAccessToken(
 ): LiveAccessToken | undefined {
   const row = database
     .prepare(
-      `SELECT token.payload FROM oauth_record AS token
+      `SELECT token.payload, grant_record.client_name FROM oauth_record AS token
+       JOIN oauth_record AS grant_record
+         ON grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id
        WHERE token.model = 'AccessToken' AND token.record_key = :key
          AND token.expires_at > :now AND token.consumed_at IS NULL
-         AND EXISTS (SELECT 1 FROM oauth_record AS grant_record
-           WHERE grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id
-             AND (grant_record.expires_at IS NULL OR grant_record.expires_at > :now))`,
+         AND (grant_record.expires_at IS NULL OR grant_record.expires_at > :now)`,
     )
-    .get({ key: hashCredential(token), now }) as { payload: string } | undefined;
-  return row === undefined ? undefined : readLiveToken(row.payload, token, now);
+    .get({ key: hashCredential(token), now }) as TokenRow | undefined;
+  return row === undefined ? undefined : readLiveToken(row, token, now);
+}
+
+/** A live token's row, with its grant's client name. */
+interface TokenRow {
+  payload: string;
+  client_name: string | null;
 }
 
 /** The token's details, when its payload is a bearer token that has not expired. */
-function readLiveToken(text: string, token: string, now: number): LiveAccessToken | undefined {
-  const parsed = AccessTokenPayloadSchema.safeParse(fromStoredPayload("AccessToken", text, token));
+function readLiveToken(row: TokenRow, token: string, now: number): LiveAccessToken | undefined {
+  const stored = fromStoredPayload("AccessToken", row.payload, token);
+  const parsed = AccessTokenPayloadSchema.safeParse(stored);
   if (!parsed.success || parsed.data.exp * MILLISECONDS_PER_SECOND <= now) {
     return undefined;
   }
   const { clientId, grantId, scope, aud, exp } = parsed.data;
+  const clientName = cleanClientName(row.client_name);
   return {
     clientId,
+    ...(clientName === undefined ? {} : { clientName }),
     grantId,
     scopes: scope === undefined ? [] : scope.split(" ").filter((entry) => entry.length > 0),
     audiences: aud === undefined ? [] : [aud].flat(),

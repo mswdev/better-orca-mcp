@@ -1,0 +1,281 @@
+import type { EventEmitter } from "node:events";
+import type { DatabaseSync } from "node:sqlite";
+import Provider, { type AdapterFactory, type Configuration, type errors } from "oidc-provider";
+import type { Logger } from "pino";
+import type { Tier } from "../../../../policy/tier.js";
+import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
+import { findLiveAccessToken } from "../../access-token-lookup.js";
+import { createModelAdapterFactory } from "../../model-adapter.js";
+import type { OAuthKeys } from "../../oauth-keys.js";
+import { OAuthAuthenticator } from "../oauth-authenticator.js";
+import { OAUTH_PATHS, type OAuthUrls, oauthUrlsFor } from "../oauth-urls.js";
+import { OperatorLogin } from "../operator-login.js";
+import { protectedResourceMetadataRoutes } from "../protected-resource-metadata.js";
+import { RedirectAllowList } from "../redirect-allow-list.js";
+import { writeOAuthRefusal } from "../request-body.js";
+import {
+  MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
+  MAX_NEW_REGISTRATIONS_PER_MINUTE,
+  RequestCeiling,
+} from "../request-ceiling.js";
+import { createAuthorizationHandler, createResumeHandler } from "./authorization-request.js";
+import { InteractionFormGuard } from "./form-token.js";
+import { InteractionPages } from "./interaction-handlers.js";
+import { renderLibraryError } from "./interaction-page.js";
+import { createProviderConfiguration } from "./provider-configuration.js";
+import { createProviderHandler } from "./provider-mount.js";
+import { PROVIDER_ROUTES, RESUME_SEGMENT_PATTERN } from "./provider-routes.js";
+
+/**
+ * Assembles the OAuth authorization server: the library, its routes, the login and consent
+ * page, the protected resource metadata and the authenticator for `/mcp`. The caller registers
+ * the routes in the HTTP transport's route table and puts the authenticator first in the chain.
+ */
+
+const HTTP_TOO_MANY_REQUESTS = 429;
+
+/** The library refusals worth a log line, by event. */
+const REFUSAL_EVENTS = [
+  "authorization.error",
+  "grant.error",
+  "revocation.error",
+  "registration_create.error",
+  "discovery.error",
+  "jwks.error",
+] as const;
+
+/** What the OAuth server is built from. */
+export interface OAuthServerOptions {
+  /** `MCP_PUBLIC_URL`. */
+  readonly publicUrl: string;
+  /** The server tier. */
+  readonly serverTier: Tier;
+  /** The open OAuth database. */
+  readonly database: DatabaseSync;
+  /** Cookie and signing keys (`loadOrCreateOAuthKeys`). */
+  readonly keys: OAuthKeys;
+  /** `MCP_OAUTH_OPERATOR_PASSWORD`. */
+  readonly operatorPassword: string;
+  /** `MCP_OAUTH_REDIRECT_URIS`, added to the defaults. */
+  readonly redirectUris?: readonly string[];
+  /** Hosts whose client metadata documents may be fetched. */
+  readonly clientMetadataHosts: readonly string[];
+  /** `MCP_OAUTH_DYNAMIC_REGISTRATION`. */
+  readonly dynamicRegistration: boolean;
+  /** The server's logger. */
+  readonly logger: Logger;
+  /**
+   * The storage adapter; `createModelAdapterFactory` over `database` when unset. Tests wrap it
+   * to see which models the library reaches.
+   */
+  readonly adapter?: AdapterFactory;
+  /** Fetches client metadata documents (tests only; the library's guarded fetch otherwise). */
+  readonly fetch?: Configuration["fetch"];
+  /** The clock, in milliseconds since the epoch. */
+  readonly now?: () => number;
+}
+
+/** The assembled server. */
+export interface OAuthServer {
+  /** Every route to register, and no other. */
+  readonly routes: readonly HttpRoute[];
+  /** The authenticator for `/mcp`. */
+  readonly authenticator: OAuthAuthenticator;
+}
+
+/**
+ * Builds the OAuth server.
+ *
+ * @param options - Public URL, tier, storage, keys, password, allow-lists, switches and logger.
+ * @returns Its routes and its authenticator.
+ * @throws Error when the keys hold no cookie key.
+ */
+export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
+  const urls = oauthUrlsFor(options.publicUrl);
+  const redirects = new RedirectAllowList(options.redirectUris);
+  const provider = createProvider(options, urls, redirects);
+  const now = options.now ?? Date.now;
+  return {
+    routes: [
+      ...libraryRoutes(libraryHandlers({ provider, urls, redirects }, options)),
+      ...interactionRoutes(provider, urls, options),
+      ...protectedResourceMetadataRoutes(urls, options.serverTier),
+    ],
+    authenticator: new OAuthAuthenticator({
+      lookup: (token) => findLiveAccessToken(options.database, token, now()),
+      urls,
+      serverTier: options.serverTier,
+    }),
+  };
+}
+
+/** The configured library with what its routes check against. */
+interface ConfiguredLibrary {
+  readonly provider: Provider;
+  readonly urls: OAuthUrls;
+  readonly redirects: RedirectAllowList;
+}
+
+/** The handlers of the library's routes: passed on, or checked first. */
+function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions): LibraryHandlers {
+  const { provider, urls, redirects } = library;
+  const forward = createProviderHandler(provider, urls.origin);
+  const now = options.now ?? Date.now;
+  const authorize = createAuthorizationHandler({
+    provider,
+    forward,
+    redirects,
+    ceiling: new RequestCeiling(MAX_NEW_AUTHORIZATIONS_PER_MINUTE, now),
+    serverTier: options.serverTier,
+    origin: urls.origin,
+  });
+  const resume = createResumeHandler(provider, forward, urls.origin);
+  return { forward, authorize, resume, register: registrationHandler(options, forward, now) };
+}
+
+/** The library, configured, trusting the forwarding headers the mount pins. */
+function createProvider(
+  options: OAuthServerOptions,
+  urls: OAuthUrls,
+  redirects: RedirectAllowList,
+): Provider {
+  const configuration = createProviderConfiguration({
+    urls,
+    serverTier: options.serverTier,
+    keys: options.keys,
+    adapter:
+      options.adapter ??
+      createModelAdapterFactory({ database: options.database, now: options.now }),
+    redirects,
+    clientMetadataHosts: options.clientMetadataHosts,
+    dynamicRegistration: options.dynamicRegistration,
+    renderError: renderLibraryError,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
+  const provider = new Provider(urls.issuer, configuration);
+  provider.proxy = true;
+  reportLibraryEvents(provider, options.logger);
+  return provider;
+}
+
+/**
+ * Logs what the library reports, through the server's redacting logger. Listening to `error`
+ * also stops Koa from printing errors to the console itself.
+ *
+ * @param provider - The library, as the event emitter it is: its typings list its own events
+ *   only, and Koa's `error` and a loop over event names need the plain emitter.
+ * @param logger - The server's logger.
+ */
+export function reportLibraryEvents(provider: EventEmitter, logger: Logger): void {
+  provider.on("error", (error: Error) => logger.error({ err: error }, "OAuth request failed"));
+  provider.on("server_error", (_context: unknown, error: Error) =>
+    logger.error({ err: error }, "OAuth server error"),
+  );
+  provider.on("grant.revoked", (_context: unknown, grantId: string) =>
+    logger.warn({ grantId }, "OAuth grant revoked"),
+  );
+  for (const event of REFUSAL_EVENTS) {
+    provider.on(event, (_context: unknown, error: errors.OIDCProviderError) =>
+      logger.info(
+        { event, error: error.error, description: error.error_description },
+        "OAuth request refused",
+      ),
+    );
+  }
+}
+
+/** The handlers of the library's routes. */
+interface LibraryHandlers {
+  /** Passes a request on unchanged. */
+  readonly forward: HttpRouteHandler;
+  /** The checked authorization endpoint. */
+  readonly authorize: HttpRouteHandler;
+  /** The checked resume step. */
+  readonly resume: HttpRouteHandler;
+  /** Registration, when it is on. */
+  readonly register: HttpRouteHandler | undefined;
+}
+
+/** The library routes, the checked authorization endpoint and resume step and, when on, registration. */
+function libraryRoutes(handlers: LibraryHandlers): HttpRoute[] {
+  const routes: HttpRoute[] = PROVIDER_ROUTES.map((route) => ({
+    ...route,
+    handler: handlers.forward,
+  }));
+  routes.push(
+    { method: "GET", path: OAUTH_PATHS.authorization, handler: handlers.authorize },
+    {
+      method: "GET",
+      path: OAUTH_PATHS.authorization,
+      segmentPattern: RESUME_SEGMENT_PATTERN,
+      handler: handlers.resume,
+    },
+  );
+  if (handlers.register !== undefined) {
+    routes.push({ method: "POST", path: OAUTH_PATHS.registration, handler: handlers.register });
+  }
+  return routes;
+}
+
+/** Registration under its own ceiling, or `undefined` when registration is off. */
+function registrationHandler(
+  options: OAuthServerOptions,
+  forward: HttpRouteHandler,
+  now: () => number,
+): HttpRouteHandler | undefined {
+  if (!options.dynamicRegistration) {
+    return undefined;
+  }
+  const ceiling = new RequestCeiling(MAX_NEW_REGISTRATIONS_PER_MINUTE, now);
+  return async (request, response) => {
+    if (!ceiling.tryTake()) {
+      const description = "Too many clients registered in the last minute; try again in a minute";
+      writeOAuthRefusal(response, { status: HTTP_TOO_MANY_REQUESTS, description });
+      return;
+    }
+    await forward(request, response);
+  };
+}
+
+/** The login and consent page's two routes. */
+function interactionRoutes(
+  provider: Provider,
+  urls: OAuthUrls,
+  options: OAuthServerOptions,
+): HttpRoute[] {
+  const pages = createInteractionPages(provider, urls, options);
+  return [
+    {
+      method: "GET",
+      path: OAUTH_PATHS.interaction,
+      handler: (request, response) => pages.show(request, response),
+    },
+    {
+      method: "POST",
+      path: OAUTH_PATHS.interaction,
+      handler: (request, response) => pages.submit(request, response),
+    },
+  ];
+}
+
+/** The page's handlers, with the operator login and a form guard keyed by the cookie key. */
+function createInteractionPages(
+  provider: Provider,
+  urls: OAuthUrls,
+  options: OAuthServerOptions,
+): InteractionPages {
+  const [cookieKey] = options.keys.cookieKeys;
+  if (cookieKey === undefined) {
+    throw new Error("The OAuth keys hold no cookie key");
+  }
+  const { database, operatorPassword: password, now } = options;
+  return new InteractionPages({
+    provider,
+    login: new OperatorLogin({ database, password, now }),
+    guard: new InteractionFormGuard(cookieKey, urls.issuer),
+    urls,
+    serverTier: options.serverTier,
+    database,
+    logger: options.logger,
+  });
+}

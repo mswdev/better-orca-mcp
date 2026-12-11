@@ -52,4 +52,58 @@ describe("HttpRouteTable", () => {
 
     expect(routes.match("POST", METADATA_ROUTE.path)?.method).toBe("POST");
   });
+
+  describe("prefix routes", () => {
+    const RESUME_ROUTE: HttpRoute = {
+      method: "GET",
+      path: "/oauth/authorize",
+      handler,
+      segmentPattern: /^[A-Za-z0-9_-]{1,64}$/,
+    };
+    const AUTHORIZE_ROUTE: HttpRoute = { method: "GET", path: "/oauth/authorize", handler };
+
+    /** A table holding the exact authorization route and the resume prefix route. */
+    function tableWithBoth(): HttpRouteTable {
+      const routes = new HttpRouteTable();
+      routes.register(AUTHORIZE_ROUTE);
+      routes.register(RESUME_ROUTE);
+      return routes;
+    }
+
+    it("matches the prefix plus one segment the pattern accepts", () => {
+      const routes = tableWithBoth();
+
+      expect(routes.match("GET", "/oauth/authorize/V1StGXR8_Z5jdHi6B-myT")).toBe(RESUME_ROUTE);
+    });
+
+    it("leaves the exact path to the exact route", () => {
+      const routes = tableWithBoth();
+
+      expect(routes.match("GET", "/oauth/authorize")).toBe(AUTHORIZE_ROUTE);
+    });
+
+    it.each([
+      ["an empty segment", "/oauth/authorize/"],
+      ["two segments", "/oauth/authorize/abc/def"],
+      ["a segment the pattern refuses", "/oauth/authorize/abc.def"],
+      ["an encoded dot segment", "/oauth/authorize/%2e%2e"],
+      ["a segment that is too long", `/oauth/authorize/${"a".repeat(65)}`],
+      ["another method", "POST /oauth/authorize/abc"],
+      ["another prefix", "/oauth/authorizex/abc"],
+      ["the MCP endpoint", "/mcp"],
+      ["an absolute-form target", "http://orca.example.com/oauth/authorize/abc"],
+      ["no slash at all", "*"],
+    ])("does not match %s", (_label, request) => {
+      const routes = tableWithBoth();
+      const [method, path] = request.includes(" ") ? request.split(" ") : ["GET", request];
+
+      expect(routes.match(method ?? "", path ?? "")).toBeUndefined();
+    });
+
+    it("refuses a second prefix route for the same method and path", () => {
+      const routes = tableWithBoth();
+
+      expect(() => routes.register({ ...RESUME_ROUTE })).toThrow(/already registered/);
+    });
+  });
 });

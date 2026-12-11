@@ -77,8 +77,13 @@ export class BearerAuthenticator implements RequestAuthenticator {
   }
 }
 
-/** The token of a `Bearer` authorization header, or `undefined` for any other header or none. */
-function readBearerToken(header: string | undefined): string | undefined {
+/**
+ * Reads the token of a `Bearer` authorization header (RFC 6750 section 2.1).
+ *
+ * @param header - The `Authorization` header, if any.
+ * @returns The token, or `undefined` for any other header or none.
+ */
+export function readBearerToken(header: string | undefined): string | undefined {
   return header === undefined ? undefined : BEARER_CREDENTIALS_PATTERN.exec(header)?.[1];
 }
 

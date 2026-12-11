@@ -10,7 +10,7 @@ import { DATA_FILE_MODE } from "../../config/data-layout.js";
  */
 
 /** The schema version this build writes, kept in SQLite's `user_version`. */
-export const OAUTH_SCHEMA_VERSION = 1;
+export const OAUTH_SCHEMA_VERSION = 2;
 
 /** How long a write waits for another process's write to finish before failing. */
 const BUSY_TIMEOUT_MS = 5000;
@@ -39,6 +39,7 @@ CREATE TABLE oauth_record (
   expires_at INTEGER,
   consumed_at INTEGER,
   active_at INTEGER,
+  client_name TEXT,
   PRIMARY KEY (model, record_key)
 ) STRICT;
 CREATE INDEX oauth_record_by_grant ON oauth_record (grant_id, model);
@@ -51,6 +52,12 @@ CREATE TABLE login_state (
   locked_until INTEGER
 ) STRICT;
 `;
+
+/** What version 2 adds to a version 1 database: the grant's client name. */
+const UPGRADE_FROM_VERSION_1 = "ALTER TABLE oauth_record ADD COLUMN client_name TEXT;";
+
+/** The schema version that only lacks {@link UPGRADE_FROM_VERSION_1}. */
+const SCHEMA_VERSION_1 = 1;
 
 /**
  * Opens (creating it when missing) the OAuth database. The directory must exist
@@ -119,7 +126,10 @@ function tightenCompanionFiles(path: string): void {
   }
 }
 
-/** Creates the schema in a new database; refuses one written by a newer build. */
+/**
+ * Creates the schema in a new database and upgrades one written by an older build; refuses one
+ * written by a newer build.
+ */
 function migrate(database: DatabaseSync): void {
   // The version is read inside the write transaction: two processes opening a new database at
   // once (the server and an operator command) then create the schema exactly once.
@@ -129,7 +139,7 @@ function migrate(database: DatabaseSync): void {
       throw new Error("The OAuth database was written by a newer version of better-orca-mcp");
     }
     if (row.user_version < OAUTH_SCHEMA_VERSION) {
-      database.exec(SCHEMA);
+      database.exec(row.user_version === SCHEMA_VERSION_1 ? UPGRADE_FROM_VERSION_1 : SCHEMA);
       database.exec(`PRAGMA user_version = ${OAUTH_SCHEMA_VERSION}`);
     }
   });
