@@ -6,6 +6,10 @@ import { ORCA_AGENT_WAIT_TOOL } from "./agent-messaging/orca-agent-wait.js";
 import { ORCA_AGENT_LIST_TOOL } from "./agents/orca-agent-list.js";
 import { ORCA_AGENT_READ_TOOL } from "./agents/orca-agent-read.js";
 import { ORCA_FLEET_STATUS_TOOL } from "./agents/orca-fleet-status.js";
+import { ORCA_DESCRIBE_TOOL } from "./catalog/orca-describe.js";
+import { ORCA_RUN_READ_TOOL } from "./catalog/orca-run-read.js";
+import { ORCA_RUN_WRITE_TOOL } from "./catalog/orca-run-write.js";
+import { ORCA_SEARCH_TOOL } from "./catalog/orca-search.js";
 import { ORCA_SESSION_SEARCH_TOOL } from "./sessions/orca-session-search.js";
 import { ORCA_TARGETS_TOOL } from "./targets/orca-targets.js";
 import { ORCA_WORK_START_TOOL } from "./work-start/orca-work-start.js";
@@ -29,6 +33,10 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
   ORCA_AGENT_WAIT_TOOL,
   ORCA_AGENT_RESPOND_TOOL,
   ORCA_WORK_START_TOOL,
+  ORCA_SEARCH_TOOL,
+  ORCA_DESCRIBE_TOOL,
+  ORCA_RUN_READ_TOOL,
+  ORCA_RUN_WRITE_TOOL,
 ];
 
 /**

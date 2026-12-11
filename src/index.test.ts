@@ -274,6 +274,10 @@ describe("the built entry point serving stdio, run from another directory", () =
         "orca_agent_wait",
         "orca_agent_respond",
         "orca_work_start",
+        "orca_search",
+        "orca_describe",
+        "orca_run_read",
+        "orca_run_write",
       ]);
       expect(prompts.map((prompt) => prompt.name)).toEqual([
         "status-roundup",
