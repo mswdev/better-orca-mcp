@@ -7,7 +7,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,10 @@ export const ORCA_REPOSITORY_URL = "https://github.com/stablyai/orca.git";
 const SCRATCH_SUFFIX_BYTES = 4;
 /** Room for git's output: `git status` on a dirty tree can be long. */
 const GIT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
+/** The mode of a parent directory this helper creates: only its owner may use it. */
+const PRIVATE_DIRECTORY_MODE = 0o700;
+/** Permission bits that let the group or other users change a directory's entries. */
+const GROUP_OR_OTHER_WRITE = 0o022;
 
 /** This repository's root: two levels above this file. */
 export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -70,12 +74,39 @@ export function checkoutDirectory(
  */
 export async function ensureOrcaCheckout(pin: OrcaPin = loadOrcaPin()): Promise<string> {
   const directory = checkoutDirectory(pin);
+  ensurePrivateParent(directory);
   if (existsSync(directory)) {
     await verifyCheckout(directory, pin);
     return directory;
   }
   await fetchCheckout(directory, pin);
   return directory;
+}
+
+/**
+ * Creates the checkout's parent directory, private to this user, when it is missing, and refuses
+ * one that another user could change: it must be a real directory (not a symlink), owned by this
+ * user, and not writable by the group or others. The default location is under the temp
+ * directory, which other users share on some systems; without this check one of them could
+ * create the parent first and swap the checkout after it verifies.
+ *
+ * @param directory - The checkout directory.
+ * @throws Error when the parent is not private to this user.
+ */
+export function ensurePrivateParent(directory: string): void {
+  const parent = dirname(directory);
+  mkdirSync(parent, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
+  // Windows has no POSIX owner or mode bits here, and its temp directory is per user.
+  if (process.getuid === undefined) {
+    return;
+  }
+  const stats = lstatSync(parent);
+  const isPrivate = (stats.mode & GROUP_OR_OTHER_WRITE) === 0 && stats.uid === process.getuid();
+  if (!stats.isDirectory() || !isPrivate) {
+    throw new Error(
+      "The Orca source directory's parent must be a directory owned by this user that others cannot write to.",
+    );
+  }
 }
 
 /**
@@ -105,7 +136,6 @@ export async function verifyCheckout(directory: string, pin: OrcaPin): Promise<v
 
 /** Fetches the pinned commit into a scratch directory, verifies it, then renames it into place. */
 async function fetchCheckout(directory: string, pin: OrcaPin): Promise<void> {
-  mkdirSync(dirname(directory), { recursive: true });
   const scratch = `${directory}.partial-${randomBytes(SCRATCH_SUFFIX_BYTES).toString("hex")}`;
   try {
     mkdirSync(scratch);

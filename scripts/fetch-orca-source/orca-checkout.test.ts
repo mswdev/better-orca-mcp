@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +17,7 @@ import {
   checkoutDirectory,
   defaultCheckoutDirectory,
   ensureOrcaCheckout,
+  ensurePrivateParent,
   ORCA_SOURCE_DIR_ENV,
   REPOSITORY_ROOT,
   verifyCheckout,
@@ -86,6 +96,48 @@ describe("checkoutDirectory", () => {
   });
 });
 
+describe("ensurePrivateParent", () => {
+  let parent: string;
+
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(join(tmpdir(), "orca-checkout-test-")));
+  });
+
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it("creates a missing parent that only this user can use", () => {
+    const checkout = join(parent, "cache", "orca");
+
+    ensurePrivateParent(checkout);
+
+    expect(statSync(join(parent, "cache")).mode & 0o777).toBe(0o700);
+  });
+
+  it("accepts an existing parent owned by this user that others cannot write to", () => {
+    chmodSync(parent, 0o755);
+
+    expect(() => ensurePrivateParent(join(parent, "orca"))).not.toThrow();
+  });
+
+  it("refuses a parent that the group or others can write to", () => {
+    const shared = join(parent, "shared");
+    mkdirSync(shared);
+    chmodSync(shared, 0o777);
+
+    expect(() => ensurePrivateParent(join(shared, "orca"))).toThrow(/owned by this user/);
+  });
+
+  it("refuses a parent that is a symlink", () => {
+    const real = join(parent, "real");
+    mkdirSync(real);
+    symlinkSync(real, join(parent, "link"));
+
+    expect(() => ensurePrivateParent(join(parent, "link", "orca"))).toThrow(/owned by this user/);
+  });
+});
+
 describe("verifyCheckout", () => {
   let parent: string;
 
@@ -151,6 +203,14 @@ describe("ensureOrcaCheckout", () => {
     vi.stubEnv(ORCA_SOURCE_DIR_ENV, directory);
 
     await expect(ensureOrcaCheckout(pin)).resolves.toBe(directory);
+  });
+
+  it("refuses a checkout whose parent others can write to, before reading it", async () => {
+    const { directory, pin } = committedRepository(parent);
+    chmodSync(parent, 0o777);
+    vi.stubEnv(ORCA_SOURCE_DIR_ENV, directory);
+
+    await expect(ensureOrcaCheckout(pin)).rejects.toThrow(/owned by this user/);
   });
 
   it("refuses an existing directory that is not the pinned checkout", async () => {
