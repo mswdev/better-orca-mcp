@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { BackendResult, OrcaBackend } from "../backend/backend.js";
 import type { NewPairing, SavedPairing } from "../backend/cli/machine/machine-cli.js";
 import type { BackendRequest } from "../backend/request.js";
+import { openExistingOAuthStore } from "../cli/oauth-commands.js";
 import type { OperatorDependencies, PairingStore, TextSink } from "../cli/operator-context.js";
 import type { PairingCodeSource } from "../cli/pairing-code-input.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
@@ -118,7 +119,8 @@ export interface FakeOperatorSetup {
  * Builds operator dependencies over fakes.
  *
  * @param options - Saved environments, status answers, standard input, whether `local` exists,
- *   and what the CLI says about its version (the pinned release by default).
+ *   what the CLI says about its version (the pinned release by default), and the OAuth
+ *   database file the OAuth commands open (none by default).
  * @returns The dependencies and the fakes behind them.
  */
 export function fakeOperatorSetup(
@@ -128,6 +130,7 @@ export function fakeOperatorSetup(
     stdin?: PairingCodeSource;
     includeLocal?: boolean;
     cliVersion?: CliVersionReading;
+    oauthDatabasePath?: string;
   } = {},
 ): FakeOperatorSetup {
   const stdout = new TextCollector();
@@ -147,6 +150,7 @@ export function fakeOperatorSetup(
     pinnedOrcaVersion: "1.4.302",
     targetTimeoutMs: 1000,
     readCliVersion: async () => options.cliVersion ?? { status: "found", version: "1.4.302" },
+    oauth: { open: () => openExistingOAuthStore(options.oauthDatabasePath) },
   };
   return { dependencies, stdout, stderr, pairings };
 }

@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { OrcaBackend } from "../backend/backend.js";
 import type { NewPairing, SavedPairing } from "../backend/cli/machine/machine-cli.js";
 import type { TargetInventory } from "../fleet/saved-target-registry.js";
@@ -34,6 +35,15 @@ export interface TargetInventorySource {
   inventory(): Promise<TargetInventory>;
 }
 
+/** The OAuth database, open, or why it could not be opened. */
+export type OAuthStoreOpening = { readonly database: DatabaseSync } | { readonly problem: string };
+
+/** Where the OAuth commands find the server's OAuth database. */
+export interface OAuthStoreSource {
+  /** Opens the database the server keeps, never creating one; the caller closes it. */
+  open(): OAuthStoreOpening;
+}
+
 /** Everything the operator commands need; injected so tests use fakes. */
 export interface OperatorDependencies {
   readonly stdout: TextSink;
@@ -50,4 +60,6 @@ export interface OperatorDependencies {
   readonly targetTimeoutMs: number;
   /** Reads the Orca CLI's version for `doctor`, as the `orca://doctor` resource does. */
   readonly readCliVersion: CliVersionReader;
+  /** The OAuth database, for `grants` and `oauth unlock`. */
+  readonly oauth: OAuthStoreSource;
 }

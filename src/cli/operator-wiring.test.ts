@@ -1,4 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { openOAuthDatabase } from "../auth/oauth/oauth-database.js";
 import { MachineCli } from "../backend/cli/machine/machine-cli.js";
 import { CliBackend } from "../backend/cli/routed/cli-backend.js";
 import { loadOperatorEnv } from "../config/env.js";
@@ -48,5 +52,25 @@ describe("createOperatorDependencies", () => {
     expect(includes(http.registry)).toBe(false);
     expect(stdio.stdout).toBe(process.stdout);
     expect(stdio.stdin).toBe(process.stdin);
+  });
+
+  it("opens the OAuth database under ORCA_MCP_DATA_DIR, and only one that exists", () => {
+    const directory = mkdtempSync(join(tmpdir(), "operator-wiring-test-"));
+    const open = (variables: Record<string, string>) =>
+      createOperatorDependencies(loadOperatorEnv(variables)).oauth.open();
+    const before = open({ ORCA_MCP_DATA_DIR: directory });
+    mkdirSync(join(directory, "oauth"));
+    openOAuthDatabase(join(directory, "oauth", "oauth.sqlite")).close();
+
+    const after = open({ ORCA_MCP_DATA_DIR: directory });
+    const unset = open({});
+
+    if ("database" in after) {
+      after.database.close();
+    }
+    rmSync(directory, { recursive: true });
+    expect(before).toEqual({ problem: expect.stringContaining("No OAuth database") });
+    expect(after).toEqual({ database: expect.anything() });
+    expect(unset).toEqual({ problem: expect.stringContaining("ORCA_MCP_DATA_DIR") });
   });
 });
