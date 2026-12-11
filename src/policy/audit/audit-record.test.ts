@@ -1,0 +1,180 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
+import { parseOperationAddress } from "../../catalog/operation.js";
+import { parseTargetName } from "../../fleet/target.js";
+import { redactLogLine } from "../../logging.js";
+import type { AuditDecisionEvent, AuditedCall, AuditOutcomeEvent } from "../audit-event.js";
+import { buildAuditRecord } from "./audit-record.js";
+import { MAX_AUDIT_STRING_LENGTH } from "./bounded-value.js";
+
+/** Base64url JSON of a pairing offer with fake values, as Orca builds a pairing code. */
+const FAKE_CODE = Buffer.from(
+  JSON.stringify({
+    v: 2,
+    endpoint: "ws://orca.example.com:6768",
+    deviceToken: "fake-device-token-for-tests",
+    publicKeyB64: "ZmFrZS1wdWJsaWMta2V5LWZvci10ZXN0cw",
+  }),
+).toString("base64url");
+const FAKE_LINK = `orca://pair?code=${FAKE_CODE}`;
+const FAKE_BEARER = "fake-bearer-value-0123456789";
+const TIME = Date.UTC(2026, 0, 2, 3, 4, 5, 6);
+
+const CALL: AuditedCall = {
+  callId: "call-1",
+  auth: { scheme: "oauth", clientId: "client-1", clientName: "Test client", tier: "full" },
+  tool: "orca_terminal_send",
+  origin: "tool",
+  target: parseTargetName("build-server"),
+  operation: parseOperationAddress("cli:terminal send"),
+};
+
+function decisionEvent(overrides: Partial<AuditDecisionEvent> = {}): AuditDecisionEvent {
+  return {
+    kind: "decision",
+    time: TIME,
+    call: CALL,
+    decision: { allowed: true, operationClass: "exec", confirmedByHuman: false },
+    args: { kind: "cli", positionals: ["ls"], flags: { terminal: "term_fake" } },
+    ...overrides,
+  };
+}
+
+function outcomeEvent(overrides: Partial<AuditOutcomeEvent> = {}): AuditOutcomeEvent {
+  return {
+    kind: "outcome",
+    time: TIME,
+    call: CALL,
+    operationClass: "exec",
+    outcome: "succeeded",
+    durationMs: 42,
+    ...overrides,
+  };
+}
+
+describe("buildAuditRecord", () => {
+  it("records an allowed decision with its arguments", () => {
+    const record = buildAuditRecord(decisionEvent());
+
+    expect(record).toEqual({
+      time: "2026-01-02T03:04:05.006Z",
+      event: "decision",
+      callId: "call-1",
+      client: { id: "client-1", scheme: "oauth", name: "Test client" },
+      tool: "orca_terminal_send",
+      origin: "tool",
+      target: "build-server",
+      operation: "cli:terminal send",
+      class: "exec",
+      decision: "allowed",
+      confirmedByHuman: false,
+      args: { kind: "cli", positionals: ["ls"], flags: { terminal: "term_fake" } },
+    });
+  });
+
+  it("records a denial with its reason and a null class when unclassified", () => {
+    const event = decisionEvent({
+      decision: { allowed: false, reason: "unclassified", message: "no class" },
+      call: { ...CALL, auth: { scheme: "none", clientId: "stdio", tier: "observe" } },
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toMatchObject({
+      client: { id: "stdio", scheme: "none" },
+      class: null,
+      decision: "denied",
+      reason: "unclassified",
+    });
+    expect(record).not.toHaveProperty("confirmedByHuman");
+    expect(record.client).not.toHaveProperty("name");
+  });
+
+  it("records a successful outcome with its duration", () => {
+    const record = buildAuditRecord(outcomeEvent());
+
+    expect(record).toMatchObject({
+      event: "outcome",
+      class: "exec",
+      outcome: "succeeded",
+      durationMs: 42,
+    });
+    expect(record).not.toHaveProperty("errorCode");
+    expect(record).not.toHaveProperty("args");
+  });
+
+  it("records a failed outcome with its error code and a null class when undecided", () => {
+    const event = outcomeEvent({
+      outcome: "failed",
+      operationClass: undefined,
+      errorCode: "timeout",
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toMatchObject({ class: null, outcome: "failed", errorCode: "timeout" });
+  });
+
+  it("removes a pairing link and a bearer token from the arguments", () => {
+    const event = decisionEvent({
+      args: {
+        kind: "cli",
+        positionals: [`paste ${FAKE_LINK} into Orca`],
+        flags: { text: `Authorization: Bearer ${FAKE_BEARER}` },
+      },
+    });
+
+    const line = JSON.stringify(buildAuditRecord(event));
+
+    expect(line).not.toContain(FAKE_CODE);
+    expect(line).not.toContain(FAKE_BEARER);
+    expect(line).toContain("[redacted]");
+  });
+
+  it("removes every value under a credential-named key", () => {
+    const event = decisionEvent({ args: { kind: "rpc", params: { apiKey: "fake-key-value" } } });
+
+    expect(JSON.stringify(buildAuditRecord(event))).not.toContain("fake-key-value");
+  });
+
+  it("redacts a secret in the client's own name", () => {
+    const auth = { scheme: "oauth", clientId: "c", clientName: FAKE_LINK, tier: "full" } as const;
+
+    const record = buildAuditRecord(decisionEvent({ call: { ...CALL, auth } }));
+
+    expect(JSON.stringify(record)).not.toContain(FAKE_CODE);
+  });
+
+  it("cuts a long argument after redacting it", () => {
+    const prompt = "p".repeat(MAX_AUDIT_STRING_LENGTH * 2);
+    const event = decisionEvent({ args: { kind: "cli", positionals: [prompt], flags: {} } });
+
+    const record = buildAuditRecord(event) as { args: { positionals: string[] } };
+
+    expect(record.args.positionals[0]).toMatch(/^p{512}…\[512 more characters\]$/);
+  });
+
+  it("passes through the logger's redaction unchanged", () => {
+    const record = buildAuditRecord(
+      decisionEvent({
+        decision: { allowed: true, operationClass: "destructive", confirmedByHuman: true },
+      }),
+    );
+    const line = `${JSON.stringify({ audit: record })}\n`;
+
+    expect(redactLogLine(line)).toBe(line);
+  });
+});
+
+describe("buildAuditRecord: the strict redactor leaves the record's own fields alone", () => {
+  it.each(CLASSIFICATION_TABLE.map((entry) => entry.operation))("for %s", (operation) => {
+    const callId = randomUUID();
+    const tool = `orca_${operation.replace(/^[a-z]+:/, "").replace(/[ .-]/g, "_")}`;
+    const call = { ...CALL, callId, tool, operation: parseOperationAddress(operation) };
+
+    const record = buildAuditRecord(decisionEvent({ call }));
+
+    expect(record).toMatchObject({ callId, tool, operation, target: "build-server" });
+  });
+});

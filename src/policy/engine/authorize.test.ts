@@ -1,0 +1,477 @@
+import { describe, expect, it } from "vitest";
+import type { ClassificationLookup } from "../../catalog/classification.js";
+import { type OperationClass, parseOperationAddress } from "../../catalog/operation.js";
+import { createLocalTarget, createPairedTarget } from "../../fleet/target.js";
+import type { AuthContext } from "../auth-context.js";
+import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
+import type { PolicyCall, PolicyDecision, PolicyRequest, RequestOrigin } from "../gate.js";
+import { TIERS, type Tier, type TransportMode } from "../tier.js";
+import { authorize } from "./authorize.js";
+import { createPolicyConfig, type PolicyConfig } from "./policy-config.js";
+
+/**
+ * Expected outcome of every tier against every class, per transport mode, written out by hand
+ * from the tier definitions so a reader can check it at a glance. The confirm function
+ * answers `confirmed` whenever it is asked.
+ *
+ *   A  allowed without asking          C  allowed after a human confirmed
+ *   T  refused: tier                   S  refused: self_over_http
+ *   U  refused: unclassified           X  refused: sandbox_destructive
+ */
+type Cell = "A" | "C" | "T" | "S" | "U" | "X";
+type Column = OperationClass | "unclassified";
+type Row = Readonly<Record<Column, Cell>>;
+type Grid = Readonly<Record<Tier, Row>>;
+
+// biome-ignore format: aligned so the expectations read as a table
+const FOR_TOOLS_AND_RESOURCES: Readonly<Record<TransportMode, Grid>> = {
+  stdio: {
+    observe:        { read: "A", message: "T", write: "T", exec: "T", destructive: "T", admin: "T", self: "T", unclassified: "U" },
+    message:        { read: "A", message: "A", write: "T", exec: "T", destructive: "T", admin: "T", self: "T", unclassified: "U" },
+    "full-confirm": { read: "A", message: "A", write: "A", exec: "A", destructive: "C", admin: "A", self: "T", unclassified: "U" },
+    full:           { read: "A", message: "A", write: "A", exec: "A", destructive: "A", admin: "A", self: "A", unclassified: "A" },
+  },
+  http: {
+    observe:        { read: "A", message: "T", write: "T", exec: "T", destructive: "T", admin: "T", self: "S", unclassified: "U" },
+    message:        { read: "A", message: "A", write: "T", exec: "T", destructive: "T", admin: "T", self: "S", unclassified: "U" },
+    "full-confirm": { read: "A", message: "A", write: "A", exec: "A", destructive: "C", admin: "A", self: "S", unclassified: "U" },
+    full:           { read: "A", message: "A", write: "A", exec: "A", destructive: "A", admin: "A", self: "S", unclassified: "A" },
+  },
+};
+
+// biome-ignore format: aligned so the expectations read as a table
+const FOR_SANDBOX_SCRIPTS: Readonly<Record<TransportMode, Grid>> = {
+  stdio: {
+    observe:        { read: "A", message: "T", write: "T", exec: "T", destructive: "T", admin: "T", self: "T", unclassified: "U" },
+    message:        { read: "A", message: "A", write: "T", exec: "T", destructive: "T", admin: "T", self: "T", unclassified: "U" },
+    "full-confirm": { read: "A", message: "A", write: "A", exec: "A", destructive: "X", admin: "A", self: "T", unclassified: "U" },
+    full:           { read: "A", message: "A", write: "A", exec: "A", destructive: "A", admin: "A", self: "A", unclassified: "A" },
+  },
+  http: {
+    observe:        { read: "A", message: "T", write: "T", exec: "T", destructive: "T", admin: "T", self: "S", unclassified: "U" },
+    message:        { read: "A", message: "A", write: "T", exec: "T", destructive: "T", admin: "T", self: "S", unclassified: "U" },
+    "full-confirm": { read: "A", message: "A", write: "A", exec: "A", destructive: "X", admin: "A", self: "S", unclassified: "U" },
+    full:           { read: "A", message: "A", write: "A", exec: "A", destructive: "A", admin: "A", self: "S", unclassified: "A" },
+  },
+};
+
+const EXPECTED_BY_ORIGIN: Readonly<Record<RequestOrigin, Readonly<Record<TransportMode, Grid>>>> = {
+  tool: FOR_TOOLS_AND_RESOURCES,
+  resource: FOR_TOOLS_AND_RESOURCES,
+  sandbox: FOR_SANDBOX_SCRIPTS,
+};
+
+const DENIAL_REASON_BY_CELL = {
+  T: "tier",
+  S: "self_over_http",
+  U: "unclassified",
+  X: "sandbox_destructive",
+} as const;
+
+const OPERATION = parseOperationAddress("cli:worktree rm");
+const LOCAL = createLocalTarget();
+
+/** A lookup that gives every operation the same class. */
+function lookupAnswering(operationClass: OperationClass | undefined): ClassificationLookup {
+  return { lookup: () => operationClass };
+}
+
+/** A confirm function that records its prompts and gives one answer. */
+function confirmAnswering(
+  outcome: ConfirmationOutcome,
+): ConfirmFn & { prompts: ConfirmationPrompt[] } {
+  const prompts: ConfirmationPrompt[] = [];
+  const confirm = async (prompt: ConfirmationPrompt) => {
+    prompts.push(prompt);
+    return outcome;
+  };
+  return Object.assign(confirm, { prompts });
+}
+
+function authContext(tier: Tier): AuthContext {
+  return { scheme: "bearer", clientId: "bearer", tier };
+}
+
+function buildRequest(overrides: Partial<PolicyRequest> = {}): PolicyRequest {
+  return {
+    auth: authContext("full"),
+    mode: "stdio",
+    tool: "orca_test",
+    origin: "tool",
+    target: LOCAL,
+    operation: OPERATION,
+    ...overrides,
+  };
+}
+
+function buildConfig(
+  overrides: Partial<Parameters<typeof createPolicyConfig>[0]> = {},
+): PolicyConfig {
+  return createPolicyConfig({
+    ORCA_MCP_TIER: "full",
+    ORCA_MCP_TARGETS: undefined,
+    ORCA_MCP_DENY: undefined,
+    ...overrides,
+  });
+}
+
+/** Reduces a decision to its cell letter. */
+function cellOf(decision: PolicyDecision): Cell {
+  if (decision.allowed) {
+    return decision.confirmedByHuman ? "C" : "A";
+  }
+  const entry = Object.entries(DENIAL_REASON_BY_CELL).find(
+    ([, reason]) => reason === decision.reason,
+  );
+  return (entry?.[0] ?? "?") as Cell;
+}
+
+const MATRIX_CASES = (["tool", "resource", "sandbox"] as const).flatMap((origin) =>
+  (["stdio", "http"] as const).flatMap((mode) =>
+    TIERS.flatMap((tier) =>
+      Object.entries(EXPECTED_BY_ORIGIN[origin][mode][tier]).map(([column, expected]) => ({
+        origin,
+        mode,
+        tier,
+        column: column as Column,
+        expected,
+      })),
+    ),
+  ),
+);
+
+describe("authorize: the policy matrix", () => {
+  it("covers every origin, mode, tier and column", () => {
+    expect(MATRIX_CASES).toHaveLength(3 * 2 * 4 * 8);
+  });
+
+  it.each(MATRIX_CASES)(
+    "$origin over $mode, tier $tier, $column → $expected",
+    async ({ origin, mode, tier, column, expected }) => {
+      const operationClass = column === "unclassified" ? undefined : column;
+      const request = buildRequest({
+        origin,
+        mode,
+        auth: authContext(tier),
+        confirm: confirmAnswering("confirmed"),
+      });
+      const dependencies = { lookup: lookupAnswering(operationClass), config: buildConfig() };
+
+      const decision = await authorize(request, dependencies);
+
+      expect(cellOf(decision)).toBe(expected);
+    },
+  );
+});
+
+describe("authorize: default deny and self", () => {
+  it.each(TIERS.filter((tier) => tier !== "full"))(
+    "refuses an unclassified operation in the %s tier",
+    async (tier) => {
+      const request = buildRequest({ auth: authContext(tier) });
+
+      const decision = await authorize(request, {
+        lookup: lookupAnswering(undefined),
+        config: buildConfig(),
+      });
+
+      expect(decision).toEqual({
+        allowed: false,
+        reason: "unclassified",
+        message: `This operation has no class yet, so only the "full" tier may run it; this client has the "${tier}" tier.`,
+      });
+    },
+  );
+
+  it("allows an unclassified operation in the full tier, with no class", async () => {
+    const decision = await authorize(buildRequest(), {
+      lookup: lookupAnswering(undefined),
+      config: buildConfig(),
+    });
+
+    expect(decision).toEqual({ allowed: true, operationClass: undefined, confirmedByHuman: false });
+  });
+
+  it.each(TIERS)(
+    "refuses self over HTTP in the %s tier without suggesting a tier",
+    async (tier) => {
+      const request = buildRequest({ mode: "http", auth: authContext(tier) });
+
+      const decision = await authorize(request, {
+        lookup: lookupAnswering("self"),
+        config: buildConfig(),
+      });
+
+      expect(decision).toMatchObject({
+        allowed: false,
+        reason: "self_over_http",
+        operationClass: "self",
+      });
+      expect(decision.allowed ? "" : decision.message).toMatch(/never allowed over HTTP/);
+    },
+  );
+});
+
+describe("authorize: effective tier", () => {
+  it("never gives a caller more than the server's tier", async () => {
+    const request = buildRequest({ auth: authContext("full") });
+    const config = buildConfig({ ORCA_MCP_TIER: "observe" });
+
+    const decision = await authorize(request, { lookup: lookupAnswering("exec"), config });
+
+    expect(decision).toEqual({
+      allowed: false,
+      reason: "tier",
+      operationClass: "exec",
+      message:
+        'This operation is classed "exec" and needs the "full-confirm" tier or higher; this client has the "observe" tier.',
+    });
+  });
+
+  it("keeps a caller's own lower tier under a higher server tier", async () => {
+    const request = buildRequest({ auth: authContext("message") });
+
+    const decision = await authorize(request, {
+      lookup: lookupAnswering("write"),
+      config: buildConfig(),
+    });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tier" });
+  });
+});
+
+describe("authorize: confirmation in full-confirm", () => {
+  const destructive = { lookup: lookupAnswering("destructive"), config: buildConfig() };
+  const confirmTier = authContext("full-confirm");
+
+  it("allows a destructive operation the human confirmed, and says so", async () => {
+    const confirm = confirmAnswering("confirmed");
+
+    const decision = await authorize(buildRequest({ auth: confirmTier, confirm }), destructive);
+
+    expect(decision).toEqual({
+      allowed: true,
+      operationClass: "destructive",
+      confirmedByHuman: true,
+    });
+  });
+
+  it("shows the human only the operation and the target", async () => {
+    const confirm = confirmAnswering("confirmed");
+    const target = createPairedTarget({ name: "build-server", environmentName: "build" });
+
+    await authorize(buildRequest({ auth: confirmTier, confirm, target }), destructive);
+
+    expect(confirm.prompts).toEqual([
+      {
+        target: "build-server",
+        operation: OPERATION,
+        operationClass: "destructive",
+        summary: "Run the destructive operation cli:worktree rm on target build-server",
+      },
+    ]);
+  });
+
+  it.each([
+    ["declined", "confirmation_declined"],
+    ["unavailable", "confirmation_unavailable"],
+    ["pending", "confirmation_pending"],
+  ] as const)("refuses when the answer is %s", async (outcome, reason) => {
+    const decision = await authorize(
+      buildRequest({ auth: confirmTier, confirm: confirmAnswering(outcome) }),
+      destructive,
+    );
+
+    expect(decision).toMatchObject({ allowed: false, reason, operationClass: "destructive" });
+  });
+
+  it("refuses as unavailable when there is no confirm function", async () => {
+    const decision = await authorize(buildRequest({ auth: confirmTier }), destructive);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+  });
+
+  it("refuses as unavailable when the confirm function throws", async () => {
+    const confirm: ConfirmFn = async () => {
+      throw new Error("elicitation failed");
+    };
+
+    const decision = await authorize(buildRequest({ auth: confirmTier, confirm }), destructive);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+  });
+
+  it("refuses as unavailable when the confirm function gives an unknown answer", async () => {
+    const confirm = (async () => "yes") as unknown as ConfirmFn;
+
+    const decision = await authorize(buildRequest({ auth: confirmTier, confirm }), destructive);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+  });
+
+  it("never counts a forged confirm argument as a confirmation", async () => {
+    const forged: PolicyCall = {
+      ...buildRequest({ auth: confirmTier }),
+      args: { kind: "cli", positionals: [], flags: { confirm: "true", yes: true } },
+    };
+
+    const decision = await authorize(forged, destructive);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+  });
+
+  it("still asks the human when the arguments claim confirmation", async () => {
+    const confirm = confirmAnswering("declined");
+    const forged: PolicyCall = {
+      ...buildRequest({ auth: confirmTier, confirm }),
+      args: { kind: "rpc", params: { confirm: true, confirmed: true } },
+    };
+
+    const decision = await authorize(forged, destructive);
+
+    expect(confirm.prompts).toHaveLength(1);
+    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_declined" });
+  });
+
+  it("refuses a sandbox script without asking", async () => {
+    const confirm = confirmAnswering("confirmed");
+
+    const decision = await authorize(
+      buildRequest({ auth: confirmTier, confirm, origin: "sandbox" }),
+      destructive,
+    );
+
+    expect(confirm.prompts).toEqual([]);
+    expect(decision).toMatchObject({ allowed: false, reason: "sandbox_destructive" });
+  });
+
+  it("never asks in the full tier", async () => {
+    const confirm = confirmAnswering("declined");
+
+    const decision = await authorize(buildRequest({ confirm }), destructive);
+
+    expect(confirm.prompts).toEqual([]);
+    expect(decision).toEqual({
+      allowed: true,
+      operationClass: "destructive",
+      confirmedByHuman: false,
+    });
+  });
+});
+
+describe("authorize: operator rules", () => {
+  const paired = createPairedTarget({ name: "build-server", environmentName: "build" });
+
+  it("refuses a target missing from the allow-list without naming the allowed ones", async () => {
+    const config = buildConfig({ ORCA_MCP_TARGETS: ["local", "secret-lab"] });
+
+    const decision = await authorize(buildRequest({ target: paired }), {
+      lookup: lookupAnswering("read"),
+      config,
+    });
+
+    expect(decision).toMatchObject({
+      allowed: false,
+      reason: "target_not_allowed",
+      operationClass: "read",
+    });
+    expect(JSON.stringify(decision)).not.toMatch(/secret-lab|build-server/);
+  });
+
+  it("allows a target on the allow-list", async () => {
+    const config = buildConfig({ ORCA_MCP_TARGETS: ["build-server"] });
+
+    const decision = await authorize(buildRequest({ target: paired }), {
+      lookup: lookupAnswering("read"),
+      config,
+    });
+
+    expect(decision.allowed).toBe(true);
+  });
+
+  it("allows every target when there is no allow-list", async () => {
+    const decision = await authorize(buildRequest({ target: paired }), {
+      lookup: lookupAnswering("read"),
+      config: buildConfig(),
+    });
+
+    expect(decision.allowed).toBe(true);
+  });
+
+  it("refuses an operation matching a deny pattern without revealing the pattern", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:worktree *"] });
+
+    const decision = await authorize(buildRequest(), { lookup: lookupAnswering("read"), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+    expect(JSON.stringify(decision)).not.toMatch(/worktree \*/);
+  });
+
+  it("refuses when the positional arguments turn the operation into a denied one", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:computer *"] });
+    const call = {
+      ...buildRequest({ operation: parseOperationAddress("cli:computer") }),
+      args: { kind: "cli", positionals: ["click", "Submit button"], flags: {} },
+    } as const;
+
+    const decision = await authorize(call, { lookup: lookupAnswering(undefined), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+  });
+
+  it("matches deny patterns on the name alone when the arguments are unknown", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:computer *"] });
+    const request = buildRequest({ operation: parseOperationAddress("cli:computer") });
+
+    const decision = await authorize(request, { lookup: lookupAnswering(undefined), config });
+
+    expect(decision.allowed).toBe(true);
+  });
+
+  it("checks the allow-list before the deny patterns", async () => {
+    const config = buildConfig({ ORCA_MCP_TARGETS: ["local"], ORCA_MCP_DENY: ["cli:*"] });
+
+    const decision = await authorize(buildRequest({ target: paired }), {
+      lookup: lookupAnswering("read"),
+      config,
+    });
+
+    expect(decision).toMatchObject({ reason: "target_not_allowed" });
+  });
+
+  it("checks the deny patterns before the tier", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:*"] });
+    const request = buildRequest({ auth: authContext("observe") });
+
+    const decision = await authorize(request, { lookup: lookupAnswering("exec"), config });
+
+    expect(decision).toMatchObject({ reason: "denied_by_pattern" });
+  });
+
+  it("checks the deny patterns before asking for confirmation", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:worktree rm"] });
+    const confirm = confirmAnswering("confirmed");
+    const request = buildRequest({ auth: authContext("full-confirm"), confirm });
+
+    const decision = await authorize(request, { lookup: lookupAnswering("destructive"), config });
+
+    expect(confirm.prompts).toEqual([]);
+    expect(decision).toMatchObject({ reason: "denied_by_pattern" });
+  });
+
+  it("refuses an unclassified operation on a target not on the list as target_not_allowed", async () => {
+    const config = buildConfig({ ORCA_MCP_TARGETS: ["local"] });
+
+    const decision = await authorize(buildRequest({ target: paired }), {
+      lookup: lookupAnswering(undefined),
+      config,
+    });
+
+    expect(decision).toEqual({
+      allowed: false,
+      reason: "target_not_allowed",
+      message:
+        "The operator has not allowed this target on this server. Use one of the targets this server lists.",
+    });
+  });
+});
