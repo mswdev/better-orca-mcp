@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "{\n  \"id\": \"local\",\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"message\": \"Unknown flag --bogus for command: worktree list\",\n    \"data\": {\n      \"validFlags\": [\n        \"environment\",\n        \"help\",\n        \"json\",\n        \"limit\",\n        \"pairing-code\",\n        \"repo\"\n      ],\n      \"suggestions\": [],\n      \"nextSteps\": [\n        \"Valid flags: --environment, --help, --json, --limit, --pairing-code, --repo\"\n      ]\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": null\n  }\n}\n",
+  "stderr": ""
+}

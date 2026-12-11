@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg_000000000001\",\"type\":\"status\",\"from\":\"better-orca-mcp\",\"to\":\"term_00000000-0000-4000-8000-000000000006\",\"subject\":\"label-test\",\"handled\":false,\"body\":\"hello-from-label\"}]}}\n",
+  "stderr": ""
+}
