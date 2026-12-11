@@ -1,0 +1,136 @@
+import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { DATA_FILE_MODE } from "../../config/data-layout.js";
+
+/**
+ * The OAuth database: one `node:sqlite` file (no native addon) under `<data>/oauth/`, mode 0600,
+ * in write-ahead-log mode so the operator's `grants` commands can read and revoke while the
+ * server runs. Every connection, the server's and the commands', is opened here, because the
+ * connection settings below apply per connection.
+ */
+
+/** The schema version this build writes, kept in SQLite's `user_version`. */
+export const OAUTH_SCHEMA_VERSION = 1;
+
+/** How long a write waits for another process's write to finish before failing. */
+const BUSY_TIMEOUT_MS = 5000;
+
+/** The files SQLite keeps beside the database in write-ahead-log mode. */
+const COMPANION_FILE_SUFFIXES = ["-wal", "-shm"] as const;
+
+/**
+ * - `oauth_record`: every oidc-provider model, one row per record (see `model-adapter.ts`).
+ *   `record_key` is the record's id, or its SHA-256 for a model whose id is a credential.
+ *   Times are milliseconds since the epoch, except `consumed_at`, which is the provider's own
+ *   `consumed` value in seconds. `active_at` is set only on registered clients: the last time
+ *   one was seen holding a grant (see `record-sweep.ts`).
+ * - `login_state`: the one row of the password check's failure count and lockout, so a lockout
+ *   survives a restart.
+ */
+const SCHEMA = `
+CREATE TABLE oauth_record (
+  model TEXT NOT NULL,
+  record_key TEXT NOT NULL,
+  grant_id TEXT,
+  client_id TEXT,
+  session_uid TEXT,
+  payload TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  consumed_at INTEGER,
+  active_at INTEGER,
+  PRIMARY KEY (model, record_key)
+) STRICT;
+CREATE INDEX oauth_record_by_grant ON oauth_record (grant_id, model);
+CREATE INDEX oauth_record_by_client ON oauth_record (model, client_id);
+CREATE INDEX oauth_record_by_session_uid ON oauth_record (model, session_uid);
+CREATE INDEX oauth_record_by_expiry ON oauth_record (expires_at);
+CREATE TABLE login_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  failures INTEGER NOT NULL,
+  locked_until INTEGER
+) STRICT;
+`;
+
+/**
+ * Opens (creating it when missing) the OAuth database. The directory must exist
+ * (`ensureDataLayout` creates it with mode 0700).
+ *
+ * The file is created with mode 0600 before SQLite opens it, and tightened to 0600 if it is
+ * wider; SQLite gives its write-ahead log and shared-memory files the database file's mode.
+ * `secure_delete` overwrites deleted rows, which hold no credential anyway (see
+ * `stored-record.ts`), so nothing removed lingers in free pages.
+ *
+ * @param path - Absolute path of the database file (`DataLayout.oauthDatabase`).
+ * @returns The open connection; close it when done.
+ * @throws Error when the file cannot be created or opened, or holds a newer schema.
+ */
+export function openOAuthDatabase(path: string): DatabaseSync {
+  createPrivateFile(path);
+  tightenCompanionFiles(path);
+  const database = new DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS });
+  try {
+    database.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;");
+    migrate(database);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  return database;
+}
+
+/**
+ * Runs work in one write transaction, taking the write lock first so that a check and the write
+ * it guards cannot interleave with another process's write.
+ *
+ * @param database - An open connection.
+ * @param work - Synchronous statements to run.
+ * @returns What `work` returned, once committed.
+ * @throws Whatever `work` threw, after rolling back.
+ */
+export function inTransaction<Result>(database: DatabaseSync, work: () => Result): Result {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    database.exec("COMMIT");
+    return result;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Creates the file with mode 0600 if missing, and sets 0600 whatever the umask or old mode. */
+function createPrivateFile(path: string): void {
+  closeSync(openSync(path, "a", DATA_FILE_MODE));
+  chmodSync(path, DATA_FILE_MODE);
+}
+
+/**
+ * A write-ahead log or shared-memory file left by an older run keeps its own mode, so it is set
+ * to 0600 before SQLite opens it. Missing ones are created by SQLite with the database's mode.
+ */
+function tightenCompanionFiles(path: string): void {
+  for (const suffix of COMPANION_FILE_SUFFIXES) {
+    const companion = `${path}${suffix}`;
+    if (existsSync(companion)) {
+      chmodSync(companion, DATA_FILE_MODE);
+    }
+  }
+}
+
+/** Creates the schema in a new database; refuses one written by a newer build. */
+function migrate(database: DatabaseSync): void {
+  // The version is read inside the write transaction: two processes opening a new database at
+  // once (the server and an operator command) then create the schema exactly once.
+  inTransaction(database, () => {
+    const row = database.prepare("PRAGMA user_version").get() as { user_version: number };
+    if (row.user_version > OAUTH_SCHEMA_VERSION) {
+      throw new Error("The OAuth database was written by a newer version of better-orca-mcp");
+    }
+    if (row.user_version < OAUTH_SCHEMA_VERSION) {
+      database.exec(SCHEMA);
+      database.exec(`PRAGMA user_version = ${OAUTH_SCHEMA_VERSION}`);
+    }
+  });
+}

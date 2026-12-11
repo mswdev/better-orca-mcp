@@ -16,6 +16,14 @@ export const DATA_SUBDIRECTORIES = {
   oauth: "oauth",
 } as const;
 
+/** Fixed names of the files the OAuth server keeps in its subdirectory. */
+export const OAUTH_FILES = {
+  /** The SQLite database of clients, grants, tokens, sessions and the login state. */
+  database: "oauth.sqlite",
+  /** The cookie-signing keys and the token-signing key set. */
+  keys: "keys.json",
+} as const;
+
 /**
  * Absolute paths of the fixed layout under the server's data directory (`/data` in the image).
  * Pairings in `orca/` can run commands on their machines; treat the whole tree as a secret.
@@ -29,6 +37,10 @@ export interface DataLayout {
   readonly audit: string;
   /** OAuth grant store directory. */
   readonly oauth: string;
+  /** The OAuth database file, inside {@link DataLayout.oauth}. */
+  readonly oauthDatabase: string;
+  /** The OAuth key file, inside {@link DataLayout.oauth}. */
+  readonly oauthKeys: string;
 }
 
 /**
@@ -42,11 +54,14 @@ export function resolveDataLayout(dataDirectory: string): DataLayout {
   if (!isAbsolute(dataDirectory)) {
     throw new Error("The data directory must be an absolute path");
   }
+  const oauth = join(dataDirectory, DATA_SUBDIRECTORIES.oauth);
   return {
     root: dataDirectory,
     orca: join(dataDirectory, DATA_SUBDIRECTORIES.orca),
     audit: join(dataDirectory, DATA_SUBDIRECTORIES.audit),
-    oauth: join(dataDirectory, DATA_SUBDIRECTORIES.oauth),
+    oauth,
+    oauthDatabase: join(oauth, OAUTH_FILES.database),
+    oauthKeys: join(oauth, OAUTH_FILES.keys),
   };
 }
 

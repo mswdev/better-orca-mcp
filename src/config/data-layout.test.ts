@@ -24,12 +24,14 @@ describe("data layout constants", () => {
 });
 
 describe("resolveDataLayout", () => {
-  it("places orca, audit and oauth under the data directory", () => {
+  it("places orca, audit and oauth under the data directory, and the OAuth files in oauth", () => {
     expect(resolveDataLayout("/data")).toEqual({
       root: "/data",
       orca: "/data/orca",
       audit: "/data/audit",
       oauth: "/data/oauth",
+      oauthDatabase: "/data/oauth/oauth.sqlite",
+      oauthKeys: "/data/oauth/keys.json",
     });
   });
 

@@ -7,6 +7,7 @@ import {
   type RawEnv,
   RawEnvSchema,
 } from "./env-schema.js";
+import { findOAuthPublicUrlProblem } from "./oauth-settings.js";
 import { resolveSecret, type SecretFileReader } from "./secrets.js";
 
 /**
@@ -215,7 +216,11 @@ function findHttpAuthIssues(env: Env): EnvIssue[] {
   ];
 }
 
-/** OAuth needs the public URL (issuer and resource), the login password and a grant store. */
+/**
+ * OAuth needs the public URL (issuer and resource), the login password and a grant store. The
+ * public URL's stricter rules apply only here: bearer-only setups use it just for the host
+ * allow-list.
+ */
 function findOauthIssues(env: Env): EnvIssue[] {
   if (!env.MCP_OAUTH_ENABLED) {
     return [];
@@ -225,7 +230,13 @@ function findOauthIssues(env: Env): EnvIssue[] {
     ["MCP_OAUTH_OPERATOR_PASSWORD", env.MCP_OAUTH_OPERATOR_PASSWORD],
     ["ORCA_MCP_DATA_DIR", env.ORCA_MCP_DATA_DIR],
   ];
-  return missing
+  const issues = missing
     .filter(([, value]) => value === undefined)
     .map(([variable]) => ({ variable, message: "required when MCP_OAUTH_ENABLED=true" }));
+  const urlProblem =
+    env.MCP_PUBLIC_URL === undefined ? undefined : findOAuthPublicUrlProblem(env.MCP_PUBLIC_URL);
+  if (urlProblem !== undefined) {
+    issues.push({ variable: "MCP_PUBLIC_URL", message: `${urlProblem} when OAuth is on` });
+  }
+  return issues;
 }
