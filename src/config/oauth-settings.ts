@@ -5,8 +5,15 @@
 
 /**
  * The hosted clients whose client metadata documents are fetched when
- * `MCP_OAUTH_CLIENT_METADATA_HOSTS` is unset: Claude (`https://claude.ai/oauth/…`) and ChatGPT
- * (`https://chatgpt.com/oauth/client.json`).
+ * `MCP_OAUTH_CLIENT_METADATA_HOSTS` is unset: Claude and ChatGPT.
+ *
+ * - `claude.ai` holds Claude Code's document
+ *   (`https://claude.ai/oauth/claude-code-client-metadata`, "Callback URLs" in
+ *   https://claude.com/docs/connectors/building/authentication). The same page says hosted Claude
+ *   uses a document Anthropic hosts, without giving its address.
+ * - `chatgpt.com` holds ChatGPT's (`https://chatgpt.com/oauth/client.json`, or
+ *   `https://chatgpt.com/oauth/<callback id>/client.json` for a server that does not return `iss`;
+ *   https://developers.openai.com/apps-sdk/build/auth).
  */
 export const DEFAULT_CLIENT_METADATA_HOSTS: readonly string[] = ["claude.ai", "chatgpt.com"];
 
