@@ -205,9 +205,14 @@ export const RPC_TERMINAL_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads the terminal daemon's terminal limit.",
     source: rpcSource("terminal/terminal-daemon.ts:11"),
   }),
-  entry("rpc:terminalDaemon.restartSevered", "admin", {
-    reason: "Restarts a terminal daemon whose host image was replaced.",
-    source: rpcSource("terminal/terminal-daemon.ts:39"),
+  entry("rpc:terminalDaemon.restartSevered", "destructive", {
+    reason:
+      "Restarts a terminal daemon whose program files are gone, killing the live terminal sessions it holds.",
+    source: rpcSource(
+      "terminal/terminal-daemon.ts:39",
+      "src/main/daemon/providers/lifecycle/daemon-severed-restart.ts:83",
+      "src/main/daemon/launch/daemon-protocol-cleanup.ts:15",
+    ),
   }),
   entry("rpc:terminalDaemon.setLimit", "admin", {
     reason: "Sets the terminal daemon's terminal limit.",
