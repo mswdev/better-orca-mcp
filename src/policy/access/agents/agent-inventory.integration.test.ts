@@ -59,6 +59,18 @@ function rowOf(orcaSessionId: string, state?: string): Promise<AgentRecord> {
   );
 }
 
+/** Whether the terminal is still connected, as `terminal show` reports it. */
+async function isTerminalConnected(handle: string): Promise<boolean> {
+  const shown = requireResult(
+    await onHarness<{ terminal: { connected?: boolean } }>([
+      "terminal",
+      "show",
+      `--terminal=${handle}`,
+    ]),
+  );
+  return shown.terminal.connected === true;
+}
+
 /** Starts a chat with no turn, then sends it a prompt and waits for the state it leads to. */
 async function chatAt(name: string, directive: string, orcaState: string): Promise<string> {
   const chat = await launchChatStub({ name });
@@ -91,6 +103,8 @@ async function startStubs(): Promise<Stubs> {
 
 describe("the agent inventory against the harness", () => {
   let stubs: Stubs;
+  /** Terminals whose agent exited: the shell lives on until the terminal is closed. */
+  const exitedTerminals: string[] = [];
 
   beforeAll(async () => {
     stubs = await startStubs();
@@ -100,6 +114,9 @@ describe("the agent inventory against the harness", () => {
     const terminals = [stubs?.terminal, stubs?.terminalAtPermission, stubs?.terminalAtQuestion];
     for (const stub of terminals) {
       if (stub !== undefined) await closeTerminal(stub.handle);
+    }
+    for (const handle of exitedTerminals) {
+      await closeTerminal(handle);
     }
     await removeCreatedWorktrees();
   });
@@ -204,5 +221,37 @@ describe("the agent inventory against the harness", () => {
     );
 
     expect(row.found?.hostsLiveAgent ?? false).toBe(false);
+  });
+
+  it("stops reporting an agent as live once it exits, while its terminal stays connected", async () => {
+    const stub = await launchTerminalStub({ name: "inventory-exited" });
+    exitedTerminals.push(stub.handle);
+    await waitForProgramStatus(stub.handle, "idle");
+    const reference = `s.${stub.orcaSessionId}`;
+    expect((await rowOf(stub.orcaSessionId)).hostsLiveAgent).toBe(true);
+
+    requireResult(
+      await onHarness([
+        "terminal",
+        "send",
+        `--terminal=${stub.handle}`,
+        `--text=please ${STUB_DIRECTIVES.exit}`,
+        "--enter",
+      ]),
+    );
+    const live = await waitFor(
+      async () => {
+        const { agents } = await inventory();
+        const found = agents.find((agent) => agent.reference === reference);
+        return found?.hostsLiveAgent === true ? undefined : { found };
+      },
+      { waitingFor: "the exited agent to stop being live" },
+    );
+
+    expect(live.found?.hostsLiveAgent ?? false).toBe(false);
+    expect(await isTerminalConnected(stub.handle)).toBe(true);
+    await expect(
+      resolveAgent(CALLER, { target: HARNESS_TARGET, reference }),
+    ).rejects.toBeInstanceOf(AgentNotFoundError);
   });
 });

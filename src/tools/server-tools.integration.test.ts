@@ -31,7 +31,14 @@ import {
 /** The harness server's seeded repository. */
 const PROJECT_REPO = "path:/home/orca/project";
 const PINNED_VERSION = loadOrcaPin().version;
-const TOOL_NAMES = ["orca_targets", "orca_worktree_list"];
+const TOOL_NAMES = [
+  "orca_targets",
+  "orca_worktree_list",
+  "orca_fleet_status",
+  "orca_agent_list",
+  "orca_agent_read",
+  "orca_session_search",
+];
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,

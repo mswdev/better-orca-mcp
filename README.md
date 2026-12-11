@@ -2,10 +2,10 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets MCP clients observe Orca on this machine and on every Orca runtime the operator has paired with it.
 
-> **Early version.** The server offers two read-only tools, `orca_targets` and `orca_worktree_list`. More tools, resources and prompts will follow.
+> **Early version.** The server offers six read-only tools: `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read` and `orca_session_search`. More tools, resources and prompts will follow.
 
 > [!WARNING]
-> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. The two tools in this version only read, but the tier you set now is the ceiling for every tool added later.
+> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. The tools in this version only read, but the tier you set now is the ceiling for every tool added later.
 
 ## Requirements
 
@@ -112,7 +112,7 @@ Every call is classified by what the Orca operation can do, and runs only if tha
 ### What tiers do not protect
 
 - **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
-- **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states and, with later tools, terminal output and file contents. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
+- **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, with later tools, file contents. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
 - **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -129,7 +129,7 @@ With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSO
 
 ## Tools
 
-Both tools are read-only, non-destructive and idempotent. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles) is under an `untrusted` key. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log).
+Every tool is read-only, non-destructive and idempotent. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log).
 
 ### `orca_targets`
 
@@ -138,6 +138,22 @@ Lists the targets this client may use, each with its health: reachable, authenti
 ### `orca_worktree_list`
 
 Lists worktrees on one target (`target`) or on every target: branch, path, title, linked issue or pull request, live terminals, last activity and each agent's type and state. Filter with `repository` (a repository name or id). Paged with `limit` and `cursor`; each target reports whether its listing is complete, and one failing target does not hide the others.
+
+### `orca_fleet_status`
+
+One overview of every machine (or one `target`): whether it answers, its coding agents counted by state (`working`, `waiting_for_user`, `done`), and the agents waiting for a person with what they wait for (`question`, `permission` or `sign_in`) and the last line of each one's last message. Two Orca calls per machine, never one per agent, and machines are read `ORCA_MCP_CLI_CONCURRENCY` at a time, so the call returns within `ceil(machines / ORCA_MCP_CLI_CONCURRENCY) × ORCA_MCP_TARGET_TIMEOUT_MS`. An unreachable machine is shown with its error. The result stays small; when it is cut, `seeMore` says how to see the rest.
+
+### `orca_agent_list`
+
+Lists coding agents on one target or every target, chats and terminal agents alike: state, what a waiting agent waits for, how its last turn ended, whether it is still live, and an `agent` reference (`s.<session id>` or `t.<terminal handle>`) to pass to `orca_agent_read`. Filter with `state`, `kind`, `waitingOnUser` and `worktreeId`. Paged with `limit` and `cursor`; each target reports its own failure.
+
+### `orca_agent_read`
+
+Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen. A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`.
+
+### `orca_session_search`
+
+Searches inside past agent sessions on one target: sessions whose messages hold the words, best first, with a marked snippet. When session search is turned off on that machine, the result says so (`available: false`) with the reason and how to turn it on. Paged with Orca's own cursor: pass `nextCursor` back as `cursor` with the same target and query.
 
 ## Configuration
 

@@ -1,5 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.js";
+import { ORCA_AGENT_LIST_TOOL } from "./agents/orca-agent-list.js";
+import { ORCA_AGENT_READ_TOOL } from "./agents/orca-agent-read.js";
+import { ORCA_FLEET_STATUS_TOOL } from "./agents/orca-fleet-status.js";
+import { ORCA_SESSION_SEARCH_TOOL } from "./sessions/orca-session-search.js";
 import { ORCA_TARGETS_TOOL } from "./targets/orca-targets.js";
 import { ORCA_WORKTREE_LIST_TOOL } from "./worktrees/orca-worktree-list.js";
 
@@ -13,6 +17,10 @@ export type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.
 export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
   ORCA_TARGETS_TOOL,
   ORCA_WORKTREE_LIST_TOOL,
+  ORCA_FLEET_STATUS_TOOL,
+  ORCA_AGENT_LIST_TOOL,
+  ORCA_AGENT_READ_TOOL,
+  ORCA_SESSION_SEARCH_TOOL,
 ];
 
 /**

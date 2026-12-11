@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
+import { SurfaceBackendRouter } from "../../backend/backend-router.js";
+import { CliInvoker } from "../../backend/cli/cli-invocation.js";
+import type { ProcessRunRequest, ProcessRunResult } from "../../backend/cli/process-runner.js";
+import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
+import { fanOutBoundMs } from "../../fleet/fan-out.js";
+import type { Target } from "../../fleet/target.js";
 import {
   denied,
   FakePolicyGate,
@@ -9,9 +17,12 @@ import {
   stdioAuth,
   succeeded,
 } from "../../test-support/gate/gate-fakes.js";
+import { createPolicyConfig } from "../engine/policy-config.js";
+import { AuditedPolicyGate } from "../engine/policy-gate.js";
 import type { PolicyCall, PolicyExecution } from "../gate.js";
 import type { CuratedOperation } from "./curated-operation.js";
-import { fanOutGated } from "./gated-fan-out.js";
+import { callGated, type GatedCaller } from "./gated-call.js";
+import { fanOutGated, fanOutGatedTask } from "./gated-fan-out.js";
 
 const SHORT_TIMEOUT_MS = 20;
 const OPERATION: CuratedOperation<{ n: number }> = {
@@ -158,4 +169,114 @@ describe("fanOutGated", () => {
       { kind: "cli", positionals: [], flags: { limit: "7" } },
     ]);
   });
+});
+
+describe("fanOutGatedTask", () => {
+  it("runs several calls per target under one timeout, cancelling both on a slow target", async () => {
+    const gate = new FakePolicyGate((call) =>
+      call.target.name === "slow" ? answerWhenAborted(call) : succeeded(call, { n: 3 }),
+    );
+    const caller = { gate, auth: stdioAuth(), mode: "stdio", tool: "test_tool" } as const;
+    const twoCalls = async (targetCaller: GatedCaller, target: Target) => {
+      const request = { target, operation: OPERATION, timeoutMs: SHORT_TIMEOUT_MS };
+      await callGated(targetCaller, request);
+      return callGated(targetCaller, request);
+    };
+
+    const outcomes = await fanOutGatedTask(
+      caller,
+      { targets: [pairedTarget("fast"), pairedTarget("slow")], timeoutMs: SHORT_TIMEOUT_MS },
+      twoCalls,
+      OPERATION.address,
+    );
+
+    expect(outcomes[0]).toMatchObject({ status: "succeeded", answer: { n: 3 } });
+    expect(outcomes[1]).toMatchObject({
+      status: "failed",
+      target: "slow",
+      failure: { code: "timeout", operation: OPERATION.address, retryable: true },
+    });
+    expect(gate.calls.filter((call) => call.target.name === "fast")).toHaveLength(2);
+  });
+});
+
+describe("fanOutGated over the real CLI backend: six targets, four hanging, concurrency four", () => {
+  const TARGET_TIMEOUT_MS = 100;
+  /** Room for timers and promise settling on a busy machine. */
+  const SCHEDULING_SLACK_MS = 200;
+  const CONCURRENCY = 4;
+  const SIX_TARGETS = ["h1", "h2", "h3", "h4", "ok1", "ok2"].map(pairedTarget);
+
+  /** A process that hangs on the `h…` targets until it is stopped, and answers on the others. */
+  async function hangOrAnswer(request: ProcessRunRequest): Promise<ProcessRunResult> {
+    if (!request.args.some((arg) => arg.startsWith("--environment=env-h"))) {
+      return { outcome: "exited", exitCode: 0, stdout: '{"ok":true,"result":{"n":1}}', stderr: "" };
+    }
+    return new Promise((resolve) => {
+      const stop = () => resolve({ outcome: "cancelled", exitCode: null, stdout: "", stderr: "" });
+      request.signal?.addEventListener("abort", stop, { once: true });
+      setTimeout(stop, request.timeoutMs);
+    });
+  }
+
+  /** The real gate over the real CLI backend and its real limiter, at ORCA_MCP_CLI_CONCURRENCY 4. */
+  function realGate(): AuditedPolicyGate {
+    const runner = new CliInvoker({
+      executable: "orca",
+      environment: {},
+      workingDirectory: "/",
+      limiter: new ConcurrencyLimiter(CONCURRENCY),
+      runProcess: hangOrAnswer,
+    });
+    const backend = new CliBackend({
+      runner,
+      actsOnThisMachine: () => false,
+      defaults: { timeoutMs: TARGET_TIMEOUT_MS, outputLimitBytes: 65_536 },
+    });
+    const config = {
+      ORCA_MCP_TIER: "observe",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    };
+    return new AuditedPolicyGate({
+      lookup: getClassificationLookup(),
+      config: createPolicyConfig({ ...config, ORCA_MCP_TIER: "observe" }),
+      router: new SurfaceBackendRouter({ cli: backend }),
+      audit: { record: async () => undefined },
+    });
+  }
+
+  it.each([
+    ["every target at once", undefined],
+    ["four targets at once", CONCURRENCY],
+  ])(
+    "answers both healthy targets and times out only the hanging four (%s)",
+    async (_label, concurrency) => {
+      const caller = {
+        gate: realGate(),
+        auth: stdioAuth("observe"),
+        mode: "stdio",
+        tool: "t",
+      } as const;
+      const scope = {
+        targets: SIX_TARGETS,
+        timeoutMs: TARGET_TIMEOUT_MS,
+        ...(concurrency === undefined ? {} : { concurrency }),
+      };
+      const startedAt = Date.now();
+
+      const outcomes = await fanOutGated(caller, { ...scope, operation: OPERATION });
+
+      const elapsedMs = Date.now() - startedAt;
+      expect(outcomes.map((outcome) => [outcome.target, outcome.status])).toEqual([
+        ["h1", "failed"],
+        ["h2", "failed"],
+        ["h3", "failed"],
+        ["h4", "failed"],
+        ["ok1", "succeeded"],
+        ["ok2", "succeeded"],
+      ]);
+      expect(elapsedMs).toBeLessThan(fanOutBoundMs(6, scope) + SCHEDULING_SLACK_MS);
+    },
+  );
 });

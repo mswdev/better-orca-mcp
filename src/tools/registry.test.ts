@@ -167,10 +167,17 @@ describe("registerTools", () => {
   it("registers the product tools by default", () => {
     const tools = recordToolConfigs();
 
-    expect(tools.map((tool) => tool.name)).toEqual(["orca_targets", "orca_worktree_list"]);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "orca_targets",
+      "orca_worktree_list",
+      "orca_fleet_status",
+      "orca_agent_list",
+      "orca_agent_read",
+      "orca_session_search",
+    ]);
   });
 
-  it("declares both product tools read-only, non-destructive, idempotent and closed-world", () => {
+  it("declares every product tool read-only, non-destructive, idempotent and closed-world", () => {
     const tools = recordToolConfigs(TOOL_REGISTRATIONS);
 
     for (const tool of tools) {
