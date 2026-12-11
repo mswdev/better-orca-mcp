@@ -28,7 +28,18 @@ interface OfferEnvelope {
  * @throws Error, without the file's content, when the file holds no available offer.
  */
 export function readPairingOffer(path: string): PairingOffer {
-  const offer = JSON.parse(readFileSync(path, "utf8")) as OfferEnvelope;
+  return parsePairingOffer(readFileSync(path, "utf8"));
+}
+
+/**
+ * Parses what `orca-ide pair --json` printed.
+ *
+ * @param text - The command's standard output.
+ * @returns The link and its secret forms.
+ * @throws Error, without the text, when it holds no available offer.
+ */
+export function parsePairingOffer(text: string): PairingOffer {
+  const offer = JSON.parse(text) as OfferEnvelope;
   const pairingUrl = offer.result?.pairingUrl;
   if (offer.result?.available !== true || typeof pairingUrl !== "string") {
     throw new Error("the harness server did not produce a pairing offer");

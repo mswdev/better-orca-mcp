@@ -5,6 +5,9 @@
 #   sh integration/run.sh up         build and start the containers, then pair the runner
 #   sh integration/run.sh test       run the integration tests in a running stack (repeatable)
 #   sh integration/run.sh down       remove the containers, network, volume and images
+#   sh integration/run.sh image      build, start and pair the harness and the product image, run
+#                                    the image suite, and always tear down
+#   sh integration/run.sh image-test run the image suite again in a stack `image` or `up` started
 #
 # Everything runs in throwaway containers on a private network: no published ports, no host
 # Orca data, no Docker socket. The pairing code moves from the server to the runner by file on
@@ -24,6 +27,11 @@ compose() {
 # Build arguments come from orca-pin.json; nothing else names an Orca version.
 write_build_args() {
   (cd "$ROOT_DIR" && npx --no-install tsx integration/pin-build-args.ts) >"$ENV_FILE"
+}
+
+# The product image also needs APP_VERSION; docker/build-args.ts prints it with the Orca pin.
+write_image_build_args() {
+  (cd "$ROOT_DIR" && npx --no-install tsx docker/build-args.ts) >"$ENV_FILE"
 }
 
 # Replace anything that looks like a pairing link before showing diagnostics.
@@ -80,7 +88,27 @@ show_diagnostics() {
 }
 
 down() {
-  compose down --volumes --rmi local --remove-orphans >/dev/null 2>&1 || true
+  compose --profile image down --volumes --rmi local --remove-orphans >/dev/null 2>&1 || true
+}
+
+image_up() {
+  write_image_build_args
+  compose --profile image build
+  compose up --detach --wait
+  pair
+}
+
+# Removes the product containers and their data volumes, so the suite pairs fresh ones.
+reset_products() {
+  compose --profile image rm --stop --force product product-observe >/dev/null 2>&1 || true
+  docker volume rm --force "${PROJECT_NAME}_product-data" "${PROJECT_NAME}_product-observe-data" \
+    >/dev/null 2>&1 || true
+}
+
+# The host driver holds the tokens and pairing links in memory and pipes them to the containers.
+run_image_suite() {
+  (cd "$ROOT_DIR" && BETTER_ORCA_MCP_HARNESS_PROJECT="$PROJECT_NAME" IMAGE_SUITE_ENV_FILE="$ENV_FILE" \
+    npx --no-install tsx integration/image-suite/drive.ts)
 }
 
 cleanup() {
@@ -114,8 +142,23 @@ case "${1:-all}" in
     trap 'rm -f "$ENV_FILE"' EXIT
     down
     ;;
+  image)
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM
+    image_up
+    reset_products
+    run_image_suite
+    ;;
+  image-test)
+    trap 'rm -f "$ENV_FILE"' EXIT
+    trap 'exit 130' INT TERM
+    write_image_build_args
+    compose --profile image build product product-observe
+    reset_products
+    run_image_suite
+    ;;
   *)
-    echo "usage: sh integration/run.sh [all|up|test|down]" >&2
+    echo "usage: sh integration/run.sh [all|up|test|down|image|image-test]" >&2
     exit 2
     ;;
 esac

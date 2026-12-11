@@ -5,6 +5,7 @@
  * after the file.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { waitFor } from "../../test-support/_shared/wait-for.js";
 import { onHarness, requireResult, resultOf } from "../../test-support/agents/harness-client.js";
 import { pointerLine } from "../../test-support/agents/mail.js";
 import {
@@ -25,7 +26,6 @@ import {
   typedText,
   waitForStubRecord,
 } from "../../test-support/agents/stub-records.js";
-import { waitFor } from "../../test-support/agents/wait-for.js";
 import {
   rememberWorktree,
   removeCreatedWorktrees,

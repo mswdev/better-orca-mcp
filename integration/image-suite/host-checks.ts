@@ -1,0 +1,168 @@
+/**
+ * Runs on the host: what the image suite checks from outside the product containers, where the
+ * runner cannot look. Each check returns a short detail to print, or fails with a message that
+ * names what was wrong and never quotes a secret.
+ */
+import { dockerOutput } from "../../docker/smoke/docker-cli.js";
+import { expectThat } from "../../docker/smoke/report.js";
+import type { HarnessCompose } from "./harness-compose.js";
+
+/** The product services, as compose names them. */
+export const PRODUCT_SERVICES = ["product", "product-observe"] as const;
+/** One product service. */
+export type ProductService = (typeof PRODUCT_SERVICES)[number];
+
+/** The image's fixed non-root user and group. */
+const SERVER_USER_ID = "10001";
+const SERVER_OWNER = `${SERVER_USER_ID}:${SERVER_USER_ID}`;
+/** What `find -printf '%m'` prints for each kind of entry under /data. */
+const EXPECTED_MODES: ReadonlyMap<string, string> = new Map([
+  ["d", "700"],
+  ["f", "600"],
+]);
+const AUDIT_LOG_PATH = "/data/audit/audit.log";
+
+/** One entry under /data, as `find -printf '%m %U:%G %y %P'` prints it. */
+interface DataEntry {
+  readonly mode: string;
+  readonly owner: string;
+  readonly type: string;
+  readonly path: string;
+}
+
+/** The fields of an audit record the suite checks. */
+interface AuditLine {
+  readonly event?: string;
+  readonly callId?: string;
+  readonly tool?: string;
+  readonly origin?: string;
+  readonly operation?: string;
+  readonly client?: { readonly scheme?: string };
+}
+
+/** What one product's audit log must and must not hold. */
+export interface AuditExpectation {
+  /** Tool and resource names that must have made calls. */
+  readonly callers: readonly string[];
+  /** Operations that must never have reached the gate's audit, such as a refused send. */
+  readonly forbiddenOperations: readonly string[];
+}
+
+/**
+ * Docker reports the container healthy, and the image's own probe passes when run by hand.
+ *
+ * @param compose - The harness project.
+ * @param service - The product service.
+ * @returns A detail line.
+ */
+export function checkHealthy(compose: HarnessCompose, service: ProductService): string {
+  const container = compose.output(["ps", "--quiet", service]);
+  const status = dockerOutput(["inspect", "--format", "{{.State.Health.Status}}", container]);
+  expectThat(status === "healthy", `${service}: Docker reports its health as ${status}`);
+  const probe = compose.run(["exec", "-T", service, "node", "/app/healthcheck.mjs"]);
+  expectThat(probe.status === 0, `${service}: the health probe exited with ${probe.status}`);
+  return "Docker reports healthy; the probe exits 0";
+}
+
+/**
+ * The server runs as the non-root user, and everything under /data is that user's own, with
+ * directories 0700 and files 0600.
+ *
+ * @param compose - The harness project.
+ * @param service - The product service.
+ * @returns A detail line with the counts.
+ */
+export function checkDataFiles(compose: HarnessCompose, service: ProductService): string {
+  const userId = compose.output(["exec", "-T", service, "id", "-u"]);
+  expectThat(userId === SERVER_USER_ID, `${service}: the server runs as user ${userId}`);
+  const listing = compose.output([
+    "exec",
+    "-T",
+    service,
+    "find",
+    "/data",
+    "-printf",
+    "%m %U:%G %y %P\\n",
+  ]);
+  const entries = listing.split("\n").map(parseDataEntry);
+  const wrong = entries.filter(
+    (entry) => entry.owner !== SERVER_OWNER || entry.mode !== EXPECTED_MODES.get(entry.type),
+  );
+  const described = wrong.map(
+    (entry) => `${entry.mode} ${entry.owner} ${entry.type} /data/${entry.path}`,
+  );
+  expectThat(
+    wrong.length === 0,
+    `${service}: entries under /data with another mode or owner: ${described.join(", ")}`,
+  );
+  const files = entries.filter((entry) => entry.type === "f").length;
+  expectThat(files > 0, `${service}: /data holds no files after pairing and serving`);
+  return `${entries.length - files} directories 0700 and ${files} files 0600, all ${SERVER_OWNER}`;
+}
+
+/**
+ * The product's audit log, read inside its container.
+ *
+ * @param compose - The harness project.
+ * @param service - The product service.
+ * @returns The log's text.
+ */
+export function readAuditLog(compose: HarnessCompose, service: ProductService): string {
+  return compose.output(["exec", "-T", service, "cat", AUDIT_LOG_PATH]);
+}
+
+/**
+ * Every gated call has one decision line and at most one outcome line, made by a bearer-token
+ * client from a tool or resource, and every expected tool or resource made calls.
+ *
+ * @param text - The audit log.
+ * @param expected - The callers that must appear and the operations that must not.
+ * @returns A detail line with the counts.
+ */
+export function checkAuditLog(text: string, expected: AuditExpectation): string {
+  const records = text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as AuditLine);
+  const eventsByCall = new Map<string, string[]>();
+  for (const record of records) {
+    const events = eventsByCall.get(record.callId ?? "") ?? [];
+    eventsByCall.set(record.callId ?? "", [...events, record.event ?? ""]);
+  }
+  const malformed = [...eventsByCall.values()].filter((events) => !isDecisionThenOutcome(events));
+  expectThat(
+    malformed.length === 0,
+    `${malformed.length} calls without one decision and at most one outcome`,
+  );
+  expectThat(
+    records.every(isBearerToolOrResource),
+    "a record not made by a bearer client's tool or resource",
+  );
+  const callers = new Set(records.map((record) => record.tool));
+  const missing = expected.callers.filter((caller) => !callers.has(caller));
+  expectThat(missing.length === 0, `no audit records for ${missing.join(", ")}`);
+  const forbidden = records.filter((record) =>
+    expected.forbiddenOperations.includes(record.operation ?? ""),
+  );
+  expectThat(forbidden.length === 0, `${forbidden.length} audit records of a refused operation`);
+  return `${records.length} records for ${eventsByCall.size} calls, each one decision and at most one outcome`;
+}
+
+/** One `find -printf` line. */
+function parseDataEntry(line: string): DataEntry {
+  const [mode = "", owner = "", type = "", ...path] = line.split(" ");
+  return { mode, owner, type, path: path.join(" ") };
+}
+
+/** `decision`, or `decision` then `outcome`. */
+function isDecisionThenOutcome(events: readonly string[]): boolean {
+  return events[0] === "decision" && events.length <= 2 && (events[1] ?? "outcome") === "outcome";
+}
+
+/** Made by a bearer-token client, from a tool or a resource. */
+function isBearerToolOrResource(record: AuditLine): boolean {
+  const fromToolOrResource = record.origin === "tool" || record.origin === "resource";
+  return (
+    record.client?.scheme === "bearer" && fromToolOrResource && typeof record.tool === "string"
+  );
+}

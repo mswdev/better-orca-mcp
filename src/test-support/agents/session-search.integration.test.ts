@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { waitFor } from "../_shared/wait-for.js";
 import { recordEnvelope } from "./envelope-recorder.js";
 import { type HarnessAnswer, onHarness, requireResult } from "./harness-client.js";
 import { closeTerminal, createWorktreeWithStub, uniqueName } from "./stub-agents.js";
-import { waitFor } from "./wait-for.js";
 import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** Sessions whose transcripts hold the test's search token. */

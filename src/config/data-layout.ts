@@ -1,4 +1,4 @@
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
 /** Every directory under the data directory: only the server's own user may enter it. */
@@ -84,4 +84,60 @@ export async function ensureDataLayout(dataDirectory: string): Promise<DataLayou
     await chmod(directory, DATA_DIRECTORY_MODE);
   }
   return layout;
+}
+
+/** Permission bits for anyone but the owner: group and others. */
+const GROUP_AND_OTHER_PERMISSIONS = 0o077;
+
+/** The state of one directory of the data layout. It never carries the directory's path. */
+export type DataDirectoryState =
+  /** A directory only its owner may enter, as {@link ensureDataLayout} leaves it. */
+  | "private"
+  /** A directory its group or others may read or enter. */
+  | "too_open"
+  /** Nothing exists at the path. */
+  | "missing"
+  /** Something other than a directory exists at the path. */
+  | "not_a_directory"
+  /** The path could not be examined, for example for lack of permission on a parent. */
+  | "unreadable";
+
+/** The state of the data directory and of each of its subdirectories, by fixed name. */
+export interface DataLayoutState {
+  readonly root: DataDirectoryState;
+  readonly orca: DataDirectoryState;
+  readonly audit: DataDirectoryState;
+  readonly oauth: DataDirectoryState;
+}
+
+/**
+ * Examines the data directory and its subdirectories without changing anything, for `doctor`.
+ * The result names states only, never paths, so it can be shown to an MCP client.
+ *
+ * @param dataDirectory - Absolute path of the data directory.
+ * @returns The state of each directory of the layout.
+ * @throws Error when the path is not absolute.
+ */
+export async function inspectDataLayout(dataDirectory: string): Promise<DataLayoutState> {
+  const layout = resolveDataLayout(dataDirectory);
+  const [root, orca, audit, oauth] = await Promise.all([
+    inspectDirectory(layout.root),
+    inspectDirectory(layout.orca),
+    inspectDirectory(layout.audit),
+    inspectDirectory(layout.oauth),
+  ]);
+  return { root, orca, audit, oauth };
+}
+
+/** One directory's state; never throws. */
+async function inspectDirectory(path: string): Promise<DataDirectoryState> {
+  try {
+    const stats = await stat(path);
+    if (!stats.isDirectory()) {
+      return "not_a_directory";
+    }
+    return (stats.mode & GROUP_AND_OTHER_PERMISSIONS) === 0 ? "private" : "too_open";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable";
+  }
 }

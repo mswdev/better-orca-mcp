@@ -72,6 +72,22 @@ jobs:
       - run: npm ci
       - run: npm run integration
 
+  # The image suite: the production image, built from the repository's Dockerfile, paired with the
+  # containerised Orca server by its own `pair add` and driven by a real MCP client over HTTP. The
+  # driver makes the bearer tokens and takes the pairing links in memory, masks them, and fails
+  # if one appears in a log, the audit log, a result or the test output. Nothing is pushed.
+  image-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - run: sh integration/run.sh image
+
   # Builds the production image for linux/amd64 and linux/arm64 without pushing or loading it
   # anywhere, then runs the image smoke test on the runner's own architecture. No registry
   # login, no push and no secrets: the smoke test generates its own fake bearer token.

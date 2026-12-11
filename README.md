@@ -32,15 +32,14 @@ Then add it to your MCP client. Most clients take a JSON entry like this one:
       "args": ["/path/to/better-orca-mcp/dist/index.js"],
       "env": {
         "ORCA_MCP_TIER": "observe",
-        "ORCA_MCP_DATA_DIR": "/path/to/data",
-        "ORCA_USER_DATA_PATH": "/path/to/desktop-orca-data"
+        "ORCA_MCP_DATA_DIR": "/path/to/data"
       }
     }
   }
 }
 ```
 
-The Orca CLI finds the Orca running on this machine through Orca's data directory. With `ORCA_MCP_DATA_DIR` set, the server's CLI uses `<ORCA_MCP_DATA_DIR>/orca` unless `ORCA_USER_DATA_PATH` says otherwise, and `local` is then unreachable. To reach `local`, set `ORCA_USER_DATA_PATH` to your desktop Orca's data directory (on macOS, `~/Library/Application Support/orca`, written out in full); the pairings saved there become the server's targets too.
+Over stdio the server's Orca CLI uses Orca's own data directory, as the `orca` command in your shell does: it reaches the Orca running on this machine as `local`, and every machine your desktop Orca has paired with is a target too. `ORCA_MCP_DATA_DIR` holds only the server's own files (the audit log). Set `ORCA_USER_DATA_PATH` only to point the CLI at another Orca data directory.
 
 A stdio client runs the server with your own rights. Nothing authenticates it; the tier is the only limit.
 
@@ -69,7 +68,7 @@ Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp
 
 ## Pairing and doctor
 
-A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the Orca data directory the server's CLI uses (`ORCA_USER_DATA_PATH`, by default `<ORCA_MCP_DATA_DIR>/orca`). That is the server's own, unless you point `ORCA_USER_DATA_PATH` at your desktop Orca's data directory, as the stdio quick start does: then `pair add` and `pair remove` change your desktop Orca's saved pairings.
+A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the Orca data directory the server's CLI uses (`ORCA_USER_DATA_PATH`). Over HTTP that defaults to `<ORCA_MCP_DATA_DIR>/orca`, the server's own (`/data/orca` in the image). Over stdio it defaults to Orca's own data directory, so `pair add` and `pair remove` change your desktop Orca's saved pairings, unless you set `ORCA_USER_DATA_PATH`.
 
 ```bash
 better-orca-mcp pair add --name <name>    # reads the pairing code or link from standard input
@@ -141,7 +140,7 @@ Lists worktrees on one target (`target`) or on every target: branch, path, title
 
 ### `orca_fleet_status`
 
-One overview of every machine (or one `target`): whether it answers, its coding agents counted by state (`working`, `waiting_for_user`, `done`), and the agents waiting for a person with what they wait for (`question`, `permission` or `sign_in`) and the last line of each one's last message. Two Orca calls per machine, never one per agent, and machines are read `ORCA_MCP_CLI_CONCURRENCY` at a time, so the call returns within `ceil(machines / ORCA_MCP_CLI_CONCURRENCY) × ORCA_MCP_TARGET_TIMEOUT_MS`. An unreachable machine is shown with its error. The result stays small; when it is cut, `seeMore` says how to see the rest.
+One overview of every machine (or one `target`): whether it answers, its coding agents counted by state (`working`, `waiting_for_user`, `done`), and the agents waiting for a person with what they wait for (`question`, `permission` or `sign_in`) and the last line of each one's last message. Two Orca calls per machine, never one per agent, and machines are read `ORCA_MCP_CLI_CONCURRENCY` at a time, so the call returns within `ceil(machines / ORCA_MCP_CLI_CONCURRENCY) × ORCA_MCP_TARGET_TIMEOUT_MS`. `ORCA_MCP_CLI_CONCURRENCY` also bounds the CLI processes per machine, so at the default of 4 one fleet read can run 8 CLI processes. An unreachable machine is shown with its error. The result stays small; when it is cut, `seeMore` says how to see the rest.
 
 ### `orca_agent_list`
 
@@ -212,6 +211,15 @@ sh integration/run.sh down   # remove containers, network, volume and images
 ```
 
 Set `BETTER_ORCA_MCP_HARNESS_PROJECT` to run more than one harness on the same Docker host.
+
+### Image suite
+
+```bash
+sh integration/run.sh image        # build, start, pair, run the image suite, remove everything
+sh integration/run.sh image-test   # run it again in a stack `up` or `image` started
+```
+
+The image suite runs the production image built from this repository's `Dockerfile` on the same private network, twice: at the default tier and at `observe`, each with its own `/data` volume and bearer token. Each container pairs with the harness server through its own `pair add`, reading the one-time link on standard input. The runner then drives both over HTTP with a real MCP client against the server's stub agents, and the host checks the health probe, the modes and owner of everything under `/data`, the audit log, and that no token or pairing code appears in the containers' logs, the audit logs, `docker inspect`, `docker ps`, any result or the test output. The tokens and links stay in the driver's memory (`integration/image-suite/drive.ts`) and are masked on GitHub Actions.
 
 ## License
 

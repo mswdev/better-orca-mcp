@@ -1,0 +1,94 @@
+/**
+ * TEST SUPPORT ONLY: a real MCP client connected in memory, over the real stdio transport and
+ * server assembly, to a server offering the resources (and tools) given, with a fake or real gate
+ * and target registry behind them. Resource tests read resources exactly as a client would.
+ */
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { type Logger, pino } from "pino";
+import { type Env, loadEnv } from "../../config/env.js";
+import type { TargetRegistry } from "../../fleet/target-registry.js";
+import type { PolicyGate } from "../../policy/gate.js";
+import type { Tier } from "../../policy/tier.js";
+import type { ResourceRegistration } from "../../resources/registry.js";
+import { buildServer } from "../../server.js";
+import type { ToolRegistration } from "../../tools/registry.js";
+import { createServerEvents } from "../../transport/server-events.js";
+import { startStdioTransport } from "../../transport/stdio.js";
+
+/** What the server behind the client is built with. */
+export interface ResourceServerSetup {
+  readonly resources: readonly ResourceRegistration[];
+  /** Tools to offer too, for comparing a resource with a tool; none by default. */
+  readonly tools?: readonly ToolRegistration[];
+  readonly gate: PolicyGate;
+  readonly targets: TargetRegistry;
+  /** The stdio client's tier; `full` by default. */
+  readonly tier?: Tier;
+  /** Configuration variables, as `loadEnv` reads them. */
+  readonly variables?: Readonly<Record<string, string>>;
+  /** The server's logger; silent by default. */
+  readonly logger?: Logger;
+}
+
+/** A connected client and how to close it. */
+export interface ResourceClient {
+  readonly client: Client;
+  readonly env: Env;
+  close(): Promise<void>;
+}
+
+/**
+ * Connects a real client to a server offering the resources given.
+ *
+ * @param setup - Resources, tools, gate, targets, tier, configuration and logger.
+ * @returns The client, the configuration the server used, and a close function.
+ */
+export async function connectResourceClient(setup: ResourceServerSetup): Promise<ResourceClient> {
+  const env = loadEnv({ variables: { ...setup.variables } });
+  const logger = setup.logger ?? pino({ level: "silent" });
+  const events = createServerEvents(logger);
+  const dependencies = {
+    env,
+    logger,
+    changes: events.publisher,
+    gate: setup.gate,
+    targets: setup.targets,
+  };
+  const registrations = { resources: setup.resources, tools: setup.tools ?? [] };
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const handle = startStdioTransport({
+    serverTier: setup.tier ?? "full",
+    createServer: (caller) => buildServer(dependencies, caller, registrations),
+    bus: events.bus,
+    logger,
+    connection: serverSide,
+  });
+  const client = new Client({ name: "resource-test-client", version: "0.0.0" });
+  await client.connect(clientSide);
+  const close = async () => {
+    await client.close();
+    await handle.close();
+  };
+  return { client, env, close };
+}
+
+/**
+ * Reads a resource and parses its one JSON text content.
+ *
+ * @param client - A connected client.
+ * @param uri - The resource's URI.
+ * @returns The body and its text, as the client received them.
+ * @throws Error when the result is not one text content for that URI.
+ */
+export async function readJsonResource(
+  client: Client,
+  uri: string,
+): Promise<{ body: Record<string, unknown>; text: string }> {
+  const result = await client.readResource({ uri });
+  const [content, ...rest] = result.contents;
+  if (content === undefined || rest.length > 0 || !("text" in content) || content.uri !== uri) {
+    throw new Error(`expected one text content for ${uri}`);
+  }
+  return { body: JSON.parse(content.text), text: content.text };
+}

@@ -4,6 +4,7 @@ import { type FanOutResult, fanOut } from "../fleet/fan-out.js";
 import type { Target } from "../fleet/target.js";
 import type { TargetHealth } from "../fleet/target-health.js";
 import { healthFromFailure, healthFromStatus, isHealthy } from "../fleet/target-health-check.js";
+import { checkOrcaCli, type OrcaCliCheck } from "../policy/access/doctor-checks.js";
 import { parseOperatorOptions } from "./operator-arguments.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, type OperatorDependencies } from "./operator-context.js";
 import { printable } from "./terminal-text.js";
@@ -14,12 +15,13 @@ export const DOCTOR_STATUS_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 const STATUS_OPERATION = { surface: "cli", name: "status" } as const;
 
 /**
- * `doctor [--json]`: checks every target with `orca status` at once and reports whether it is
- * reachable, accepts this server's pairing, speaks a compatible protocol, and runs a newer Orca
- * than the catalog. Human-readable by default.
+ * `doctor [--json]`: reports the Orca CLI's version against the pinned release, then checks every
+ * target with `orca status` at once: whether it is reachable, accepts this server's pairing,
+ * speaks a compatible protocol, and runs a newer Orca than the catalog. Human-readable by default.
  *
  * @param args - Arguments after `doctor`.
- * @param dependencies - Standard output, the registry, the backend and the pinned version.
+ * @param dependencies - Standard output, the registry, the backend, the CLI version reader and
+ *   the pinned version.
  * @returns Failure when any target is unhealthy, else success (also when there are no targets).
  * @throws OperatorUsageError for a bad command line; OrcaBackendError when listing targets fails.
  */
@@ -28,6 +30,7 @@ export async function doctor(
   dependencies: OperatorDependencies,
 ): Promise<number> {
   const { json } = parseOperatorOptions(args, ["json"]);
+  const orcaCli = checkOrcaCli(await dependencies.readCliVersion(), dependencies.pinnedOrcaVersion);
   const inventory = await dependencies.registry.inventory();
   const results = await fanOut(
     inventory.targets,
@@ -36,7 +39,9 @@ export async function doctor(
   );
   const reports = results.map((result) => toHealth(result, dependencies.pinnedOrcaVersion));
   dependencies.stdout.write(
-    json ? `${JSON.stringify({ targets: reports }, null, 2)}\n` : describe(reports),
+    json
+      ? `${JSON.stringify({ orcaCli, targets: reports }, null, 2)}\n`
+      : describe(orcaCli, reports),
   );
   return reports.every(isHealthy) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
@@ -66,12 +71,13 @@ function toHealth(result: FanOutResult<BackendResult>, pinnedVersion: string): T
     : healthFromFailure(result.target, result.error);
 }
 
-/** The human-readable report: one line per target. */
-function describe(reports: readonly TargetHealth[]): string {
+/** The human-readable report: the CLI's line, then one line per target. */
+function describe(orcaCli: OrcaCliCheck, reports: readonly TargetHealth[]): string {
+  const cliLine = `${orcaCli.words}\n`;
   if (reports.length === 0) {
-    return "No targets.\n";
+    return `${cliLine}No targets.\n`;
   }
-  return `${reports.map(describeOne).join("\n")}\n`;
+  return `${cliLine}${reports.map(describeOne).join("\n")}\n`;
 }
 
 /** One target's line, such as `harness: healthy, Orca 1.4.302`; text from the target is escaped. */

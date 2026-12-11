@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_ERROR_MESSAGE_LENGTH,
   MAX_UNTRUSTED_TEXT_LENGTH,
   TRUNCATION_MARKER,
+  toErrorMessage,
   toKeyword,
   toUntrustedIdentifier,
   toUntrustedText,
@@ -66,5 +68,19 @@ describe("toUntrustedIdentifier", () => {
     ["too many characters", `repo-1::/${"p".repeat(MAX_UNTRUSTED_TEXT_LENGTH)}`],
   ])("leaves out an identifier with %s", (_label, value) => {
     expect(toUntrustedIdentifier(value)).toBeUndefined();
+  });
+});
+
+describe("toErrorMessage", () => {
+  it("cuts a long message to the limit and replaces control characters", () => {
+    const message = toErrorMessage(`bad\u001b[2J ${"x".repeat(MAX_ERROR_MESSAGE_LENGTH)}`);
+
+    expect(message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(message.startsWith("bad\ufffd[2J ")).toBe(true);
+    expect(message.endsWith(TRUNCATION_MARKER)).toBe(true);
+  });
+
+  it("redacts a bearer token at the strict level", () => {
+    expect(toErrorMessage("Authorization: Bearer abc.def.ghi")).not.toContain("abc.def.ghi");
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import {
   DATA_DIRECTORY_MODE,
   DATA_FILE_MODE,
   ensureDataLayout,
+  inspectDataLayout,
   resolveDataLayout,
 } from "./data-layout.js";
 
@@ -82,5 +83,66 @@ describe("ensureDataLayout", () => {
     const layout = await ensureDataLayout(root);
 
     expect(modeOf(layout.orca)).toBe(DATA_DIRECTORY_MODE);
+  });
+});
+
+describe("inspectDataLayout", () => {
+  const created: string[] = [];
+
+  /** A new empty directory under the system's temporary directory. */
+  function scratchDirectory(): string {
+    const directory = mkdtempSync(join(tmpdir(), "inspect-layout-"));
+    created.push(directory);
+    return directory;
+  }
+
+  afterEach(() => {
+    for (const directory of created.splice(0)) {
+      chmodSync(directory, DATA_DIRECTORY_MODE);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a layout ensureDataLayout made as private throughout", async () => {
+    const data = join(scratchDirectory(), "data");
+    await ensureDataLayout(data);
+
+    const state = await inspectDataLayout(data);
+
+    expect(state).toEqual({ root: "private", orca: "private", audit: "private", oauth: "private" });
+  });
+
+  it("reports a missing layout, a too-open directory and a file in a directory's place", async () => {
+    const data = scratchDirectory();
+    chmodSync(data, 0o755);
+    writeFileSync(join(data, "audit"), "");
+    mkdirSync(join(data, "oauth"), { mode: 0o750 });
+
+    const state = await inspectDataLayout(data);
+    const missing = await inspectDataLayout(join(data, "absent"));
+
+    expect(state).toEqual({
+      root: "too_open",
+      orca: "missing",
+      audit: "not_a_directory",
+      oauth: "too_open",
+    });
+    expect(missing).toEqual({
+      root: "missing",
+      orca: "missing",
+      audit: "missing",
+      oauth: "missing",
+    });
+  });
+
+  it("reports a directory it cannot examine as unreadable", async () => {
+    const data = scratchDirectory();
+    mkdirSync(join(data, "orca"), { mode: DATA_DIRECTORY_MODE });
+    // Without search permission on the data directory, nothing inside it can be examined.
+    chmodSync(data, 0o600);
+
+    const state = await inspectDataLayout(data);
+
+    expect(state.orca).toBe(process.getuid?.() === 0 ? "private" : "unreadable");
   });
 });

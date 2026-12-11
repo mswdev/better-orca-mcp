@@ -4,6 +4,7 @@
  * harness runner container.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { waitFor } from "../../../test-support/_shared/wait-for.js";
 import { onHarness, requireResult } from "../../../test-support/agents/harness-client.js";
 import {
   closeTerminal,
@@ -14,7 +15,6 @@ import {
   waitForAgentRow,
   waitForProgramStatus,
 } from "../../../test-support/agents/stub-agents.js";
-import { waitFor } from "../../../test-support/agents/wait-for.js";
 import { removeCreatedWorktrees } from "../../../test-support/agents/workspace-cleanup.js";
 import { HARNESS_TARGET, harnessCaller } from "../../../test-support/gate/harness-gate.js";
 import { type AgentInventory, readAgentInventory } from "./agent-inventory.js";

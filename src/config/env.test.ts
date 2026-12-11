@@ -125,14 +125,35 @@ describe("loadEnv field parsing", () => {
 });
 
 describe("loadEnv Orca data path", () => {
-  it("defaults ORCA_USER_DATA_PATH to <data directory>/orca", () => {
-    const env = load({ ORCA_MCP_DATA_DIR: "/data" });
+  const http = { MCP_TRANSPORT: "http", MCP_HTTP_BEARER_TOKEN: BEARER_TOKEN };
+
+  it("defaults ORCA_USER_DATA_PATH to <data directory>/orca over HTTP", () => {
+    const env = load({ ...http, ORCA_MCP_DATA_DIR: "/data" });
 
     expect(env.ORCA_USER_DATA_PATH).toBe("/data/orca");
   });
 
-  it("keeps an explicit ORCA_USER_DATA_PATH", () => {
-    const env = load({ ORCA_MCP_DATA_DIR: "/data", ORCA_USER_DATA_PATH: "/srv/orca" });
+  it("leaves ORCA_USER_DATA_PATH unset over stdio, so the CLI finds this machine's Orca", () => {
+    const env = load({ MCP_TRANSPORT: "stdio", ORCA_MCP_DATA_DIR: "/data" });
+
+    expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
+  });
+
+  it("leaves ORCA_USER_DATA_PATH unset over HTTP without a data directory", () => {
+    const env = load(http);
+
+    expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
+  });
+
+  it.each([
+    ["stdio", {}],
+    ["HTTP", http],
+  ])("keeps an explicit ORCA_USER_DATA_PATH over %s", (_mode, transport) => {
+    const env = load({
+      ...transport,
+      ORCA_MCP_DATA_DIR: "/data",
+      ORCA_USER_DATA_PATH: "/srv/orca",
+    });
 
     expect(env.ORCA_USER_DATA_PATH).toBe("/srv/orca");
   });
@@ -360,14 +381,24 @@ describe("loadOperatorEnv", () => {
     expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
   });
 
-  it("keeps an explicit ORCA_USER_DATA_PATH", () => {
-    const env = loadOperatorEnv({
-      ORCA_MCP_DATA_DIR: "/path/to/data",
-      ORCA_USER_DATA_PATH: "/path/to/orca",
-    });
+  it("leaves ORCA_USER_DATA_PATH unset over stdio, as the server does", () => {
+    const env = loadOperatorEnv({ ORCA_MCP_DATA_DIR: "/path/to/data" });
 
-    expect(env.ORCA_USER_DATA_PATH).toBe("/path/to/orca");
+    expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
   });
+
+  it.each(["stdio", "http"])(
+    "keeps an explicit ORCA_USER_DATA_PATH with MCP_TRANSPORT=%s",
+    (transport) => {
+      const env = loadOperatorEnv({
+        MCP_TRANSPORT: transport,
+        ORCA_MCP_DATA_DIR: "/path/to/data",
+        ORCA_USER_DATA_PATH: "/path/to/orca",
+      });
+
+      expect(env.ORCA_USER_DATA_PATH).toBe("/path/to/orca");
+    },
+  );
 
   it("refuses an invalid value it reads, naming every one", () => {
     const variables = { ORCA_CLI_PATH: "relative/orca", ORCA_MCP_CLI_CONCURRENCY: "0" };

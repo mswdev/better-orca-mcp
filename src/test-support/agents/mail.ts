@@ -2,8 +2,9 @@
  * TEST SUPPORT ONLY: orchestration mail to a stub agent's terminal, sent under the product's
  * sender label, and the pointer line Orca types into the recipient instead of the message body.
  */
+
+import { waitFor } from "../_shared/wait-for.js";
 import { type HarnessAnswer, onHarness, resultOf } from "./harness-client.js";
-import { waitFor } from "./wait-for.js";
 
 /** The sender label better-orca-mcp uses for orchestration mail. */
 export const MAIL_SENDER = "better-orca-mcp";

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { waitFor } from "../agents/wait-for.js";
+import { waitFor } from "../_shared/wait-for.js";
 import { assertInsideRunner } from "../orca-cli.js";
 
 /** The server's own entry point, run from source. */
