@@ -12,33 +12,6 @@ import { isOperationClass, parseOperationAddress } from "./operation.js";
  */
 const PRE_PARSER_ENTRY_POINTS: readonly string[] = ["agent-teams-tmux", "mcp stdio-bridge"];
 
-/**
- * The `read` rows whose flags are still being sorted. The list only shrinks: a row leaves it when
- * its rule lands, and the count below keeps it from growing.
- */
-const PENDING_READ_ROWS: readonly string[] = [
-  "cli:automations list",
-  "cli:automations runs",
-  "cli:automations show",
-  "cli:automations trigger-options",
-  "cli:bot chats",
-  "cli:bot google-setup show",
-  "cli:bot import sources",
-  "cli:bot item list",
-  "cli:bot item show",
-  "cli:bot list",
-  "cli:bot tools",
-  "cli:bot work list",
-  "cli:slack find",
-  "cli:webhooks calls",
-  "cli:webhooks check",
-  "cli:webhooks list",
-  "cli:webhooks show",
-];
-
-/** How many rows {@link PENDING_READ_ROWS} may hold. Lower it as rows get their rules. */
-const PENDING_READ_ROW_LIMIT = 17;
-
 /** A flag reason names the Orca source it was checked against: a TypeScript file. */
 const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
 
@@ -201,20 +174,13 @@ describe("argument rules", () => {
     expect(unruled.map((row) => row.operation)).toEqual([]);
   });
 
-  it("give every read row a rule, except the rows still pending, so no flag of a read command is trusted by default", () => {
+  it("give every read row a rule, so no flag of a read command is trusted by default", () => {
     const readRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "read");
-    const pending = new Set(PENDING_READ_ROWS);
 
     const unruled = readRows.filter((row) => row.argumentRule === undefined);
-    const unlisted = unruled.filter((row) => !pending.has(row.operation));
-    const done = PENDING_READ_ROWS.filter(
-      (operation) => !unruled.some((row) => row.operation === operation),
-    );
 
     expect(readRows.length).toBeGreaterThan(0);
-    expect(unlisted.map((row) => row.operation)).toEqual([]);
-    expect(done).toEqual([]);
-    expect(PENDING_READ_ROWS.length).toBeLessThanOrEqual(PENDING_READ_ROW_LIMIT);
+    expect(unruled.map((row) => row.operation)).toEqual([]);
   });
 
   it("sort every flag of the command at the pin into plain or not, once each", () => {
