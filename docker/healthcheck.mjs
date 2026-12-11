@@ -5,13 +5,14 @@
 // because a locked server that lets an anonymous request through is broken. In the explicit
 // unauthenticated mode (MCP_HTTP_ALLOW_UNAUTHENTICATED=true) any answer below 500 means "up".
 // The request carries no credential, and the one line it prints (kept by Docker in the health
-// log) holds only the status or the connection error code.
+// log) holds only the status or the connection error code. As in the server's own configuration,
+// an empty variable (NAME=) counts as unset.
 import { request } from "node:http";
 
 const DEFAULT_PORT = "3000";
 const LOOPBACK_ADDRESS = "127.0.0.1";
 /** Listening on every interface: the probe connects over loopback instead. */
-const WILDCARD_ADDRESSES = new Set(["", "0.0.0.0", "::"]);
+const WILDCARD_ADDRESSES = new Set(["0.0.0.0", "::"]);
 /** Below Docker's own 5 s timeout, so the probe reports its own failure. */
 const PROBE_TIMEOUT_MS = 4000;
 const STATUS_UNAUTHORIZED = 401;
@@ -19,6 +20,18 @@ const STATUS_SERVER_ERROR = 500;
 const EXIT_HEALTHY = 0;
 const EXIT_UNHEALTHY = 1;
 const PING_REQUEST = JSON.stringify({ jsonrpc: "2.0", id: "healthcheck", method: "ping" });
+
+/**
+ * Reads one variable, treating an empty value as unset like the server does.
+ *
+ * @param {NodeJS.ProcessEnv} environment - The server's environment.
+ * @param {string} name - Variable name.
+ * @returns {string | undefined} The value, or `undefined` when unset or empty.
+ */
+function readVariable(environment, name) {
+  const value = environment[name];
+  return value === "" ? undefined : value;
+}
 
 /**
  * Decides whether the server's answer to an anonymous request means healthy.
@@ -31,7 +44,8 @@ function isHealthyStatus(status, environment) {
   if (status === STATUS_UNAUTHORIZED) {
     return true;
   }
-  return environment.MCP_HTTP_ALLOW_UNAUTHENTICATED === "true" && status < STATUS_SERVER_ERROR;
+  const isOpen = readVariable(environment, "MCP_HTTP_ALLOW_UNAUTHENTICATED") === "true";
+  return isOpen && status < STATUS_SERVER_ERROR;
 }
 
 /**
@@ -41,8 +55,8 @@ function isHealthyStatus(status, environment) {
  * @returns {string} The address to connect to.
  */
 function connectAddress(environment) {
-  const host = environment.MCP_HTTP_HOST ?? "";
-  return WILDCARD_ADDRESSES.has(host) ? LOOPBACK_ADDRESS : host;
+  const host = readVariable(environment, "MCP_HTTP_HOST");
+  return host === undefined || WILDCARD_ADDRESSES.has(host) ? LOOPBACK_ADDRESS : host;
 }
 
 /**
@@ -54,7 +68,7 @@ function connectAddress(environment) {
  * @returns {string} The Host header value.
  */
 function hostHeader(environment, port) {
-  const allowedHosts = (environment.MCP_HTTP_ALLOWED_HOSTS ?? "")
+  const allowedHosts = (readVariable(environment, "MCP_HTTP_ALLOWED_HOSTS") ?? "")
     .split(",")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
@@ -72,7 +86,7 @@ function hostHeader(environment, port) {
  * @returns {Promise<{ status?: number, error?: string }>} The status, or the connection error code.
  */
 function probe(environment) {
-  const port = environment.MCP_HTTP_PORT ?? DEFAULT_PORT;
+  const port = readVariable(environment, "MCP_HTTP_PORT") ?? DEFAULT_PORT;
   const headers = {
     host: hostHeader(environment, port),
     "content-type": "application/json",

@@ -6,8 +6,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 const HEALTHCHECK_PATH = "/app/healthcheck.mjs";
-/** Any free port inside the container's own network namespace. */
-const FAKE_SERVER_PORT = 39999;
+/** The server's default port; nothing else listens inside this one-off container. */
+const FAKE_SERVER_PORT = 3000;
 const EXIT_FAILED = 1;
 const STATUS_UNAUTHORIZED = 401;
 
@@ -19,6 +19,13 @@ const CASES = [
   { name: "an open server answering 200 is healthy", answer: 200, open: true, healthy: true },
   { name: "an open server answering 401 is healthy", answer: 401, open: true, healthy: true },
   { name: "an open server answering 500 is unhealthy", answer: 500, open: true, healthy: false },
+  {
+    name: "empty MCP_HTTP_HOST and MCP_HTTP_PORT count as unset",
+    answer: 401,
+    open: false,
+    healthy: true,
+    variables: { MCP_HTTP_HOST: "", MCP_HTTP_PORT: "" },
+  },
 ];
 
 const fake = { status: 0, lastRequest: undefined };
@@ -58,7 +65,10 @@ async function runCase(testCase) {
     await once(server, "listening");
   }
   fake.status = testCase.answer ?? 0;
-  const variables = { MCP_HTTP_ALLOW_UNAUTHENTICATED: testCase.open ? "true" : "false" };
+  const variables = {
+    MCP_HTTP_ALLOW_UNAUTHENTICATED: testCase.open ? "true" : "false",
+    ...testCase.variables,
+  };
   const isHealthy = (await runProbe(variables)) === 0;
   const passed = isHealthy === testCase.healthy;
   process.stdout.write(`${passed ? "ok" : "FAIL"} ${testCase.name}\n`);
