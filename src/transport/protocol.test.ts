@@ -208,10 +208,11 @@ async function listenForUpdates(client: Client) {
   return { updates, subscription };
 }
 
-/** Publishes an update for the test resource and one for another resource. */
+/** Publishes an update for another resource, then one for the test resource. */
 function publishUpdates(events: ServerEvents): void {
-  events.publisher.resourceUpdated(TEST_RESOURCE_URI);
+  // The unsubscribed resource goes first, so an unfiltered stream would deliver it first.
   events.publisher.resourceUpdated(OTHER_RESOURCE_URI);
+  events.publisher.resourceUpdated(TEST_RESOURCE_URI);
 }
 
 describe.each(ERAS)("stdio, %s era", (era) => {
@@ -270,6 +271,18 @@ describe("stdio change delivery", () => {
     await eventually(() => changes > 0);
 
     expect(changes).toBe(1);
+    expect(lines.filter((line) => line.level === WARN_LEVEL)).toEqual([]);
+  });
+
+  it("stops relaying to a connection once the client disconnects", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const composition = compose(capturingLogger(lines));
+    const { client } = await connectStdio("modern", composition);
+
+    await client.close();
+    composition.events.publisher.resourcesChanged();
+    await new Promise((resolve) => setImmediate(resolve));
+
     expect(lines.filter((line) => line.level === WARN_LEVEL)).toEqual([]);
   });
 
