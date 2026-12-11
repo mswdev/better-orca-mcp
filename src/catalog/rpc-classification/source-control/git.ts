@@ -1,7 +1,7 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
-/** Classification of Git in a worktree: status, diffs, history, staging, commits, branches and remotes (`git`). Paths are relative to the worktree; the runtime refuses absolute paths and `..`. */
+/** Classification of Git in a worktree: status, diffs, history, staging, commits, branches and remotes (`git`). Paths are relative to the worktree; the runtime refuses absolute paths and `..`. A method that runs Git's commit, checkout, merge, rebase or push hooks is exec; commands Git can run from configuration on nearly any call (the reference-transaction hook, clean and smudge filters, textconv, fsmonitor) do not raise a class, or all of Git would be exec. */
 export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:git.abortMerge", "destructive", {
     reason: "Aborts a merge in progress, discarding its conflict resolutions.",
