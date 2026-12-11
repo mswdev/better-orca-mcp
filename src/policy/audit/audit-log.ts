@@ -60,6 +60,13 @@ export interface AuditFileWriter {
    * @throws Error when the text could not be written.
    */
   append(text: string): Promise<void>;
+
+  /**
+   * Finishes every append already started.
+   *
+   * @returns Resolves once no append is in flight.
+   */
+  close(): Promise<void>;
 }
 
 /**
@@ -93,6 +100,16 @@ export class AuditLog implements AuditSink {
     const record = buildAuditRecord(event);
     this.logger.info({ audit: record }, AUDIT_LOG_MESSAGE);
     await this.appendToFile(record);
+  }
+
+  /**
+   * Closes the audit log at shutdown: waits for every file write already started. Records that
+   * arrive later still reach the structured log and the file.
+   *
+   * @returns Resolves once the file has no write in flight.
+   */
+  async close(): Promise<void> {
+    await this.file?.close();
   }
 
   /** Writes a record to the file, logging instead of failing when the file cannot take it. */

@@ -45,6 +45,16 @@ export class RotatingFile {
     return write;
   }
 
+  /**
+   * Waits for every append already started to finish. The file holds no open handle between
+   * appends (each one opens, writes and closes it), so this is all closing needs to do.
+   *
+   * @returns Resolves once no append is in flight, whether the appends succeeded or not.
+   */
+  async close(): Promise<void> {
+    await this.queue;
+  }
+
   /** One append, run only after every earlier one has finished. */
   private async write(text: string): Promise<void> {
     const { path, maxBytes } = this.options;
