@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ResourceDependencies, ResourceRegistration } from "./_shared/resource-context.js";
+import { ORCA_CATALOG_RESOURCE } from "./catalog/orca-catalog-resource.js";
 import { ORCA_DOCTOR_RESOURCE } from "./doctor/orca-doctor-resource.js";
 import { ORCA_TARGETS_RESOURCE } from "./targets/orca-targets-resource.js";
 
@@ -13,6 +14,7 @@ export type {
 export const RESOURCE_REGISTRATIONS: readonly ResourceRegistration[] = [
   ORCA_TARGETS_RESOURCE,
   ORCA_DOCTOR_RESOURCE,
+  ORCA_CATALOG_RESOURCE,
 ];
 
 /**
