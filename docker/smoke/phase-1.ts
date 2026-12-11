@@ -26,6 +26,8 @@ const ORCA_LICENCE_PATH = "/opt/orca/LICENSE";
 const APP_LICENCE_PATH = "/app/LICENSE";
 const MIT_HEADING = "MIT License";
 const MIT_GRANT = "Permission is hereby granted, free of charge";
+/** Size and content scans run as root, so nothing is hidden by permissions. */
+const ROOT_USER = "0:0";
 /** The configuration error must arrive well before this. */
 const REFUSAL_TIMEOUT_MS = 30_000;
 /** The variable the refusal must name. */
@@ -34,6 +36,8 @@ const BEARER_TOKEN_VARIABLE = "MCP_HTTP_BEARER_TOKEN";
 const HEALTHCHECK_CASES_URL = new URL("./healthcheck-cases.mjs", import.meta.url);
 const EXPECTED_HEALTHCHECK = ["CMD", "node", "/app/healthcheck.mjs"];
 const BYTES_PER_MEGABYTE = 1_000_000;
+/** `du` counts in units of this many bytes with `--block-size=1M`. */
+const DU_MEGABYTE = "1MB";
 
 /** What phase 1 works on. */
 export interface PhaseOneContext {
@@ -67,7 +71,7 @@ export async function runPhaseOne(context: PhaseOneContext): Promise<void> {
   await check("no stray files, sources, tests or package managers", () =>
     checkNoForbiddenFiles(run),
   );
-  await check("image size", () => `${Math.round(details.Size / BYTES_PER_MEGABYTE)} MB unpacked`);
+  await check("image size", () => imageSize(run, details));
 }
 
 /** The image's configured user is the fixed UID and GID, and so is a process started from it. */
@@ -170,4 +174,19 @@ function checkHealthProbe(run: SmokeRun, details: ImageDetails): string {
     `probe cases failed:\n${lines.filter((line) => !line.startsWith("ok")).join("\n")}`,
   );
   return `${lines.length} cases`;
+}
+
+/**
+ * Reports the size two ways: what the files take unpacked (`du` over the image's own file system,
+ * as root), and what the image store reports, which is the compressed size with the containerd
+ * store and the unpacked size with the classic one.
+ */
+function imageSize(run: SmokeRun, details: ImageDetails): string {
+  const usage = oneOffOutput(run, {
+    user: ROOT_USER,
+    entrypoint: "du",
+    command: ["--summarize", "--one-file-system", `--block-size=${DU_MEGABYTE}`, "/"],
+  });
+  const unpacked = usage.split(/\s+/)[0];
+  return `${unpacked} MB unpacked, image store reports ${Math.round(details.Size / BYTES_PER_MEGABYTE)} MB`;
 }
