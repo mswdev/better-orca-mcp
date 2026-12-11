@@ -93,16 +93,50 @@ export async function callTool<Output = Record<string, unknown>>(
   return { isError, output: result.structuredContent as Output, error };
 }
 
-/**
- * The operations the server's audit log names, such as `cli:terminal send`, in order.
- *
- * @param dataPath - The server's data directory.
- * @returns One entry per audit record that names an operation.
- */
-export function auditedOperations(dataPath: string): string[] {
+/** The fields of an audit record these helpers read. */
+interface AuditLine {
+  readonly operation?: unknown;
+  readonly event?: unknown;
+  readonly decision?: unknown;
+}
+
+/** The server's audit records, in order. */
+function auditLines(dataPath: string): AuditLine[] {
   return auditText(dataPath)
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => (JSON.parse(line) as { operation?: unknown }).operation)
+    .map((line) => JSON.parse(line) as AuditLine);
+}
+
+/** True for the record of a denial: the gate refused, so nothing ran. */
+function isDenial(line: AuditLine): boolean {
+  return line.event === "decision" && line.decision === "denied";
+}
+
+/** The operation a record names, when it names one. */
+function operationsOf(lines: readonly AuditLine[]): string[] {
+  return lines
+    .map((line) => line.operation)
     .filter((operation): operation is string => typeof operation === "string");
+}
+
+/**
+ * The operations the gate allowed or ran, such as `cli:terminal send`, in order: every audit
+ * record but a denial. The gate also records a denial, including one at a tool's pre-check.
+ *
+ * @param dataPath - The server's data directory.
+ * @returns One entry per allowed decision or outcome that names an operation.
+ */
+export function actedOperations(dataPath: string): string[] {
+  return operationsOf(auditLines(dataPath).filter((line) => !isDenial(line)));
+}
+
+/**
+ * The operations the gate refused, in order, from their denial records.
+ *
+ * @param dataPath - The server's data directory.
+ * @returns One entry per denial that names an operation.
+ */
+export function refusedOperations(dataPath: string): string[] {
+  return operationsOf(auditLines(dataPath).filter(isDenial));
 }
