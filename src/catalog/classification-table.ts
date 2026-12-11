@@ -43,6 +43,7 @@ import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
 import { RPC_BITBUCKET_ROWS } from "./rpc-classification/source-control/bitbucket.js";
 import { RPC_GIT_ROWS } from "./rpc-classification/source-control/git.js";
+import { RPC_GITHUB_ROWS } from "./rpc-classification/source-control/github.js";
 import { RPC_GITLAB_ROWS } from "./rpc-classification/source-control/gitlab.js";
 import { RPC_HOSTED_REVIEW_ROWS } from "./rpc-classification/source-control/hosted-review.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
@@ -160,6 +161,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "projects/repo", rows: RPC_REPO_ROWS },
   { name: "source-control/bitbucket", rows: RPC_BITBUCKET_ROWS },
   { name: "source-control/git", rows: RPC_GIT_ROWS },
+  { name: "source-control/github", rows: RPC_GITHUB_ROWS },
   { name: "source-control/gitlab", rows: RPC_GITLAB_ROWS },
   { name: "source-control/hosted-review", rows: RPC_HOSTED_REVIEW_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
