@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { entry } from "../classification-row.js";
 import { getCliCatalog } from "../cli-catalog.js";
 import { describeOperation } from "./operation-description.js";
 
@@ -20,7 +21,6 @@ describe("describeOperation", () => {
 
   it("shows which flags keep a message command a message, and the class otherwise", () => {
     const send = describeOperation({ surface: "cli", name: "orchestration send" });
-    const list = describeOperation({ surface: "cli", name: "worktree list" });
 
     const plain = send?.argumentRule?.plainFlags.map((flag) => flag.name);
     expect(send?.operationClass).toBe("message");
@@ -29,7 +29,19 @@ describe("describeOperation", () => {
     expect(send?.argumentRule?.otherFlags.map((flag) => flag.name)).toContain("interrupt");
     expect(send?.argumentRule?.plainFlags[0]).toMatchObject({ plainValue: "terminal-handle" });
     expect(send?.backend.refusedArguments).toContain("--from, which the server sets itself");
-    expect(list?.argumentRule).toBeUndefined();
+  });
+
+  it("gives no rule for a row that has none", () => {
+    const sources = {
+      catalog: getCliCatalog(),
+      table: [entry("cli:worktree list", "read", { reason: "A test row.", source: "none" })],
+      curated: [],
+    };
+
+    const description = describeOperation({ surface: "cli", name: "worktree list" }, sources);
+
+    expect(description?.operationClass).toBe("read");
+    expect(description?.argumentRule).toBeUndefined();
   });
 
   it("resolves an alias to its canonical command", () => {
