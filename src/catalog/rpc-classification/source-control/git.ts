@@ -51,16 +51,19 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports which worktree paths Git ignores.",
     source: rpcSource("source-control/git/git.ts:35"),
   }),
-  entry("rpc:git.checkout", "write", {
-    reason: "Checks out a branch or commit in a worktree.",
+  entry("rpc:git.checkout", "exec", {
+    reason:
+      "Checks out a branch or commit in a worktree; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:118"),
   }),
-  entry("rpc:git.cherryPick", "write", {
-    reason: "Cherry-picks a commit onto a worktree's branch.",
+  entry("rpc:git.cherryPick", "exec", {
+    reason:
+      "Cherry-picks a commit onto a worktree's branch; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-commit-action-methods.ts:36"),
   }),
-  entry("rpc:git.commit", "write", {
-    reason: "Commits staged changes with a message.",
+  entry("rpc:git.commit", "exec", {
+    reason:
+      "Commits staged changes with a message; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:220"),
   }),
   entry("rpc:git.commitCompare", "read", {
@@ -71,16 +74,18 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Shows a file's diff in a commit.",
     source: rpcSource("source-control/git/git-diff-methods.ts:54"),
   }),
-  entry("rpc:git.completeMerge", "write", {
-    reason: "Completes a merge by committing it.",
+  entry("rpc:git.completeMerge", "exec", {
+    reason:
+      "Completes a merge by committing it; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:83"),
   }),
   entry("rpc:git.conflictOperation", "read", {
     reason: "Reports a merge, rebase or cherry-pick in progress.",
     source: rpcSource("source-control/git/git-status-methods.ts:88"),
   }),
-  entry("rpc:git.continueRebase", "write", {
-    reason: "Continues or skips a step of a rebase in progress.",
+  entry("rpc:git.continueRebase", "exec", {
+    reason:
+      "Continues or skips a step of a rebase in progress; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:100"),
   }),
   entry("rpc:git.createBranch", "write", {
@@ -99,14 +104,18 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Runs an agent CLI to list its models; agentCmdOverrides names the command to run.",
     source: rpcSource("source-control/git/git-commit-message-generation-methods.ts:80"),
   }),
-  entry("rpc:git.fastForward", "write", {
+  entry("rpc:git.fastForward", "exec", {
     reason:
-      "Fast-forwards a worktree's branch from its remote, using the runtime's Git credentials.",
-    source: rpcSource("source-control/git/git.ts:189"),
+      "Fast-forwards a worktree's branch with `git pull --ff-only` and the runtime's Git credentials; it runs the repository's Git hooks, which Orca does not turn off.",
+    source: rpcSource("source-control/git/git.ts:189", "src/main/git/remotes/remote.ts:157"),
   }),
   entry("rpc:git.fetch", "write", {
-    reason: "Fetches from a worktree's remote with the runtime's Git credentials.",
-    source: rpcSource("source-control/git/git.ts:161"),
+    reason:
+      "Fetches from a worktree's remote with the runtime's Git credentials; pushTarget can add a remote for a fork on github.com or a host the repository already uses.",
+    source: rpcSource(
+      "source-control/git/git.ts:161",
+      "src/main/git/remotes/worktree-push-target-setup.ts:24",
+    ),
   }),
   entry("rpc:git.forkSync", "write", {
     reason:
@@ -139,21 +148,23 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports a Git change in progress in a worktree.",
     source: rpcSource("source-control/git/git.ts:66"),
   }),
-  entry("rpc:git.pull", "write", {
-    reason: "Pulls from a worktree's remote with the runtime's Git credentials.",
+  entry("rpc:git.pull", "exec", {
+    reason:
+      "Pulls from a worktree's remote with the runtime's Git credentials; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:179"),
   }),
   entry("rpc:git.push", "destructive", {
     reason:
-      "Pushes a worktree's branch with the runtime's Git credentials; with forceWithLease it can overwrite the remote branch's history.",
+      "Pushes a worktree's branch with the runtime's Git credentials, running the pre-push hook; with forceWithLease it can overwrite the remote branch's history, and pushTarget can name another repository on github.com or a host the repository already uses.",
     source: rpcSource("source-control/git/git.ts:207"),
   }),
   entry("rpc:git.rebaseAutoStash", "read", {
     reason: "Reports a rebase's automatic stash.",
     source: rpcSource("source-control/git/git.ts:110"),
   }),
-  entry("rpc:git.rebaseFromBase", "write", {
-    reason: "Rebases a worktree's branch onto its base.",
+  entry("rpc:git.rebaseFromBase", "exec", {
+    reason:
+      "Rebases a worktree's branch onto its base; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git.ts:199"),
   }),
   entry("rpc:git.refs", "read", {
@@ -172,16 +183,18 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Resolves a conflicted file by taking one side, replacing its working-tree content.",
     source: rpcSource("source-control/git/git.ts:245"),
   }),
-  entry("rpc:git.revert", "write", {
-    reason: "Reverts a commit with a new commit.",
+  entry("rpc:git.revert", "exec", {
+    reason:
+      "Reverts a commit with a new commit; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-commit-action-methods.ts:44"),
   }),
   entry("rpc:git.sequencerAbort", "destructive", {
     reason: "Aborts a cherry-pick or revert in progress, discarding its resolutions.",
     source: rpcSource("source-control/git/git-commit-action-methods.ts:26"),
   }),
-  entry("rpc:git.sequencerContinue", "write", {
-    reason: "Continues a cherry-pick or revert in progress.",
+  entry("rpc:git.sequencerContinue", "exec", {
+    reason:
+      "Continues a cherry-pick or revert in progress; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-commit-action-methods.ts:18"),
   }),
   entry("rpc:git.stage", "write", {
@@ -196,24 +209,31 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports a submodule's status.",
     source: rpcSource("source-control/git/git-status-methods.ts:22"),
   }),
-  entry("rpc:git.switchBranch", "write", {
-    reason: "Switches a worktree to another branch.",
+  entry("rpc:git.switchBranch", "exec", {
+    reason:
+      "Switches a worktree to another branch; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-branch-methods.ts:6"),
   }),
   entry("rpc:git.syncLocalBaseBranch", "write", {
-    reason: "Moves a repository's local base branch to its remote's commit.",
-    source: rpcSource("source-control/git/git-local-base-branch-sync-methods.ts:22"),
+    reason:
+      "Moves a repository's local base branch to its remote's commit with hooks off, keeping a backup branch at the old commit.",
+    source: rpcSource(
+      "source-control/git/git-local-base-branch-sync-methods.ts:22",
+      "src/shared/worktree/base-refs/local-base-branch-sync.ts:60",
+    ),
   }),
-  entry("rpc:git.taskFolderCommitMember", "write", {
-    reason: "Commits in a task folder's member repository, one the host's records name.",
+  entry("rpc:git.taskFolderCommitMember", "exec", {
+    reason:
+      "Commits in a task folder's member repository, one the host's records name; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-task-folder-methods.ts:50"),
   }),
   entry("rpc:git.taskFolderMemberDiff", "read", {
     reason: "Shows a file's diff in a task folder's member repository.",
     source: rpcSource("source-control/git/git-task-folder-methods.ts:78"),
   }),
-  entry("rpc:git.taskFolderPushMember", "write", {
-    reason: "Pushes a task folder's member repository with the runtime's Git credentials.",
+  entry("rpc:git.taskFolderPushMember", "exec", {
+    reason:
+      "Pushes a task folder's member repository with the runtime's Git credentials; it runs the repository's Git hooks, which Orca does not turn off.",
     source: rpcSource("source-control/git/git-task-folder-methods.ts:66"),
   }),
   entry("rpc:git.taskFolderStatus", "read", {
@@ -221,8 +241,12 @@ export const RPC_GIT_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("source-control/git/git-task-folder-methods.ts:35"),
   }),
   entry("rpc:git.undoLocalBaseBranchSync", "write", {
-    reason: "Moves a repository's local base branch back to where a sync found it.",
-    source: rpcSource("source-control/git/git-local-base-branch-sync-methods.ts:44"),
+    reason:
+      "Moves a repository's local base branch back to its backup from a sync, with hooks off.",
+    source: rpcSource(
+      "source-control/git/git-local-base-branch-sync-methods.ts:44",
+      "src/shared/worktree/base-refs/local-base-branch-sync.ts:60",
+    ),
   }),
   entry("rpc:git.unstage", "write", {
     reason: "Unstages a file.",
