@@ -192,6 +192,12 @@ describe("validateCliArguments: positionals", () => {
     expect(codesOf(variadic)).toEqual(["positional_flag_conflict", "positional_flag_conflict"]);
   });
 
+  it("accepts positionals after an alias that Orca resolves to the same command", () => {
+    const result = validateCliArguments("calendar rm", args({}, ["event-1"]), LOCAL);
+
+    expect(result).toEqual({ ok: true, command: "calendar delete" });
+  });
+
   it("refuses positionals Orca would hand to an earlier command", () => {
     const catalog = createCliCatalog(documentWithEarlierVariadicParent());
 

@@ -76,6 +76,8 @@ function refuseValue(
 interface ValidationScope {
   readonly catalog: CliCatalog;
   readonly command: CliCommandEntry;
+  /** The command words as the call names them: the canonical path or an alias. */
+  readonly calledWords: readonly string[];
   readonly isLocalTarget: boolean;
   /** The command's flags that open a path on the machine running this server. */
   readonly localPathFlags: readonly string[];
@@ -151,7 +153,8 @@ function checkPositionalMapping(
     return [positionalError("too_many_positionals", taken, "is more than the command takes")];
   }
   const errors = checkPositionalFlags(scope, args);
-  const words = [...command.name.split(" "), ...args.positionals];
+  // Orca resolves the words the backend renders, which are the ones the call named.
+  const words = [...scope.calledWords, ...args.positionals];
   if (resolveDispatchedCommand(catalog.commands, words) !== command.name) {
     errors.push({ code: "dispatches_elsewhere", message: DISPATCHES_ELSEWHERE });
   }
@@ -207,6 +210,7 @@ export function validateCliArguments(
   const scope: ValidationScope = {
     catalog,
     command,
+    calledWords: name.split(" "),
     isLocalTarget: options.targetKind === "local",
     localPathFlags: findLocalPathFlags(command.name).map((row) => row.flag),
   };
