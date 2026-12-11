@@ -559,6 +559,12 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
       "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
     source: "src/main/bots/bot-of-caller.ts:42",
   }),
+  valueReach("google.docs.create", "folder", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "puts the new Doc in that folder, where it takes the folder's sharing",
+    source: "src/main/google/google-docs.ts:101",
+  }),
   valueReach("google.docs.read", "botToken", {
     kind: "secret",
     callerOnly: true,
@@ -594,6 +600,12 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
       "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
     source: "src/main/bots/bot-of-caller.ts:42",
   }),
+  valueReach("google.drive.mkdir", "in", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "puts the new folder in that folder, where it takes the folder's sharing",
+    source: "src/main/google/google-drive.ts:148",
+  }),
   valueReach("google.drive.move", "botToken", {
     kind: "secret",
     callerOnly: true,
@@ -628,6 +640,12 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail:
       "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
     source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.upload", "folder", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "puts the new file in that folder, where it takes the folder's sharing",
+    source: "src/main/google/google-drive.ts:112",
   }),
   valueReach("google.gmail.attachment", "botToken", {
     kind: "secret",
