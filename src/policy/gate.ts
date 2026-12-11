@@ -53,6 +53,15 @@ export interface PolicyRequest {
   readonly confirm?: ConfirmFn;
 }
 
+/** A request to decide on before the call runs, with the call's arguments when they are known. */
+export interface PolicyQuery extends PolicyRequest {
+  /**
+   * The arguments the call will run with. Without them, an operation whose class depends on its
+   * arguments (an argument rule in the classification table) is decided by its stricter class.
+   */
+  readonly args?: BackendArgs;
+}
+
 /** The gate allowed the operation. */
 export interface PolicyAllowed {
   readonly allowed: true;
@@ -109,12 +118,15 @@ export type PolicyExecution =
 export interface PolicyGate {
   /**
    * Decides whether a request may run, asking the human through `request.confirm` when the
-   * tier requires it. Does not call any backend.
+   * tier requires it. Does not call any backend. A denial is recorded in the audit log with the
+   * arguments given; an allowance is not, because the call that follows through `execute` records
+   * its own decision.
    *
-   * @param request - Caller, transport, origin, target and operation.
+   * @param request - Caller, transport, origin, target and operation, and the call's arguments
+   *   when they are known.
    * @returns The decision.
    */
-  authorize(request: PolicyRequest): Promise<PolicyDecision>;
+  authorize(request: PolicyQuery): Promise<PolicyDecision>;
 
   /**
    * Authorizes the call, records it in the audit log, and runs it through the `BackendRouter`.

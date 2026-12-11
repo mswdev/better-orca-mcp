@@ -1,4 +1,5 @@
 import type { BackendArgs } from "../../backend/request.js";
+import { type CallArguments, classifyCall } from "../../catalog/arguments/call-class.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { formatOperationAddress, type OperationClass } from "../../catalog/operation.js";
 import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
@@ -12,7 +13,10 @@ import { CONFIRMED_CLASS, type MatrixRule, TIER_MATRIX } from "./tier-matrix.js"
 
 /** What `authorize` decides from, besides the request. */
 export interface AuthorizeDependencies {
-  /** The checked-in classification: the only source of an operation's class. */
+  /**
+   * The checked-in classification: the only source of an operation's class, and of the argument
+   * rules that say which calls keep it.
+   */
   readonly lookup: ClassificationLookup;
   /** The operator's policy settings. */
   readonly config: PolicyConfig;
@@ -20,14 +24,28 @@ export interface AuthorizeDependencies {
 
 /**
  * A request, with the call's arguments when they are known. With arguments, a deny pattern also
- * matches each command path the positional arguments could extend the operation into.
+ * matches each command path the positional arguments could extend the operation into, and an
+ * operation with an argument rule keeps its class only when the arguments are plain. Without
+ * them, such an operation is decided by its stricter class.
  */
 export type AuthorizeRequest = PolicyRequest & { readonly args?: BackendArgs };
 
 /** Everything one decision needs once the class and the effective tier are known. */
 interface DecisionContext extends DenialContext {
-  /** The operation's class, or `undefined` when it is unclassified. */
+  /** The class applied to this call, or `undefined` when the operation is unclassified. */
   readonly operationClass?: OperationClass;
+}
+
+/** The arguments the classifier reads, or `undefined` when there are none it can read. */
+function callArgumentsOf(args: BackendArgs | undefined): CallArguments | undefined {
+  if (args?.kind !== "cli") {
+    return undefined;
+  }
+  return {
+    positionals: args.positionals,
+    flags: args.flags,
+    hasExecutionHost: args.executionHost !== undefined,
+  };
 }
 
 /** Every answer a confirm function may give. Anything else counts as `unavailable`. */
@@ -50,10 +68,16 @@ const UNCONFIRMED_REASONS: Readonly<
 /**
  * Decides whether a request may run. Checks run in this order and the first refusal wins:
  * the operator's target allow-list, the operator's deny patterns, then the tier matrix for the
- * caller's effective tier (never above the server's) and the operation's checked-in class, then a
- * human confirmation where the matrix asks for one. Nothing the caller sends counts as a
- * confirmation: arguments are read only to match deny patterns against the command paths they
- * could turn the operation into (see `listCommandPaths`).
+ * caller's effective tier (never above the server's) and the class of the call, then a human
+ * confirmation where the matrix asks for one.
+ *
+ * The class of the call is the operation's checked-in class, or the stricter class its argument
+ * rule names when the call uses a flag that is not plain, when its positionals cannot be mapped,
+ * or when its arguments are not known (`classifyCall`). The decision carries that class, so the
+ * audit record shows the class that was applied. Nothing the caller sends counts as a
+ * confirmation, and nothing it sends can lower a class: arguments are read only to match deny
+ * patterns against the command paths they could turn the operation into (see `listCommandPaths`)
+ * and to find the class of the call.
  *
  * @param request - Caller, transport, origin, target and operation, and the arguments if known.
  * @param dependencies - The classification lookup and the policy settings.
@@ -64,7 +88,9 @@ export async function authorize(
   request: AuthorizeRequest,
   dependencies: AuthorizeDependencies,
 ): Promise<PolicyDecision> {
-  const operationClass = dependencies.lookup.lookup(request.operation);
+  const operationClass = classifyCall(request.operation, callArgumentsOf(request.args), {
+    lookup: dependencies.lookup,
+  });
   const context: DecisionContext = {
     tier: capTier(request.auth.tier, dependencies.config.serverTier),
     column: operationClass ?? "unclassified",

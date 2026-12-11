@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type { CliFlags } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { type OperationClass, parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget, createPairedTarget } from "../../fleet/target.js";
+import { FakeBackend } from "../../test-support/gate/gate-fakes.js";
+import type { AuditEvent } from "../audit-event.js";
 import type { AuthContext } from "../auth-context.js";
 import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
 import type { PolicyCall, PolicyDecision, PolicyRequest, RequestOrigin } from "../gate.js";
 import { TIERS, type Tier, type TransportMode } from "../tier.js";
 import { authorize } from "./authorize.js";
 import { createPolicyConfig, type PolicyConfig } from "./policy-config.js";
+import { AuditedPolicyGate } from "./policy-gate.js";
+import { TIER_MATRIX } from "./tier-matrix.js";
 
 /**
  * Expected outcome of every tier against every class, per transport mode, written out by hand
@@ -473,5 +480,144 @@ describe("authorize: operator rules", () => {
       message:
         "The operator has not allowed this target on this server. Use one of the targets this server lists.",
     });
+  });
+});
+
+const SEND = parseOperationAddress("cli:orchestration send");
+const AGENT_SEND = parseOperationAddress("cli:agent send");
+const HANDLE = "term_00000000-0000-4000-8000-000000000001";
+const SESSION = "orca_session_id:00000000-0000-4000-8000-000000000002";
+const PLAIN_MAIL: CliFlags = { to: HANDLE, subject: "Status", body: "hello" };
+const INTERRUPTING_MAIL: CliFlags = { to: HANDLE, subject: "Status", body: "hi", interrupt: true };
+/** The server's lookup over the checked-in table, with its argument rules. */
+const CHECKED_IN = { lookup: getClassificationLookup(), config: buildConfig() };
+
+/** A tool's request at a tier, with CLI arguments for an operation. */
+function callAt(
+  tier: Tier,
+  operation = SEND,
+  args: { flags?: CliFlags; positionals?: readonly string[] } = {},
+): PolicyRequest & Pick<PolicyCall, "args"> {
+  const cliArgs = {
+    kind: "cli" as const,
+    positionals: args.positionals ?? [],
+    flags: args.flags ?? {},
+  };
+  return { ...buildRequest({ auth: authContext(tier), operation }), args: cliArgs } as const;
+}
+
+const NOT_PLAIN: ReadonlyArray<readonly [string, CliFlags]> = [
+  ["--interrupt", { interrupt: true }],
+  ["--type worker_done", { type: "worker_done", outcome: "succeeded" }],
+  ["--body-file", { "body-file": "notes.md" }],
+  ["--file", { item: "1", file: ["notes.md"] }],
+  ["--payload", { payload: "{}" }],
+  ["an unknown flag", { "not-a-flag": "x" }],
+];
+
+describe("authorize: the class of a call comes from its operation and its arguments", () => {
+  it("allows a plain send in the message tier, as a message", async () => {
+    const decision = await authorize(callAt("message", SEND, { flags: PLAIN_MAIL }), CHECKED_IN);
+
+    expect(decision).toEqual({ allowed: true, operationClass: "message", confirmedByHuman: false });
+  });
+
+  it.each(NOT_PLAIN)("refuses a send with %s in the message tier, as write", async (_l, extra) => {
+    const flags = { ...PLAIN_MAIL, ...extra };
+
+    const decision = await authorize(callAt("message", SEND, { flags }), CHECKED_IN);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+  });
+
+  it.each(NOT_PLAIN)("allows a send with %s in a tier that allows write", async (_l, extra) => {
+    const flags = { ...PLAIN_MAIL, ...extra };
+
+    const decision = await authorize(callAt("full-confirm", SEND, { flags }), CHECKED_IN);
+
+    expect(decision).toEqual({ allowed: true, operationClass: "write", confirmedByHuman: false });
+  });
+
+  it.each([["dispatch:ctx_1"], ["bot:helper"], ["run:run_1"], ["@all"], [`${HANDLE}\n`]])(
+    "refuses a send to %j in the message tier and allows it where write is",
+    async (to) => {
+      const flags: CliFlags = { subject: "Status", body: "hello", to };
+
+      const message = await authorize(callAt("message", SEND, { flags }), CHECKED_IN);
+      const full = await authorize(callAt("full-confirm", SEND, { flags }), CHECKED_IN);
+
+      expect(message).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+      expect(full).toMatchObject({ allowed: true, operationClass: "write" });
+    },
+  );
+
+  it("draws the line at the recipient: a Dispatch is write, a terminal handle a message", async () => {
+    const toDispatch: CliFlags = { subject: "Status", body: "hello", to: "dispatch:ctx_1" };
+
+    const refused = await authorize(callAt("message", SEND, { flags: toDispatch }), CHECKED_IN);
+    const allowed = await authorize(callAt("message", SEND, { flags: PLAIN_MAIL }), CHECKED_IN);
+
+    expect(refused).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+    expect(allowed).toMatchObject({ allowed: true, operationClass: "message" });
+  });
+
+  it("decides a request without arguments by the stricter class", async () => {
+    const request = buildRequest({ auth: authContext("message"), operation: SEND });
+
+    const decision = await authorize(request, CHECKED_IN);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+  });
+
+  it("reads the flags agent send's positionals fill", async () => {
+    const plain = callAt("message", AGENT_SEND, { positionals: [SESSION, "Run the tests"] });
+    const now = callAt("message", AGENT_SEND, {
+      positionals: [SESSION, "Now"],
+      flags: { now: true },
+    });
+    const unmapped = callAt("message", AGENT_SEND, { positionals: [SESSION, "a", "b"] });
+
+    expect(await authorize(plain, CHECKED_IN)).toMatchObject({ allowed: true });
+    expect(await authorize(now, CHECKED_IN)).toMatchObject({ reason: "tier" });
+    expect(await authorize(unmapped, CHECKED_IN)).toMatchObject({ reason: "tier" });
+  });
+
+  it("decides RPC arguments by the stricter class", async () => {
+    const request = { ...callAt("message"), args: { kind: "rpc", params: {} } } as const;
+
+    expect(await authorize(request, CHECKED_IN)).toMatchObject({ operationClass: "write" });
+  });
+
+  it("names, for every rule, a class no tier allows where it refuses the row's class", () => {
+    const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
+
+    const lenient = ruled.filter((row) =>
+      (["stdio", "http"] as const).some((mode) =>
+        TIERS.some((tier) => {
+          const columns = TIER_MATRIX[mode][tier];
+          const otherwise = row.argumentRule?.otherwise ?? row.operationClass;
+          return columns[otherwise] === "allow" && columns[row.operationClass] !== "allow";
+        }),
+      ),
+    );
+
+    expect(ruled.length).toBeGreaterThan(0);
+    expect(lenient.map((row) => row.operation)).toEqual([]);
+  });
+
+  it("records the class it applied in the audit log", async () => {
+    const events: AuditEvent[] = [];
+    const gate = new AuditedPolicyGate({
+      ...CHECKED_IN,
+      router: new FakeBackend(() => ({ ok: true })),
+      audit: { record: async (event) => void events.push(event) },
+    });
+
+    await gate.execute(callAt("full-confirm", SEND, { flags: INTERRUPTING_MAIL }));
+
+    const decision = events.find((event) => event.kind === "decision");
+    const outcome = events.find((event) => event.kind === "outcome");
+    expect(decision).toMatchObject({ decision: { allowed: true, operationClass: "write" } });
+    expect(outcome).toMatchObject({ operationClass: "write", outcome: "succeeded" });
   });
 });

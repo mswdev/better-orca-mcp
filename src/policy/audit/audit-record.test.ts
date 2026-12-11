@@ -91,6 +91,17 @@ describe("buildAuditRecord", () => {
     expect(record.client).not.toHaveProperty("name");
   });
 
+  it("writes no arguments for a denial made before they were known", () => {
+    const { args: _unused, ...event } = decisionEvent({
+      decision: { allowed: false, reason: "tier", message: "Not at this tier." },
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toMatchObject({ decision: "denied", reason: "tier" });
+    expect(JSON.parse(JSON.stringify(record))).not.toHaveProperty("args");
+  });
+
   it("records a successful outcome with its duration", () => {
     const record = buildAuditRecord(outcomeEvent());
 

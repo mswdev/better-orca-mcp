@@ -143,7 +143,7 @@ async function startWork(call: ToolCall<Input>, timing: PollTiming): Promise<Wor
   const target = await resolveTarget(call.dependencies.targets, input.target);
   const operation = placement.kind === "new" ? WORKTREE_CREATE_OPERATION : AGENT_LAUNCH_OPERATION;
   const authorization = await authorizeGated(caller, { target, operation });
-  if (authorization.status === "denied") {
+  if (authorization.status !== "allowed") {
     throw toolErrorFromActionRefusal(authorization);
   }
   const options = {

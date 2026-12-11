@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { BACKEND_OWNED_FLAGS } from "../backend/cli/argument-rendering.js";
 import { planCliCall } from "../backend/cli/routed/call-plan.js";
+import { ORCHESTRATION_SENDER_LABEL } from "../backend/cli/routed/command-pinning.js";
 import type { CliFlags } from "../backend/request.js";
 import { TARGET_SELECTION_FLAGS } from "../backend/request.js";
 import { createLocalTarget, createPairedTarget, type Target } from "../fleet/target.js";
 import {
   BACKEND_OWNED_FLAG_NAMES,
   BACKEND_REFUSED_COMMANDS,
+  COMMAND_OWNED_FLAG_NAMES,
   describeBackendHandling,
+  isBackendOwnedFlag,
   TARGET_SELECTION_FLAG_NAMES,
 } from "./backend-handling.js";
 import { getClassificationLookup, isSelfOperation } from "./classification-lookup.js";
@@ -71,7 +74,9 @@ describe("describeBackendHandling", () => {
       const added = handlingOf(name).addedFlags;
       return (
         argv.includes("--full") !== added.includes("--full") ||
-        argv.includes("--no-parent") !== added.some((flag) => flag.startsWith("--no-parent"))
+        argv.includes("--no-parent") !== added.some((flag) => flag.startsWith("--no-parent")) ||
+        argv.some((token) => token.startsWith("--from=")) !==
+          added.some((flag) => flag.startsWith("--from"))
       );
     });
 
@@ -94,6 +99,35 @@ describe("describeBackendHandling", () => {
       "--file and --<name>-file on a paired target",
     ]);
     expect(handlingOf("status").refusedArguments).toEqual([]);
+  });
+
+  it("matches the backend on which commands take a caller's --from", () => {
+    const takingFrom = NAMES.filter((name) =>
+      catalog.findCommand(name)?.flags.some((flag) => flag.name === "from"),
+    );
+
+    const mismatched = takingFrom.filter(
+      (name) =>
+        (plan(LOCAL, name, { from: "term_x" }) === undefined) !== isBackendOwnedFlag(name, "from"),
+    );
+
+    expect(takingFrom.length).toBeGreaterThan(1);
+    expect(mismatched).toEqual([]);
+    expect(plan(LOCAL, "orchestration send", { to: "term_x" })).toContain(
+      `--from=${ORCHESTRATION_SENDER_LABEL}`,
+    );
+    expect(handlingOf("orchestration send").refusedArguments).toContain(
+      "--from, which the server sets itself",
+    );
+  });
+
+  it("names only commands and flags of the catalog as command-owned", () => {
+    const unknown = Object.entries(COMMAND_OWNED_FLAG_NAMES).filter(
+      ([command, flags]) =>
+        !flags.every((flag) => catalog.findCommand(command)?.flags.some((f) => f.name === flag)),
+    );
+
+    expect(unknown).toEqual([]);
   });
 
   it("keeps its flag lists equal to the backend's", () => {

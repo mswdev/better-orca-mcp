@@ -12,6 +12,10 @@ import type { PolicyGate } from "../gate.js";
 import type { Tier } from "../tier.js";
 import { authorizeGated } from "./gated-authorization.js";
 import type { GatedCaller } from "./gated-call.js";
+import {
+  MAIL_SUBJECT,
+  ORCHESTRATION_SEND_OPERATION,
+} from "./operations/messaging/orchestration-send.js";
 import { TERMINAL_SEND_OPERATION } from "./operations/messaging/terminal-send.js";
 
 const ALPHA = pairedTarget("alpha");
@@ -89,5 +93,74 @@ describe("authorizeGated", () => {
     await authorizeGated(caller, { target: ALPHA, operation: TERMINAL_SEND_OPERATION });
 
     expect(gate.authorizations[0]?.origin).toBe("sandbox");
+  });
+});
+
+describe("authorizeGated with the call's input", () => {
+  const HANDLE = "term_00000000-0000-4000-8000-0000000000a2";
+  const MAIL = { to: HANDLE, subject: MAIL_SUBJECT, body: "hello" };
+
+  it("passes the arguments the input builds, so a plain send is a message", async () => {
+    const gate = new FakePolicyGate(() => {
+      throw new Error("no call expected");
+    });
+
+    const decision = await authorizeGated(callerFor(gate, "message"), {
+      target: ALPHA,
+      operation: ORCHESTRATION_SEND_OPERATION,
+      input: { flags: MAIL },
+    });
+
+    expect(decision).toEqual({ status: "allowed" });
+    expect(gate.authorizations.map((request) => request.args)).toEqual([
+      { kind: "cli", positionals: [], flags: MAIL },
+    ]);
+  });
+
+  it("allows a plain send at message through the real gate, and refuses it without input", async () => {
+    const backend = new FakeBackend(() => ({}));
+    const caller = callerFor(realGate("message", backend), "message");
+    const request = { target: ALPHA, operation: ORCHESTRATION_SEND_OPERATION };
+
+    const withInput = await authorizeGated(caller, { ...request, input: { flags: MAIL } });
+    const without = await authorizeGated(caller, request);
+
+    expect(withInput).toEqual({ status: "allowed" });
+    expect(without).toMatchObject({ status: "denied", reason: "tier" });
+    expect(backend.requests).toEqual([]);
+  });
+
+  it("refuses input the operation does not accept as callGated would, without asking the gate", async () => {
+    const gate = new FakePolicyGate(() => {
+      throw new Error("no call expected");
+    });
+
+    const decision = await authorizeGated(callerFor(gate, "full"), {
+      target: ALPHA,
+      operation: ORCHESTRATION_SEND_OPERATION,
+      input: { flags: { ...MAIL, to: "dispatch:ctx_1" } },
+    });
+
+    expect(decision).toMatchObject({
+      status: "failed",
+      target: "alpha",
+      failure: { code: "invalid_arguments", retryable: false },
+    });
+    expect(gate.authorizations).toEqual([]);
+  });
+
+  it("lets an error that is not about the input through", async () => {
+    const broken = { ...ORCHESTRATION_SEND_OPERATION, flags: null } as never;
+    const gate = new FakePolicyGate(() => {
+      throw new Error("no call expected");
+    });
+
+    const decision = authorizeGated(callerFor(gate, "full"), {
+      target: ALPHA,
+      operation: broken,
+      input: { flags: MAIL },
+    });
+
+    await expect(decision).rejects.toThrow(TypeError);
   });
 });

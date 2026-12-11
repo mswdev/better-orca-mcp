@@ -1,6 +1,6 @@
 import { type BackendHandling, describeBackendHandling } from "../backend-handling.js";
 import type { CliCommandEntry, PreParserEntryPoint } from "../catalog-entry.js";
-import type { ClassificationEntry } from "../classification-row.js";
+import type { ArgumentRule, ClassificationEntry } from "../classification-row.js";
 import { CLASSIFICATION_TABLE } from "../classification-table.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
 import { CURATED_OPERATIONS } from "../curated-operations.js";
@@ -25,6 +25,11 @@ export interface OperationDescription {
   readonly operationClass: OperationClass | undefined;
   /** Why it has that class, when it has one. */
   readonly classReason: string | undefined;
+  /**
+   * Which calls keep that class: the plain flags, each with its reason, the other flags, and the
+   * stricter class every other call has. Undefined when every call has the operation's class.
+   */
+  readonly argumentRule: ArgumentRule | undefined;
   /** True when a curated tool calls it. */
   readonly curated: boolean;
   /** The command's catalog entry; undefined for an entry point Orca runs before its parser. */
@@ -87,6 +92,7 @@ export function describeOperation(
     requested: formatOperationAddress(address),
     operationClass: row?.operationClass,
     classReason: row?.reason,
+    argumentRule: row?.argumentRule,
     curated: sources.curated.some((curated) => formatOperationAddress(curated) === canonical),
     command,
     preParserEntryPoint: sources.catalog.findPreParserEntryPoint(name),

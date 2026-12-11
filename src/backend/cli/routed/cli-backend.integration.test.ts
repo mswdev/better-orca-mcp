@@ -22,6 +22,7 @@ import { OrcaBackendError } from "../../errors.js";
 import type { BackendRequest, CliFlags } from "../../request.js";
 import { createCliInvoker } from "../cli-invocation.js";
 import { CliBackend } from "./cli-backend.js";
+import { ORCHESTRATION_SENDER_LABEL } from "./command-pinning.js";
 
 const HARNESS = createPairedTarget({ name: "harness", environmentName: HARNESS_ENVIRONMENT_NAME });
 const PROJECT_REPO = "path:/home/orca/project";
@@ -30,8 +31,6 @@ const READ_ATTEMPTS = 30;
 const READ_INTERVAL_MS = 500;
 /** A small page, so a terminal read is cut into pages. */
 const SMALL_PAGE_BYTES = 256;
-/** The label this server sends orchestration messages under. */
-const SENDER_LABEL = "better-orca-mcp";
 
 /** The CLI backend as production builds it, from the runner's configuration. */
 function createBackend(): CliBackend {
@@ -211,23 +210,32 @@ describe("terminals on the harness server through the CLI backend", () => {
     expect(JSON.parse(pages.join(""))).toMatchObject({ terminal: { handle } });
   });
 
-  it("sends an orchestration message under its own label and finds it in the inbox", async () => {
+  it("sends an orchestration message as the server and finds it in the inbox", async () => {
     const subject = `label-${randomUUID().slice(0, 8)}`;
 
     const sent = await call(HARNESS, "orchestration send", {
       to: handle,
-      from: SENDER_LABEL,
       subject,
       body: "hello from the CLI backend",
     });
     const inbox = await call(HARNESS, "orchestration inbox", { terminal: handle });
 
     expect((sent.data as { message: { from_handle: string } }).message.from_handle).toBe(
-      SENDER_LABEL,
+      ORCHESTRATION_SENDER_LABEL,
     );
     const messages = (inbox.data as { messages: Array<{ subject: string; from_handle: string }> })
       .messages;
-    expect(messages.find((message) => message.subject === subject)?.from_handle).toBe(SENDER_LABEL);
+    expect(messages.find((message) => message.subject === subject)?.from_handle).toBe(
+      ORCHESTRATION_SENDER_LABEL,
+    );
+  });
+
+  it("refuses a caller's own --from on an orchestration send", async () => {
+    const flags = { to: handle, from: handle, subject: "as another", body: "x" };
+
+    const error = await failureOf(call(HARNESS, "orchestration send", flags));
+
+    expect(error.code).toBe("invalid_arguments");
   });
 });
 

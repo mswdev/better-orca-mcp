@@ -10,7 +10,8 @@ import { limitStrings, limitStructure } from "./bounded-value.js";
  * Every record has `time` (ISO 8601), `event` (`decision` or `outcome`), `callId`, `client`
  * (`id`, `scheme`, and `name` when the client reported one), `tool`, `origin`, `target`,
  * `operation` and `class` (`null` when unclassified). A decision adds `decision` (`allowed` or
- * `denied`), `reason` (denied) or `confirmedByHuman` (allowed), and `args`. An outcome adds
+ * `denied`), `reason` (denied) or `confirmedByHuman` (allowed), and `args` when the decision had
+ * them (a denial at a pre-check may come before the arguments are known). An outcome adds
  * `outcome` (`succeeded` or `failed`), `durationMs` and, when it failed, `errorCode`.
  */
 export type AuditRecord = Readonly<Record<string, unknown>>;

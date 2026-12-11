@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BackendRouter } from "../../backend/backend.js";
 import { isOrcaBackendError, OrcaBackendError } from "../../backend/errors.js";
+import type { BackendArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
@@ -11,6 +12,7 @@ import type {
   PolicyDecision,
   PolicyExecution,
   PolicyGate,
+  PolicyQuery,
   PolicyRequest,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
@@ -63,14 +65,23 @@ export class AuditedPolicyGate implements PolicyGate {
   }
 
   /**
-   * Decides whether a request may run, asking the human when the tier requires it. Records
-   * nothing and calls no backend; `execute` does both.
+   * Decides whether a request may run, asking the human when the tier requires it. Calls no
+   * backend. A denial is recorded as one decision event with the arguments given, because a
+   * refused attempt to act belongs in the audit log; an allowance is not recorded, because the
+   * call that follows through `execute` records its own decision. A denial stands even when the
+   * audit sink cannot record it.
    *
-   * @param request - Caller, transport, origin, target and operation.
+   * @param request - Caller, transport, origin, target and operation, and the call's arguments
+   *   when they are known.
    * @returns The decision.
    */
-  authorize(request: PolicyRequest): Promise<PolicyDecision> {
-    return authorize(request, this.options);
+  async authorize(request: PolicyQuery): Promise<PolicyDecision> {
+    const decision = await authorize(request, this.options);
+    if (!decision.allowed) {
+      const audited = this.describeCall(request);
+      await this.recordQuietly(() => this.decisionEvent(audited, decision, request.args));
+    }
+    return decision;
   }
 
   /**
@@ -142,17 +153,21 @@ export class AuditedPolicyGate implements PolicyGate {
     call: PolicyCall,
   ): Promise<boolean> {
     try {
-      await this.options.audit.record({
-        kind: "decision",
-        time: this.clock(),
-        call: audited,
-        decision,
-        args: call.args,
-      });
+      await this.options.audit.record(this.decisionEvent(audited, decision, call.args));
       return true;
     } catch {
       return false;
     }
+  }
+
+  /** The decision event for a call, with its arguments when they are known. */
+  private decisionEvent(
+    audited: AuditedCall,
+    decision: PolicyDecision,
+    args: BackendArgs | undefined,
+  ): AuditEvent {
+    const event = { kind: "decision", time: this.clock(), call: audited, decision } as const;
+    return args === undefined ? event : { ...event, args };
   }
 
   /**
@@ -185,7 +200,7 @@ export class AuditedPolicyGate implements PolicyGate {
   }
 
   /** Who asked and for what: shared by every event of one call. */
-  private describeCall(call: PolicyCall): AuditedCall {
+  private describeCall(call: PolicyRequest): AuditedCall {
     return {
       callId: this.createCallId(),
       auth: call.auth,

@@ -10,13 +10,15 @@
  *
  * Every flag but `--body` is fixed by this server:
  * - `--to` is a terminal handle from the agent inventory, never a group, Run, Dispatch or bot.
- * - `--from` is always the fixed label {@link MAIL_SENDER_LABEL}. The server has no terminal of
- *   its own, so it never names one: naming a real terminal would impersonate it and route replies
- *   into it, and omitting `--from` lets the CLI speak as the server's only terminal
- *   (`resolveOrchestrationTerminalHandle` in `src/cli/orchestration/identity/terminal-identity.ts`).
+ *   With only these flags and a terminal handle, the gate classes the send `message`.
  * - `--subject` is the fixed {@link MAIL_SUBJECT}.
- * The backend adds `--full`, the only form that carries warning codes and `delivered_at`.
- * `--on`, `--on-client`, `--type`, `--payload` and every other flag are not allowed.
+ * The backend adds `--from` with the server's own sender label (`ORCHESTRATION_SENDER_LABEL` in
+ * `src/backend/cli/routed/command-pinning.ts`), and refuses one from a caller: the server has no
+ * terminal of its own, naming a real one would impersonate it, and omitting `--from` would let
+ * the CLI speak as the server's only terminal (`resolveOrchestrationTerminalHandle` in
+ * `src/cli/orchestration/identity/terminal-identity.ts`). It also adds `--full`, the only form
+ * that carries warning codes and `delivered_at`. `--from`, `--on`, `--on-client`, `--type`,
+ * `--payload` and every other flag are not allowed here.
  *
  * Orca reference (pinned commit): `OrchestrationSendResult` in
  * `src/cli/orchestration/messages/send-interrupt-options.ts`; `SendRecipientWarning` in
@@ -27,9 +29,6 @@ import { parseOperationAddress } from "../../../../catalog/operation.js";
 import type { CuratedOperation } from "../../curated-operation.js";
 import { FREE_TEXT_PATTERN } from "../flag-patterns.js";
 import { TERMINAL_HANDLE_PATTERN } from "../orca-identifiers.js";
-
-/** The sender label on every message this server sends. It starts with no Orca address prefix. */
-export const MAIL_SENDER_LABEL = "better-orca-mcp";
 
 /** The subject of every message this server sends; the body is the caller's message. */
 export const MAIL_SUBJECT = "Message from better-orca-mcp";
@@ -69,13 +68,12 @@ export const OrchestrationSendAnswerSchema = z.object({
 /** A parsed `orchestration send` answer. */
 export type OrchestrationSendAnswer = z.infer<typeof OrchestrationSendAnswerSchema>;
 
-/** `orchestration send --to=<handle> --from=better-orca-mcp --subject=<fixed> --body=<message>`. */
+/** `orchestration send --to=<handle> --subject=<fixed> --body=<message>`; the backend adds `--from`. */
 export const ORCHESTRATION_SEND_OPERATION: CuratedOperation<OrchestrationSendAnswer> = {
   address: parseOperationAddress("cli:orchestration send"),
   positionals: [],
   flags: {
     to: { kind: "value", pattern: TERMINAL_HANDLE_PATTERN },
-    from: { kind: "value", pattern: literalPattern(MAIL_SENDER_LABEL) },
     subject: { kind: "value", pattern: literalPattern(MAIL_SUBJECT) },
     body: { kind: "value", pattern: FREE_TEXT_PATTERN },
   },

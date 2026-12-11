@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AuditEvent } from "../../policy/audit-event.js";
 import { TIERS, TRANSPORT_MODES } from "../../policy/tier.js";
 import {
   loadRecordedResult,
@@ -122,7 +123,7 @@ describe("orca_agent_send to a chat", () => {
 });
 
 describe("orca_agent_send to a terminal agent", () => {
-  it("sends mail to its terminal from the fixed sender and reports warnings by code", async () => {
+  it("sends mail to its terminal, leaving the sender to the backend, and reports warnings by code", async () => {
     const gate = gateFor(terminalAgent(), {
       "orchestration send": (call) => succeeded(call, MAIL_SENT),
     });
@@ -138,13 +139,12 @@ describe("orca_agent_send to a terminal agent", () => {
       warnings: ["legacy_terminal_recipient"],
       sentAt: RECORDED_ISO_TIME,
     });
-    expect(flagsOf(gate, "orchestration send")).toEqual({
-      to: TERMINAL_HANDLE,
-      from: "better-orca-mcp",
-      subject: "Message from better-orca-mcp",
-      body: "the body",
-    });
+    const mail = { to: TERMINAL_HANDLE, subject: "Message from better-orca-mcp", body: "the body" };
+    expect(flagsOf(gate, "orchestration send")).toEqual(mail);
     expect(commandsOf(gate)).not.toContain("terminal send");
+    expect(gate.authorizations.map((request) => request.args)).toEqual([
+      { kind: "cli", positionals: [], flags: mail },
+    ]);
   });
 
   it("reports held mail with its reason", async () => {
@@ -266,13 +266,12 @@ describe("orca_agent_send, refused or failed", () => {
     });
   });
 
-  it("refuses at once, with no call at all, when neither route is allowed", async () => {
-    const gate = new FakePolicyGate(
-      () => {
-        throw new Error("no call expected");
-      },
-      () => ({ allowed: false, reason: "tier", message: "Not at this tier." }),
-    );
+  it("refuses after finding the agent and before sending, when the send is not allowed", async () => {
+    const gate = new FakePolicyGate(answerByOperation(inventoryAnswers([chatAgent()])), () => ({
+      allowed: false,
+      reason: "tier",
+      message: "Not at this tier.",
+    }));
 
     const result = await send(gate, CHAT_REFERENCE);
 
@@ -281,7 +280,10 @@ describe("orca_agent_send, refused or failed", () => {
       reason: "tier",
       effect: "none",
     });
-    expect(gate.calls).toEqual([]);
+    expect(commandsOf(gate)).toEqual(["agent list", "worktree ps"]);
+    expect(gate.authorizations.map((request) => request.args)).toEqual([
+      { kind: "cli", positionals: [], flags: { id: CHAT_SESSION_ID, text: "hello" } },
+    ]);
   });
 
   it("reports a failed inventory", async () => {
@@ -315,7 +317,7 @@ describe("orca_agent_send through the real policy gate", () => {
     const commands = backend.requests.map((request) => request.operation.name);
     if (tier === "observe") {
       expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "tier" });
-      expect(commands).toEqual([]);
+      expect(commands).toEqual(["agent list", "worktree ps"]);
     } else {
       expect(result.structuredContent).toMatchObject({ status: "accepted" });
       expect(commands).toEqual(["agent list", "worktree ps", "agent send"]);
@@ -345,11 +347,52 @@ describe("orca_agent_send through the real policy gate", () => {
       const commands = backend.requests.map((request) => request.operation.name);
       if (tier === "observe") {
         expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "tier" });
-        expect(commands).toEqual([]);
+        expect(commands).toEqual(["agent list", "worktree ps"]);
       } else {
         expect(result.structuredContent).toMatchObject({ status: "accepted", kind: "terminal" });
         expect(commands).toEqual(["agent list", "worktree ps", "orchestration send"]);
       }
     },
   );
+});
+
+describe("orca_agent_send: a terminal agent at the message and observe tiers", () => {
+  /** Mails the terminal agent through the real gate at a tier, recording the audit events. */
+  async function mailAt(tier: "message" | "observe") {
+    const backend = backendByOperation({
+      ...inventoryData([terminalAgent()]),
+      "orchestration send": MAIL_SENT,
+    });
+    const events: AuditEvent[] = [];
+    const gate = realGateAt(tier, backend, events);
+    const setup = { tools: [ORCA_AGENT_SEND_TOOL], gate, targets: TARGETS, tier };
+    const input = { target: "alpha", agent: TERMINAL_REFERENCE, message: "hello" };
+    const result = await callToolOnce(setup, ORCA_AGENT_SEND_TOOL_NAME, input);
+    return { result, backend, events };
+  }
+
+  it("lets a message-tier caller mail a terminal agent", async () => {
+    const { result, backend } = await mailAt("message");
+
+    expect(result.structuredContent).toMatchObject({ status: "accepted", kind: "terminal" });
+    expect(backend.requests.map((request) => request.operation.name)).toContain(
+      "orchestration send",
+    );
+  });
+
+  it("refuses an observe-tier caller, sends nothing and audits the refusal with its arguments", async () => {
+    const { result, backend, events } = await mailAt("observe");
+
+    expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "tier" });
+    expect(backend.requests.map((request) => request.operation.name)).not.toContain(
+      "orchestration send",
+    );
+    const refusal = events.find(
+      (event) => event.kind === "decision" && event.call.operation.name === "orchestration send",
+    );
+    expect(refusal).toMatchObject({
+      decision: { allowed: false, reason: "tier", operationClass: "message" },
+      args: { flags: { to: TERMINAL_HANDLE } },
+    });
+  });
 });

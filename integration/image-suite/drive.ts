@@ -58,8 +58,9 @@ const FULL_TIER_CALLERS = [
   "orca-doctor",
 ];
 /**
- * What each product's audit must hold. The observe product refuses `orca_agent_send` before any
- * backend call, so neither of its send operations may appear.
+ * What each product's audit must hold. The observe product refuses `orca_agent_send` after
+ * finding the agent and before sending, so neither of its send operations may be allowed or run;
+ * the refusal itself is recorded as a denial.
  */
 const EXPECTED_AUDITS: Readonly<Record<ProductService, AuditExpectation>> = {
   product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [] },

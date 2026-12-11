@@ -37,6 +37,7 @@ interface AuditLine {
   readonly tool?: string;
   readonly origin?: string;
   readonly operation?: string;
+  readonly decision?: string;
   readonly client?: { readonly scheme?: string };
 }
 
@@ -44,7 +45,10 @@ interface AuditLine {
 export interface AuditExpectation {
   /** Tool and resource names that must have made calls. */
   readonly callers: readonly string[];
-  /** Operations that must never have reached the gate's audit, such as a refused send. */
+  /**
+   * Operations the gate must never have allowed or run, such as a refused send. Their refusal may
+   * be recorded as a denial (the gate audits a tool's refused pre-check); nothing else may be.
+   */
   readonly forbiddenOperations: readonly string[];
 }
 
@@ -141,11 +145,19 @@ export function checkAuditLog(text: string, expected: AuditExpectation): string 
   const callers = new Set(records.map((record) => record.tool));
   const missing = expected.callers.filter((caller) => !callers.has(caller));
   expectThat(missing.length === 0, `no audit records for ${missing.join(", ")}`);
-  const forbidden = records.filter((record) =>
-    expected.forbiddenOperations.includes(record.operation ?? ""),
+  const forbidden = records.filter(
+    (record) => expected.forbiddenOperations.includes(record.operation ?? "") && !isDenial(record),
   );
-  expectThat(forbidden.length === 0, `${forbidden.length} audit records of a refused operation`);
+  expectThat(
+    forbidden.length === 0,
+    `${forbidden.length} audit records that allowed or ran a refused operation`,
+  );
   return `${records.length} records for ${eventsByCall.size} calls, each one decision and at most one outcome`;
+}
+
+/** True for the record of a denial: the gate refused, so nothing ran. */
+function isDenial(record: AuditLine): boolean {
+  return record.event === "decision" && record.decision === "denied";
 }
 
 /** One `find -printf` line. */

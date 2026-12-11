@@ -19,7 +19,7 @@ import type {
   PolicyDenialReason,
   PolicyExecution,
   PolicyGate,
-  PolicyRequest,
+  PolicyQuery,
 } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
 
@@ -85,18 +85,18 @@ export type GateAnswer = (call: PolicyCall) => PolicyExecution | Promise<PolicyE
 const ALLOWED = { allowed: true, operationClass: "read", confirmedByHuman: false } as const;
 
 /** Decides one authorization. */
-export type GateDecision = (request: PolicyRequest) => PolicyDecision;
+export type GateDecision = (request: PolicyQuery) => PolicyDecision;
 
 /**
  * A gate that records every call and answers each with a given function. Authorizations (asked
- * by tools that act, before they read anything) are recorded too, and allowed unless a decision
- * function says otherwise.
+ * by tools that act, before they send) are recorded too, and allowed unless a decision function
+ * says otherwise.
  */
 export class FakePolicyGate implements PolicyGate {
   /** Every call executed, in order. */
   readonly calls: PolicyCall[] = [];
-  /** Every authorization asked for, in order. */
-  readonly authorizations: PolicyRequest[] = [];
+  /** Every authorization asked for, in order, with the arguments given. */
+  readonly authorizations: PolicyQuery[] = [];
 
   /**
    * @param answer - Answers each call.
@@ -107,7 +107,7 @@ export class FakePolicyGate implements PolicyGate {
     private readonly decide: GateDecision = () => ALLOWED,
   ) {}
 
-  async authorize(request: PolicyRequest): Promise<PolicyDecision> {
+  async authorize(request: PolicyQuery): Promise<PolicyDecision> {
     this.authorizations.push(request);
     return this.decide(request);
   }

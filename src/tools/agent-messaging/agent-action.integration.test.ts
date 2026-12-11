@@ -32,8 +32,9 @@ import {
 } from "../../test-support/agents/workspace-cleanup.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import {
-  auditedOperations,
+  actedOperations,
   callTool,
+  refusedOperations,
   startToolServer,
   type ToolServer,
   TRANSPORTS,
@@ -413,11 +414,17 @@ describe.each([
       expect(sent.output).toMatchObject({ held: true });
     }
     await settle();
-    const acted = auditedOperations(server.dataPath).filter((operation) =>
+    const acted = actedOperations(server.dataPath).filter((operation) =>
       ACTION_OPERATIONS.includes(operation),
     );
+    const refused = refusedOperations(server.dataPath);
     // Each allowed call writes a decision and an outcome record; only the distinct ones matter.
     expect([...new Set(acted)]).toEqual(tier === "observe" ? [] : ["cli:orchestration send"]);
+    // Each refusal is audited, at the tool's pre-check, with the arguments given.
+    expect(refused).toContain("cli:terminal send");
+    if (tier === "observe") {
+      expect(refused).toContain("cli:orchestration send");
+    }
     expect(typedText((await readStubRecords(stub.handle)).slice(before.length))).toBe("");
   });
 });

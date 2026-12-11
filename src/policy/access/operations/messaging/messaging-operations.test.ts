@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ORCHESTRATION_SENDER_LABEL } from "../../../../backend/cli/routed/command-pinning.js";
 import { loadRecordedResult } from "../../../../test-support/agents/recorded-answers.js";
 import { buildCliArgs, CuratedArgumentError } from "../../curated-operation.js";
 import { AGENT_SEND_OPERATION, AgentSendAnswerSchema } from "./agent-send.js";
 import { AGENT_WAIT_OPERATION, AgentWaitAnswerSchema } from "./agent-wait.js";
 import {
-  MAIL_SENDER_LABEL,
   MAIL_SUBJECT,
   ORCHESTRATION_SEND_OPERATION,
   OrchestrationSendAnswerSchema,
@@ -83,14 +83,15 @@ describe("agent wait", () => {
 });
 
 describe("orchestration send", () => {
-  const flags = { to: HANDLE, from: MAIL_SENDER_LABEL, subject: MAIL_SUBJECT, body: "hello" };
+  const flags = { to: HANDLE, subject: MAIL_SUBJECT, body: "hello" };
 
-  it("passes the fixed sender and subject", () => {
+  it("passes the fixed subject and leaves the sender to the backend", () => {
     expect(buildCliArgs(ORCHESTRATION_SEND_OPERATION, { flags }).flags).toEqual(flags);
   });
 
   it.each([
-    ["another sender", { from: HANDLE }],
+    ["a sender, which the backend sets", { from: HANDLE }],
+    ["the server's own sender label", { from: ORCHESTRATION_SENDER_LABEL }],
     ["another subject", { subject: "urgent" }],
     ["a group recipient", { to: "group:all" }],
     ["a Run recipient", { to: "run:run_1" }],

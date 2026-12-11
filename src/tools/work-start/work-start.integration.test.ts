@@ -18,8 +18,9 @@ import {
 } from "../../test-support/agents/workspace-cleanup.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import {
-  auditedOperations,
+  actedOperations,
   callTool,
+  refusedOperations,
   startToolServer,
   type ToolServer,
   TRANSPORTS,
@@ -77,9 +78,9 @@ async function worktreeNamed(name: string): Promise<WorktreeRow | undefined> {
   return (await harnessWorktrees()).find((row) => row.displayName === name);
 }
 
-/** The audit records of calls that create or start something. */
+/** The audit records of calls allowed to create or start something, or that did. */
 function actionsAudited(server: ToolServer): string[] {
-  return auditedOperations(server.dataPath).filter((operation) =>
+  return actedOperations(server.dataPath).filter((operation) =>
     ACTION_OPERATIONS.includes(operation),
   );
 }
@@ -228,6 +229,7 @@ describe.each([
 
     expect(started.error).toMatchObject({ code: "policy_denied", reason: "tier", effect: "none" });
     expect(actionsAudited(server)).toEqual([]);
+    expect(refusedOperations(server.dataPath)).toContain("cli:worktree create");
     expect(await worktreeNamed(name)).toBeUndefined();
   });
 });

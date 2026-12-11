@@ -2,14 +2,11 @@ import { z } from "zod";
 import { MAX_TARGET_NAME_LENGTH, type Target } from "../../fleet/target.js";
 import { MAX_AGENT_REFERENCE_LENGTH } from "../../policy/access/agents/agent-reference.js";
 import type { ResolvedAgent } from "../../policy/access/agents/agent-resolution.js";
-import {
-  authorizeGated,
-  type GatedAuthorization,
-} from "../../policy/access/gated-authorization.js";
-import { callGated } from "../../policy/access/gated-call.js";
+import type { CuratedInput, CuratedOperation } from "../../policy/access/curated-operation.js";
+import { authorizeGated } from "../../policy/access/gated-authorization.js";
+import { callGated, type GatedCaller } from "../../policy/access/gated-call.js";
 import { AGENT_SEND_OPERATION } from "../../policy/access/operations/messaging/agent-send.js";
 import {
-  MAIL_SENDER_LABEL,
   MAIL_SUBJECT,
   ORCHESTRATION_SEND_OPERATION,
   type OrchestrationSendAnswer,
@@ -122,62 +119,63 @@ export const ORCA_AGENT_SEND_TOOL = defineTool<Input, Output>({
   handle: sendToAgent,
 });
 
-/** The two ways to send, each with the gate's decision for it. */
-interface SendRoutes {
-  readonly chat: GatedAuthorization;
-  readonly terminal: GatedAuthorization;
-}
-
 /** One send, once the agent is found. */
 interface SendRequest {
   readonly call: ToolCall<Input>;
   readonly target: Target;
   readonly resolved: ResolvedAgent;
-  readonly authorization: GatedAuthorization;
+}
+
+/** One send's operation and the input it runs with. */
+interface SendRoute<Answer> {
+  readonly operation: CuratedOperation<Answer>;
+  readonly input: CuratedInput;
 }
 
 /**
- * Order: authorize both routes (no backend call); refuse when neither is allowed. Then resolve
- * the agent (two reads), check the route its kind needs is allowed and, for a terminal, that it
- * hosts a live agent. Only then the one call that sends.
+ * Order: resolve the agent (two reads, which every tier may make); build the send its kind needs
+ * and, for a terminal, check it hosts a live agent; ask the gate about that send with the
+ * arguments it will run with (no backend call), because whether it is a `message` depends on
+ * them; only then the one call that sends.
  */
 async function sendToAgent(call: ToolCall<Input>): Promise<Output> {
   const target = await resolveTarget(call.dependencies.targets, call.input.target);
-  const routes = await authorizeRoutes(call, target);
-  if (routes.chat.status === "denied" && routes.terminal.status === "denied") {
-    throw toolErrorFromActionRefusal(routes.chat);
-  }
   const resolved = await findNamedAgent(call.caller, target, call.input.agent);
   if (resolved.agent.kind === "chat") {
-    return sendToChat({ call, target, resolved, authorization: routes.chat });
+    return sendToChat({ call, target, resolved });
   }
   if (resolved.agent.kind === "terminal") {
-    return sendToTerminal({ call, target, resolved, authorization: routes.terminal });
+    return sendToTerminal({ call, target, resolved });
   }
   throw unsupportedKindError(resolved);
 }
 
-/** Asks the gate about both routes, at once. */
-async function authorizeRoutes(call: ToolCall<Input>, target: Target): Promise<SendRoutes> {
-  const [chat, terminal] = await Promise.all([
-    authorizeGated(call.caller, { target, operation: AGENT_SEND_OPERATION }),
-    authorizeGated(call.caller, { target, operation: ORCHESTRATION_SEND_OPERATION }),
-  ]);
-  return { chat, terminal };
+/** Asks the gate about the send with its real arguments, then sends; throws on a refusal. */
+async function authorizeAndSend<Answer>(
+  caller: GatedCaller,
+  target: Target,
+  route: SendRoute<Answer>,
+): Promise<Answer> {
+  const authorization = await authorizeGated(caller, { target, ...route });
+  if (authorization.status !== "allowed") {
+    throw toolErrorFromActionRefusal(authorization);
+  }
+  const outcome = await callGated(caller, { target, ...route });
+  if (outcome.status !== "succeeded") {
+    throw toolErrorFromActionRefusal(outcome);
+  }
+  return outcome.answer;
 }
 
 /** `agent send` to the chat's Orca session id. */
 async function sendToChat(request: SendRequest): Promise<Output> {
-  const { call, target, resolved, authorization } = request;
-  if (authorization.status === "denied") {
-    throw toolErrorFromActionRefusal(authorization);
-  }
+  const { call, target, resolved } = request;
   const input = { flags: { id: requireChatSessionId(resolved), text: call.input.message } };
-  const outcome = await callGated(call.caller, { target, operation: AGENT_SEND_OPERATION, input });
-  if (outcome.status !== "succeeded") {
-    throw toolErrorFromActionRefusal(outcome);
-  }
-  const { receipt } = outcome.answer;
+  const answer = await authorizeAndSend(call.caller, target, {
+    operation: AGENT_SEND_OPERATION,
+    input,
+  });
+  const { receipt } = answer;
   return {
     ...acceptedFields(call.input, target),
     kind: "chat",
@@ -187,23 +185,16 @@ async function sendToChat(request: SendRequest): Promise<Output> {
   };
 }
 
-/** `orchestration send` to the terminal agent's handle, from the fixed sender. */
+/** `orchestration send` to the terminal agent's handle; the backend sends it as the server. */
 async function sendToTerminal(request: SendRequest): Promise<Output> {
-  const { call, target, resolved, authorization } = request;
-  if (authorization.status === "denied") {
-    throw toolErrorFromActionRefusal(authorization);
-  }
+  const { call, target, resolved } = request;
   const to = requireLiveTerminalHandle(resolved);
-  const flags = { to, from: MAIL_SENDER_LABEL, subject: MAIL_SUBJECT, body: call.input.message };
-  const outcome = await callGated(call.caller, {
-    target,
+  const flags = { to, subject: MAIL_SUBJECT, body: call.input.message };
+  const answer = await authorizeAndSend(call.caller, target, {
     operation: ORCHESTRATION_SEND_OPERATION,
     input: { flags },
   });
-  if (outcome.status !== "succeeded") {
-    throw toolErrorFromActionRefusal(outcome);
-  }
-  return { ...acceptedFields(call.input, target), kind: "terminal", ...mailFields(outcome.answer) };
+  return { ...acceptedFields(call.input, target), kind: "terminal", ...mailFields(answer) };
 }
 
 /** The fields every accepted send reports. */
