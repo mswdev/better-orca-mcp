@@ -3,6 +3,7 @@
  * list and the helpers Orca's parser and dispatcher use, and the bundle is imported from memory.
  * Nothing is written, inside the checkout or anywhere else.
  */
+import { realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { build, type Plugin } from "esbuild";
 
@@ -93,15 +94,18 @@ export async function loadOrcaModules(
   sourceDirectory: string,
   nodeModulesDirectory: string,
 ): Promise<OrcaModules> {
+  // esbuild reports resolved, real paths; a checkout reached through a symbolic link (macOS's
+  // temporary directory is one) would otherwise give handler paths outside the checkout.
+  const checkout = realpathSync(sourceDirectory);
   const result = await build({
-    stdin: { contents: ENTRY_SOURCE, resolveDir: sourceDirectory, loader: "ts" },
+    stdin: { contents: ENTRY_SOURCE, resolveDir: checkout, loader: "ts" },
     bundle: true,
     write: false,
     format: "esm",
     platform: "node",
     logLevel: "silent",
     nodePaths: [nodeModulesDirectory],
-    plugins: [lazyHandlerModules(sourceDirectory)],
+    plugins: [lazyHandlerModules(checkout)],
   });
   const code = result.outputFiles[0].text;
   const exports: Record<string, unknown> = await import(

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,23 @@ describe("loadOrcaModules", () => {
     const modules = await loadOrcaModules(SYNTHETIC_ORCA, NODE_MODULES);
 
     expect(modules.commandSpecs[1].notes).toEqual(["Waits 5 seconds at most."]);
+  });
+
+  it("traces handler modules inside a checkout reached through a symbolic link", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "synthetic-orca-link-"));
+    const link = join(directory, "checkout");
+    symlinkSync(SYNTHETIC_ORCA, link, "dir");
+
+    try {
+      const modules = await loadOrcaModules(link, NODE_MODULES);
+
+      expect(modules.handlerGroups.map((group) => group.module)).toEqual([
+        "src/cli/workspaces/worktree.ts",
+        "src/cli/accounts/account.ts",
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("traces each handler group to its module's source without loading it", async () => {
