@@ -37,6 +37,7 @@ import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
+import { RPC_GIT_ROWS } from "./rpc-classification/source-control/git.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
@@ -144,6 +145,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "host/status", rows: RPC_STATUS_ROWS },
   { name: "projects/project", rows: RPC_PROJECT_ROWS },
   { name: "projects/repo", rows: RPC_REPO_ROWS },
+  { name: "source-control/git", rows: RPC_GIT_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
