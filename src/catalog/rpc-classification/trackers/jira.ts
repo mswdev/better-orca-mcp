@@ -39,8 +39,9 @@ export const RPC_JIRA_ROWS: readonly ClassificationEntry[] = [
     ),
   }),
   entry("rpc:jira.getIssue", "read", {
-    reason: "Reads a Jira issue; images come back as grants, never as signed URLs.",
-    source: rpcSource("integrations/jira/jira.ts:145"),
+    reason:
+      "Reads a Jira issue; images come back inline as data URLs or as grants, never as signed URLs.",
+    source: rpcSource("integrations/jira/jira.ts:145", "src/main/jira/attachments/images.ts:126"),
   }),
   entry("rpc:jira.getIssueStream", "read", {
     reason: "Streams a Jira issue as it loads; subscribing fetches it once and changes nothing.",
