@@ -1,0 +1,96 @@
+import type { OperationClass } from "./operation.js";
+
+/**
+ * How the CLI backend treats each command, copied from `src/backend/` because the catalog sits
+ * below the backend in the layer order and cannot import it. `backend-handling.test.ts` runs the
+ * backend's own `planCliCall` over every command at the pin and fails when the two disagree.
+ *
+ * Sources: `PINNING_ROWS` in `src/backend/cli/routed/command-pinning.ts`, `planCliCall` in
+ * `src/backend/cli/routed/call-plan.ts`, `TARGET_SELECTION_FLAGS` in `src/backend/request.ts` and
+ * `BACKEND_OWNED_FLAGS` in `src/backend/cli/argument-rendering.ts`.
+ */
+
+/** Commands the backend always refuses: Orca runs them before its argument parser. */
+export const BACKEND_REFUSED_COMMANDS: readonly string[] = [
+  "agent-teams-tmux",
+  "claude-teams",
+  "mcp stdio-bridge",
+];
+
+/** Flags only the backend chooses: they pick a runtime, a profile or an execution host. */
+export const TARGET_SELECTION_FLAG_NAMES: readonly string[] = [
+  "environment",
+  "pairing-code",
+  "host",
+  "project-host-setup",
+  "parent-environment",
+  "include-remote",
+  "on",
+  "on-client",
+];
+
+/** Flags the backend sets itself on every call, or that change the answer it parses. */
+export const BACKEND_OWNED_FLAG_NAMES: readonly string[] = ["json", "help", "full"];
+
+/** The class that the backend refuses on a paired target. */
+const ACTS_ON_THIS_MACHINE: OperationClass = "self";
+/** Commands under this word get `--full` from the backend. */
+const FULL_RECORD_FAMILY = "orchestration";
+/** Commands whose parent the backend pins. */
+const PARENT_PINNED_COMMANDS: readonly string[] = ["worktree create", "worktree set"];
+
+/** What the backend does with one command. */
+export interface BackendHandling {
+  /** True when every call is refused. */
+  readonly alwaysRefused: boolean;
+  /** True when calls to a paired target are refused, because the command acts on this machine. */
+  readonly refusedOnPairedTargets: boolean;
+  /** Arguments the backend refuses for this command, in words. */
+  readonly refusedArguments: readonly string[];
+  /** Flags the backend adds to every call of this command, besides `--json` and routing. */
+  readonly addedFlags: readonly string[];
+}
+
+/** The argument refusals that apply to one command. */
+function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string[] {
+  const refusals: string[] = [];
+  if (command === "worktree ps") {
+    refusals.push("--since, which lists other targets too");
+  }
+  if (PARENT_PINNED_COMMANDS.includes(command)) {
+    refusals.push("--parent-worktree that is empty, active or current");
+  }
+  if (hasPinnedFileFlag) {
+    refusals.push("--file and --<name>-file on a paired target");
+  }
+  return refusals;
+}
+
+/** The flags the backend adds to one command. */
+function addedFlagsOf(command: string): string[] {
+  if (command === "worktree create") {
+    return ["--no-parent, when no parent is named"];
+  }
+  return command.split(" ")[0] === FULL_RECORD_FAMILY ? ["--full"] : [];
+}
+
+/**
+ * Describes how the backend treats a command.
+ *
+ * @param command - A canonical command path or pre-parser entry point.
+ * @param operationClass - Its class, or undefined when unclassified.
+ * @param hasPinnedFileFlag - Whether it accepts `--file` or a `--<name>-file` flag.
+ * @returns The backend's handling.
+ */
+export function describeBackendHandling(
+  command: string,
+  operationClass: OperationClass | undefined,
+  hasPinnedFileFlag: boolean,
+): BackendHandling {
+  return {
+    alwaysRefused: BACKEND_REFUSED_COMMANDS.includes(command),
+    refusedOnPairedTargets: operationClass === ACTS_ON_THIS_MACHINE,
+    refusedArguments: refusedArgumentsOf(command, hasPinnedFileFlag),
+    addedFlags: addedFlagsOf(command),
+  };
+}
