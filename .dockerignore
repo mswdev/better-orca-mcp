@@ -1,0 +1,9 @@
+# Build context allow-list: the harness images need only these.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vitest.integration.config.ts
+!orca-pin.json
+!src
+!integration

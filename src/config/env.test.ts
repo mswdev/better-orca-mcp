@@ -1,0 +1,253 @@
+import { describe, expect, it, vi } from "vitest";
+import { type EnvSources, loadEnv } from "./env.js";
+
+const BEARER_TOKEN = "b".repeat(32);
+const OPERATOR_PASSWORD = "correct-horse-battery";
+const PUBLIC_URL = "https://orca.example.com";
+
+/** Loads configuration from the given variables only, with no secret files. */
+function load(variables: Record<string, string | undefined>, readFile?: EnvSources["readFile"]) {
+  return loadEnv({ variables, readFile });
+}
+
+/** A secret-file reader serving a fixed set of files. */
+function fakeFiles(files: Record<string, string>): EnvSources["readFile"] {
+  return (path) => {
+    const content = files[path];
+    if (content === undefined) {
+      throw new Error(`ENOENT: ${path}`);
+    }
+    return content;
+  };
+}
+
+describe("loadEnv defaults", () => {
+  it("applies every default for an empty environment", () => {
+    const env = load({});
+
+    expect(env).toMatchObject({
+      MCP_TRANSPORT: "stdio",
+      MCP_HTTP_HOST: "127.0.0.1",
+      MCP_HTTP_PORT: 3000,
+      LOG_LEVEL: "info",
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: false,
+      MCP_OAUTH_ENABLED: false,
+      MCP_OAUTH_DYNAMIC_REGISTRATION: false,
+      ORCA_MCP_TIER: "full",
+      ORCA_MCP_EXECUTE: true,
+      ORCA_MCP_TARGET_TIMEOUT_MS: 15_000,
+      ORCA_MCP_CALL_TIMEOUT_MS: 30_000,
+      ORCA_MCP_CLI_CONCURRENCY: 4,
+      ORCA_MCP_OUTPUT_LIMIT_BYTES: 65_536,
+    });
+  });
+
+  it("leaves optional values unset", () => {
+    const env = load({});
+
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toBeUndefined();
+    expect(env.MCP_PUBLIC_URL).toBeUndefined();
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBeUndefined();
+    expect(env.MCP_OAUTH_OPERATOR_PASSWORD).toBeUndefined();
+    expect(env.MCP_OAUTH_REDIRECT_URIS).toBeUndefined();
+    expect(env.ORCA_MCP_TARGETS).toBeUndefined();
+    expect(env.ORCA_MCP_DENY).toBeUndefined();
+    expect(env.ORCA_CLI_PATH).toBeUndefined();
+    expect(env.ORCA_MCP_DATA_DIR).toBeUndefined();
+    expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
+  });
+
+  it("treats an empty value as unset", () => {
+    const env = load({ MCP_HTTP_PORT: "", ORCA_MCP_EXECUTE: "", MCP_HTTP_BEARER_TOKEN: "" });
+
+    expect(env.MCP_HTTP_PORT).toBe(3000);
+    expect(env.ORCA_MCP_EXECUTE).toBe(true);
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBeUndefined();
+  });
+
+  it("reads process.env when no variables are given", () => {
+    vi.stubEnv("MCP_HTTP_PORT", "4321");
+
+    const env = loadEnv();
+
+    vi.unstubAllEnvs();
+    expect(env.MCP_HTTP_PORT).toBe(4321);
+  });
+});
+
+describe("loadEnv field parsing", () => {
+  it("parses booleans, numbers, tiers and lists", () => {
+    const env = load({
+      ORCA_MCP_EXECUTE: "false",
+      MCP_HTTP_PORT: "8080",
+      ORCA_MCP_TIER: "full-confirm",
+      ORCA_MCP_TARGETS: " build-server, ,laptop ",
+      ORCA_MCP_DENY: "cli:computer *,rpc:accounts.*",
+      MCP_HTTP_ALLOWED_HOSTS: "orca.example.com",
+    });
+
+    expect(env.ORCA_MCP_EXECUTE).toBe(false);
+    expect(env.MCP_HTTP_PORT).toBe(8080);
+    expect(env.ORCA_MCP_TIER).toBe("full-confirm");
+    expect(env.ORCA_MCP_TARGETS).toEqual(["build-server", "laptop"]);
+    expect(env.ORCA_MCP_DENY).toEqual(["cli:computer *", "rpc:accounts.*"]);
+    expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["orca.example.com"]);
+  });
+
+  it.each([
+    ["MCP_TRANSPORT", "websocket"],
+    ["ORCA_MCP_TIER", "admin"],
+    ["ORCA_MCP_EXECUTE", "yes"],
+    ["MCP_HTTP_PORT", "70000"],
+    ["ORCA_MCP_CLI_CONCURRENCY", "0"],
+    ["ORCA_MCP_CALL_TIMEOUT_MS", "1.5"],
+    ["LOG_LEVEL", "verbose"],
+    ["MCP_PUBLIC_URL", "orca.example.com"],
+    ["MCP_PUBLIC_URL", "ftp://orca.example.com"],
+    ["ORCA_MCP_DATA_DIR", "relative/data"],
+    ["ORCA_CLI_PATH", "orca"],
+    ["MCP_OAUTH_REDIRECT_URIS", "https://client.example.com/callback,not a url"],
+  ])("rejects %s=%s", (variable, value) => {
+    expect(() => load({ [variable]: value })).toThrow(new RegExp(variable));
+  });
+
+  it("accepts extra OAuth redirect URIs", () => {
+    const env = load({ MCP_OAUTH_REDIRECT_URIS: "https://client.example.com/callback" });
+
+    expect(env.MCP_OAUTH_REDIRECT_URIS).toEqual(["https://client.example.com/callback"]);
+  });
+
+  it("lists every invalid variable in one error", () => {
+    expect(() => load({ MCP_TRANSPORT: "x", ORCA_MCP_TIER: "y" })).toThrow(
+      /MCP_TRANSPORT.*ORCA_MCP_TIER/,
+    );
+  });
+});
+
+describe("loadEnv Orca data path", () => {
+  it("defaults ORCA_USER_DATA_PATH to <data directory>/orca", () => {
+    const env = load({ ORCA_MCP_DATA_DIR: "/data" });
+
+    expect(env.ORCA_USER_DATA_PATH).toBe("/data/orca");
+  });
+
+  it("keeps an explicit ORCA_USER_DATA_PATH", () => {
+    const env = load({ ORCA_MCP_DATA_DIR: "/data", ORCA_USER_DATA_PATH: "/srv/orca" });
+
+    expect(env.ORCA_USER_DATA_PATH).toBe("/srv/orca");
+  });
+});
+
+describe("loadEnv secrets", () => {
+  it("reads the bearer token from MCP_HTTP_BEARER_TOKEN_FILE, dropping one trailing newline", () => {
+    const readFile = fakeFiles({ "/run/secrets/token": `${BEARER_TOKEN}\n` });
+
+    const env = load({ MCP_HTTP_BEARER_TOKEN_FILE: "/run/secrets/token" }, readFile);
+
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBe(BEARER_TOKEN);
+    expect(env).not.toHaveProperty("MCP_HTTP_BEARER_TOKEN_FILE");
+  });
+
+  it("reads the operator password from MCP_OAUTH_OPERATOR_PASSWORD_FILE", () => {
+    const readFile = fakeFiles({ "/run/secrets/password": OPERATOR_PASSWORD });
+
+    const env = load({ MCP_OAUTH_OPERATOR_PASSWORD_FILE: "/run/secrets/password" }, readFile);
+
+    expect(env.MCP_OAUTH_OPERATOR_PASSWORD).toBe(OPERATOR_PASSWORD);
+  });
+
+  it.each([
+    ["MCP_HTTP_BEARER_TOKEN", BEARER_TOKEN],
+    ["MCP_OAUTH_OPERATOR_PASSWORD", OPERATOR_PASSWORD],
+  ])("refuses %s together with its _FILE form", (variable, value) => {
+    const readFile = fakeFiles({ "/run/secrets/x": value });
+
+    expect(() =>
+      load({ [variable]: value, [`${variable}_FILE`]: "/run/secrets/x" }, readFile),
+    ).toThrow(new RegExp(`${variable}: set ${variable} or ${variable}_FILE, not both`));
+  });
+
+  it("refuses a bearer token shorter than 32 characters without echoing it", () => {
+    const error = captureError(() => load({ MCP_HTTP_BEARER_TOKEN: "short-token" }));
+
+    expect(error.message).toMatch(/MCP_HTTP_BEARER_TOKEN: must be at least 32 characters/);
+    expect(error.message).not.toContain("short-token");
+  });
+
+  it("refuses an operator password shorter than 12 characters", () => {
+    expect(() => load({ MCP_OAUTH_OPERATOR_PASSWORD: "short" })).toThrow(
+      /MCP_OAUTH_OPERATOR_PASSWORD: must be at least 12 characters/,
+    );
+  });
+
+  it("names the variable, not the path or contents, when a secret file cannot be read", () => {
+    const error = captureError(() =>
+      load({ MCP_HTTP_BEARER_TOKEN_FILE: "/run/secrets/missing" }, fakeFiles({})),
+    );
+
+    expect(error.message).toBe("MCP_HTTP_BEARER_TOKEN_FILE: the secret file could not be read");
+  });
+});
+
+describe("loadEnv HTTP authentication", () => {
+  it("refuses http without any authentication", () => {
+    expect(() => load({ MCP_TRANSPORT: "http" })).toThrow(/MCP_TRANSPORT: http requires/);
+  });
+
+  it("accepts http with a bearer token", () => {
+    const env = load({ MCP_TRANSPORT: "http", MCP_HTTP_BEARER_TOKEN: BEARER_TOKEN });
+
+    expect(env.MCP_HTTP_BEARER_TOKEN).toBe(BEARER_TOKEN);
+  });
+
+  it("accepts http with OAuth", () => {
+    const env = load({
+      MCP_TRANSPORT: "http",
+      MCP_OAUTH_ENABLED: "true",
+      MCP_PUBLIC_URL: PUBLIC_URL,
+      MCP_OAUTH_OPERATOR_PASSWORD: OPERATOR_PASSWORD,
+      ORCA_MCP_DATA_DIR: "/data",
+    });
+
+    expect(env.MCP_OAUTH_ENABLED).toBe(true);
+  });
+
+  it("accepts http with an explicit unauthenticated opt-in", () => {
+    const env = load({ MCP_TRANSPORT: "http", MCP_HTTP_ALLOW_UNAUTHENTICATED: "true" });
+
+    expect(env.MCP_HTTP_ALLOW_UNAUTHENTICATED).toBe(true);
+  });
+});
+
+describe("loadEnv OAuth", () => {
+  it("requires the public URL, the operator password and a data directory", () => {
+    const error = captureError(() => load({ MCP_OAUTH_ENABLED: "true" }));
+
+    expect(error.message).toMatch(/MCP_PUBLIC_URL: required when MCP_OAUTH_ENABLED=true/);
+    expect(error.message).toMatch(/MCP_OAUTH_OPERATOR_PASSWORD: required/);
+    expect(error.message).toMatch(/ORCA_MCP_DATA_DIR: required/);
+  });
+
+  it("accepts OAuth with everything it needs and opt-in dynamic registration", () => {
+    const env = load({
+      MCP_OAUTH_ENABLED: "true",
+      MCP_OAUTH_DYNAMIC_REGISTRATION: "true",
+      MCP_PUBLIC_URL: PUBLIC_URL,
+      MCP_OAUTH_OPERATOR_PASSWORD: OPERATOR_PASSWORD,
+      ORCA_MCP_DATA_DIR: "/data",
+    });
+
+    expect(env.MCP_OAUTH_DYNAMIC_REGISTRATION).toBe(true);
+    expect(env.MCP_PUBLIC_URL).toBe(PUBLIC_URL);
+  });
+});
+
+/** Runs `action` and returns what it threw. */
+function captureError(action: () => unknown): Error {
+  try {
+    action();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("expected an error");
+}

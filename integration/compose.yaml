@@ -1,0 +1,45 @@
+# Integration harness: one headless Orca server and one client runner on a private network.
+# No published ports, no host bind mounts. Run it through integration/run.sh.
+services:
+  orca-server:
+    build:
+      context: ..
+      dockerfile: integration/Dockerfile
+      target: server
+      args:
+        ORCA_VERSION: ${ORCA_VERSION:-}
+        ORCA_SHA256_X64: ${ORCA_SHA256_X64:-}
+        ORCA_SHA256_ARM64: ${ORCA_SHA256_ARM64:-}
+    hostname: orca-server
+    networks: [harness]
+    volumes:
+      - pairing:/pairing
+    healthcheck:
+      test: ["CMD", "test", "-f", "/home/orca/ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+      start_period: 5s
+
+  runner:
+    build:
+      context: ..
+      dockerfile: integration/Dockerfile
+      target: runner
+      args:
+        ORCA_VERSION: ${ORCA_VERSION:-}
+        ORCA_SHA256_X64: ${ORCA_SHA256_X64:-}
+        ORCA_SHA256_ARM64: ${ORCA_SHA256_ARM64:-}
+    networks: [harness]
+    volumes:
+      - pairing:/pairing:ro
+    depends_on:
+      orca-server:
+        condition: service_healthy
+
+networks:
+  harness:
+    internal: true
+
+volumes:
+  pairing:

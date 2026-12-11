@@ -1,0 +1,30 @@
+import type { TargetName } from "./target.js";
+
+/**
+ * Health of one target, as `doctor` and the `orca_targets` tool report it. Every check that
+ * could not run (for example because the target is unreachable) is left `undefined`.
+ */
+export interface TargetHealth {
+  /** The target checked. */
+  readonly target: TargetName;
+  /** The target's Orca answered at all. */
+  readonly reachable: boolean;
+  /** The target accepted this server's pairing or local credentials. */
+  readonly authenticated: boolean;
+  /** Orca release the target reports, for example `1.4.302`. */
+  readonly orcaVersion?: string;
+  /** The target speaks a runtime protocol version this server supports. */
+  readonly protocolCompatible?: boolean;
+  /** The target's Orca is newer than the catalog this server was built with. */
+  readonly catalogOlderThanRuntime?: boolean;
+  /** Why a check failed, safe to show to a client. */
+  readonly error?: TargetHealthError;
+}
+
+/** A client-safe description of a failed health check. */
+export interface TargetHealthError {
+  /** Stable machine-readable code, for example an `OrcaBackendError` code. */
+  readonly code: string;
+  /** Human-readable explanation; never raw process output. */
+  readonly message: string;
+}
