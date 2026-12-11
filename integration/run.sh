@@ -11,7 +11,8 @@
 # a shared volume and is never printed. Do not add `set -x` to this script.
 set -eu
 
-PROJECT_NAME=better-orca-mcp-integration
+# Override to run more than one harness at a time on the same Docker host.
+PROJECT_NAME=${BETTER_ORCA_MCP_HARNESS_PROJECT:-better-orca-mcp-integration}
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 COMPOSE_FILE="$ROOT_DIR/integration/compose.yaml"
 ENV_FILE=$(mktemp)
@@ -47,6 +48,12 @@ pair() {
     npx --no-install tsx integration/runner/pair.ts
   # A pairing code is single use; remove the spent offer.
   compose exec -T orca-server rm -f /pairing/offer.json /pairing/offer.err
+  # A second offer, for the operator `pair add` test (single use: rerun `up` before `test` again).
+  # It stays on the volume until `down`; pair.ts masks it on GitHub Actions now.
+  compose exec -T orca-server sh -c \
+    'umask 077; orca-ide pair --address orca-server --json >/pairing/operator-offer.json 2>/pairing/operator-offer.err'
+  compose exec -T -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" runner \
+    npx --no-install tsx integration/runner/pair.ts --mask-operator-offer
 }
 
 run_tests() {
