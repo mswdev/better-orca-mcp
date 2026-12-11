@@ -139,7 +139,7 @@ better-orca-mcp oauth unlock               # clears the sign-in lock
 
 These commands need only `ORCA_MCP_DATA_DIR`, not the password or the transport settings, and they work while the server runs: in the container, `docker exec better-orca-mcp node /app/dist/index.js grants list`. They never print a token. A revoked client is refused from its next request on.
 
-When a client revokes its access token, its tokens go but its grant stays listed, with no live token, until it expires or you revoke it. The server keeps at most 200 grants, and past that a new approval fails, so revoke grants you no longer need.
+When a client revokes its own access token, its tokens go and its grant is listed with no live token until the server removes it: every 15 minutes it removes grants that have had no live token or code for 15 minutes.
 
 Five wrong passwords in a row lock sign-in for 15 minutes, for everyone, and the lock survives a restart; while it holds, even the right password is refused. **Anyone who can reach the sign-in page can trigger the lock**, without knowing anything. It stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears it at once and says whether a lock was in force and until when.
 
@@ -150,7 +150,10 @@ Only your own browser needs the sign-in page: `/oauth/authorize`, the paths unde
 Two ceilings, each for the whole server and each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
 
 - **30 new sign-ins a minute.** Past it, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on.
-- **10 client metadata documents fetched a minute.** Past it, a client whose document the server has not cached is treated as unknown until the minute is over: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. A client whose document is cached needs no fetch and keeps working. A document stays cached as long as its publisher allows, between 30 seconds and a day. Claude Code's and ChatGPT's documents allow five minutes today, less than an access token's ten, so most refreshes need a fetch. **Ten requests a minute that name unknown clients are enough to fill the ceiling, and while they last, clients you approved cannot refresh or sign in.** Anyone who can reach the token endpoint can send them.
+- **10 client metadata documents fetched a minute.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
+  - The server keeps a fetched document for at least an hour, or longer if its publisher allows, up to a day. So a refresh every ten minutes needs no fetch, and **a client that changes its own document is seen within the hour**.
+  - While the ceiling is full, a client whose document has run out of that hour gets the last good copy the server fetched, if that copy is no more than a day old. A copy is never used in place of a fetch that failed, and a document found removed is forgotten.
+  - A flood that lasts longer than a day can still stop a client you approved, until one of its fetches gets through.
 
 With dynamic registration on, a third ceiling allows 8 registrations a minute; past it, registration answers `429`.
 
