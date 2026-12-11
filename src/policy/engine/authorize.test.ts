@@ -317,14 +317,18 @@ describe("authorize: confirmation in full-confirm", () => {
   });
 
   it("never counts a forged confirm argument as a confirmation", async () => {
-    const forged: PolicyCall = {
-      ...buildRequest({ auth: confirmTier }),
-      args: { kind: "cli", positionals: [], flags: { confirm: "true", yes: true } },
+    const flags = { confirm: "true", yes: true } as const;
+    const uncatalogued: PolicyCall = {
+      ...buildRequest({ auth: confirmTier, operation: parseOperationAddress("cli:prune-all") }),
+      args: { kind: "cli", positionals: [], flags },
     };
+    const catalogued: PolicyCall = { ...uncatalogued, operation: OPERATION };
 
-    const decision = await authorize(forged, destructive);
+    const unconfirmed = await authorize(uncatalogued, destructive);
+    const refused = await authorize(catalogued, destructive);
 
-    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+    expect(unconfirmed).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+    expect(refused).toMatchObject({ allowed: false, reason: "arguments_refused" });
   });
 
   it("still asks the human when the arguments claim confirmation", async () => {
@@ -509,10 +513,8 @@ function callAt(
 const NOT_PLAIN: ReadonlyArray<readonly [string, CliFlags]> = [
   ["--interrupt", { interrupt: true }],
   ["--type worker_done", { type: "worker_done", outcome: "succeeded" }],
-  ["--body-file", { "body-file": "notes.md" }],
   ["--file", { item: "1", file: ["notes.md"] }],
   ["--payload", { payload: "{}" }],
-  ["an unknown flag", { "not-a-flag": "x" }],
 ];
 
 describe("authorize: the class of a call comes from its operation and its arguments", () => {
@@ -579,7 +581,7 @@ describe("authorize: the class of a call comes from its operation and its argume
 
     expect(await authorize(plain, CHECKED_IN)).toMatchObject({ allowed: true });
     expect(await authorize(now, CHECKED_IN)).toMatchObject({ reason: "tier" });
-    expect(await authorize(unmapped, CHECKED_IN)).toMatchObject({ reason: "tier" });
+    expect(await authorize(unmapped, CHECKED_IN)).toMatchObject({ reason: "arguments_refused" });
   });
 
   it("decides RPC arguments by the stricter class", async () => {

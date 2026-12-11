@@ -389,12 +389,12 @@ describe("AuditedPolicyGate.execute: refusals", () => {
 
   it("runs a call whose positional arguments name no other known operation", async () => {
     const lookup: ClassificationLookup = {
-      lookup: (address) => (address.name === "worktree rm" ? "destructive" : undefined),
+      lookup: (address) => (address.name === "agent show" ? "read" : undefined),
       argumentRule: () => undefined,
     };
     const { gate, backend } = buildHarness({ lookup });
     const call = buildCall({
-      operation: parseOperationAddress("cli:worktree rm"),
+      operation: parseOperationAddress("cli:agent show"),
       args: { kind: "cli", positionals: ["feature-x"], flags: {} },
     });
 

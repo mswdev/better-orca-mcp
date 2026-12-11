@@ -14,6 +14,9 @@ describe("POLICY_DENIAL_REASONS", () => {
         "confirmation_unavailable",
         "confirmation_pending",
         "sandbox_destructive",
+        "arguments_refused",
+        "uncatalogued_over_http",
+        "local_path_over_http",
       ]),
     );
   });

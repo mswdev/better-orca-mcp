@@ -30,6 +30,23 @@ export const POLICY_DENIAL_REASONS = [
   "confirmation_pending",
   /** A sandbox script asked for a `destructive` operation in the `full-confirm` tier. */
   "sandbox_destructive",
+  /**
+   * The call's arguments do not fit the command at the pinned Orca release: an unknown flag, a
+   * flag that selects a target or that the backend sets, a value of the wrong kind, positionals Orca
+   * would hand to another command, or a flag that opens a path on this server for a paired target.
+   */
+  "arguments_refused",
+  /**
+   * The pinned catalog has no such command, so nothing shows that it does not act on this server's
+   * own machine; refused over HTTP in every tier.
+   */
+  "uncatalogued_over_http",
+  /**
+   * The call makes the CLI open a path on the machine running this server (a local-path flag, or a
+   * positional that fills one); refused over HTTP in every tier, because that machine holds the
+   * server's pairing and OAuth stores.
+   */
+  "local_path_over_http",
 ] as const;
 
 /** One of {@link POLICY_DENIAL_REASONS}. */
