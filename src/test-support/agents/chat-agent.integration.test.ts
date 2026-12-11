@@ -8,9 +8,11 @@ import {
   STUB_DIRECTIVES,
   waitForAgentRow,
 } from "./stub-agents.js";
+import { waitFor } from "./wait-for.js";
 import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
-/** Exit code of `agent wait` when its timeout ran out (`orca agent wait --help`). */
+/** Exit codes of `agent wait` (`orca agent wait --help`): 0 only for done, 2 for a timeout. */
+const WAIT_DONE_EXIT_CODE = 0;
 const WAIT_TIMED_OUT_EXIT_CODE = 2;
 /** Seconds `agent wait` may take for a turn the stub ends at once. */
 const WAIT_FOR_DONE_SECONDS = 30;
@@ -30,6 +32,12 @@ interface WaitResult {
   blockedOn?: string;
 }
 
+/** The parts of a chat's `agent read` the tests read. */
+interface ChatRead {
+  source: string;
+  entries: Array<{ kind: string; role?: string; text?: string }>;
+}
+
 /** Sends a chat message; each call is its own CLI process. */
 function sendToChat(sessionId: string, text: string): Promise<HarnessAnswer<SendReceipt>> {
   return onHarness<SendReceipt>(["agent", "send", sessionId, text]);
@@ -38,6 +46,17 @@ function sendToChat(sessionId: string, text: string): Promise<HarnessAnswer<Send
 /** Waits on one request in a new CLI process, apart from the one that sent it. */
 function waitOnRequest(requestId: string, seconds: number): Promise<HarnessAnswer<WaitResult>> {
   return onHarness<WaitResult>(["agent", "wait", requestId, `--timeout=${seconds}`]);
+}
+
+/** Reads the chat until its last entry is the error row Orca adds for a failed or stopped turn. */
+function readUntilError(sessionId: string): Promise<HarnessAnswer<ChatRead>> {
+  return waitFor(
+    async () => {
+      const read = await onHarness<ChatRead>(["agent", "read", sessionId]);
+      return read.envelope.result?.entries.at(-1)?.kind === "error" ? read : undefined;
+    },
+    { waitingFor: `agent read to end ${sessionId} with an error entry` },
+  );
 }
 
 describe("chat stub agent", () => {
@@ -67,7 +86,7 @@ describe("chat stub agent", () => {
     recordEnvelope("agent-wait-done", wait);
     recordEnvelope("agent-read-chat", read);
     expect(requireResult(wait)).toMatchObject({ status: "done", outcome: "success" });
-    expect(wait.exitCode).toBe(0);
+    expect(wait.exitCode).toBe(WAIT_DONE_EXIT_CODE);
     expect(requireResult(read)).toMatchObject({ source: "chat", kind: "chat" });
     expect(JSON.stringify(requireResult(read))).toContain("Stub reply: second chat message");
   });
@@ -92,5 +111,24 @@ describe("chat stub agent", () => {
       blockedOn: scenario.blockedOn,
     });
     expect(wait.exitCode).toBe(WAIT_TIMED_OUT_EXIT_CODE);
+  });
+  it.each([
+    { ending: "failed", directive: STUB_DIRECTIVES.fail, error: "Stub turn failed on purpose." },
+    { ending: "aborted", directive: STUB_DIRECTIVES.abort, error: "Stub run aborted on purpose." },
+  ])("reports a turn that $ending as a failure to wait, list and read", async (scenario) => {
+    const chat = await launchChatStub({ name: `chat-${scenario.ending}` });
+    const send = await sendToChat(chat.sessionId, `please ${scenario.directive}`);
+
+    const wait = await waitOnRequest(requireResult(send).receipt.requestId, WAIT_FOR_DONE_SECONDS);
+    const row = await waitForAgentRow(chat.sessionId, "done");
+    const read = await readUntilError(chat.sessionId);
+
+    recordEnvelope(`agent-wait-${scenario.ending}`, wait);
+    recordEnvelope(`agent-list-chat-${scenario.ending}`, await onHarness(["agent", "list"]));
+    recordEnvelope(`agent-read-chat-${scenario.ending}`, read);
+    expect(requireResult(wait)).toMatchObject({ status: "done", outcome: "failure" });
+    expect(wait.exitCode).toBe(WAIT_DONE_EXIT_CODE);
+    expect(row.lastAssistantMessage).toBe(scenario.error);
+    expect(requireResult(read).entries.at(-1)).toEqual({ kind: "error", text: scenario.error });
   });
 });

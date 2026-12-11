@@ -16,7 +16,8 @@ export const HARNESS_PROJECT_PATH = "/home/orca/project";
 
 /**
  * Prompt words the stubs act on (see `integration/agents/*.ts`). Put one anywhere in a prompt.
- * The terminal stub knows all five; the chat stub knows `permission`, `question` and `fail`.
+ * The terminal stub knows all but `abort`; the chat stub knows `permission`, `question`, `fail`
+ * and `abort`.
  */
 export const STUB_DIRECTIVES = {
   /** Ask for a tool permission and wait. Terminal: the next raw input answers it. */
@@ -25,8 +26,10 @@ export const STUB_DIRECTIVES = {
   question: "stub:question",
   /** Terminal only: stay working until the next raw input. */
   busy: "stub:busy",
-  /** End the turn as a failure. */
+  /** End the turn as a failure: a hook `StopFailure`, or a chat error result (an API error). */
   fail: "stub:fail",
+  /** Chat only: end the turn as a run cut short (`error_during_execution`, with its errors). */
+  abort: "stub:abort",
   /** Terminal only: end the session and exit with status 0. */
   exit: "stub:exit",
 } as const;

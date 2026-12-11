@@ -37,16 +37,38 @@ function refuseOutsideHarnessServer(): void {
 
 refuseOutsideHarnessServer();
 
-
 /** Prompt words that change a turn. Anything else gets an immediate reply. */
 const DIRECTIVES = {
   /** Ask Orca for a tool permission and wait for its answer. */
   permission: "stub:permission",
   /** Ask the person a question (Claude's AskUserQuestion tool) and wait for the answer. */
   question: "stub:question",
-  /** End the turn as a failure. */
+  /** End the turn with an error result, as Claude reports an API error. */
   fail: "stub:fail",
+  /** End the turn as an aborted run (`error_during_execution`). */
+  abort: "stub:abort",
 } as const;
+
+/** How a turn ends. */
+type TurnEnding = "success" | "failure" | "aborted";
+
+/**
+ * The result frame's fields for each ending. Claude reports an API error with the `success`
+ * subtype and `is_error` (Orca: `claudeResultFailure` in
+ * `src/main/claude/structured/launch/claude-structured-provider-fallback.ts`), and a run cut short
+ * with `error_during_execution` and its `errors`, as Orca's own chat scenario does
+ * (`src/main/wsl/orcad/__tests__/wsl-orcad-chat-scenario.ts`). Orca reads both as a failed turn
+ * and shows the `errors` text, or else the `result` text, as the turn's error.
+ */
+const RESULT_FIELDS: Record<TurnEnding, Frame> = {
+  success: { subtype: "success", is_error: false },
+  failure: { subtype: "success", is_error: true },
+  aborted: {
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: ["Stub run aborted on purpose."],
+  },
+};
 
 /** The one model this stub offers, in the shape of Claude's model listing. */
 const STUB_MODELS = [{ value: "sonnet", displayName: "Stub Sonnet", description: "Stub model" }];
@@ -105,13 +127,12 @@ function assistantFrame(content: Frame[], stopReason: string): Frame {
 }
 
 /** Ends the current turn with a text reply and a result frame. */
-function finishTurn(reply: string, isError = false): void {
+function finishTurn(reply: string, ending: TurnEnding = "success"): void {
   emit(assistantFrame([{ type: "text", text: reply }], "end_turn"));
   emit(
     sessionFrame({
       type: "result",
-      subtype: isError ? "error_during_execution" : "success",
-      is_error: isError,
+      ...RESULT_FIELDS[ending],
       duration_ms: STUB_DURATION_MS,
       duration_api_ms: STUB_DURATION_MS,
       num_turns: STUB_TURN_COUNT,
@@ -182,7 +203,11 @@ function receiveUserMessage(frame: Frame): void {
     return;
   }
   if (text.includes(DIRECTIVES.fail)) {
-    finishTurn("Stub turn failed on purpose.", true);
+    finishTurn("Stub turn failed on purpose.", "failure");
+    return;
+  }
+  if (text.includes(DIRECTIVES.abort)) {
+    finishTurn("Stub run aborted on purpose.", "aborted");
     return;
   }
   finishTurn(`Stub reply: ${text}`);
