@@ -499,7 +499,15 @@ describe("AuditedPolicyGate.execute: order of steps", () => {
 });
 
 describe("AuditedPolicyGate.authorize", () => {
-  it("decides without recording or routing", async () => {
+  /** A request at the message tier, which refuses `write`. */
+  function messageTierRequest(args?: PolicyCall["args"]) {
+    const { args: _unused, ...request } = buildCall({
+      auth: { scheme: "stdio", clientId: "stdio", tier: "message" },
+    });
+    return args === undefined ? request : { ...request, args };
+  }
+
+  it("allows without recording or routing, because the call that follows records itself", async () => {
     const { gate, router, audit } = buildHarness({ lookup: lookupAnswering("write") });
 
     const decision = await gate.authorize(buildCall());
@@ -507,5 +515,44 @@ describe("AuditedPolicyGate.authorize", () => {
     expect(decision).toEqual({ allowed: true, operationClass: "write", confirmedByHuman: false });
     expect(router.routes).toEqual([]);
     expect(audit.events).toEqual([]);
+  });
+
+  it("records a denial as one decision event, with the arguments given", async () => {
+    const { gate, router, audit } = buildHarness({ lookup: lookupAnswering("write") });
+    const args = { kind: "cli", positionals: [], flags: { limit: "5" } } as const;
+
+    const decision = await gate.authorize(messageTierRequest(args));
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+    expect(router.routes).toEqual([]);
+    expect(audit.events).toEqual([
+      {
+        kind: "decision",
+        time: STARTED_AT,
+        call: { ...AUDITED_CALL, auth: { scheme: "stdio", clientId: "stdio", tier: "message" } },
+        decision,
+        args,
+      },
+    ]);
+  });
+
+  it("records a denial made without arguments with no arguments", async () => {
+    const { gate, audit } = buildHarness({ lookup: lookupAnswering("write") });
+
+    await gate.authorize(messageTierRequest());
+
+    expect(audit.events).toHaveLength(1);
+    expect(audit.events[0]).not.toHaveProperty("args");
+  });
+
+  it("keeps the denial when the audit sink cannot record it", async () => {
+    const { gate } = buildHarness({
+      lookup: lookupAnswering("write"),
+      audit: new RecordingAuditSink("decision"),
+    });
+
+    const decision = await gate.authorize(messageTierRequest());
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tier" });
   });
 });

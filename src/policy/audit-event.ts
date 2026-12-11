@@ -35,8 +35,11 @@ export interface AuditDecisionEvent {
   readonly call: AuditedCall;
   /** The decision, including the denial reason. */
   readonly decision: PolicyDecision;
-  /** The call's arguments, raw: the audit log redacts and bounds them before writing. */
-  readonly args: BackendArgs;
+  /**
+   * The call's arguments, raw: the audit log redacts and bounds them before writing. Absent for a
+   * denial made before the call's arguments were known (`PolicyGate.authorize` without them).
+   */
+  readonly args?: BackendArgs;
 }
 
 /** A call finished, or failed before the gate could decide. */

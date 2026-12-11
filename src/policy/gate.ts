@@ -118,7 +118,9 @@ export type PolicyExecution =
 export interface PolicyGate {
   /**
    * Decides whether a request may run, asking the human through `request.confirm` when the
-   * tier requires it. Does not call any backend and records nothing.
+   * tier requires it. Does not call any backend. A denial is recorded in the audit log with the
+   * arguments given; an allowance is not, because the call that follows through `execute` records
+   * its own decision.
    *
    * @param request - Caller, transport, origin, target and operation, and the call's arguments
    *   when they are known.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AuditEvent } from "../../policy/audit-event.js";
 import { TIERS, TRANSPORT_MODES } from "../../policy/tier.js";
 import {
   loadRecordedResult,
@@ -356,21 +357,18 @@ describe("orca_agent_send through the real policy gate", () => {
 });
 
 describe("orca_agent_send: a terminal agent at the message and observe tiers", () => {
-  /** Mails the terminal agent through the real gate at a tier. */
+  /** Mails the terminal agent through the real gate at a tier, recording the audit events. */
   async function mailAt(tier: "message" | "observe") {
     const backend = backendByOperation({
       ...inventoryData([terminalAgent()]),
       "orchestration send": MAIL_SENT,
     });
-    const setup = {
-      tools: [ORCA_AGENT_SEND_TOOL],
-      gate: realGateAt(tier, backend),
-      targets: TARGETS,
-      tier,
-    };
+    const events: AuditEvent[] = [];
+    const gate = realGateAt(tier, backend, events);
+    const setup = { tools: [ORCA_AGENT_SEND_TOOL], gate, targets: TARGETS, tier };
     const input = { target: "alpha", agent: TERMINAL_REFERENCE, message: "hello" };
     const result = await callToolOnce(setup, ORCA_AGENT_SEND_TOOL_NAME, input);
-    return { result, backend };
+    return { result, backend, events };
   }
 
   it("lets a message-tier caller mail a terminal agent", async () => {
@@ -382,12 +380,19 @@ describe("orca_agent_send: a terminal agent at the message and observe tiers", (
     );
   });
 
-  it("refuses an observe-tier caller and sends nothing", async () => {
-    const { result, backend } = await mailAt("observe");
+  it("refuses an observe-tier caller, sends nothing and audits the refusal with its arguments", async () => {
+    const { result, backend, events } = await mailAt("observe");
 
     expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "tier" });
     expect(backend.requests.map((request) => request.operation.name)).not.toContain(
       "orchestration send",
     );
+    const refusal = events.find(
+      (event) => event.kind === "decision" && event.call.operation.name === "orchestration send",
+    );
+    expect(refusal).toMatchObject({
+      decision: { allowed: false, reason: "tier", operationClass: "message" },
+      args: { flags: { to: TERMINAL_HANDLE } },
+    });
   });
 });

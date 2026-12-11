@@ -5,6 +5,7 @@
  */
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
 import type { Tier } from "../../policy/tier.js";
@@ -150,9 +151,14 @@ export function inventoryData(agents: readonly AgentRows[]): Record<string, unkn
  *
  * @param tier - The server's tier.
  * @param backend - The backend every allowed call reaches.
+ * @param events - Receives every audit event the gate records; a fresh list by default.
  * @returns The gate.
  */
-export function realGateAt(tier: Tier, backend: FakeBackend): AuditedPolicyGate {
+export function realGateAt(
+  tier: Tier,
+  backend: FakeBackend,
+  events: AuditEvent[] = [],
+): AuditedPolicyGate {
   return new AuditedPolicyGate({
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
@@ -161,7 +167,11 @@ export function realGateAt(tier: Tier, backend: FakeBackend): AuditedPolicyGate 
       ORCA_MCP_DENY: undefined,
     }),
     router: backend,
-    audit: { record: async () => undefined },
+    audit: {
+      record: async (event) => {
+        events.push(event);
+      },
+    },
   });
 }
 

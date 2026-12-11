@@ -6,8 +6,8 @@
  * allow the action is refused before any of those reads. Where the class depends on the call's
  * arguments (`orchestration send`, `agent send`), the tool asks once it knows them, after its
  * reads and before anything is sent. The action itself still goes through `callGated`, which
- * authorizes again and records its decision. A denial here is not audited:
- * `PolicyGate.authorize` records nothing.
+ * authorizes again and records its decision. The gate records a denial here too, with the
+ * arguments given; an allowance here records nothing.
  */
 import type { CliArgs } from "../../backend/request.js";
 import type { Target } from "../../fleet/target.js";
@@ -61,7 +61,7 @@ function argsOf(request: AuthorizationRequest): CliArgs | GatedRefusal | undefin
 
 /**
  * Asks the policy gate whether the operation may run on the target with the given input, for
- * this caller. Calls no backend and records nothing. Tools pass no confirmation prompt, so
+ * this caller. Calls no backend; the gate records a denial. Tools pass no confirmation prompt, so
  * an operation the tier would have a human confirm is denied here as it would be in `callGated`.
  *
  * @param caller - Who is calling, for which tool.
