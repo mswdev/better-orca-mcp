@@ -437,7 +437,6 @@ export const PENDING_RPC_METHODS: readonly string[] = [
   "layout.startWslHeldPanes",
   "layout.subscribe",
   "layout.unsubscribe",
-  "linear.updateIssue",
   "linkPreview.get",
   "managedRuntime.cancel",
   "managedRuntime.install",
