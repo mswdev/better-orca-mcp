@@ -1,0 +1,72 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=unknown-<hex-1>",
+    "--setup=skip",
+    "--no-parent",
+    "--agent=claude",
+    "--surface=terminal"
+  ],
+  "envelope": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "agent_session_operation_unknown",
+      "message": "Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted.",
+      "data": {
+        "launchOutcome": "unknown",
+        "retrySafe": true,
+        "operationId": "<operation-1>",
+        "launchRequest": {
+          "target": {
+            "kind": "create-worktree",
+            "create": {
+              "repo": "id:<uuid-1>",
+              "name": "unknown-<hex-1>",
+              "displayName": "unknown-<hex-1>",
+              "displayNameKind": "user",
+              "runHooks": false,
+              "activate": false,
+              "setupDecision": "skip",
+              "noParent": true,
+              "cliProvenanceRequest": {}
+            }
+          },
+          "presentation": "background",
+          "agent": "claude",
+          "surface": "terminal",
+          "operationId": "<operation-1>",
+          "launchSource": "cli"
+        },
+        "recoveryCommand": [
+          "orca-ide",
+          "worktree",
+          "create",
+          "--repo=id:<uuid-1>",
+          "--name=unknown-<hex-1>",
+          "--setup=skip",
+          "--no-parent",
+          "--agent=claude",
+          "--surface=terminal",
+          "--environment",
+          "harness",
+          "--json",
+          "--retry-launch",
+          "<operation-1>"
+        ],
+        "nextSteps": [
+          "Re-issue the exact same command from the same directory against the same execution host with --retry-launch <operation-1>. Keep that ID on every retry; never retry as a fresh launch.",
+          "If replay reports an unknown or expired outcome, inspect the workspace and agent without sending input before deciding what to do."
+        ],
+        "cause": "agent_session_operation_unknown"
+      }
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  },
+  "exitCode": 1
+}

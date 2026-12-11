@@ -1,0 +1,38 @@
+{
+  "command": "orca agent launch",
+  "args": [
+    "agent",
+    "launch",
+    "--agent=claude",
+    "--worktree=id:<uuid-1>::/home/orca/orca/workspaces/project/existing-terminal-<hex-1>",
+    "--surface=terminal",
+    "--prompt=launched on the terminal surface"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "outcome": {
+        "kind": "terminal",
+        "handle": "term_<uuid-3>",
+        "paneKey": "<uuid-4>:<uuid-5>"
+      },
+      "worktreeId": "<uuid-1>::/home/orca/orca/workspaces/project/existing-terminal-<hex-1>",
+      "receipt": {
+        "mode": "terminal",
+        "preferred": "terminal",
+        "reason": "requested",
+        "detail": "Started a terminal agent, as requested."
+      },
+      "prompt": {
+        "delivery": "submit",
+        "outcome": "handed-to-terminal"
+      },
+      "operationId": "<operation-1>"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-6>"
+    }
+  },
+  "exitCode": 0
+}

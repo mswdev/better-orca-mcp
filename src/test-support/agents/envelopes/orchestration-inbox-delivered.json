@@ -1,0 +1,39 @@
+{
+  "command": "orca orchestration inbox",
+  "args": ["orchestration", "inbox", "--terminal=term_<uuid-1>", "--full"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "messages": [
+        {
+          "id": "msg_<hex-1>",
+          "run_id": "run_unbound",
+          "delivery_contract": "current_delivery",
+          "from_handle": "better-orca-mcp",
+          "to_handle": "term_<uuid-1>",
+          "subject": "pointer-<hex-2>",
+          "body": "BODY-MARKER: never typed",
+          "type": "status",
+          "priority": "normal",
+          "thread_id": null,
+          "payload": null,
+          "read": 0,
+          "sequence": 1,
+          "created_at": "<iso-time>",
+          "delivered_at": "<iso-time>",
+          "sender_pane_key": null,
+          "pointer_enter_pending": 0,
+          "pointer_pty_id": null,
+          "pointer_process_incarnation": null,
+          "whole_offer_operation_id": null
+        }
+      ],
+      "count": 1
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 0
+}

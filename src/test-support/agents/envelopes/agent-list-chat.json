@@ -1,0 +1,35 @@
+{
+  "command": "orca agent list",
+  "args": ["agent", "list"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "agents": [
+        {
+          "orcaSessionId": "<uuid-2>",
+          "kind": "chat",
+          "agent": "claude",
+          "state": "done",
+          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/chat-listed-<hex-1>",
+          "workspace": "chat-listed-<hex-1>",
+          "repo": "project",
+          "hostId": "local",
+          "paneKey": "structured-agent-session-<uuid-2>:<uuid-4>",
+          "title": "hello chat",
+          "lastAssistantMessage": "Stub reply: hello chat",
+          "updatedAt": "<epoch-ms>"
+        }
+      ],
+      "truncated": false,
+      "hostScope": {
+        "hostIds": ["local"],
+        "omittedHostIds": []
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-5>"
+    }
+  },
+  "exitCode": 0
+}

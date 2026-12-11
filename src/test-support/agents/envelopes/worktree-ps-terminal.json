@@ -1,0 +1,168 @@
+{
+  "command": "orca worktree ps",
+  "args": ["worktree", "ps"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "worktrees": [
+        {
+          "workspaceKind": "git",
+          "worktreeId": "<uuid-2>::/home/orca/orca/workspaces/project/listed-<hex-1>",
+          "repoId": "<uuid-2>",
+          "hostId": "local",
+          "identity": {
+            "key": "wt2:local:<uuid-3>",
+            "executionHostId": "local",
+            "instanceId": "<uuid-3>"
+          },
+          "terminalPlatform": "linux",
+          "repo": "project",
+          "path": "/home/orca/orca/workspaces/project/listed-<hex-1>",
+          "branch": "refs/heads/listed-<hex-1>",
+          "isArchived": false,
+          "isMainWorktree": false,
+          "hasHostSidebarActivity": true,
+          "defaultBranch": false,
+          "cliCreated": true,
+          "worktreeInstanceId": "<uuid-3>",
+          "parentWorktreeId": null,
+          "childWorktreeIds": [],
+          "workspaceLineage": null,
+          "displayName": "listed-<hex-1>",
+          "workspaceStatus": "in-progress",
+          "sortOrder": "<epoch-ms>",
+          "lastActivityAt": "<epoch-ms>",
+          "createdAt": "<epoch-ms>",
+          "creatorProvenance": {
+            "kind": "paired-device",
+            "deviceId": "<uuid-4>"
+          },
+          "linkedIssue": null,
+          "linkedPR": null,
+          "linkedLinearIssue": null,
+          "linkedGitLabMR": null,
+          "linkedGitLabIssue": null,
+          "linkedItems": [],
+          "comment": "",
+          "isPinned": false,
+          "isActive": false,
+          "unread": false,
+          "liveTerminalCount": 1,
+          "hasAttachedPty": true,
+          "unverifiableTerminalCount": 0,
+          "lastOutputAt": "<epoch-ms>",
+          "preview": "<hex-2>/orca-agent-view' '--dangerously-skip-permissions'\n[stub-agent] ready (decoded) \"<uuid-5>\"",
+          "status": "active",
+          "agents": [
+            {
+              "paneKey": "<uuid-6>:<uuid-7>",
+              "address": "term_<uuid-8>",
+              "orcaSessionId": "<uuid-9>",
+              "parentPaneKey": null,
+              "state": "done",
+              "agentType": "claude",
+              "prompt": "",
+              "taskTitle": null,
+              "displayName": null,
+              "lastAssistantMessage": null,
+              "toolName": null,
+              "toolInput": null,
+              "interrupted": false,
+              "mainAgent": {
+                "state": "done",
+                "stateStartedAt": "<epoch-ms>"
+              },
+              "stateStartedAt": "<epoch-ms>",
+              "updatedAt": "<epoch-ms>",
+              "hasLivePty": true,
+              "programStatus": {
+                "state": "idle",
+                "observedAt": "<epoch-ms>"
+              }
+            }
+          ],
+          "sidebarStatus": "done",
+          "terminalVerdict": "live",
+          "environment": {
+            "id": "<uuid-10>",
+            "name": "harness"
+          },
+          "parent": null,
+          "address": {
+            "environment": "<uuid-10>",
+            "worktree": "identity:wt2:local:<uuid-3>",
+            "line": "--environment <uuid-10> --worktree identity:wt2:local:<uuid-3>"
+          }
+        },
+        {
+          "workspaceKind": "git",
+          "worktreeId": "<uuid-2>::/home/orca/project",
+          "repoId": "<uuid-2>",
+          "hostId": "local",
+          "identity": {
+            "key": "wt2:local:<uuid-11>",
+            "executionHostId": "local",
+            "instanceId": "<uuid-11>"
+          },
+          "terminalPlatform": "linux",
+          "repo": "project",
+          "path": "/home/orca/project",
+          "branch": "refs/heads/main",
+          "isArchived": false,
+          "isMainWorktree": true,
+          "hasHostSidebarActivity": false,
+          "defaultBranch": true,
+          "worktreeInstanceId": "<uuid-11>",
+          "parentWorktreeId": null,
+          "childWorktreeIds": [],
+          "workspaceLineage": null,
+          "displayName": "main",
+          "workspaceStatus": "in-progress",
+          "sortOrder": "<epoch-ms>",
+          "lastActivityAt": 0,
+          "linkedIssue": null,
+          "linkedPR": null,
+          "linkedLinearIssue": null,
+          "linkedGitLabMR": null,
+          "linkedGitLabIssue": null,
+          "linkedItems": [],
+          "comment": "",
+          "isPinned": false,
+          "isActive": false,
+          "unread": false,
+          "liveTerminalCount": 0,
+          "hasAttachedPty": false,
+          "unverifiableTerminalCount": 0,
+          "lastOutputAt": null,
+          "preview": "",
+          "status": "inactive",
+          "agents": [],
+          "sidebarStatus": "inactive",
+          "terminalVerdict": "none",
+          "environment": {
+            "id": "<uuid-10>",
+            "name": "harness"
+          },
+          "parent": null,
+          "address": {
+            "environment": "<uuid-10>",
+            "worktree": "identity:wt2:local:<uuid-11>",
+            "line": "--environment <uuid-10> --worktree identity:wt2:local:<uuid-11>"
+          }
+        }
+      ],
+      "hostScope": {
+        "hostIds": ["local"],
+        "omittedHostIds": []
+      },
+      "totalCount": 2,
+      "truncated": false,
+      "installationId": "<uuid-12>"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-13>"
+    }
+  },
+  "exitCode": 0
+}

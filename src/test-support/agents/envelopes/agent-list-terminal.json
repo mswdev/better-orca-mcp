@@ -1,0 +1,35 @@
+{
+  "command": "orca agent list",
+  "args": ["agent", "list"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "agents": [
+        {
+          "orcaSessionId": "<uuid-2>",
+          "kind": "terminal",
+          "agent": "claude",
+          "state": "done",
+          "worktreeId": "<uuid-3>::/home/orca/orca/workspaces/project/listed-<hex-1>",
+          "workspace": "listed-<hex-1>",
+          "repo": "project",
+          "hostId": "local",
+          "paneKey": "<uuid-4>:<uuid-5>",
+          "title": null,
+          "lastAssistantMessage": null,
+          "updatedAt": "<epoch-ms>"
+        }
+      ],
+      "truncated": false,
+      "hostScope": {
+        "hostIds": ["local"],
+        "omittedHostIds": []
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-6>"
+    }
+  },
+  "exitCode": 0
+}

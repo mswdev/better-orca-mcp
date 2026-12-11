@@ -1,0 +1,32 @@
+{
+  "command": "orca terminal read",
+  "args": ["terminal", "read", "--terminal=term_<uuid-1>"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "terminal": {
+        "handle": "term_<uuid-1>",
+        "status": "running",
+        "tail": [
+          "<hex-1>/orca-agent-view' '--dangerously-skip-permissions'",
+          "[stub-agent] ready (decoded) \"<uuid-3>\"",
+          "[stub-agent] typed (decoded) \"\\u001b[200~hello from terminal send\\u001b[201~\"",
+          "[stub-agent] typed (decoded) \"\\r\"",
+          "[stub-agent] prompt (decoded) \"hello from terminal send\""
+        ],
+        "truncated": false,
+        "limited": false,
+        "oldestCursor": "0",
+        "nextCursor": "5",
+        "latestCursor": "5",
+        "returnedLineCount": 5,
+        "source": "stream"
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

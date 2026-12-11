@@ -1,0 +1,29 @@
+{
+  "command": "orca agent models",
+  "args": ["agent", "models", "--agent=claude"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "agent": "claude",
+      "origin": "probe",
+      "models": [
+        {
+          "id": "sonnet",
+          "label": "Stub Sonnet",
+          "description": "Stub model",
+          "isDefault": false,
+          "efforts": [],
+          "effortsKnown": false
+        }
+      ],
+      "fetchedAt": "<epoch-ms>",
+      "listingNamesConfiguredModel": false,
+      "modelsDifferByWorkspace": true
+    },
+    "_meta": {
+      "runtimeId": "<uuid-2>"
+    }
+  },
+  "exitCode": 0
+}

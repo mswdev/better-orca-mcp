@@ -1,0 +1,32 @@
+{
+  "command": "orca agent read <uuid-1>",
+  "args": ["agent", "read", "<uuid-1>"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "orcaSessionId": "<uuid-1>",
+      "kind": "chat",
+      "agent": "claude",
+      "source": "chat",
+      "entries": [
+        {
+          "kind": "message",
+          "role": "user",
+          "text": "second chat message"
+        },
+        {
+          "kind": "message",
+          "role": "assistant",
+          "text": "Stub reply: second chat message"
+        }
+      ],
+      "limited": false,
+      "state": "done"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 0
+}

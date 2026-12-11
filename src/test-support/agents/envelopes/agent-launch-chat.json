@@ -1,0 +1,40 @@
+{
+  "command": "orca agent launch",
+  "args": [
+    "agent",
+    "launch",
+    "--agent=claude",
+    "--worktree=id:<uuid-1>::/home/orca/orca/workspaces/project/existing-chat-<hex-1>",
+    "--surface=chat",
+    "--prompt=launched on the chat surface"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "outcome": {
+        "kind": "structured",
+        "sessionId": "<uuid-3>",
+        "handle": "structured-agent-session-<uuid-3>",
+        "tabId": "structured-agent-session-<uuid-3>"
+      },
+      "worktreeId": "<uuid-1>::/home/orca/orca/workspaces/project/existing-chat-<hex-1>",
+      "receipt": {
+        "mode": "structured",
+        "preferred": "structured",
+        "reason": "requested",
+        "detail": "Started a structured chat session, as requested."
+      },
+      "prompt": {
+        "delivery": "submit",
+        "outcome": "journaled",
+        "messageId": "<operation-1>"
+      },
+      "operationId": "<operation-2>"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

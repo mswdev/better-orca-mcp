@@ -1,0 +1,19 @@
+{
+  "command": "orca terminal send",
+  "args": ["terminal", "send", "--terminal=term_<uuid-1>", "--text=refused prompt", "--enter"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": false,
+    "error": {
+      "code": "agent_prompt_blocked",
+      "message": "agent_prompt_blocked The agent is showing a permission or trust prompt; a person answers it with separate --text and --enter sends, and another agent never answers it.",
+      "data": {
+        "effectsApplied": false
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 1
+}

@@ -1,0 +1,47 @@
+{
+  "command": "orca search <search-token>",
+  "args": ["search", "<search-token>", "--limit=2", "--cursor=ss2.[redacted]"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "kind": "results",
+      "hits": [
+        {
+          "agent": "claude",
+          "sessionId": "<uuid-2>",
+          "title": "<search-token> prompt 0",
+          "cwd": "/home/orca/orca/workspaces/project/search-<hex-1>",
+          "branch": null,
+          "updatedAt": "<iso-time>",
+          "messageCount": 2,
+          "score": 2.811885004603544,
+          "evidence": {
+            "snippet": "[[<search-token>]] prompt 0",
+            "role": "user",
+            "timestamp": "<iso-time>"
+          },
+          "source": {
+            "presence": "present"
+          }
+        }
+      ],
+      "page": {
+        "cursor": null,
+        "hasMore": false
+      },
+      "generation": 42,
+      "truncated": {
+        "candidates": false,
+        "snippets": 0,
+        "query": false,
+        "freshness": false
+      },
+      "durationMs": 0.7047909999964759
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 0
+}

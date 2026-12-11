@@ -1,0 +1,23 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=unknown-<hex-1>",
+    "--setup=skip",
+    "--no-parent"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": false,
+    "error": {
+      "code": "repo_not_found",
+      "message": "repo_not_found"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 1
+}

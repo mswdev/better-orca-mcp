@@ -1,0 +1,48 @@
+{
+  "command": "orca terminal send",
+  "args": [
+    "terminal",
+    "send",
+    "--terminal=term_<uuid-1>",
+    "--text=hello from terminal send",
+    "--enter"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "send": {
+        "handle": "term_<uuid-1>",
+        "accepted": true,
+        "bytesWritten": 37,
+        "prompt": {
+          "requestId": "<uuid-3>",
+          "stages": ["input_accepted"],
+          "provider": "claude",
+          "observation": "supported",
+          "processIncarnation": "<uuid-4>",
+          "generation": 5,
+          "baselineWorkingSequence": 0,
+          "baselineExplicitWorkingStartedAt": null,
+          "baselinePermissionSequence": 0,
+          "submit": {
+            "pastedAt": "<epoch-ms>",
+            "renderWait": "quiet",
+            "enteredAt": "<epoch-ms>"
+          }
+        }
+      },
+      "mutation": {
+        "requestId": "<uuid-3>",
+        "replayed": false
+      },
+      "warnings": [
+        "input was accepted, but no turn start was observed yet (a send without --wait-submit does not wait for one). Confirm delivery by reissuing the exact command with --retry-request <uuid-3> --wait-submit <seconds>; the same request ID observes this prompt instead of sending it again."
+      ]
+    },
+    "_meta": {
+      "runtimeId": "<uuid-5>"
+    }
+  },
+  "exitCode": 0
+}

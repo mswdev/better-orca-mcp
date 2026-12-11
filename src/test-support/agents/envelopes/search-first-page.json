@@ -1,0 +1,65 @@
+{
+  "command": "orca search <search-token>",
+  "args": ["search", "<search-token>", "--limit=2", "--fresh"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "kind": "results",
+      "hits": [
+        {
+          "agent": "claude",
+          "sessionId": "<uuid-2>",
+          "title": "<search-token> prompt 2",
+          "cwd": "/home/orca/orca/workspaces/project/search-<hex-1>",
+          "branch": null,
+          "updatedAt": "<iso-time>",
+          "messageCount": 2,
+          "score": 2.811885004603544,
+          "evidence": {
+            "snippet": "[[<search-token>]] prompt 2",
+            "role": "user",
+            "timestamp": "<iso-time>"
+          },
+          "source": {
+            "presence": "present"
+          }
+        },
+        {
+          "agent": "claude",
+          "sessionId": "<uuid-3>",
+          "title": "<search-token> prompt 1",
+          "cwd": "/home/orca/orca/workspaces/project/search-<hex-2>",
+          "branch": null,
+          "updatedAt": "<iso-time>",
+          "messageCount": 2,
+          "score": 2.811885004603544,
+          "evidence": {
+            "snippet": "[[<search-token>]] prompt 1",
+            "role": "user",
+            "timestamp": "<iso-time>"
+          },
+          "source": {
+            "presence": "present"
+          }
+        }
+      ],
+      "page": {
+        "cursor": "ss2.[redacted]",
+        "hasMore": true
+      },
+      "generation": 42,
+      "truncated": {
+        "candidates": false,
+        "snippets": 0,
+        "query": false,
+        "freshness": false
+      },
+      "durationMs": 3.5867920000018785
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

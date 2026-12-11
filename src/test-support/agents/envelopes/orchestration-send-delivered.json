@@ -1,0 +1,48 @@
+{
+  "command": "orca orchestration send",
+  "args": [
+    "orchestration",
+    "send",
+    "--to=term_<uuid-1>",
+    "--from=better-orca-mcp",
+    "--subject=pointer-<hex-1>",
+    "--body=BODY-MARKER: never typed",
+    "--full"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "message": {
+        "id": "msg_<hex-2>",
+        "run_id": "run_unbound",
+        "delivery_contract": "current_delivery",
+        "from_handle": "better-orca-mcp",
+        "to_handle": "term_<uuid-1>",
+        "subject": "pointer-<hex-1>",
+        "body": "BODY-MARKER: never typed",
+        "type": "status",
+        "priority": "normal",
+        "thread_id": null,
+        "payload": null,
+        "created_at": "<iso-time>",
+        "delivered_at": null
+      },
+      "warnings": [
+        {
+          "code": "legacy_terminal_recipient",
+          "recipient": "term_<uuid-1>",
+          "message": "term_<uuid-1> is a live terminal-only mailbox. Delivery is not durable after that terminal closes; prefer run:<id> or dispatch:<id>."
+        }
+      ],
+      "mutation": {
+        "requestId": "<uuid-3>",
+        "replayed": false
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

@@ -36,8 +36,22 @@ RUN apt-get update \
 COPY --from=orca-fetch /opt/orca /opt/orca
 COPY integration/server/entrypoint.sh /usr/local/bin/orca-harness-server
 RUN ln -s /opt/orca/bin/orca-ide /usr/local/bin/orca-ide
+# Stub agents (integration/agents): `claude` on PATH, run by Orca's bundled Node through a link
+# named `claude`. A profile settings seed turns session search on before the first `serve`.
+COPY integration/agents/claude /usr/local/bin/claude
+COPY integration/agents/terminal-agent.ts integration/agents/chat-agent.ts /opt/agent-stubs/
+# The stubs refuse to run unless both the variable and the file below are present.
+RUN mkdir /opt/agent-stubs/bin \
+  && ln -s /opt/orca/runtimes/node-*/bin/node /opt/agent-stubs/bin/claude \
+  && /opt/agent-stubs/bin/claude --version \
+  && touch /etc/better-orca-mcp-harness-server \
+  && install -d -o orca -g orca -m 0700 /home/orca/orca-data /home/orca/orca-data/profiles \
+    /home/orca/orca-data/profiles/local-default
+COPY --chown=orca:orca integration/agents/session-search-seed.json \
+  /home/orca/orca-data/profiles/local-default/orca-data.json
 USER orca
-ENV ORCA_USER_DATA_PATH=/home/orca/orca-data
+ENV ORCA_USER_DATA_PATH=/home/orca/orca-data \
+  BETTER_ORCA_MCP_HARNESS_SERVER=1
 ENTRYPOINT ["/usr/local/bin/orca-harness-server"]
 
 # --- Pure Orca client (CLI only) plus this repository, where integration tests run.

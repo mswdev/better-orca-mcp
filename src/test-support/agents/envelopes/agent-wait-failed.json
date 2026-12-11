@@ -1,0 +1,19 @@
+{
+  "command": "orca agent wait <uuid-1>",
+  "args": ["agent", "wait", "<uuid-1>", "--timeout=30"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "requestId": "<uuid-1>",
+      "orcaSessionId": "<uuid-3>",
+      "status": "done",
+      "turn": "own",
+      "outcome": "failure"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

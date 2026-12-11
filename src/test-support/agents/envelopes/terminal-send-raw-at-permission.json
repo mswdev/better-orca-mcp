@@ -1,0 +1,19 @@
+{
+  "command": "orca terminal send",
+  "args": ["terminal", "send", "--terminal=term_<uuid-1>", "--text=1"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "send": {
+        "handle": "term_<uuid-1>",
+        "accepted": true,
+        "bytesWritten": 1
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 0
+}

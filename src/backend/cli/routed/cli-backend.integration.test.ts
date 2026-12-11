@@ -9,6 +9,10 @@ import { isSelfOperation } from "../../../catalog/classification-lookup.js";
 import { loadEnv } from "../../../config/env.js";
 import { createLocalTarget, createPairedTarget, type Target } from "../../../fleet/target.js";
 import {
+  rememberWorktree,
+  removeCreatedWorktrees,
+} from "../../../test-support/agents/workspace-cleanup.js";
+import {
   assertInsideRunner,
   HARNESS_ENVIRONMENT_NAME,
   runOrcaJson,
@@ -228,19 +232,17 @@ describe("terminals on the harness server through the CLI backend", () => {
 });
 
 describe("worktree create on the harness server", () => {
-  const created: string[] = [];
-
+  // Removes the worktrees and their branches, so repeated runs on one server leave nothing.
   afterAll(async () => {
-    for (const path of created) {
-      await call(HARNESS, "worktree rm", { worktree: `path:${path}`, force: true }).catch(
-        () => undefined,
-      );
-    }
+    await removeCreatedWorktrees();
   });
 
-  /** The created worktree's path and parent. */
-  function createdWorktree(data: unknown): { path: string; parentWorktreeId: string | null } {
-    return (data as { worktree: { path: string; parentWorktreeId: string | null } }).worktree;
+  /** The created worktree's id and parent; the worktree is removed after this block. */
+  function createdWorktree(data: unknown): { id: string; parentWorktreeId: string | null } {
+    const worktree = (data as { worktree: { id: string; parentWorktreeId: string | null } })
+      .worktree;
+    rememberWorktree(worktree.id);
+    return worktree;
   }
 
   it("creates a worktree with the --no-parent the backend adds", async () => {
@@ -253,7 +255,6 @@ describe("worktree create on the harness server", () => {
     });
 
     const worktree = createdWorktree(result.data);
-    created.push(worktree.path);
     expect(worktree.parentWorktreeId).toBeNull();
   });
 
@@ -271,7 +272,6 @@ describe("worktree create on the harness server", () => {
 
     expect(raw.ok).toBe(true);
     const worktree = createdWorktree(raw.result);
-    created.push(worktree.path);
     expect(worktree.parentWorktreeId).toBeNull();
   });
 });
