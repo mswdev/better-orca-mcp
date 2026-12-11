@@ -1,0 +1,34 @@
+{
+  "command": "orca agent send <uuid-1> second chat message",
+  "args": ["agent", "send", "<uuid-1>", "second chat message"],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "status": "accepted",
+      "receipt": {
+        "v": 1,
+        "kind": "chat",
+        "orcaSessionId": "<uuid-1>",
+        "requestId": "<uuid-3>",
+        "delivery": "admitted_submitted",
+        "chat": {
+          "sessionId": "<uuid-1>",
+          "operationId": "<operation-1>",
+          "fingerprint": "<hex-1>",
+          "epoch": "<uuid-4>",
+          "fence": 1,
+          "commandFingerprint": "<hex-2>"
+        }
+      },
+      "mutation": {
+        "requestId": "<uuid-3>",
+        "replayed": false
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-5>"
+    }
+  },
+  "exitCode": 0
+}

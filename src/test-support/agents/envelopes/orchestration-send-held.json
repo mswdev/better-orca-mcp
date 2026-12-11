@@ -1,0 +1,53 @@
+{
+  "command": "orca orchestration send",
+  "args": [
+    "orchestration",
+    "send",
+    "--to=term_<uuid-1>",
+    "--from=better-orca-mcp",
+    "--subject=held-<hex-1>",
+    "--body=held body",
+    "--full"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "message": {
+        "id": "msg_<hex-2>",
+        "run_id": "run_unbound",
+        "delivery_contract": "current_delivery",
+        "from_handle": "better-orca-mcp",
+        "to_handle": "term_<uuid-1>",
+        "subject": "held-<hex-1>",
+        "body": "held body",
+        "type": "status",
+        "priority": "normal",
+        "thread_id": null,
+        "payload": null,
+        "created_at": "<iso-time>",
+        "delivered_at": null
+      },
+      "warnings": [
+        {
+          "code": "legacy_terminal_recipient",
+          "recipient": "term_<uuid-1>",
+          "message": "term_<uuid-1> is a live terminal-only mailbox. Delivery is not durable after that terminal closes; prefer run:<id> or dispatch:<id>."
+        },
+        {
+          "code": "recipient_delivery_held",
+          "recipient": "term_<uuid-1>",
+          "message": "Queued. Orca can't notify the agent in term_<uuid-1> right now with the evidence it has. The agent in term_<uuid-1> can read it by running `orca orchestration check --terminal term_<uuid-1>` in its own terminal; don't run this yourself or type into its terminal. Orca will notify it once it can verify the agent accepts input; if it needs the message sooner, tell the user."
+        }
+      ],
+      "mutation": {
+        "requestId": "<uuid-3>",
+        "replayed": false
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-4>"
+    }
+  },
+  "exitCode": 0
+}

@@ -1,0 +1,109 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=with-terminal-<hex-1>",
+    "--setup=skip",
+    "--no-parent",
+    "--agent=claude",
+    "--surface=terminal",
+    "--prompt=start on the terminal surface"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "worktree": {
+        "id": "<uuid-1>::/home/orca/orca/workspaces/project/with-terminal-<hex-1>",
+        "identity": {
+          "key": "wt2:local:<uuid-3>",
+          "executionHostId": "local",
+          "instanceId": "<uuid-3>"
+        },
+        "instanceId": "<uuid-3>",
+        "repoId": "<uuid-1>",
+        "projectId": "repo:<uuid-1>",
+        "hostId": "local",
+        "projectHostSetupId": "<uuid-1>",
+        "creatorProvenance": {
+          "kind": "paired-device",
+          "deviceId": "<uuid-4>"
+        },
+        "path": "/home/orca/orca/workspaces/project/with-terminal-<hex-1>",
+        "head": "<hex-2>",
+        "branch": "refs/heads/with-terminal-<hex-1>",
+        "isBare": false,
+        "isMainWorktree": false,
+        "displayName": "with-terminal-<hex-1>",
+        "displayNameMode": "fixed",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": "<epoch-ms>",
+        "lastActivityAt": "<epoch-ms>",
+        "createdAt": "<epoch-ms>",
+        "createdWithAgent": "claude",
+        "cliProvenance": {
+          "kind": "created-by-cli",
+          "createdAt": "<epoch-ms>",
+          "startupAgent": "claude"
+        },
+        "baseRef": "main",
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "git": {
+          "path": "/home/orca/orca/workspaces/project/with-terminal-<hex-1>",
+          "head": "<hex-2>",
+          "branch": "refs/heads/with-terminal-<hex-1>",
+          "isBare": false,
+          "isMainWorktree": false
+        },
+        "linkedItems": [],
+        "workspaceLineage": null
+      },
+      "lineage": null,
+      "workspaceLineage": null,
+      "crossStoreLineage": null,
+      "launch": {
+        "outcome": {
+          "kind": "terminal",
+          "handle": "term_<uuid-5>",
+          "paneKey": "<uuid-6>:<uuid-7>"
+        },
+        "worktreeId": "<uuid-1>::/home/orca/orca/workspaces/project/with-terminal-<hex-1>",
+        "receipt": {
+          "mode": "terminal",
+          "preferred": "terminal",
+          "reason": "requested",
+          "detail": "Started a terminal agent, as requested."
+        },
+        "prompt": {
+          "delivery": "submit",
+          "outcome": "handed-to-terminal"
+        },
+        "operationId": "<operation-1>"
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-8>"
+    }
+  },
+  "exitCode": 0
+}

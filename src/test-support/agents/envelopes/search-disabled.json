@@ -1,0 +1,16 @@
+{
+  "command": "orca search probe",
+  "args": ["search", "probe"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "kind": "unavailable",
+      "reason": "disabled"
+    },
+    "_meta": {
+      "runtimeId": "<uuid-2>"
+    }
+  },
+  "exitCode": 0
+}

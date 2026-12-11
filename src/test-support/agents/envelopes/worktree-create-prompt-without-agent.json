@@ -1,0 +1,24 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=no-agent-<hex-1>",
+    "--setup=skip",
+    "--no-parent",
+    "--prompt=x"
+  ],
+  "envelope": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "invalid_argument",
+      "message": "--prompt requires --agent"
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  },
+  "exitCode": 1
+}

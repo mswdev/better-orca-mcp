@@ -1,0 +1,38 @@
+{
+  "command": "orca repo list",
+  "args": ["repo", "list"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "repos": [
+        {
+          "id": "<uuid-2>",
+          "path": "/home/orca/project",
+          "displayName": "project",
+          "badgeColor": "#737373",
+          "addedAt": "<epoch-ms>",
+          "kind": "git",
+          "externalWorktreeVisibilityLegacy": false,
+          "upstream": null,
+          "gitRemoteIdentity": null,
+          "gitUsername": "",
+          "hookSettings": {
+            "mode": "auto",
+            "setupRunPolicy": "run-by-default",
+            "setupAgentStartupPolicy": "start-immediately",
+            "scripts": {
+              "setup": "",
+              "archive": ""
+            }
+          }
+        }
+      ],
+      "repoIconIds": {}
+    },
+    "_meta": {
+      "runtimeId": "<uuid-3>"
+    }
+  },
+  "exitCode": 0
+}

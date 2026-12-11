@@ -1,0 +1,21 @@
+{
+  "command": "orca agent installed",
+  "args": ["agent", "installed"],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": true,
+    "result": {
+      "agents": [
+        {
+          "id": "claude",
+          "name": "Claude",
+          "default": false
+        }
+      ]
+    },
+    "_meta": {
+      "runtimeId": "<uuid-2>"
+    }
+  },
+  "exitCode": 0
+}

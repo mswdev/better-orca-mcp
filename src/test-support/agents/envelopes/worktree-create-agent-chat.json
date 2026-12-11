@@ -1,0 +1,111 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=with-chat-<hex-1>",
+    "--setup=skip",
+    "--no-parent",
+    "--agent=claude",
+    "--surface=chat",
+    "--prompt=start on the chat surface"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "worktree": {
+        "id": "<uuid-1>::/home/orca/orca/workspaces/project/with-chat-<hex-1>",
+        "identity": {
+          "key": "wt2:local:<uuid-3>",
+          "executionHostId": "local",
+          "instanceId": "<uuid-3>"
+        },
+        "instanceId": "<uuid-3>",
+        "repoId": "<uuid-1>",
+        "projectId": "repo:<uuid-1>",
+        "hostId": "local",
+        "projectHostSetupId": "<uuid-1>",
+        "creatorProvenance": {
+          "kind": "paired-device",
+          "deviceId": "<uuid-4>"
+        },
+        "path": "/home/orca/orca/workspaces/project/with-chat-<hex-1>",
+        "head": "<hex-2>",
+        "branch": "refs/heads/with-chat-<hex-1>",
+        "isBare": false,
+        "isMainWorktree": false,
+        "displayName": "with-chat-<hex-1>",
+        "displayNameMode": "fixed",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": "<epoch-ms>",
+        "lastActivityAt": "<epoch-ms>",
+        "createdAt": "<epoch-ms>",
+        "createdWithAgent": "claude",
+        "cliProvenance": {
+          "kind": "created-by-cli",
+          "createdAt": "<epoch-ms>",
+          "startupAgent": "claude"
+        },
+        "baseRef": "main",
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "git": {
+          "path": "/home/orca/orca/workspaces/project/with-chat-<hex-1>",
+          "head": "<hex-2>",
+          "branch": "refs/heads/with-chat-<hex-1>",
+          "isBare": false,
+          "isMainWorktree": false
+        },
+        "linkedItems": [],
+        "workspaceLineage": null
+      },
+      "lineage": null,
+      "workspaceLineage": null,
+      "crossStoreLineage": null,
+      "launch": {
+        "outcome": {
+          "kind": "structured",
+          "sessionId": "<uuid-5>",
+          "handle": "structured-agent-session-<uuid-5>",
+          "tabId": "structured-agent-session-<uuid-5>"
+        },
+        "worktreeId": "<uuid-1>::/home/orca/orca/workspaces/project/with-chat-<hex-1>",
+        "receipt": {
+          "mode": "structured",
+          "preferred": "structured",
+          "reason": "requested",
+          "detail": "Started a structured chat session, as requested."
+        },
+        "prompt": {
+          "delivery": "submit",
+          "outcome": "journaled",
+          "messageId": "<operation-1>"
+        },
+        "operationId": "<operation-2>"
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-6>"
+    }
+  },
+  "exitCode": 0
+}

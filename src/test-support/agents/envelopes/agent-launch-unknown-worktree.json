@@ -1,0 +1,42 @@
+{
+  "command": "orca agent launch",
+  "args": [
+    "agent",
+    "launch",
+    "--agent=claude",
+    "--worktree=path:/path/to/nowhere",
+    "--surface=terminal"
+  ],
+  "envelope": {
+    "id": "<uuid-1>",
+    "ok": false,
+    "error": {
+      "code": "selector_not_found",
+      "message": "selector_not_found",
+      "data": {
+        "selector": "path:/path/to/nowhere",
+        "validSelectorForms": [
+          "id:<repo-id>::<absolute-path>",
+          "folder:<folder-id>",
+          "path:<absolute-path>",
+          "name:<display-name>",
+          "branch:<branch>",
+          "identity:<identity-key>",
+          "issue:<number>",
+          "current",
+          "active"
+        ],
+        "suggestions": [],
+        "nextSteps": [
+          "No Orca workspace matched the worktree selector \"path:/path/to/nowhere\".",
+          "Valid selector forms: id:<repo-id>::<absolute-path>, folder:<folder-id>, path:<absolute-path>, name:<display-name>, branch:<branch>, identity:<identity-key>, issue:<number>, current, active.",
+          "List the exact values, folder workspaces included, with `orca worktree ps --json` (add `--environment <id>` for a workspace in another environment); a bare repository id is not a worktree id."
+        ]
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-2>"
+    }
+  },
+  "exitCode": 1
+}

@@ -1,0 +1,88 @@
+{
+  "command": "orca worktree create",
+  "args": [
+    "worktree",
+    "create",
+    "--repo=id:<uuid-1>",
+    "--name=plain-<hex-1>",
+    "--setup=skip",
+    "--no-parent"
+  ],
+  "envelope": {
+    "id": "<uuid-2>",
+    "ok": true,
+    "result": {
+      "worktree": {
+        "id": "<uuid-1>::/home/orca/orca/workspaces/project/plain-<hex-1>",
+        "identity": {
+          "key": "wt2:local:<uuid-3>",
+          "executionHostId": "local",
+          "instanceId": "<uuid-3>"
+        },
+        "instanceId": "<uuid-3>",
+        "repoId": "<uuid-1>",
+        "projectId": "repo:<uuid-1>",
+        "hostId": "local",
+        "projectHostSetupId": "<uuid-1>",
+        "creatorProvenance": {
+          "kind": "paired-device",
+          "deviceId": "<uuid-4>"
+        },
+        "path": "/home/orca/orca/workspaces/project/plain-<hex-1>",
+        "head": "<hex-2>",
+        "branch": "refs/heads/plain-<hex-1>",
+        "isBare": false,
+        "isMainWorktree": false,
+        "displayName": "plain-<hex-1>",
+        "displayNameMode": "fixed",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": "<epoch-ms>",
+        "lastActivityAt": "<epoch-ms>",
+        "createdAt": "<epoch-ms>",
+        "cliProvenance": {
+          "kind": "created-by-cli",
+          "createdAt": "<epoch-ms>"
+        },
+        "baseRef": "main",
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "workspaceLineage": null,
+        "git": {
+          "path": "/home/orca/orca/workspaces/project/plain-<hex-1>",
+          "head": "<hex-2>",
+          "branch": "refs/heads/plain-<hex-1>",
+          "isBare": false,
+          "isMainWorktree": false
+        }
+      },
+      "lineage": null,
+      "workspaceLineage": null,
+      "warnings": [],
+      "catalogVersion": {
+        "epoch": "<uuid-5>",
+        "sequence": 93
+      }
+    },
+    "_meta": {
+      "runtimeId": "<uuid-6>"
+    }
+  },
+  "exitCode": 0
+}

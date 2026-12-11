@@ -1,0 +1,16 @@
+{
+  "command": "orca search <search-token>",
+  "args": ["search", "<search-token>", "--limit=2", "--cursor=not-a-cursor"],
+  "envelope": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "invalid_argument",
+      "message": "The host did not recognise that --cursor value. Cursors belong to one query on one host; re-run the search without --cursor."
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  },
+  "exitCode": 1
+}

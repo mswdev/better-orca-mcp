@@ -1,0 +1,20 @@
+{
+  "command": "orca agent models",
+  "args": ["agent", "models", "--agent=codex"],
+  "envelope": {
+    "id": "local",
+    "ok": false,
+    "error": {
+      "code": "agent_unconfigured",
+      "message": "Agent codex is not installed on this host.",
+      "data": {
+        "agent": "codex",
+        "reason": "notInstalled"
+      }
+    },
+    "_meta": {
+      "runtimeId": null
+    }
+  },
+  "exitCode": 1
+}
