@@ -17,6 +17,7 @@ import { createPolicyConfig } from "./policy-config.js";
 import {
   AUDIT_UNAVAILABLE_MESSAGE,
   AuditedPolicyGate,
+  FLAG_LIKE_POSITIONAL_MESSAGE,
   INVALID_OPERATION_MESSAGE,
   type PolicyGateOptions,
 } from "./policy-gate.js";
@@ -363,6 +364,25 @@ describe("AuditedPolicyGate.execute: refusals", () => {
     expect(audit.events).toEqual([
       expect.objectContaining({ kind: "outcome", errorCode: "invalid_arguments" }),
     ]);
+  });
+
+  it("refuses a positional argument Orca would read as a flag", async () => {
+    const lookup: ClassificationLookup = {
+      lookup: (address) => (address.name === "auth login" ? "self" : undefined),
+    };
+    const { gate, router } = buildHarness({ lookup });
+    const call = buildCall({
+      operation: parseOperationAddress("cli:auth"),
+      args: { kind: "cli", positionals: ["--json", "login"], flags: {} },
+    });
+
+    const execution = await gate.execute(call);
+
+    expect(execution).toMatchObject({
+      status: "failed",
+      error: { code: "invalid_arguments", message: FLAG_LIKE_POSITIONAL_MESSAGE },
+    });
+    expect(router.routes).toEqual([]);
   });
 
   it("runs a call whose positional arguments name no other known operation", async () => {

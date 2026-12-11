@@ -14,13 +14,16 @@ import type {
   PolicyRequest,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
-import { listCommandPaths } from "./command-paths.js";
+import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 
 /** The client-safe message when a call is refused because its decision went unrecorded. */
 export const AUDIT_UNAVAILABLE_MESSAGE =
   "The call was not run because the audit log could not record it.";
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
+/** The client-safe message for a positional argument Orca would read as a flag. */
+export const FLAG_LIKE_POSITIONAL_MESSAGE =
+  'A positional argument may not start with "--", because Orca would read it as a flag; pass flags as flags.';
 
 /** Everything the gate needs, injected so tests can pass hand-written fakes. */
 export interface PolicyGateOptions extends AuthorizeDependencies {
@@ -206,8 +209,9 @@ export class AuditedPolicyGate implements PolicyGate {
 }
 
 /**
- * A malformed operation address, arguments of the wrong kind, or positional arguments that turn
- * the operation into another known one stop a call before the gate decides.
+ * A malformed operation address, arguments of the wrong kind, a positional argument Orca would
+ * read as a flag, or positional arguments that turn the operation into another known one stop a
+ * call before the gate decides.
  */
 function findInvalidCall(
   call: PolicyCall,
@@ -221,6 +225,9 @@ function findInvalidCall(
   } catch (error) {
     return toBackendError(error, call);
   }
+  if (hasFlagLikePositional(call.args)) {
+    return invalidArguments(call, FLAG_LIKE_POSITIONAL_MESSAGE);
+  }
   return findCommandPathExtension(call, lookup);
 }
 
@@ -228,6 +235,11 @@ function findInvalidCall(
  * Refuses positional arguments that extend the command path into a classified operation, so the
  * gate never decides on one operation while Orca runs another: `cli:auth` with `login` would run
  * the `self` command `auth login`. The caller can name that operation instead.
+ *
+ * Only classified paths are refused, because the checked-in table is not a list of every command.
+ * At the pinned release that leaves no gap: the only commands that also have subcommands are
+ * `pair` and `serve`, whose subcommands are all classified `self`, and `bot chats` and
+ * `bot tools`, which are unclassified like their subcommands, so each needs `full` either way.
  */
 function findCommandPathExtension(
   call: PolicyCall,

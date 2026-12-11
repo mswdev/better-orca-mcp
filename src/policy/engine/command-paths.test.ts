@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BackendArgs } from "../../backend/request.js";
 import { formatOperationAddress, parseOperationAddress } from "../../catalog/operation.js";
-import { listCommandPaths } from "./command-paths.js";
+import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 
 function pathsOf(operation: string, args: BackendArgs | undefined): string[] {
   return listCommandPaths(parseOperationAddress(operation), args).map(formatOperationAddress);
@@ -46,5 +46,19 @@ describe("listCommandPaths", () => {
 
   it("gives a CLI operation alone when its arguments are RPC parameters", () => {
     expect(pathsOf("cli:auth", { kind: "rpc" })).toEqual(["cli:auth"]);
+  });
+});
+
+describe("hasFlagLikePositional", () => {
+  it.each([["--json"], ["--environment=other"], ["--"]])("finds %s", (word) => {
+    expect(hasFlagLikePositional(cliArgs("ok", word))).toBe(true);
+  });
+
+  it.each([["-x"], ["feature-x"], ["a--b"]])("accepts %s", (word) => {
+    expect(hasFlagLikePositional(cliArgs(word))).toBe(false);
+  });
+
+  it("ignores RPC parameters", () => {
+    expect(hasFlagLikePositional({ kind: "rpc", params: { value: "--json" } })).toBe(false);
   });
 });
