@@ -139,14 +139,6 @@ describe("classifyCall with other sources", () => {
     expect(classifyCall(unknown, call(), sources)).toBeUndefined();
   });
 
-  it("classes by operation alone for a lookup with no argument rules", () => {
-    const operationOnly: ClassificationLookup = { lookup: () => "message" };
-
-    expect(classifyCall(SEND, call({ interrupt: true }), { lookup: operationOnly })).toBe(
-      "message",
-    );
-  });
-
   it("gives an rpc operation with a rule the stricter class", () => {
     const rpc: OperationAddress = { surface: "rpc", name: "note.add" };
 

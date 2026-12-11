@@ -80,7 +80,7 @@ const LOCAL = createLocalTarget();
 
 /** A lookup that gives every operation the same class. */
 function lookupAnswering(operationClass: OperationClass | undefined): ClassificationLookup {
-  return { lookup: () => operationClass };
+  return { lookup: () => operationClass, argumentRule: () => undefined };
 }
 
 /** A confirm function that records its prompts and gives one answer. */

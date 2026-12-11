@@ -17,13 +17,12 @@ export interface ClassificationLookup {
   lookup(address: OperationAddress): OperationClass | undefined;
 
   /**
-   * Returns which calls of one operation keep its class (see `classifyCall`). The server's lookup,
-   * over the checked-in table, always has this method. A lookup without it classes by operation
-   * alone: every call has the operation's class. It is optional only so that test fakes written
-   * before argument rules existed stay valid.
+   * Returns which calls of one operation keep its class (see `classifyCall`). Required, so that no
+   * lookup can class a call by its operation alone and let a call with a flag that does more keep
+   * the operation's class.
    *
    * @param address - The operation.
    * @returns The rule, or `undefined` when every call of the operation has its class.
    */
-  argumentRule?(address: OperationAddress): ArgumentRule | undefined;
+  argumentRule(address: OperationAddress): ArgumentRule | undefined;
 }
