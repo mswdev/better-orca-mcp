@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createLocalTarget, createPairedTarget } from "../../../fleet/target.js";
 import { FakeCommandRunner } from "../../../test-support/cli-fakes.js";
+import { MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "../../_shared/call-limits.js";
+import { OutputPageStore } from "../../_shared/output-pages.js";
 import { OrcaBackendError } from "../../errors.js";
 import type { BackendRequest } from "../../request.js";
-import { CliBackend, MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "./cli-backend.js";
-import { OutputPageStore } from "./output-pages.js";
+import { CliBackend } from "./cli-backend.js";
 
 const PAIRED = createPairedTarget({ name: "harness", environmentName: "harness" });
 const DEFAULTS = { timeoutMs: 30_000, outputLimitBytes: 64 };

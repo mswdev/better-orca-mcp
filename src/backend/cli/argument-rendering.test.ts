@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { parseLikeOrca } from "../../test-support/orca-argument-parser.js";
+import type { CallContext } from "../_shared/error-shaping.js";
 import { isOrcaBackendError } from "../errors.js";
 import { TARGET_SELECTION_FLAGS } from "../request.js";
 import {
@@ -11,7 +12,6 @@ import {
   renderFlagTokens,
   renderPositionals,
 } from "./argument-rendering.js";
-import type { CallContext } from "./error-mapping.js";
 
 const CONTEXT: CallContext = {
   target: parseTargetName("harness"),

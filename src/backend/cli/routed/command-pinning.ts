@@ -1,8 +1,8 @@
 import type { TargetKind } from "../../../fleet/target.js";
+import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
 import type { CliFlags } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
-import { type CallContext, callError } from "../error-mapping.js";
 
 /**
  * The per-command pinning table: command options that would reach past the chosen target, or

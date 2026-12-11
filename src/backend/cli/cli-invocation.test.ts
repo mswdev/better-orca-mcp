@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { loadCliFixture, replayingProcessRunner } from "../../test-support/cli-fakes.js";
+import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
 import {
@@ -10,7 +11,6 @@ import {
   createCliInvoker,
   MAX_CLI_STDOUT_BYTES,
 } from "./cli-invocation.js";
-import { ConcurrencyLimiter } from "./concurrency-limiter.js";
 import type { ProcessOutcome, ProcessRunner } from "./process-runner.js";
 
 const INVOCATION: CliInvocation = {

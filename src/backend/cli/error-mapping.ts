@@ -1,36 +1,6 @@
-import type { OperationAddress } from "../../catalog/operation.js";
-import type { TargetName } from "../../fleet/target.js";
-import { redactText, redactValue } from "../../redaction.js";
-import { OrcaBackendError, type OrcaBackendErrorCode, type ReadonlyJsonValue } from "../errors.js";
+import { boundedOrcaData, type CallContext, clientSafeMessage } from "../_shared/error-shaping.js";
+import { OrcaBackendError, type OrcaBackendErrorCode } from "../errors.js";
 import type { CliFailure } from "./envelope.js";
-
-/** Which call an error belongs to; copied into every error the CLI backend throws. */
-export interface CallContext {
-  /** The target, when the call has one (machine-scoped commands may not). */
-  readonly target?: TargetName;
-  /** The operation that ran. */
-  readonly operation: OperationAddress;
-}
-
-/** Largest serialized size of Orca's error `data` kept whole in `orcaData`. */
-export const MAX_ORCA_DATA_BYTES = 4096;
-/** Longest Orca error message passed on; longer ones are cut. */
-export const MAX_ORCA_MESSAGE_LENGTH = 1000;
-
-/**
- * Keys of Orca's error `data` kept when the whole of it is too large: the ones a caller needs to
- * retry safely. Orca reference (pinned commit): `attachMutationRecovery`, `hasNoEffects` and
- * `isRequestUnsent` in `src/cli/runtime/connection/client-error-recovery.ts`.
- */
-const RETRY_SAFETY_KEYS = ["effectsApplied", "requestSent", "orchestrationRequestId"] as const;
-
-/**
- * Keys of Orca's error `data` that are always dropped. `knownEnvironments` lists this machine's
- * other pairings (`src/cli/hosts/execution-host-flag.ts:104,306`), which a caller limited to some
- * targets must not learn; `nextSteps` are Orca CLI command lines with selection flags that an MCP
- * client cannot use.
- */
-const DROPPED_DATA_KEYS: ReadonlySet<string> = new Set(["knownEnvironments", "nextSteps"]);
 
 /** Codes Orca uses when the runtime cannot be reached or is too busy to answer. */
 const UNREACHABLE_CODES: ReadonlySet<string> = new Set([
@@ -174,73 +144,4 @@ export function mapCliFailure(failure: CliFailure, context: CallContext): OrcaBa
     ...(failure.code === undefined ? {} : { orcaCode: failure.code }),
     ...(orcaData === undefined ? {} : { orcaData }),
   });
-}
-
-/**
- * Builds an error for a call, filling in its target and operation.
- *
- * @param context - The call.
- * @param code - The error code.
- * @param message - A client-safe message; the code's default when omitted.
- * @returns The error.
- */
-export function callError(
-  context: CallContext,
-  code: OrcaBackendErrorCode,
-  message?: string,
-): OrcaBackendError {
-  return new OrcaBackendError({
-    code,
-    target: context.target,
-    operation: context.operation,
-    ...(message === undefined ? {} : { message }),
-  });
-}
-
-/** Orca's message, strictly redacted and cut, or `undefined` for the code's default. */
-function clientSafeMessage(message: string | undefined): string | undefined {
-  if (message === undefined || message.trim() === "") {
-    return undefined;
-  }
-  return redactText(message).slice(0, MAX_ORCA_MESSAGE_LENGTH);
-}
-
-/** Orca's data, content-redacted, without dropped keys, and cut to the retry keys if too big. */
-function boundedOrcaData(data: unknown): ReadonlyJsonValue | undefined {
-  if (data === undefined) {
-    return undefined;
-  }
-  const redacted = withoutDroppedKeys(redactValue(data, "content") as ReadonlyJsonValue);
-  if (Buffer.byteLength(JSON.stringify(redacted)) <= MAX_ORCA_DATA_BYTES) {
-    return redacted;
-  }
-  return retrySafetySubset(redacted);
-}
-
-/** Removes {@link DROPPED_DATA_KEYS} from a top-level object. */
-function withoutDroppedKeys(data: ReadonlyJsonValue): ReadonlyJsonValue {
-  if (!isJsonObject(data)) {
-    return data;
-  }
-  return Object.fromEntries(Object.entries(data).filter(([key]) => !DROPPED_DATA_KEYS.has(key)));
-}
-
-/** The retry-safety keys of oversized data, marked as truncated. */
-function retrySafetySubset(data: ReadonlyJsonValue): ReadonlyJsonValue {
-  const kept = isJsonObject(data)
-    ? RETRY_SAFETY_KEYS.filter((key) => isScalar(data[key])).map((key) => [key, data[key]])
-    : [];
-  return { ...Object.fromEntries(kept), truncated: true };
-}
-
-/** True for a JSON object. */
-function isJsonObject(
-  value: ReadonlyJsonValue,
-): value is { readonly [key: string]: ReadonlyJsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** True for a string, number or boolean. */
-function isScalar(value: ReadonlyJsonValue | undefined): boolean {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }

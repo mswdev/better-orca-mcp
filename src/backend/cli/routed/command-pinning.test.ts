@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
+import type { CallContext } from "../../_shared/error-shaping.js";
 import { isOrcaBackendError } from "../../errors.js";
 import type { CliFlags } from "../../request.js";
-import type { CallContext } from "../error-mapping.js";
 import { applyCommandPinning, type PinningInput } from "./command-pinning.js";
 
 const CONTEXT: CallContext = {
