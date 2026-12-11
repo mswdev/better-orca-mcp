@@ -100,8 +100,9 @@ export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
     reason: "Makes a Drive folder.",
     source: rpcSource("google-files.ts:92"),
   }),
-  entry("rpc:google.drive.move", "write", {
-    reason: "Moves a Drive file into another folder.",
+  entry("rpc:google.drive.move", "destructive", {
+    reason:
+      "Moves a Drive file into another folder; the file takes that folder's sharing, so moving it into a shared folder lets the folder's people see it, which cannot be taken back.",
     source: rpcSource("google-files.ts:103"),
   }),
   entry("rpc:google.drive.read", "read", {
