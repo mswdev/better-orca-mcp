@@ -1,0 +1,124 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { parseTargetName } from "../../fleet/target.js";
+import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
+import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
+import { OrcaBackendError } from "../errors.js";
+import { mapOrcaFailure, mapThrown } from "./native-errors.js";
+import { RemoteRuntimeClientError, RuntimeClientError } from "./orca-client.js";
+
+const CONTEXT: CallContext = {
+  target: parseTargetName("harness"),
+  operation: { surface: "rpc", name: "status.get" },
+};
+const FAKE_SECRET = "fake-secret-for-native-errors";
+
+afterEach(() => clearSecretValues());
+
+describe("mapOrcaFailure", () => {
+  it.each([
+    ["unauthorized", undefined, "target_unauthenticated"],
+    ["invalid_runtime_response", "host-identity", "target_unauthenticated"],
+    ["invalid_runtime_response", "runtime", "orca_error"],
+    ["remote_runtime_unavailable", undefined, "target_unreachable"],
+    ["runtime_unavailable", undefined, "target_unreachable"],
+    ["remote_runtime_busy", undefined, "target_unreachable"],
+    ["runtime_busy", undefined, "target_unreachable"],
+    ["runtime_rpc_queue_overloaded", undefined, "target_unreachable"],
+    ["reconnecting", undefined, "target_unreachable"],
+    ["runtime_timeout", undefined, "timeout"],
+    ["timeout", undefined, "timeout"],
+    ["method_not_found", undefined, "not_supported"],
+    ["method_not_supported", undefined, "not_supported"],
+    ["invalid_argument", undefined, "invalid_arguments"],
+    ["reply_too_large", undefined, "orca_error"],
+  ])("maps %s (stage %s) to %s and keeps Orca's code", (code, pairingStage, expected) => {
+    const failure = { code, message: "Orca said no.", ...(pairingStage ? { pairingStage } : {}) };
+
+    const error = mapOrcaFailure(failure, CONTEXT);
+
+    expect(error).toMatchObject({ code: expected, orcaCode: code, target: "harness" });
+  });
+
+  it("explains a host that failed its identity proof instead of passing Orca's text on", () => {
+    const failure = {
+      code: "invalid_runtime_response",
+      message: "raw",
+      pairingStage: "host-identity",
+    };
+
+    expect(mapOrcaFailure(failure, CONTEXT).message).toMatch(/re-pair it/);
+  });
+
+  it("redacts Orca's message strictly and cuts it", () => {
+    registerSecretValues([FAKE_SECRET]);
+
+    const short = mapOrcaFailure({ code: "boom", message: `token ${FAKE_SECRET}` }, CONTEXT);
+    const long = mapOrcaFailure(
+      { code: "boom", message: "x".repeat(MAX_ORCA_MESSAGE_LENGTH * 2) },
+      CONTEXT,
+    );
+
+    expect(short.message).toBe(`token ${REDACTED}`);
+    expect(long.message).toHaveLength(MAX_ORCA_MESSAGE_LENGTH);
+  });
+
+  it("scrubs data with Orca's evidence redaction, then the content level", () => {
+    registerSecretValues([FAKE_SECRET]);
+    const data = {
+      launchToken: "lt-1",
+      requestSent: false,
+      note: FAKE_SECRET,
+      nextSteps: ["orca x"],
+    };
+
+    const error = mapOrcaFailure({ code: "boom", message: "m", data }, CONTEXT);
+
+    expect(error.orcaData).toEqual({
+      launchToken: "[redacted]",
+      requestSent: false,
+      note: REDACTED,
+    });
+  });
+
+  it("leaves orcaData unset when Orca sent no data", () => {
+    expect(mapOrcaFailure({ code: "boom", message: "m" }, CONTEXT).orcaData).toBeUndefined();
+  });
+});
+
+describe("mapThrown", () => {
+  it("passes a backend error through", () => {
+    const error = new OrcaBackendError({ code: "timeout" });
+
+    expect(mapThrown(error, CONTEXT)).toBe(error);
+  });
+
+  it("maps Orca's remote client error with its pairing stage and data", () => {
+    const error = new RemoteRuntimeClientError("invalid_runtime_response", "bad host", {
+      pairingStage: "host-identity",
+      data: { requestSent: false },
+    });
+
+    expect(mapThrown(error, CONTEXT)).toMatchObject({
+      code: "target_unauthenticated",
+      orcaData: { requestSent: false },
+    });
+  });
+
+  it("maps Orca's local client error", () => {
+    const error = new RuntimeClientError("runtime_unavailable", "not running");
+
+    expect(mapThrown(error, CONTEXT)).toMatchObject({
+      code: "target_unreachable",
+      orcaCode: "runtime_unavailable",
+    });
+  });
+
+  it("turns anything else into internal without its text", () => {
+    const mapped = mapThrown(new Error(`leaky ${FAKE_SECRET}`), CONTEXT);
+
+    expect(mapped).toMatchObject({
+      code: "internal",
+      message: "The native backend failed unexpectedly.",
+    });
+  });
+});

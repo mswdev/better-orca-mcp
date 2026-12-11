@@ -1,0 +1,71 @@
+import * as vendored from "./vendored/orca-client.js";
+
+/**
+ * The parts of Orca's vendored client that read files, open sockets or keep state: the seam the
+ * native backend reaches Orca through, so tests can stand in a hand-written fake. Pure helpers
+ * (error classes, the protocol verdict, staged-reply reassembly) are imported directly where they
+ * are used. Each member has the vendored function's own type (`vendored/orca-client.d.ts`).
+ */
+export interface OrcaClient {
+  /** Points the E2EE v2 host latch at a data directory. */
+  readonly configureRemoteRuntimeE2EEV2HostLatch: typeof vendored.configureRemoteRuntimeE2EEV2HostLatch;
+  /** Replaces the pairing store reader's `console.warn`. */
+  readonly setEnvironmentStoreWarningSink: typeof vendored.setEnvironmentStoreWarningSink;
+  /** Reads the saved pairings of a data directory; never writes. */
+  readonly readPersistedEnvironmentStore: typeof vendored.readPersistedEnvironmentStore;
+  /** Selects one pairing by id or unique name, as the CLI's `--environment` does. */
+  readonly resolveEnvironmentFromStore: typeof vendored.resolveEnvironmentFromStore;
+  /** The preferred endpoint and credential of a pairing. */
+  readonly getPreferredPairedRuntimeConnection: typeof vendored.getPreferredPairedRuntimeConnection;
+  /** One request on its own socket. */
+  readonly sendRemoteRuntimeRequestOnSocket: typeof vendored.sendRemoteRuntimeRequestOnSocket;
+  /** One streaming request on its own socket. */
+  readonly subscribeRemoteRuntimeTransport: typeof vendored.subscribeRemoteRuntimeTransport;
+  /** The local runtime's published metadata. */
+  readonly readMetadata: typeof vendored.readMetadata;
+  /** One request over the local runtime socket. */
+  readonly sendRequest: typeof vendored.sendRequest;
+}
+
+/** The real client: Orca's own functions from the vendored bundle. */
+export const VENDORED_ORCA_CLIENT: OrcaClient = {
+  configureRemoteRuntimeE2EEV2HostLatch: vendored.configureRemoteRuntimeE2EEV2HostLatch,
+  setEnvironmentStoreWarningSink: vendored.setEnvironmentStoreWarningSink,
+  readPersistedEnvironmentStore: vendored.readPersistedEnvironmentStore,
+  resolveEnvironmentFromStore: vendored.resolveEnvironmentFromStore,
+  getPreferredPairedRuntimeConnection: vendored.getPreferredPairedRuntimeConnection,
+  sendRemoteRuntimeRequestOnSocket: vendored.sendRemoteRuntimeRequestOnSocket,
+  subscribeRemoteRuntimeTransport: vendored.subscribeRemoteRuntimeTransport,
+  readMetadata: vendored.readMetadata,
+  sendRequest: vendored.sendRequest,
+};
+
+export type {
+  PairedRuntimeConnection,
+  RemoteRuntimeTransportSubscription,
+  RemoteRuntimeTransportSubscriptionCallbacks,
+  RuntimeCompatVerdict,
+  RuntimeMetadata,
+  RuntimeRpcResponse,
+  RuntimeRpcSuccess,
+} from "./vendored/orca-client.js";
+/*
+ * Orca's pure helpers, constants and types, re-exported so the rest of the native backend reaches
+ * the vendored bundle through this one module. Their documentation is in
+ * `vendored/orca-client.d.ts`.
+ */
+export {
+  AGENT_LAUNCH_RUNTIME_CAPABILITY,
+  CLI_AGENT_CALLER_CLIENT_CAPABILITY,
+  describeRuntimeCompatBlock,
+  evaluateRuntimeCompat,
+  isEndResult,
+  MIN_COMPATIBLE_RUNTIME_SERVER_VERSION,
+  RemoteRuntimeClientError,
+  RUNTIME_PROTOCOL_VERSION,
+  RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
+  RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY,
+  RuntimeClientError,
+  readRuntimeRpcStagedReply,
+  redactOrchestrationCompatibilitySecrets,
+} from "./vendored/orca-client.js";
