@@ -34,10 +34,11 @@ import type { ClassificationEntry } from "./classification-row.js";
  * missing from this table is unclassified, so it needs the `full` tier (default deny).
  *
  * This file is the composition root of the table and holds no rows of its own. The rows live in
- * one file per command family under `classification/`, so that each family can be reviewed on its
- * own. It is the only file in `src/catalog/` that imports from `classification/`: a deliberate,
- * tested exception to "parents do not import from child feature directories", kept so that every
- * other module sees one table through this file and the family files never import each other.
+ * one file per command family under `classification/`, and one file per runtime-method family
+ * under `rpc-classification/`, so that each family can be reviewed on its own. It is the only file
+ * in `src/catalog/` that imports from either directory: a deliberate, tested exception to "parents
+ * do not import from child feature directories", kept so that every other module sees one table
+ * through this file and the family files never import each other.
  *
  * Rules applied, strictest reading first:
  * - `exec`: anything that amounts to running commands: terminal input, creating a terminal with a
@@ -83,7 +84,7 @@ export interface ClassificationFamily {
   readonly rows: readonly ClassificationEntry[];
 }
 
-/** Every family, in the order of their names. */
+/** Every CLI command family, in the order of their names. */
 export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/agent", rows: AGENT_ROWS },
   { name: "agents/mcp", rows: MCP_ROWS },
@@ -115,12 +116,23 @@ export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "workspaces/worktree", rows: WORKTREE_ROWS },
 ];
 
+/**
+ * Every runtime-method family, in the order of their names: `name` is the family file's path under
+ * `rpc-classification/`. A runtime method with no row here is listed in
+ * `_shared/rpc-pending.ts` until its family lands.
+ */
+export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [];
+
 /** Orders two rows by operation, comparing UTF-16 code units so the order is the same everywhere. */
 function compareOperations(left: ClassificationEntry, right: ClassificationEntry): number {
   return Number(left.operation > right.operation) - Number(left.operation < right.operation);
 }
 
-/** The whole table: by family, then by operation. Every operation appears once. */
-export const CLASSIFICATION_TABLE: readonly ClassificationEntry[] = CLASSIFICATION_FAMILIES.flatMap(
-  (family) => [...family.rows].sort(compareOperations),
-);
+/**
+ * The whole table: the CLI families, then the runtime-method families, each by family, then by
+ * operation. Every operation appears once.
+ */
+export const CLASSIFICATION_TABLE: readonly ClassificationEntry[] = [
+  ...CLASSIFICATION_FAMILIES,
+  ...RPC_CLASSIFICATION_FAMILIES,
+].flatMap((family) => [...family.rows].sort(compareOperations));
