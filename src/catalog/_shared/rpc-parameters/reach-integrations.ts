@@ -1,7 +1,107 @@
 import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./reach-row.js";
 
-/** What the parameters of the runtime's methods for connected services (Jira, Linear) reach, by method, then by parameter. */
+/** What the parameters of the runtime's methods for connected services (Jira, Linear, GitLab, Bitbucket and hosted reviews) reach, by method, then by parameter. */
 export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
+  valueReach("bitbucket.connect", "accessToken", {
+    kind: "secret",
+    detail: "a Bitbucket access token the runtime stores on the host",
+    source: "src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts:13",
+  }),
+  valueReach("bitbucket.connect", "apiToken", {
+    kind: "secret",
+    detail: "a Bitbucket API token the runtime stores on the host",
+    source: "src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts:13",
+  }),
+  selectorReach("bitbucket.connect", "baseUrl", {
+    selector: "third-party",
+    detail:
+      "the Bitbucket server the runtime stores and later sends the credential to; the caller chooses the endpoint",
+    source: "src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts:13",
+  }),
+  selectorReach("gitlab.addIssueComment", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.addMRComment", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.addMRInlineComment", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.jobTrace", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.mergeMR", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.rateLimit", "host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.resolveMRDiscussion", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.retryJob", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.updateIssue", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.updateMR", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.updateMRReviewers", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.updateMRState", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.workItemByPath", "host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  selectorReach("gitlab.workItemDetails", "projectRef.host", {
+    selector: "third-party",
+    detail:
+      "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
+    source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
   valueReach("jira.connect", "apiToken", {
     kind: "secret",
     detail: "a Jira API token the runtime stores on the host",
