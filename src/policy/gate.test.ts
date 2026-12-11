@@ -17,6 +17,7 @@ describe("POLICY_DENIAL_REASONS", () => {
         "arguments_refused",
         "uncatalogued_over_http",
         "local_path_over_http",
+        "class_limit",
       ]),
     );
   });

@@ -47,6 +47,11 @@ export const POLICY_DENIAL_REASONS = [
    * server's pairing and OAuth stores.
    */
   "local_path_over_http",
+  /**
+   * The request set a class limit (`PolicyRequest.classLimit`) and the class the gate applied to
+   * the call is a different one, or the operation has none.
+   */
+  "class_limit",
 ] as const;
 
 /** One of {@link POLICY_DENIAL_REASONS}. */
@@ -68,6 +73,14 @@ export interface PolicyRequest {
   readonly operation: OperationAddress;
   /** Asks the human to confirm; without it, a confirmation the tier requires is `unavailable`. */
   readonly confirm?: ConfirmFn;
+  /**
+   * When set, the call runs only if the class the gate applies to it (after its argument rule and
+   * any local-path floor) is exactly this one; any other class, or none, is refused as
+   * `class_limit`. A caller that promises to do no more than read sets `read`. It is checked after
+   * the operator's and the arguments' refusals and before the tier matrix, so a limited call never
+   * reaches a confirmation prompt. It can only refuse a call, never allow one.
+   */
+  readonly classLimit?: OperationClass;
 }
 
 /** A request to decide on before the call runs, with the call's arguments when they are known. */

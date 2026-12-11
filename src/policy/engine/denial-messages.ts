@@ -1,3 +1,4 @@
+import type { OperationClass } from "../../catalog/operation.js";
 import type { PolicyDenialReason } from "../gate.js";
 import type { Tier } from "../tier.js";
 import { LOWEST_TIER_FOR_COLUMN, type MatrixColumn } from "./tier-matrix.js";
@@ -16,6 +17,8 @@ export interface DenialContext {
    * repeat a value the client sent. Only `arguments_refused` reads it.
    */
   readonly detail?: string;
+  /** The class the request was limited to. Only `class_limit` reads it. */
+  readonly classLimit?: OperationClass;
 }
 
 /**
@@ -43,6 +46,8 @@ const DENIAL_MESSAGES: Readonly<Record<PolicyDenialReason, (context: DenialConte
     `The arguments do not fit this operation at the Orca release this server was built for. ${context.detail ?? ""}`.trim(),
   uncatalogued_over_http: () =>
     "This server's catalog of Orca commands has no such command, so nothing shows that it does not act on the machine running this server; over HTTP it is never allowed.",
+  class_limit: (context) =>
+    `This call is classed "${context.column}", and it was asked for by something that runs only "${context.classLimit}" calls, so it did not run.`,
   local_path_over_http: () =>
     "This call would make Orca open a file on the machine running this server (a file flag, or a positional that names a file), so it is never allowed over HTTP. Pass the text itself instead, where the operation takes it.",
 };

@@ -78,7 +78,8 @@ const UNCONFIRMED_REASONS: Readonly<
  * Decides whether a request may run. Checks run in this order and the first refusal wins:
  * the operator's target allow-list, the operator's deny patterns, then the call's arguments and
  * transport (`checkCallArguments`: arguments the pinned catalog refuses, an uncatalogued command or
- * a local-path flag over HTTP), then the tier matrix for the caller's effective tier (never above
+ * a local-path flag over HTTP), then the request's class limit (the call's class must be exactly
+ * `classLimit`, when the request sets one), then the tier matrix for the caller's effective tier (never above
  * the server's) and the class of the call, then a human confirmation where the matrix asks for one.
  * Nothing refused for its arguments ever reaches a confirmation prompt.
  *
@@ -111,6 +112,9 @@ export async function authorize(
   const refusal = findRefusal(request, { config: dependencies.config, catalog }, check);
   if (refusal !== undefined) {
     return deny(refusal.reason, { ...context, detail: refusal.detail });
+  }
+  if (request.classLimit !== undefined && operationClass !== request.classLimit) {
+    return deny("class_limit", { ...context, classLimit: request.classLimit });
   }
   const rule = TIER_MATRIX[request.mode][context.tier][context.column];
   if (rule === "confirm") {
