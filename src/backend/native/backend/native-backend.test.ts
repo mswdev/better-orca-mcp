@@ -1,0 +1,471 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type LocalTarget,
+  type PairedTarget,
+  parseTargetName,
+  type Target,
+} from "../../../fleet/target.js";
+import { clearSecretValues } from "../../../redaction.js";
+import {
+  FAKE_HOST_PUBLIC_KEY,
+  FakeOrcaClient,
+} from "../../../test-support/native/fake-orca-client.js";
+import {
+  compatibleStatus,
+  failedReply,
+  okReply,
+  tooOldStatus,
+} from "../../../test-support/native/fake-replies.js";
+import type { BackendSubscriptionEvent } from "../../backend.js";
+import type { BackendCallOptions, BackendRequest } from "../../request.js";
+import { RemoteRuntimeClientError } from "../orca-client.js";
+import { NativeBackend, type NativeBackendOptions } from "./native-backend.js";
+import { DEFAULT_SUBSCRIPTION_LIMITS } from "./subscription-limits.js";
+
+const PAIRED: PairedTarget = {
+  kind: "paired",
+  name: parseTargetName("harness"),
+  environmentName: "harness",
+};
+const LOCAL: LocalTarget = { kind: "local", name: parseTargetName("local") };
+const DEFAULTS = { timeoutMs: 5_000, outputLimitBytes: 10_000 };
+
+/** A backend over a fake client. */
+function backendWith(
+  client: FakeOrcaClient,
+  options: Partial<NativeBackendOptions> = {},
+): NativeBackend {
+  return new NativeBackend({
+    orcaUserDataPath: "/path/to/data",
+    defaults: DEFAULTS,
+    dialConcurrency: 2,
+    client,
+    subscriptionLimits: { ...DEFAULT_SUBSCRIPTION_LIMITS, maxPerTarget: 1, closeWaitMs: 50 },
+    ...options,
+  });
+}
+
+/** An rpc request on the paired target. */
+function rpc(method: string, params?: unknown, options?: BackendCallOptions): BackendRequest {
+  return {
+    target: PAIRED,
+    operation: { surface: "rpc", name: method },
+    args: { kind: "rpc", ...(params === undefined ? {} : { params }) } as BackendRequest["args"],
+    ...(options === undefined ? {} : { options }),
+  };
+}
+
+/** The same request on another target. */
+function on(target: Target, request: BackendRequest): BackendRequest {
+  return { ...request, target };
+}
+
+/** The methods the fake received on sockets of their own. */
+function methodsSent(client: FakeOrcaClient): string[] {
+  return client.requests.map((request) => request.method);
+}
+
+afterEach(() => clearSecretValues());
+
+describe("NativeBackend: construction", () => {
+  it("is the native backend, with Orca's vendored client by default", () => {
+    const backend = new NativeBackend({
+      orcaUserDataPath: "/path/to/data",
+      defaults: DEFAULTS,
+      dialConcurrency: 1,
+    });
+
+    expect(backend.kind).toBe("native");
+  });
+
+  it("drops store warnings unless given a sink", () => {
+    const client = new FakeOrcaClient();
+    const warnings: string[] = [];
+
+    backendWith(client);
+    backendWith(client, { warn: (message) => warnings.push(message) });
+    for (const sink of client.warningSinks) {
+      sink("store warning at /path/to/data");
+    }
+
+    expect(warnings).toEqual(["store warning at /path/to/data"]);
+  });
+});
+
+describe("NativeBackend.call", () => {
+  it("checks the protocol once, then calls, returning native meta with the runtime id", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+
+    const first = await backend.call(rpc("worktree.list", { limit: 1 }));
+    await backend.call(rpc("worktree.list"));
+
+    expect(methodsSent(client)).toEqual(["status.get", "worktree.list", "worktree.list"]);
+    expect(client.requests[1]?.params).toEqual({ limit: 1 });
+    expect(first.data).toEqual({ method: "worktree.list" });
+    expect(first.meta).toMatchObject({
+      backend: "native",
+      runtimeId: "runtime-fake-1",
+      truncated: false,
+    });
+  });
+
+  it("calls the local target over the local socket", async () => {
+    const client = new FakeOrcaClient();
+
+    const result = await backendWith(client).call(on(LOCAL, rpc("worktree.list")));
+
+    expect(client.localRequests.map((request) => request.method)).toEqual([
+      "status.get",
+      "worktree.list",
+    ]);
+    expect(client.requests).toEqual([]);
+    expect(result.meta.target).toBe("local");
+  });
+
+  it("takes the connection from the saved pairing, never from the request", async () => {
+    const client = new FakeOrcaClient();
+    const params = {
+      endpoint: "wss://192.0.2.10:1",
+      hostPublicKeyB64: "attacker-key",
+      deviceToken: "attacker-token",
+      orchestrationRequestId: "attacker-request",
+    };
+
+    await backendWith(client).call(rpc("worktree.list", params));
+
+    for (const request of client.requests) {
+      expect(request.connection.endpoint).toBe("wss://orca.example.com:6768");
+      expect(request.connection.hostPublicKeyB64).toBe(FAKE_HOST_PUBLIC_KEY);
+      expect(request.envelope).toBeUndefined();
+      expect(request.validateStatus).toBeUndefined();
+    }
+    expect(client.requests[1]?.params).toEqual(params);
+  });
+
+  it("pages a long result and serves the next page without calling Orca", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : okReply({ text: "x".repeat(100) });
+    const backend = backendWith(client);
+
+    const first = await backend.call(rpc("files.read", undefined, { outputLimitBytes: 40 }));
+    const second = await backend.call(
+      rpc("files.read", undefined, {
+        outputLimitBytes: 40,
+        cursor: first.meta.nextCursor as string,
+      }),
+    );
+
+    expect(first.meta.truncated).toBe(true);
+    expect(typeof second.data).toBe("string");
+    expect(methodsSent(client)).toEqual(["status.get", "files.read"]);
+  });
+
+  it("refuses a streaming method without contacting Orca", async () => {
+    const client = new FakeOrcaClient();
+
+    const calling = backendWith(client).call(rpc("terminal.subscribe", { terminal: "term_1" }));
+
+    await expect(calling).rejects.toMatchObject({
+      code: "not_supported",
+      message: expect.stringMatching(/subscribe/),
+    });
+    expect(client.requests).toEqual([]);
+  });
+
+  it.each([
+    ["method_not_found", "not_supported"],
+    ["invalid_argument", "invalid_arguments"],
+    ["something_else", "orca_error"],
+  ])("maps Orca's %s reply to %s", async (orcaCode, code) => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get" ? okReply(compatibleStatus()) : failedReply(orcaCode);
+
+    await expect(backendWith(client).call(rpc("worktree.list"))).rejects.toMatchObject({
+      code,
+      orcaCode,
+    });
+  });
+
+  it("sends nothing after an incompatible protocol verdict", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => okReply(tooOldStatus());
+
+    await expect(backendWith(client).call(rpc("worktree.list"))).rejects.toMatchObject({
+      code: "incompatible_protocol",
+    });
+    expect(methodsSent(client)).toEqual(["status.get"]);
+  });
+
+  it("checks the protocol again after another runtime answers", async () => {
+    const client = new FakeOrcaClient();
+    let runtimeId = "runtime-a";
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus(), runtimeId)
+        : okReply({}, runtimeId);
+    const backend = backendWith(client);
+
+    await backend.call(rpc("worktree.list"));
+    runtimeId = "runtime-b";
+    await backend.call(rpc("worktree.list"));
+    await backend.call(rpc("worktree.list"));
+
+    expect(methodsSent(client)).toEqual([
+      "status.get",
+      "worktree.list",
+      "worktree.list",
+      "status.get",
+      "worktree.list",
+    ]);
+  });
+
+  it("times out", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => new Promise(() => undefined);
+
+    const calling = backendWith(client).call(rpc("worktree.list", undefined, { timeoutMs: 20 }));
+
+    await expect(calling).rejects.toMatchObject({ code: "timeout", target: "harness" });
+  });
+
+  it("is cancelled by the caller's signal", async () => {
+    const client = new FakeOrcaClient();
+    const caller = new AbortController();
+    client.responder = () => {
+      caller.abort();
+      return new Promise(() => undefined);
+    };
+
+    const calling = backendWith(client).call(
+      rpc("worktree.list", undefined, { signal: caller.signal }),
+    );
+
+    await expect(calling).rejects.toMatchObject({ code: "cancelled" });
+  });
+
+  it("refuses a target with no single saved pairing", async () => {
+    const client = new FakeOrcaClient();
+    const unknown: PairedTarget = { ...PAIRED, environmentName: "nowhere" };
+
+    await expect(backendWith(client).call(on(unknown, rpc("worktree.list")))).rejects.toMatchObject(
+      {
+        code: "target_unauthenticated",
+      },
+    );
+  });
+
+  it("maps a client error and anything unexpected", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+    client.responder = () => {
+      throw new RemoteRuntimeClientError(
+        "remote_runtime_unavailable",
+        "connect ECONNREFUSED 192.0.2.10",
+      );
+    };
+    const unreachable = backend.call(rpc("worktree.list"));
+    await expect(unreachable).rejects.toMatchObject({
+      code: "target_unreachable",
+      retryable: true,
+    });
+
+    client.responder = () => {
+      throw new TypeError("bug");
+    };
+    await expect(backend.call(rpc("worktree.list"))).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it("opens at most the dial limit of sockets to one target at once", async () => {
+    const client = new FakeOrcaClient();
+    let open = 0;
+    let mostOpen = 0;
+    client.responder = async (request) => {
+      open += 1;
+      mostOpen = Math.max(mostOpen, open);
+      await new Promise((resolve) => setImmediate(resolve));
+      open -= 1;
+      return request.method === "status.get" ? okReply(compatibleStatus()) : okReply({});
+    };
+    const backend = backendWith(client, { dialConcurrency: 1 });
+
+    await Promise.all([1, 2, 3].map(() => backend.call(rpc("worktree.list"))));
+
+    expect(mostOpen).toBe(1);
+  });
+});
+
+describe("NativeBackend.subscribe", () => {
+  /** Collects a subscription's events. */
+  function collector(): {
+    events: BackendSubscriptionEvent[];
+    onEvent: (event: BackendSubscriptionEvent) => void;
+  } {
+    const events: BackendSubscriptionEvent[] = [];
+    return { events, onEvent: (event) => events.push(event) };
+  }
+
+  it("refuses the local target: live events need a paired target", async () => {
+    const backend = backendWith(new FakeOrcaClient());
+
+    const subscribing = backend.subscribe(
+      on(LOCAL, rpc("terminal.subscribe", {})),
+      () => undefined,
+    );
+
+    await expect(subscribing).rejects.toMatchObject({
+      code: "not_supported",
+      message: expect.stringMatching(/paired target/),
+    });
+  });
+
+  it("refuses a method that answers once", async () => {
+    const backend = backendWith(new FakeOrcaClient());
+
+    await expect(backend.subscribe(rpc("status.get"), () => undefined)).rejects.toMatchObject({
+      code: "not_supported",
+      message: expect.stringMatching(/call it/),
+    });
+  });
+
+  it("checks the protocol, opens the stream and delivers its events", async () => {
+    const client = new FakeOrcaClient();
+    const { events, onEvent } = collector();
+
+    const subscription = await backendWith(client).subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      onEvent,
+    );
+    client.lastSocket().deliver({ chunk: "hello" });
+
+    expect(methodsSent(client)).toEqual(["status.get"]);
+    expect(events).toEqual([{ type: "data", data: { chunk: "hello" } }]);
+    await subscription.close();
+  });
+
+  it("checks the protocol again when the connection is lost", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+    const subscription = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+
+    client.lastSocket().drop();
+    await vi.waitFor(() => expect(client.sockets).toHaveLength(2));
+
+    expect(methodsSent(client)).toEqual(["status.get", "status.get"]);
+    await subscription.close();
+  });
+
+  it("caps subscriptions per target and frees a place on close", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+    const first = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+
+    const overCap = backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_2" }),
+      () => undefined,
+    );
+    await expect(overCap).rejects.toMatchObject({ code: "backend_unavailable" });
+    await first.close();
+    const again = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_2" }),
+      () => undefined,
+    );
+
+    await again.close();
+  });
+
+  it("closes every subscription on closeAll", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client, {
+      subscriptionLimits: { ...DEFAULT_SUBSCRIPTION_LIMITS, closeWaitMs: 50 },
+    });
+    await backend.subscribe(rpc("terminal.subscribe", { terminal: "term_1" }), () => undefined);
+    await backend.subscribe(rpc("terminal.subscribe", { terminal: "term_2" }), () => undefined);
+
+    await backend.closeAll();
+
+    expect(client.sockets.map((socket) => socket.isClosed)).toEqual([true, true]);
+  });
+
+  it("is cancelled by a signal that is already aborted, and gives its place back", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+
+    const cancelled = backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }, { signal: AbortSignal.abort() }),
+      () => undefined,
+    );
+
+    await expect(cancelled).rejects.toMatchObject({ code: "cancelled" });
+    const subscription = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+    await subscription.close();
+  });
+
+  it("is cancelled while opening", async () => {
+    const client = new FakeOrcaClient();
+    const caller = new AbortController();
+    let release: () => void = () => undefined;
+    client.subscribeHeldUntil = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    const subscribing = backendWith(client).subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }, { signal: caller.signal }),
+      () => undefined,
+    );
+    await vi.waitFor(() => expect(methodsSent(client)).toEqual(["status.get"]));
+    caller.abort();
+    release();
+
+    await expect(subscribing).rejects.toMatchObject({ code: "cancelled" });
+    expect(client.sockets).toEqual([]);
+  });
+
+  it("maps a failure to open, and gives its place back", async () => {
+    const client = new FakeOrcaClient();
+    const backend = backendWith(client);
+    client.subscribeFailures.push(new RemoteRuntimeClientError("unauthorized", "revoked"));
+
+    const failing = backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+
+    await expect(failing).rejects.toMatchObject({ code: "target_unauthenticated" });
+    const subscription = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+    await subscription.close();
+  });
+
+  it("stays open when the request's signal aborts after it opened", async () => {
+    const client = new FakeOrcaClient();
+    const caller = new AbortController();
+    const { events, onEvent } = collector();
+    const subscription = await backendWith(client).subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }, { signal: caller.signal }),
+      onEvent,
+    );
+
+    caller.abort();
+    client.lastSocket().deliver({ chunk: "still here" });
+
+    expect(client.lastSocket().closeCalls).toBe(0);
+    expect(events).toHaveLength(1);
+    await subscription.close();
+  });
+});

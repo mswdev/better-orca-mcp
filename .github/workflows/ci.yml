@@ -28,6 +28,21 @@ jobs:
       - run: npm run test:coverage
       - run: npm run lint
 
+  # Fetches Orca's source at the commit in orca-pin.json (scripts/fetch-orca-source, into the
+  # runner's temp directory), regenerates the vendored Orca client from it, and fails unless the
+  # result is byte-identical to src/backend/native/vendored. No secrets are involved.
+  vendor-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run vendor:check
+
   # Runs the container harness end to end: a pinned `orca-ide serve`, a paired runner, the
   # integration tests, and teardown. The runner's pairing step registers the pairing link with
   # ::add-mask:: before using it, and integration/run.sh redacts its failure diagnostics.
