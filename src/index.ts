@@ -1,7 +1,9 @@
 import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
+import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.js";
+import { createOperatorDependencies } from "./cli/operator-wiring.js";
 import { ensureDataLayout } from "./config/data-layout.js";
-import { type Env, loadEnv } from "./config/env.js";
+import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
 import { createLogger } from "./logging.js";
 import { redactText, registerSecretValues } from "./redaction.js";
 import { buildServer, type CallerServerFactory, type ServerDependencies } from "./server.js";
@@ -30,15 +32,24 @@ interface Composition {
  * starts the transport `MCP_TRANSPORT` names, and stops cleanly on `SIGTERM` or `SIGINT`.
  */
 async function main(): Promise<void> {
-  if (process.argv.slice(2).some((argument) => VERSION_FLAGS.has(argument))) {
+  const argv = process.argv.slice(2);
+  if (argv.some((argument) => VERSION_FLAGS.has(argument))) {
     process.stdout.write(`${SERVER_VERSION}\n`);
+    return;
+  }
+  // Operator commands (`pair`, `doctor`) are dispatched here, before the server's configuration
+  // is loaded and before any transport starts: they need no transport or authentication settings.
+  if (isOperatorCommand(argv)) {
+    process.exitCode = await runOperatorCommand(
+      argv,
+      createOperatorDependencies(loadOperatorEnv()),
+    );
     return;
   }
   const env = loadEnv();
   registerSecretValues([env.MCP_HTTP_BEARER_TOKEN, env.MCP_OAUTH_OPERATOR_PASSWORD]);
   const logger = createLogger(env.LOG_LEVEL);
   installProcessGuards(logger);
-  // Operator commands (`pair`, `doctor`, `grants`) are dispatched here, before any transport starts.
   if (env.ORCA_MCP_DATA_DIR !== undefined) {
     await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
   }

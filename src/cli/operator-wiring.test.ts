@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MachineCli } from "../backend/cli/machine/machine-cli.js";
 import { CliBackend } from "../backend/cli/routed/cli-backend.js";
-import { loadEnv } from "../config/env.js";
+import { loadOperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import { pipedInput, TextCollector } from "../test-support/operator-fakes.js";
@@ -9,12 +9,10 @@ import { createOperatorDependencies } from "./operator-wiring.js";
 
 describe("createOperatorDependencies", () => {
   it("wires the machine path, the registry and the CLI backend from configuration", () => {
-    const env = loadEnv({
-      variables: {
-        ORCA_CLI_PATH: "/path/to/orca",
-        ORCA_USER_DATA_PATH: "/path/to/data/orca",
-        ORCA_MCP_TARGET_TIMEOUT_MS: "5000",
-      },
+    const env = loadOperatorEnv({
+      ORCA_CLI_PATH: "/path/to/orca",
+      ORCA_USER_DATA_PATH: "/path/to/data/orca",
+      ORCA_MCP_TARGET_TIMEOUT_MS: "5000",
     });
     const streams = {
       stdout: new TextCollector(),
@@ -34,7 +32,7 @@ describe("createOperatorDependencies", () => {
 
   it("lists targets through the configured CLI", async () => {
     // Node stands in for the CLI: it prints no envelope, which shows the call went through it.
-    const env = loadEnv({ variables: { ORCA_CLI_PATH: process.execPath } });
+    const env = loadOperatorEnv({ ORCA_CLI_PATH: process.execPath });
 
     const listing = createOperatorDependencies(env).registry.inventory();
 
@@ -42,10 +40,8 @@ describe("createOperatorDependencies", () => {
   });
 
   it("includes the local target only in stdio mode", async () => {
-    const stdio = createOperatorDependencies(loadEnv({ variables: {} }));
-    const http = createOperatorDependencies(
-      loadEnv({ variables: { MCP_TRANSPORT: "http", MCP_HTTP_ALLOW_UNAUTHENTICATED: "true" } }),
-    );
+    const stdio = createOperatorDependencies(loadOperatorEnv({}));
+    const http = createOperatorDependencies(loadOperatorEnv({ MCP_TRANSPORT: "http" }));
     const includes = (registry: unknown) => Reflect.get(registry as object, "sources").includeLocal;
 
     expect(includes(stdio.registry)).toBe(true);

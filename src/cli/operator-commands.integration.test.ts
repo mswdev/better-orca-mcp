@@ -5,7 +5,7 @@
  */
 import { spawn } from "node:child_process";
 import { beforeAll, describe, expect, it } from "vitest";
-import { loadEnv } from "../config/env.js";
+import { loadOperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { pipedInput, TextCollector } from "../test-support/operator-fakes.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../test-support/orca-cli.js";
@@ -16,8 +16,8 @@ import { createOperatorDependencies } from "./operator-wiring.js";
 
 /** Written by integration/run.sh; single use. */
 const OPERATOR_OFFER_PATH = "/pairing/operator-offer.json";
-/** The child-process entry that runs one operator command with real standard streams. */
-const OPERATOR_ENTRY = "integration/runner/operator.ts";
+/** The server's own entry point, which dispatches operator commands before any transport. */
+const OPERATOR_ENTRY = "src/index.ts";
 
 interface TargetHealthJson {
   target: string;
@@ -33,12 +33,8 @@ async function operator(
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const stdout = new TextCollector();
   const stderr = new TextCollector();
-  const variables = {
-    ...process.env,
-    MCP_TRANSPORT: options.transport ?? "stdio",
-    MCP_HTTP_ALLOW_UNAUTHENTICATED: "true",
-  };
-  const dependencies = createOperatorDependencies(loadEnv({ variables }), {
+  const variables = { ...process.env, MCP_TRANSPORT: options.transport ?? "stdio" };
+  const dependencies = createOperatorDependencies(loadOperatorEnv(variables), {
     streams: { stdout, stderr, stdin: pipedInput(options.stdin ?? "") },
   });
   const exitCode = await runOperatorCommand(argv, dependencies);

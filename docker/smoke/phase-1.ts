@@ -32,6 +32,8 @@ const ROOT_USER = "0:0";
 const REFUSAL_TIMEOUT_MS = 30_000;
 /** The variable the refusal must name. */
 const BEARER_TOKEN_VARIABLE = "MCP_HTTP_BEARER_TOKEN";
+/** Operator commands run from here, away from /app, so the bundle must carry the Orca pin. */
+const OPERATOR_WORKDIR = "/tmp";
 /** Exercises the health probe against a fake endpoint inside the image. */
 const HEALTHCHECK_CASES_URL = new URL("./in-container/healthcheck-cases.mjs", import.meta.url);
 const EXPECTED_HEALTHCHECK = ["CMD", "node", "/app/healthcheck.mjs"];
@@ -63,6 +65,8 @@ export async function runPhaseOne(context: PhaseOneContext): Promise<void> {
   );
   await check("Orca's MIT notice and the project's are present", () => checkLicences(run));
   await check("HTTP without authentication refuses to start", () => checkRefusesOpenHttp(run));
+  await check("pair list answers an empty list without a token", () => checkPairList(run));
+  await check("doctor --json reports no targets without a token", () => checkDoctor(run));
   await check("health probe decides correctly", () => checkHealthProbe(run, details));
   await check("no secret in environment, labels or history", () =>
     checkNoSecretsInMetadata(run, details),
@@ -154,6 +158,32 @@ function checkRefusesOpenHttp(run: SmokeRun): string {
     `the error does not name ${BEARER_TOKEN_VARIABLE}: ${result.stderr.trim()}`,
   );
   return `exit ${result.status}`;
+}
+
+/**
+ * `pair list` needs no transport settings: it runs with the image's defaults, HTTP and no token,
+ * which a server start refuses. A fresh /data holds no pairings.
+ */
+function checkPairList(run: SmokeRun): string {
+  const printed = oneOffOutput(run, {
+    workdir: OPERATOR_WORKDIR,
+    command: ["pair", "list", "--json"],
+  });
+  const listing = JSON.parse(printed) as { targets?: unknown[]; skipped?: unknown[] };
+  expectThat(
+    listing.targets?.length === 0 && listing.skipped?.length === 0,
+    `pair list printed ${printed}`,
+  );
+  return "no targets, none skipped";
+}
+
+/** `doctor` with no targets reports none and exits 0, with the image's defaults as above. */
+function checkDoctor(run: SmokeRun): string {
+  const result = runOneOff(run, { workdir: OPERATOR_WORKDIR, command: ["doctor", "--json"] });
+  expectThat(result.status === 0, `doctor exited ${result.status}: ${result.stderr.trim()}`);
+  const report = JSON.parse(result.stdout) as { targets?: unknown[] };
+  expectThat(report.targets?.length === 0, `doctor printed ${result.stdout.trim()}`);
+  return "exit 0, no targets";
 }
 
 /** The image declares the probe, and the probe's decisions hold against a fake endpoint. */

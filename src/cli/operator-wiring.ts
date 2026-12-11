@@ -2,7 +2,7 @@ import { createCliInvoker } from "../backend/cli/cli-invocation.js";
 import { MachineCli } from "../backend/cli/machine/machine-cli.js";
 import { CliBackend } from "../backend/cli/routed/cli-backend.js";
 import { isSelfOperation } from "../catalog/classification-lookup.js";
-import type { Env } from "../config/env.js";
+import type { OperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import type { OperatorDependencies, TextSink } from "./operator-context.js";
@@ -20,16 +20,16 @@ export interface OperatorWiring {
  * the catalog's `self` predicate and the bundled pin's Orca version. Nothing runs until a
  * command does.
  *
- * @param env - Validated configuration from `loadEnv`.
+ * @param env - Validated configuration from `loadOperatorEnv`.
  * @param wiring - Optional streams; the process's own by default.
  * @returns The dependencies for `runOperatorCommand`.
  * @example
  * if (isOperatorCommand(argv)) {
- *   process.exitCode = await runOperatorCommand(argv, createOperatorDependencies(loadEnv()));
+ *   process.exitCode = await runOperatorCommand(argv, createOperatorDependencies(loadOperatorEnv()));
  * }
  */
 export function createOperatorDependencies(
-  env: Env,
+  env: OperatorEnv,
   wiring: OperatorWiring = {},
 ): OperatorDependencies {
   const runner = createCliInvoker({
