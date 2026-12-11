@@ -197,6 +197,9 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
 - **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, through `orca_run_read`, whatever an Orca read command returns, such as files, mail and chat messages from accounts connected to Orca. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
 - **What a command does once its class fits.** `orca_run_write` runs any Orca CLI command whose class the tier allows: at `full-confirm` that includes running commands in terminals (`exec`) and changing Orca's settings and connected accounts (`admin`), with no prompt.
+- **Connected accounts.** At `observe`, a client can read through every account Orca is connected to on a target (mail, calendars, files, chat and issue trackers), because reading them is a `read`. To keep a service out, deny its commands by pattern: `ORCA_MCP_DENY=cli:gmail *` refuses every Gmail command. The other groups are `cli:calendar *`, `cli:drive *`, `cli:docs *`, `cli:sheets *`, `cli:contacts *`, `cli:slack *`, `cli:linear *` and `cli:jira *`.
+- **What a target fronts.** A target is an Orca runtime and everything it manages. A call can read or act on a workspace that lives on a machine the target manages, such as one of its SSH hosts or a server it is paired with, without that machine being a target here: `ORCA_MCP_TARGETS` limits the runtimes this server calls, not the machines behind them.
+- **Symbolic links.** Reading a file on a target follows symbolic links, so a link inside a worktree can expose a file outside it.
 - **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -261,7 +264,7 @@ Finds Orca CLI commands for a task described in plain words, best first, from th
 
 ### `orca_describe`
 
-Describes one command by its address before it is run: usage, positional arguments, each flag and whether it takes a value or is repeatable, Orca's notes and examples, its class and why, which flags keep that class and the class any other call has, the flags this server sets or refuses, the flags that open a path on this server's machine, and facts the class does not show. An alias resolves to its command. It reaches no Orca.
+Describes one command by its address before it is run: usage, positional arguments, each flag and whether it takes a value or is repeatable, Orca's notes and examples, its class and why, the flags this server sets or refuses, the flags that open a path on this server's machine, and facts the class does not show. Each flag that makes a call stricter carries the class the call then has (`stricterClass`), so a client knows before it calls which run tool and tier the call needs. An alias resolves to its command. It reaches no Orca.
 
 ### `orca_run_read`
 
