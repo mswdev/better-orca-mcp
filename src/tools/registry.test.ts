@@ -63,7 +63,7 @@ function createFakeToolDependencies(): ToolDependencies {
  * `registerTool`. The config is read at registration because `tools/list` fills in a default
  * input schema, which would hide a tool that declares none.
  */
-function recordToolConfigs(registrations: readonly ToolRegistration[]): RecordedTool[] {
+function recordToolConfigs(registrations?: readonly ToolRegistration[]): RecordedTool[] {
   const server = new McpServer({ name: "registry-audit", version: "0.0.0" });
   const recorded: RecordedTool[] = [];
   const registerTool = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
@@ -165,10 +165,16 @@ describe("registerTools", () => {
   });
 
   it("registers the product tools by default", () => {
-    const server = new McpServer({ name: "test", version: "0.0.0" });
+    const tools = recordToolConfigs();
 
-    registerTools(server, createFakeToolDependencies());
+    expect(tools.map((tool) => tool.name)).toEqual(["orca_targets", "orca_worktree_list"]);
+  });
 
-    expect(TOOL_REGISTRATIONS).toEqual([]);
+  it("declares both product tools read-only, non-destructive, idempotent and closed-world", () => {
+    const tools = recordToolConfigs(TOOL_REGISTRATIONS);
+
+    for (const tool of tools) {
+      expect(tool.config.annotations).toEqual(COMPLETE_ANNOTATIONS);
+    }
   });
 });
