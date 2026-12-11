@@ -29,30 +29,6 @@ const PENDING_READ_ROWS: readonly string[] = [
   "cli:bot list",
   "cli:bot tools",
   "cli:bot work list",
-  "cli:jira assignee list",
-  "cli:jira comment list",
-  "cli:jira connection",
-  "cli:jira issue",
-  "cli:jira list",
-  "cli:jira priority list",
-  "cli:jira project fields",
-  "cli:jira project list",
-  "cli:jira project types",
-  "cli:jira search",
-  "cli:jira status list",
-  "cli:linear issue",
-  "cli:linear list",
-  "cli:linear list-issues",
-  "cli:linear project list",
-  "cli:linear search",
-  "cli:linear team labels",
-  "cli:linear team list",
-  "cli:linear team members",
-  "cli:linear team states",
-  "cli:linear view issues",
-  "cli:linear view list",
-  "cli:linear view projects",
-  "cli:linear view show",
   "cli:slack find",
   "cli:webhooks calls",
   "cli:webhooks check",
@@ -61,7 +37,7 @@ const PENDING_READ_ROWS: readonly string[] = [
 ];
 
 /** How many rows {@link PENDING_READ_ROWS} may hold. Lower it as rows get their rules. */
-const PENDING_READ_ROW_LIMIT = 41;
+const PENDING_READ_ROW_LIMIT = 17;
 
 /** A flag reason names the Orca source it was checked against: a TypeScript file. */
 const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
