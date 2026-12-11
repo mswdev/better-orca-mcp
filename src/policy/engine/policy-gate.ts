@@ -1,0 +1,271 @@
+import { randomUUID } from "node:crypto";
+import type { BackendRouter } from "../../backend/backend.js";
+import { isOrcaBackendError, OrcaBackendError } from "../../backend/errors.js";
+import { assertArgsMatchOperation } from "../../backend/request.js";
+import type { ClassificationLookup } from "../../catalog/classification.js";
+import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
+import type { AuditEvent, AuditedCall, AuditSink } from "../audit-event.js";
+import type {
+  PolicyAllowed,
+  PolicyCall,
+  PolicyDecision,
+  PolicyExecution,
+  PolicyGate,
+  PolicyRequest,
+} from "../gate.js";
+import { type AuthorizeDependencies, authorize } from "./authorize.js";
+import { listCommandPaths } from "./command-paths.js";
+
+/** The client-safe message when a call is refused because its decision went unrecorded. */
+export const AUDIT_UNAVAILABLE_MESSAGE =
+  "The call was not run because the audit log could not record it.";
+/** The client-safe message for an operation address that is not well formed. */
+export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
+
+/** Everything the gate needs, injected so tests can pass hand-written fakes. */
+export interface PolicyGateOptions extends AuthorizeDependencies {
+  /** Picks the backend for each allowed call. */
+  readonly router: BackendRouter;
+  /** Receives one event per decision and per finished call. */
+  readonly audit: AuditSink;
+  /** Milliseconds since the epoch; `Date.now` by default. */
+  readonly clock?: () => number;
+  /** A fresh id for each call; `randomUUID` by default. */
+  readonly createCallId?: () => string;
+}
+
+/** Every execution except a denial: a call that ran, or one that failed. */
+type FinishedExecution = Exclude<PolicyExecution, { readonly status: "denied" }>;
+
+/**
+ * The policy gate: the single path from tools, resources, prompts and sandbox scripts to Orca.
+ * Each call is checked (operation address, arguments against the operation), authorized, audited,
+ * routed and run, and its outcome audited with its duration.
+ *
+ * Audit failure policy: a call runs only once its decision has been recorded. When the audit sink
+ * cannot record the decision, an allowed call is refused (`failed`, `internal`) without reaching a
+ * backend. An outcome that cannot be recorded does not change the result, because the call has
+ * already run.
+ */
+export class AuditedPolicyGate implements PolicyGate {
+  private readonly clock: () => number;
+  private readonly createCallId: () => string;
+
+  /**
+   * @param options - Classification lookup, policy settings, router, audit sink, clock and id source.
+   */
+  constructor(private readonly options: PolicyGateOptions) {
+    this.clock = options.clock ?? Date.now;
+    this.createCallId = options.createCallId ?? randomUUID;
+  }
+
+  /**
+   * Decides whether a request may run, asking the human when the tier requires it. Records
+   * nothing and calls no backend; `execute` does both.
+   *
+   * @param request - Caller, transport, origin, target and operation.
+   * @returns The decision.
+   */
+  authorize(request: PolicyRequest): Promise<PolicyDecision> {
+    return authorize(request, this.options);
+  }
+
+  /**
+   * Checks, authorizes, audits and runs one call. Never rejects.
+   *
+   * @param call - The request plus arguments and limits.
+   * @returns `denied`, `succeeded`, or `failed` with a client-safe `OrcaBackendError`.
+   */
+  async execute(call: PolicyCall): Promise<PolicyExecution> {
+    try {
+      return await this.executeChecked(call, this.describeCall(call));
+    } catch {
+      return this.failUnexpectedly(call);
+    }
+  }
+
+  /** Every step of one call, in order. */
+  private async executeChecked(call: PolicyCall, audited: AuditedCall): Promise<PolicyExecution> {
+    const invalid = findInvalidCall(call, this.options.lookup);
+    if (invalid !== undefined) {
+      const failure = { status: "failed", error: invalid } as const;
+      await this.recordQuietly(() => this.outcomeEvent(audited, failure, 0));
+      return failure;
+    }
+    const decision = await authorize(call, this.options);
+    const isRecorded = await this.recordDecision(audited, decision, call);
+    if (!decision.allowed) {
+      return { status: "denied", decision };
+    }
+    if (!isRecorded) {
+      return { status: "failed", decision, error: auditUnavailableError(call) };
+    }
+    return this.runAllowed(call, audited, decision);
+  }
+
+  /** Runs an allowed call and records its outcome. */
+  private async runAllowed(
+    call: PolicyCall,
+    audited: AuditedCall,
+    decision: PolicyAllowed,
+  ): Promise<PolicyExecution> {
+    const startedAt = this.clock();
+    const execution = await this.callBackend(call, decision);
+    const durationMs = this.clock() - startedAt;
+    await this.recordQuietly(() => this.outcomeEvent(audited, execution, durationMs));
+    return execution;
+  }
+
+  /** Routes and runs the call, turning every failure into a client-safe error. */
+  private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
+    try {
+      const backend = await this.options.router.route(call.target, call.operation);
+      const result = await backend.call({
+        target: call.target,
+        operation: call.operation,
+        args: call.args,
+        options: call.options,
+      });
+      return { status: "succeeded", decision, result };
+    } catch (error) {
+      return { status: "failed", decision, error: toBackendError(error, call) };
+    }
+  }
+
+  /** Records the decision; false when the sink could not record it. */
+  private async recordDecision(
+    audited: AuditedCall,
+    decision: PolicyDecision,
+    call: PolicyCall,
+  ): Promise<boolean> {
+    try {
+      await this.options.audit.record({
+        kind: "decision",
+        time: this.clock(),
+        call: audited,
+        decision,
+        args: call.args,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Builds and records an event, ignoring any failure: the call's result stands, and the sink
+   * logs its own failures.
+   */
+  private async recordQuietly(buildEvent: () => AuditEvent): Promise<void> {
+    try {
+      await this.options.audit.record(buildEvent());
+    } catch {
+      // Nothing more to do: an outcome that cannot be recorded never changes the result.
+    }
+  }
+
+  /** The outcome event for a finished call, or for one that failed before a decision. */
+  private outcomeEvent(
+    audited: AuditedCall,
+    execution: FinishedExecution,
+    durationMs: number,
+  ): AuditEvent {
+    return {
+      kind: "outcome",
+      time: this.clock(),
+      call: audited,
+      operationClass: execution.decision?.operationClass,
+      outcome: execution.status,
+      durationMs,
+      ...(execution.status === "failed" ? { errorCode: execution.error.code } : {}),
+    };
+  }
+
+  /** Who asked and for what: shared by every event of one call. */
+  private describeCall(call: PolicyCall): AuditedCall {
+    return {
+      callId: this.createCallId(),
+      auth: call.auth,
+      tool: call.tool,
+      origin: call.origin,
+      target: call.target.name,
+      operation: call.operation,
+    };
+  }
+
+  /** The last resort: an unexpected error before any decision. Recorded when possible. */
+  private async failUnexpectedly(call: PolicyCall): Promise<PolicyExecution> {
+    // Built without reading the call, because what broke may be the call itself.
+    const failure = {
+      status: "failed",
+      error: new OrcaBackendError({ code: "internal" }),
+    } as const;
+    await this.recordQuietly(() => this.outcomeEvent(this.describeCall(call), failure, 0));
+    return failure;
+  }
+}
+
+/**
+ * A malformed operation address, arguments of the wrong kind, or positional arguments that turn
+ * the operation into another known one stop a call before the gate decides.
+ */
+function findInvalidCall(
+  call: PolicyCall,
+  lookup: ClassificationLookup,
+): OrcaBackendError | undefined {
+  if (!isValidOperationAddress(call.operation)) {
+    return invalidArguments(call, INVALID_OPERATION_MESSAGE);
+  }
+  try {
+    assertArgsMatchOperation(call);
+  } catch (error) {
+    return toBackendError(error, call);
+  }
+  return findCommandPathExtension(call, lookup);
+}
+
+/**
+ * Refuses positional arguments that extend the command path into a classified operation, so the
+ * gate never decides on one operation while Orca runs another: `cli:auth` with `login` would run
+ * the `self` command `auth login`. The caller can name that operation instead.
+ */
+function findCommandPathExtension(
+  call: PolicyCall,
+  lookup: ClassificationLookup,
+): OrcaBackendError | undefined {
+  const [, ...longer] = listCommandPaths(call.operation, call.args);
+  const known = longer.find((path) => lookup.lookup(path) !== undefined);
+  if (known === undefined) {
+    return undefined;
+  }
+  const operation = formatOperationAddress(known);
+  return invalidArguments(
+    call,
+    `The positional arguments turn this operation into ${operation}; call ${operation} instead.`,
+  );
+}
+
+/** An `invalid_arguments` error raised by the gate itself. */
+function invalidArguments(call: PolicyCall, message: string): OrcaBackendError {
+  return new OrcaBackendError({ code: "invalid_arguments", message, target: call.target.name });
+}
+
+/** Keeps a backend's own error; anything else becomes a client-safe `internal` error. */
+function toBackendError(error: unknown, call: PolicyCall): OrcaBackendError {
+  return isOrcaBackendError(error) ? error : internalError(call);
+}
+
+/** An `internal` error with the standard message. The cause is dropped: it may hold secrets. */
+function internalError(call: PolicyCall): OrcaBackendError {
+  return new OrcaBackendError({ code: "internal", target: call.target.name });
+}
+
+/** The refusal for an allowed call whose decision could not be recorded. */
+function auditUnavailableError(call: PolicyCall): OrcaBackendError {
+  return new OrcaBackendError({
+    code: "internal",
+    message: AUDIT_UNAVAILABLE_MESSAGE,
+    target: call.target.name,
+    operation: call.operation,
+  });
+}

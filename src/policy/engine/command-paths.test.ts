@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import type { BackendArgs } from "../../backend/request.js";
+import { formatOperationAddress, parseOperationAddress } from "../../catalog/operation.js";
+import { listCommandPaths } from "./command-paths.js";
+
+function pathsOf(operation: string, args: BackendArgs | undefined): string[] {
+  return listCommandPaths(parseOperationAddress(operation), args).map(formatOperationAddress);
+}
+
+function cliArgs(...positionals: string[]): BackendArgs {
+  return { kind: "cli", positionals, flags: {} };
+}
+
+describe("listCommandPaths", () => {
+  it("extends a CLI operation by each leading positional argument, shortest first", () => {
+    expect(pathsOf("cli:auth", cliArgs("login", "now"))).toEqual([
+      "cli:auth",
+      "cli:auth login",
+      "cli:auth login now",
+    ]);
+  });
+
+  it("stops at the first argument that cannot be a command word", () => {
+    expect(pathsOf("cli:worktree rm", cliArgs("My Branch", "rm"))).toEqual(["cli:worktree rm"]);
+  });
+
+  it("stops at the longest name a command path can have", () => {
+    const paths = pathsOf("cli:a", cliArgs("b", "c", "d", "e", "f", "g", "h"));
+
+    expect(paths.at(-1)).toBe("cli:a b c d e f");
+  });
+
+  it("gives the operation alone without positional arguments", () => {
+    expect(pathsOf("cli:worktree list", cliArgs())).toEqual(["cli:worktree list"]);
+  });
+
+  it("gives the operation alone without arguments", () => {
+    expect(pathsOf("cli:auth", undefined)).toEqual(["cli:auth"]);
+  });
+
+  it("gives an RPC operation alone", () => {
+    expect(pathsOf("rpc:git.diff", { kind: "rpc", params: { path: "a" } })).toEqual([
+      "rpc:git.diff",
+    ]);
+  });
+
+  it("gives a CLI operation alone when its arguments are RPC parameters", () => {
+    expect(pathsOf("cli:auth", { kind: "rpc" })).toEqual(["cli:auth"]);
+  });
+});

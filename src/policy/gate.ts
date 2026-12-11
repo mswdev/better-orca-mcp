@@ -94,7 +94,11 @@ export type PolicyExecution =
     }
   | {
       readonly status: "failed";
-      readonly decision: PolicyAllowed;
+      /**
+       * The gate's decision. Absent when the call failed before the gate decided: its arguments
+       * did not fit the operation, or an unexpected error stopped the decision. Never invented.
+       */
+      readonly decision?: PolicyAllowed;
       readonly error: OrcaBackendError;
     };
 
