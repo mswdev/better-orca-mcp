@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 
 /**
  * The shape of the split classification table: `classification-table.ts` is the only file in
- * `src/catalog/` that imports from `classification/`, and no family file imports another family's
- * file. Family files import only the row builders.
+ * `src/catalog/` that imports from `classification/` or `rpc-classification/`, and no family file
+ * imports another family's file. Family files import only the row builders.
  */
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -35,9 +35,14 @@ function relativeImports(file: string): string[] {
     .map((specifier) => resolve(dirname(file), specifier).replace(/\.js$/, ".ts"));
 }
 
-/** True when a path lies inside `classification/`, where every file is one family. */
+/** The directories under the catalog where every file is one family. */
+const FAMILY_DIRECTORIES = ["classification", "rpc-classification"] as const;
+
+/** True when a path lies inside a family directory. */
 function isFamilyFile(catalogDirectory: string, path: string): boolean {
-  return !relative(join(catalogDirectory, "classification"), path).startsWith("..");
+  return FAMILY_DIRECTORIES.some(
+    (directory) => !relative(join(catalogDirectory, directory), path).startsWith(".."),
+  );
 }
 
 /** True when `file` may import `target`: a family file only from the aggregator. */
@@ -89,6 +94,9 @@ describe("the classification table's file structure", () => {
       "classification/a/one.ts":
         'import { B } from "../b/two.js";\nimport { E } from "../../classification-row.js";',
       "classification/b/two.ts": 'import { E } from "../../classification-row.js";',
+      "rpc-classification/c/three.ts":
+        'import { A } from "../../classification/a/one.js";\nimport { E } from "../../classification-row.js";',
+      "rpc-user.ts": 'import { C } from "./rpc-classification/c/three.js";',
     });
 
     const forbidden = forbiddenImports(directory);
@@ -97,6 +105,8 @@ describe("the classification table's file structure", () => {
     expect(forbidden.sort()).toEqual([
       "classification/a/one.ts -> classification/b/two.ts",
       "other.ts -> classification/a/one.ts",
+      "rpc-classification/c/three.ts -> classification/a/one.ts",
+      "rpc-user.ts -> rpc-classification/c/three.ts",
     ]);
   });
 
