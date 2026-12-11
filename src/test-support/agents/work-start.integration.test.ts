@@ -9,6 +9,7 @@ import {
   uniqueName,
   worktreeCreateArgs,
 } from "./stub-agents.js";
+import { rememberWorktree, removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** An agent the harness server does not have installed. */
 const MISSING_AGENT = "codex";
@@ -18,8 +19,9 @@ const UNKNOWN_REPO_ID = "00000000-0000-4000-8000-000000000000";
 describe("starting work", () => {
   const handles: string[] = [];
 
-  /** Remembers a terminal launch so its terminal is closed after the file. */
-  function keepTerminal(launch: LaunchResult): void {
+  /** Remembers a launch so its terminal is closed and its worktree removed after the file. */
+  function keepLaunch(launch: LaunchResult): void {
+    rememberWorktree(launch.worktreeId);
     if (launch.outcome.kind === "terminal") {
       handles.push(launch.outcome.handle);
     }
@@ -27,6 +29,7 @@ describe("starting work", () => {
 
   afterAll(async () => {
     await Promise.all(handles.map((handle) => closeTerminal(handle)));
+    await removeCreatedWorktrees();
   });
 
   it("lists the repo, the installed stub and its models", async () => {
@@ -45,10 +48,12 @@ describe("starting work", () => {
   });
 
   it("creates a worktree with no agent", async () => {
-    const created = await onHarness(worktreeCreateArgs(await harnessRepoId(), uniqueName("plain")));
+    const args = worktreeCreateArgs(await harnessRepoId(), uniqueName("plain"));
+
+    const created = await onHarness<{ worktree: { id: string } }>(args);
 
     recordEnvelope("worktree-create-plain", created);
-    expect(created.envelope.ok).toBe(true);
+    rememberWorktree(requireResult(created).worktree.id);
   });
 
   it.each(["terminal", "chat"] as const)(
@@ -63,7 +68,7 @@ describe("starting work", () => {
 
       recordEnvelope(`worktree-create-agent-${surface}`, created);
       const { launch } = requireResult(created);
-      keepTerminal(launch);
+      keepLaunch(launch);
       expect(launch.outcome.kind).toBe(surface === "chat" ? "structured" : "terminal");
       expect(launch.receipt.reason).toBe("requested");
       expect(launch.prompt?.outcome).toBeDefined();
@@ -76,6 +81,7 @@ describe("starting work", () => {
       const created = await resultOf<{ worktree: { id: string } }>(
         worktreeCreateArgs(await harnessRepoId(), uniqueName(`existing-${surface}`)),
       );
+      rememberWorktree(created.worktree.id);
       const worktree = `--worktree=id:${created.worktree.id}`;
 
       const launched = await onHarness<LaunchResult>([
@@ -88,7 +94,7 @@ describe("starting work", () => {
       ]);
 
       recordEnvelope(`agent-launch-${surface}`, launched);
-      keepTerminal(requireResult(launched));
+      keepLaunch(requireResult(launched));
       expect(requireResult(launched).worktreeId).toBe(created.worktree.id);
     },
   );

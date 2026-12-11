@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { recordEnvelope } from "./envelope-recorder.js";
 import { type HarnessAnswer, onHarness, requireResult } from "./harness-client.js";
 import {
@@ -8,6 +8,7 @@ import {
   STUB_DIRECTIVES,
   waitForAgentRow,
 } from "./stub-agents.js";
+import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** Exit code of `agent wait` when its timeout ran out (`orca agent wait --help`). */
 const WAIT_TIMED_OUT_EXIT_CODE = 2;
@@ -40,6 +41,10 @@ function waitOnRequest(requestId: string, seconds: number): Promise<HarnessAnswe
 }
 
 describe("chat stub agent", () => {
+  afterAll(async () => {
+    await removeCreatedWorktrees();
+  });
+
   it("is listed as a chat agent", async () => {
     const chat = await launchChatStub({ name: "chat-listed", prompt: "hello chat" });
 

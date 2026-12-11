@@ -14,6 +14,7 @@ import {
   waitForProgramStatus,
 } from "./stub-agents.js";
 import { readStubRecords, typedText, waitForStubRecord } from "./stub-records.js";
+import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** Agent states Orca reports for a live terminal agent. */
 const LIVE_STATES = ["working", "done", "waiting", "blocked"];
@@ -44,6 +45,7 @@ describe("terminal stub agent", () => {
 
   afterAll(async () => {
     await Promise.all(handles.map((handle) => closeTerminal(handle)));
+    await removeCreatedWorktrees();
   });
 
   it("is listed as a live terminal agent with a session id and its handle as address", async () => {

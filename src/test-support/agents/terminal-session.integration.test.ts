@@ -11,6 +11,7 @@ import {
 } from "./stub-agents.js";
 import { waitForStubRecord } from "./stub-records.js";
 import { waitFor } from "./wait-for.js";
+import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** The parts of `agent read` the tests read. */
 interface AgentReadResult {
@@ -31,6 +32,7 @@ describe("terminal stub agent session", () => {
 
   afterAll(async () => {
     await Promise.all(handles.map((handle) => closeTerminal(handle)));
+    await removeCreatedWorktrees();
   });
 
   it("serves the stub's synthetic transcript through agent read", async () => {

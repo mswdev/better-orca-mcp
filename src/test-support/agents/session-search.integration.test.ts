@@ -3,6 +3,7 @@ import { recordEnvelope } from "./envelope-recorder.js";
 import { type HarnessAnswer, onHarness, requireResult } from "./harness-client.js";
 import { closeTerminal, createWorktreeWithStub, uniqueName } from "./stub-agents.js";
 import { waitFor } from "./wait-for.js";
+import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** Sessions whose transcripts hold the test's search token. */
 const SESSION_COUNT = 3;
@@ -47,6 +48,7 @@ describe("session search", () => {
 
   afterAll(async () => {
     await Promise.all(handles.map((handle) => closeTerminal(handle)));
+    await removeCreatedWorktrees();
   });
 
   it("finds the stubs' synthetic transcripts and pages through them", async () => {

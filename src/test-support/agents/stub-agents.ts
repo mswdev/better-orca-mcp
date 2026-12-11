@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { OrcaCliHarnessError } from "../orca-cli.js";
 import { type HarnessAnswer, onHarness, requireResult, resultOf } from "./harness-client.js";
 import { waitFor } from "./wait-for.js";
+import { rememberWorktree } from "./workspace-cleanup.js";
 
 /** The agent id the stub answers to on the harness server. */
 export const STUB_AGENT = "claude";
@@ -158,7 +159,7 @@ export function worktreeCreateArgs(
 }
 
 /**
- * Creates a worktree with a stub agent in it.
+ * Creates a worktree with a stub agent in it, and remembers it for removal after the file.
  *
  * @param options - Name prefix and prompt.
  * @param surface - `terminal` or `chat`.
@@ -172,7 +173,12 @@ export async function createWorktreeWithStub(
     surface,
     prompt: options.prompt,
   });
-  return onHarness<{ launch: LaunchResult }>(args);
+  const answer = await onHarness<{ launch: LaunchResult }>(args);
+  const worktreeId = answer.envelope.result?.launch.worktreeId;
+  if (worktreeId !== undefined) {
+    rememberWorktree(worktreeId);
+  }
+  return answer;
 }
 
 /**
