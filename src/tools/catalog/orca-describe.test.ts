@@ -41,6 +41,7 @@ describe("orca_describe", () => {
       type: "value",
       repeatable: false,
       refusedByServer: false,
+      stricterClass: "exec",
     });
   });
 

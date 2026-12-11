@@ -10,7 +10,8 @@ import {
 import type { CliCommandEntry, CliFlag } from "../../catalog/catalog-entry.js";
 import type { ArgumentRule, RuleFlag } from "../../catalog/classification-row.js";
 import type { OperationDescription } from "../../catalog/describe/operation-description.js";
-import { OPERATION_CLASSES } from "../../catalog/operation.js";
+import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
+import { classWithLocalPathFloor } from "../../policy/engine/argument-check.js";
 import { isCallerFlagName } from "./run-command.js";
 
 /** How a flag is written. */
@@ -29,6 +30,18 @@ const FlagSchema = z.object({
   refusedByServer: z
     .boolean()
     .describe("True when this server refuses the flag from a caller, on every call."),
+  stricterClass: z
+    .enum(OPERATION_CLASSES)
+    .optional()
+    .describe(
+      "Present when passing this flag, or a positional that fills it, gives the call a stricter class than `operationClass`: the class the gate then applies over stdio on `local`. orca_run_read refuses such a call; a tier that does not allow the class refuses it too. A flag in `localPathFlags` is refused over HTTP and on a paired target instead.",
+    ),
+  keepsClassOnlyWith: z
+    .string()
+    .optional()
+    .describe(
+      "With `stricterClass`: the flag keeps `operationClass` when it has one value of this kind, such as `terminal-handle`.",
+    ),
 });
 
 /** The output of `orca_describe`. */
@@ -60,7 +73,7 @@ export const DescriptionOutputSchema = z.object({
     })
     .nullable()
     .describe(
-      "When set, a call keeps `operationClass` only if every flag it passes is plain; any other call has the class `otherwise`.",
+      "When set, a call keeps `operationClass` only if every flag it passes is plain; any other call has the class `otherwise`. Each flag that raises the class also carries `stricterClass` in `flags`.",
     ),
   curated: z.boolean().describe("True when one of this server's own tools calls it."),
   server: z.object({
@@ -97,11 +110,15 @@ const SERVER_FLAGS = [...TARGET_SELECTION_FLAG_NAMES, ...BACKEND_OWNED_FLAG_NAME
  * @returns The tool's output.
  */
 export function toDescriptionOutput(description: OperationDescription): DescriptionOutput {
-  const command = description.command;
+  const scope: FlagClassScope = {
+    operationClass: description.operationClass,
+    rule: description.argumentRule,
+    localPathFlags: new Set(description.localPathFlags.map(({ flag }) => flag)),
+  };
   return {
     operation: description.address,
     requested: description.requested,
-    ...commandFields(command),
+    ...commandFields(description.command, scope),
     operationClass: description.operationClass ?? null,
     classReason: description.classReason ?? null,
     argumentRule: toRuleOutput(description.argumentRule),
@@ -130,8 +147,18 @@ const NO_SPEC_FIELDS = {
   hidden: false,
 };
 
+/** What decides the class a call gets by passing one flag. */
+interface FlagClassScope {
+  /** The operation's class; undefined when unclassified. */
+  readonly operationClass: OperationClass | undefined;
+  /** The operation's argument rule, if it has one. */
+  readonly rule: ArgumentRule | undefined;
+  /** The names of the flags that open a path on the machine running this server. */
+  readonly localPathFlags: ReadonlySet<string>;
+}
+
 /** The fields from Orca's own spec; empty for an entry point Orca runs before its parser. */
-function commandFields(command: CliCommandEntry | undefined) {
+function commandFields(command: CliCommandEntry | undefined, scope: FlagClassScope) {
   if (command === undefined) {
     return NO_SPEC_FIELDS;
   }
@@ -140,21 +167,50 @@ function commandFields(command: CliCommandEntry | undefined) {
     usage: command.usage,
     positionals: command.positionals,
     variadicPositional: command.variadicPositional,
-    flags: command.flags.map((flag) => toFlagOutput(command.name, flag)),
+    flags: command.flags.map((flag) => toFlagOutput(command.name, flag, scope)),
     orcaNotes: command.notes,
     examples: command.examples,
     hidden: command.hidden,
   };
 }
 
-/** One flag: how it is written, and whether the server refuses it from a caller. */
-function toFlagOutput(command: string, flag: CliFlag) {
+/** One flag: how it is written, whether the server refuses it, and the class it gives a call. */
+function toFlagOutput(command: string, flag: CliFlag, scope: FlagClassScope) {
   return {
     name: flag.name,
     type: flag.takesValue ? ("value" as const) : ("switch" as const),
     repeatable: flag.repeatable,
     refusedByServer: !isCallerFlagName(command, flag.name),
+    ...stricterClassFields(flag.name, scope),
   };
+}
+
+/**
+ * The class a call gets by passing one flag, when it is stricter than the operation's own, as the
+ * gate decides it: the argument rule's `otherwise` for a flag that is not plain (or plain only with
+ * one kind of value), then at least `exec` for a flag that opens a local path.
+ */
+function stricterClassFields(name: string, scope: FlagClassScope) {
+  const plainValue = scope.rule?.plainFlags.find((flag) => flag.name === name)?.plainValue;
+  const isLocalPath = scope.localPathFlags.has(name);
+  const ruled = ruledClassOf(name, scope);
+  const applied = isLocalPath ? classWithLocalPathFloor(ruled) : ruled;
+  if (applied === undefined || applied === scope.operationClass) {
+    return {};
+  }
+  const keepsClass =
+    plainValue === undefined || isLocalPath ? {} : { keepsClassOnlyWith: plainValue };
+  return { stricterClass: applied, ...keepsClass };
+}
+
+/** The class a call has by the argument rule when it passes one flag, with any value. */
+function ruledClassOf(name: string, scope: FlagClassScope): OperationClass | undefined {
+  const { operationClass, rule } = scope;
+  if (rule === undefined) {
+    return operationClass;
+  }
+  const plain = rule.plainFlags.find((flag) => flag.name === name);
+  return plain === undefined || plain.plainValue !== undefined ? rule.otherwise : operationClass;
 }
 
 /** The argument rule, or null. */
