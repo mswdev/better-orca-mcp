@@ -5,10 +5,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { BackendRouter } from "../backend/backend.js";
 import { createLocalTarget } from "../fleet/target.js";
 import { buildCliArgs, type CuratedOperation } from "../policy/access/curated-operation.js";
+import { AGENT_MODELS_OPERATION } from "../policy/access/operations/launch/launch-checks.js";
 import { createPolicyConfig } from "../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../policy/engine/policy-gate.js";
 import type { PolicyDecision } from "../policy/gate.js";
-import type { TransportMode } from "../policy/tier.js";
+import { TIERS, type Tier, type TransportMode } from "../policy/tier.js";
 import { getClassificationLookup } from "./classification-lookup.js";
 
 /** Where every curated operation the tools call is defined. */
@@ -21,7 +22,6 @@ const OPERATIONS_FOLDER = fileURLToPath(new URL("../policy/access/operations/", 
 const EXPECTED_READ_OPERATIONS: readonly string[] = [
   "agent installed",
   "agent list",
-  "agent models",
   "agent read",
   "agent wait",
   "repo list",
@@ -54,17 +54,22 @@ const UNUSED_ROUTER: BackendRouter = {
   },
 };
 
-/** The real gate over the checked-in table, at the lowest tier. Audit records are dropped. */
-const gate = new AuditedPolicyGate({
-  lookup: getClassificationLookup(),
-  config: createPolicyConfig({
-    ORCA_MCP_TIER: "observe",
-    ORCA_MCP_TARGETS: undefined,
-    ORCA_MCP_DENY: [],
-  }),
-  router: UNUSED_ROUTER,
-  audit: { record: async () => undefined },
-});
+/**
+ * The real gate over the checked-in table, configured at one tier, since the configured tier caps
+ * every caller's. Audit records are dropped.
+ */
+function gateAt(tier: Tier): AuditedPolicyGate {
+  return new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: tier,
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: [],
+    }),
+    router: UNUSED_ROUTER,
+    audit: { record: async () => undefined },
+  });
+}
 
 /** Whether a module export is a curated operation. */
 function isCuratedOperation(value: unknown): value is CuratedOperation<unknown> {
@@ -111,14 +116,20 @@ function flagCombinationsOf(
   );
 }
 
-/** The gate's decision on one call at `observe`, with the arguments a tool would send. */
-async function decideAtObserve(
+/** Who calls and how: the caller's tier and the transport it came in on. */
+interface CallerContext {
+  readonly tier: Tier;
+  readonly mode: TransportMode;
+}
+
+/** The gate's decision on one call, with the arguments a tool would send. */
+async function decideAt(
   operation: CuratedOperation<unknown>,
   flags: Readonly<Record<string, string | true>>,
-  mode: TransportMode,
+  { tier, mode }: CallerContext,
 ): Promise<PolicyDecision> {
-  return gate.authorize({
-    auth: { scheme: "stdio", clientId: "stdio", tier: "observe" },
+  return gateAt(tier).authorize({
+    auth: { scheme: "stdio", clientId: "stdio", tier },
     mode,
     tool: "orca_test",
     origin: "tool",
@@ -134,7 +145,7 @@ async function findRefusedCalls(operation: CuratedOperation<unknown>): Promise<s
     TRANSPORT_MODES.map((mode) => ({ flags, mode })),
   );
   const decisions = await Promise.all(
-    calls.map(({ flags, mode }) => decideAtObserve(operation, flags, mode)),
+    calls.map(({ flags, mode }) => decideAt(operation, flags, { tier: "observe", mode })),
   );
   return calls
     .filter((_, index) => !isAllowedRead(decisions[index]))
@@ -192,3 +203,42 @@ function canBuildArgs(
     return false;
   }
 }
+
+/** The tiers that may run commands on a target, so `exec` operations among them. */
+const EXEC_TIERS: readonly Tier[] = ["full-confirm", "full"];
+
+/** Describes one call and the gate's decision on it, for a readable failure. */
+async function describeDecision(
+  flags: Readonly<Record<string, string | true>>,
+  caller: CallerContext,
+): Promise<string> {
+  const decision = await decideAt(AGENT_MODELS_OPERATION, flags, caller);
+  const outcome = decision.allowed
+    ? `allowed as ${decision.operationClass}`
+    : `refused (${decision.reason})`;
+  return `${caller.tier} ${caller.mode} ${Object.keys(flags).join(",")}: ${outcome}`;
+}
+
+/** The decision each tier should get: `exec` where commands may run, a tier refusal below. */
+function expectedOutcome(tier: Tier): string {
+  return EXEC_TIERS.includes(tier) ? "allowed as exec" : "refused (tier)";
+}
+
+describe("the launch check's agent models call", () => {
+  it("needs exec: allowed at full-confirm and full, refused for its tier below, with every flag combination", async () => {
+    const callers = TIERS.flatMap((tier) => TRANSPORT_MODES.map((mode) => ({ tier, mode })));
+    const calls = callers.flatMap((caller) =>
+      flagCombinationsOf(AGENT_MODELS_OPERATION).map((flags) => ({ flags, caller })),
+    );
+
+    const described = await Promise.all(
+      calls.map(({ flags, caller }) => describeDecision(flags, caller)),
+    );
+
+    const expected = calls.map(
+      ({ flags, caller }) =>
+        `${caller.tier} ${caller.mode} ${Object.keys(flags).join(",")}: ${expectedOutcome(caller.tier)}`,
+    );
+    expect(described).toEqual(expected);
+  });
+});

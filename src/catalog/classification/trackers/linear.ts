@@ -11,54 +11,6 @@ const LIMIT_REASON = "How many results to return (src/cli/linear/linear.ts:95,13
 const TEAM_REASON =
   "The team to read, by key, name or id (src/cli/linear/linear.ts:117,124,131,153).";
 
-/** Which `linear issue` calls only read: which issue and which sections. */
-const LINEAR_ISSUE_RULE: ArgumentRule = {
-  plainFlags: [
-    {
-      name: "activity",
-      reason:
-        "Adds the issue's activity (src/cli/linear/linear-request-builders.ts:116; src/main/linear/issues/context/issue-context-sections.ts:56-58).",
-    },
-    {
-      name: "attachments",
-      reason:
-        "Adds the issue's attachment list; nothing is downloaded (src/cli/linear/linear-request-builders.ts:114; src/main/linear/issues/context/issue-context-sections.ts:50-52).",
-    },
-    {
-      name: "children",
-      reason: "Adds the issue's sub-issues (src/cli/linear/linear-request-builders.ts:113).",
-    },
-    {
-      name: "comments",
-      reason: "Adds the issue's comments (src/cli/linear/linear-request-builders.ts:112).",
-    },
-    {
-      name: "current",
-      reason:
-        "Reads the issue linked to the current workspace instead of a named one (src/cli/linear/linear-request-builders.ts:138,168-180; src/main/linear/issues/context/read-issue-context.ts:60).",
-    },
-    {
-      name: "depth",
-      reason:
-        "How deep to read sub-issues, capped by the CLI (src/cli/linear/linear-request-builders.ts:118-127).",
-    },
-    { name: "id", reason: "The issue to read (src/cli/linear/linear-request-builders.ts:135)." },
-    {
-      name: "relations",
-      reason: "Adds the issue's relations (src/cli/linear/linear-request-builders.ts:115).",
-    },
-    { name: "workspace", reason: WORKSPACE_REASON },
-  ],
-  otherFlags: [
-    {
-      name: "full",
-      reason:
-        "Adds every section (src/cli/linear/linear-request-builders.ts:110-117); the backend reserves --full and refuses it from callers.",
-    },
-  ],
-  otherwise: "write",
-};
-
 /** Which `linear list` calls only read: a filter, a team, a page size and a workspace. */
 const LINEAR_LIST_RULE: ArgumentRule = {
   plainFlags: [
@@ -252,10 +204,11 @@ export const LINEAR_ROWS: readonly ClassificationEntry[] = [
     reason: "Sets an estimate (linear.issueUpdateTask).",
     source: "src/cli/specs/linear.ts:149; src/cli/linear/linear.ts",
   }),
-  entry("cli:linear issue", "read", {
-    reason: "Reads a Linear issue's context (linear.issueContext).",
-    source: "src/cli/specs/linear.ts:23; src/cli/linear/linear.ts",
-    argumentRule: LINEAR_ISSUE_RULE,
+  entry("cli:linear issue", "admin", {
+    reason:
+      "Hands out credentials: every call reads the issue with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the description and its media list, and with --comments, --children or --depth in comments and sub-issues too. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature (linear.issueContext).",
+    source:
+      "src/main/linear/accounts/linear-account-client.ts:44,88-98; src/main/linear/issues/context/issue-context-resolution.ts:196-215; src/main/linear/issues/context/read-issue-context.ts:109-137; src/main/linear/issues/context/issue-context-sections.ts:131; src/main/linear/issues/context/issue-context-children.ts:50; src/main/linear/issues/linear-description-images.ts:34",
   }),
   entry("cli:linear label add", "write", {
     reason: "Adds labels (linear.issueUpdateTask).",

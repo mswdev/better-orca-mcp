@@ -116,24 +116,31 @@ const COMPUTER_LIST_WINDOWS_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `computer wait` calls only poll reads: which app and window, what to wait for, how long. */
+/**
+ * What a `computer wait --text` or `--enabled` poll does: it calls `computer.getAppState`, the method
+ * behind `computer get-app-state`, and each snapshot replaces the element snapshot the action
+ * commands resolve `--element-index` against and the tree-diff baseline, for every agent in the
+ * same session, workspace or default namespace.
+ */
+const SNAPSHOT_POLL_REASON =
+  "Polls getAppState, whose snapshot replaces the element snapshot other agents' actions resolve --element-index against and the tree-diff baseline, as get-app-state does (src/cli/computer/computer-wait.ts:55-61; src/main/computer/desktop-script/desktop-script-provider-client.ts:281; src/main/computer/computer-sidecar.ts:68-70; src/main/computer/computer-snapshot-tree-diff.ts:112-126; the macOS helper's rememberSnapshot in native/computer-use-macos/Sources/OrcaComputerUseMacOS/main.swift:566); a short value also returns most of the window's text (src/cli/computer/computer-tree-query.ts:13-32).";
+
+/**
+ * Which `computer wait` calls only read: waiting for a window title, which polls
+ * `computer.listWindows` and stores nothing. Waiting for text or an enabled element polls
+ * `computer.getAppState`, so those calls need `exec`, the class of `computer get-app-state`.
+ */
 const COMPUTER_WAIT_RULE: ArgumentRule = {
   plainFlags: [
-    { name: "app", reason: APP_REASON },
     {
-      name: "enabled",
+      name: "app",
       reason:
-        "Waits until an element with this text is enabled, polling getAppState without a screenshot (src/cli/computer/computer-wait-command.ts:50-53; src/cli/computer/computer-wait.ts:55-61).",
+        "The app whose windows are listed, by name or bundle id (src/cli/computer/computer-wait-command.ts:34-35; src/cli/computer/computer-wait.ts:84-90).",
     },
     {
       name: "session",
       reason:
-        "Names the computer-use session the snapshots are kept under, only a key for the tree-diff baseline (src/cli/computer/computer-command-target.ts:19-28; src/main/computer/computer-snapshot-tree-diff.ts:153-160).",
-    },
-    {
-      name: "text",
-      reason:
-        "Waits until the app shows this text, polling getAppState without a screenshot (src/cli/computer/computer-wait-command.ts:50-53; src/cli/computer/computer-wait.ts:55-61).",
+        "A computer-use session, used only by the --text and --enabled polls, which are not plain; --window-title never reads it (src/cli/computer/computer-wait-command.ts:27-39).",
     },
     {
       name: "timeout",
@@ -143,26 +150,29 @@ const COMPUTER_WAIT_RULE: ArgumentRule = {
     {
       name: "window-id",
       reason:
-        "Which of the app's windows to observe (src/cli/computer/computer-action-flags.ts:25-35).",
+        "A window, used only by the --text and --enabled polls; with --window-title the CLI refuses it (src/cli/computer/computer-wait-command.ts:26-33).",
     },
     {
       name: "window-index",
       reason:
-        "Which of the app's windows to observe (src/cli/computer/computer-action-flags.ts:25-35).",
+        "A window, used only by the --text and --enabled polls; with --window-title the CLI refuses it (src/cli/computer/computer-wait-command.ts:26-33).",
     },
     {
       name: "window-title",
       reason:
-        "Waits until a window has this title, polling listWindows (src/cli/computer/computer-wait-command.ts:27-37; src/cli/computer/computer-wait.ts:78-90).",
+        "Waits until a window has this title, polling listWindows, which the sidecar and the providers answer without storing anything (src/cli/computer/computer-wait.ts:78-101; src/main/computer/computer-sidecar.ts:65-67; src/main/computer/desktop-script/desktop-script-provider-client.ts:88-100).",
     },
     {
       name: "worktree",
       reason:
-        "Names the workspace the snapshots are kept under, resolved by reads only (src/cli/workspace-selection/workspace-selector.ts:130-145).",
+        "A workspace, used only by the --text and --enabled polls, which are not plain; --window-title never reads it (src/cli/computer/computer-wait-command.ts:27-39).",
     },
   ],
-  otherFlags: [],
-  otherwise: "write",
+  otherFlags: [
+    { name: "enabled", reason: SNAPSHOT_POLL_REASON },
+    { name: "text", reason: SNAPSHOT_POLL_REASON },
+  ],
+  otherwise: "exec",
 };
 
 /** Classification of `orca computer`, one row per command path and alias. */
@@ -236,7 +246,7 @@ export const COMPUTER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:computer wait", "read", {
     reason:
-      "Waits for an app to show text or a window; acts on nothing (computer.getAppState, computer.listWindows).",
+      "Waits for an app to show text, an enabled element or a window title; only the window-title wait is a read (computer.listWindows), the others poll computer.getAppState.",
     source: "src/cli/specs/computer.ts:66; src/cli/computer/computer.ts",
     argumentRule: COMPUTER_WAIT_RULE,
   }),
