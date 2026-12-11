@@ -23,13 +23,17 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/specs/orchestration.ts:55; src/main/runtime/rpc/methods/orchestration/messaging/check-methods.ts:35",
   }),
-  entry("cli:orchestration coordinator-start", "read", {
-    reason: "Retired: prints where the orchestration skill is; calls no runtime method.",
-    source: "src/cli/specs/orchestration.ts:238; src/cli/orchestration/orchestration-handlers.ts",
+  entry("cli:orchestration coordinator-start", "exec", {
+    reason:
+      "Retired at the pin (prints a notice, no effects), but an older installed CLI starts a coordinator that launches agents, as its name, --spec and --max-concurrent describe.",
+    source:
+      "src/cli/specs/orchestration.ts:238; src/cli/orchestration/dispatches/dispatch-handlers.ts:86",
   }),
-  entry("cli:orchestration coordinator-stop", "read", {
-    reason: "Retired: prints where the orchestration skill is; calls no runtime method.",
-    source: "src/cli/specs/orchestration.ts:258; src/cli/orchestration/orchestration-handlers.ts",
+  entry("cli:orchestration coordinator-stop", "destructive", {
+    reason:
+      "Retired at the pin (prints a notice, no effects), but an older installed CLI stops a running coordinator and the work it runs, as its name describes.",
+    source:
+      "src/cli/specs/orchestration.ts:258; src/cli/orchestration/dispatches/dispatch-handlers.ts:94",
   }),
   entry("cli:orchestration deny", "write", {
     reason:
@@ -81,10 +85,10 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
       "Deletes orchestration messages, tasks or both; Orca marks it destructive (orchestration.reset).",
     source: "src/cli/specs/orchestration.ts:269; src/cli/orchestration/orchestration-handlers.ts",
   }),
-  entry("cli:orchestration run", "read", {
+  entry("cli:orchestration run", "exec", {
     reason: "Alias of orchestration coordinator-start.",
     source:
-      "src/cli/specs/orchestration.ts:238; src/cli/orchestration/orchestration-handlers.ts (alias of orchestration coordinator-start)",
+      "src/cli/specs/orchestration.ts:238; src/cli/orchestration/dispatches/dispatch-handlers.ts:86 (alias of orchestration coordinator-start)",
   }),
   entry("cli:orchestration run-create", "write", {
     reason:
@@ -104,10 +108,10 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     reason: "Shows one Run (orchestration.runShow reads).",
     source: "src/cli/specs/orchestration.ts:48; src/cli/orchestration/orchestration-handlers.ts",
   }),
-  entry("cli:orchestration run-stop", "read", {
+  entry("cli:orchestration run-stop", "destructive", {
     reason: "Alias of orchestration coordinator-stop.",
     source:
-      "src/cli/specs/orchestration.ts:258; src/cli/orchestration/orchestration-handlers.ts (alias of orchestration coordinator-stop)",
+      "src/cli/specs/orchestration.ts:258; src/cli/orchestration/dispatches/dispatch-handlers.ts:94 (alias of orchestration coordinator-stop)",
   }),
   entry("cli:orchestration run-use", "write", {
     reason:

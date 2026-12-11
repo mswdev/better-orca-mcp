@@ -53,6 +53,9 @@ import type { ClassificationEntry } from "./classification-row.js";
  *   write a caller-named file on this machine through a flag the backend does not pin. `self`
  *   outranks `destructive`: a destructive `self` command stays `self`, because `self` is refused
  *   wherever `destructive` is (and over HTTP in every tier as well).
+ * - A command that is retired, deprecated or a no-op at the pin keeps the class of the action its
+ *   name, usage and flags describe. Over stdio the server runs whatever Orca CLI is installed,
+ *   which can be older than the pin and still do that action.
  *
  * Every row carries a one-line reason and the Orca source it was checked against, at the pinned
  * release (`orca-pin.json`). Paths are relative to the Orca repository.
