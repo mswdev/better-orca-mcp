@@ -4,16 +4,31 @@ import type { Target } from "../fleet/target.js";
 import { OrcaBackendError } from "./errors.js";
 
 /**
- * CLI flags that choose which machine a command runs on. Only the backend chooses the target, so
- * callers can never pass these: `--environment` and `--pairing-code` select a pairing, `--on` and
- * `--on-client` reroute `orchestration` commands to another machine, and `--host` can select a
- * paired server as well as an SSH machine. The backend sets `--host` itself, only from
- * {@link CliArgs.executionHost} and only as `local` or `ssh:<id>` (see `formatExecutionHostFlag`).
+ * CLI flags that choose which machine a command runs on, or reach another machine from it. Only
+ * the backend chooses the target, so callers can never pass these:
+ *
+ * - `--environment` and `--pairing-code` select a pairing.
+ * - `--host` can select a paired server as well as an SSH machine; `--project-host-setup` picks a
+ *   project setup bound to a host, so it is in the same class.
+ * - `--parent-environment` makes `worktree create` and `worktree set` look up the parent worktree
+ *   over a second connection, to another environment.
+ * - `--include-remote` makes `orchestration worker-list` add connected servers' workers.
+ * - `--on` and `--on-client` reroute `orchestration` commands to another machine.
+ *
+ * The backend sets `--host` itself, only from {@link CliArgs.executionHost} and only as `local`
+ * or `ssh:<id>` (see `formatExecutionHostFlag`).
+ *
+ * Orca reference (pinned commit): the global flags in `src/shared/cli/cli-argument-boundary.ts`;
+ * `src/cli/workspaces/worktree-project-target.ts`, `src/cli/workspaces/worktree-parent-fields.ts`,
+ * `src/cli/orchestration/workers/worker-terminal-handlers.ts` and the specs in `src/cli/specs/`.
  */
 export const TARGET_SELECTION_FLAGS = [
   "environment",
   "pairing-code",
   "host",
+  "project-host-setup",
+  "parent-environment",
+  "include-remote",
   "on",
   "on-client",
 ] as const;

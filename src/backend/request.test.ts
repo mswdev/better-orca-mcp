@@ -17,6 +17,9 @@ describe("TARGET_SELECTION_FLAGS", () => {
       "environment",
       "pairing-code",
       "host",
+      "project-host-setup",
+      "parent-environment",
+      "include-remote",
       "on",
       "on-client",
     ]);
@@ -27,10 +30,33 @@ describe("TARGET_SELECTION_FLAGS", () => {
     const smuggled: CliFlags = { environment: "other-machine" };
     // @ts-expect-error: callers may not choose a host either.
     const viaHost: CliFlags = { host: "runtime:other-server" };
+    // @ts-expect-error: a project host setup is bound to a host.
+    const viaProjectHostSetup: CliFlags = { "project-host-setup": "setup-1" };
+    // @ts-expect-error: a parent environment opens a second connection.
+    const viaParentEnvironment: CliFlags = { "parent-environment": "other-machine" };
+    // @ts-expect-error: including remote workers reaches connected servers.
+    const viaIncludeRemote: CliFlags = { "include-remote": true };
+    // @ts-expect-error: callers may not reroute orchestration commands.
+    const viaOn: CliFlags = { on: "other-server" };
+    // @ts-expect-error: nor reroute them to a client.
+    const viaOnClient: CliFlags = { "on-client": "other-client" };
+    // @ts-expect-error: nor pass a pairing code.
+    const viaPairingCode: CliFlags = { "pairing-code": "fake-code" };
     const allowed: CliFlags = { worktree: "path:/srv/project", json: true, file: ["a", "b"] };
 
-    expect(smuggled).toBeDefined();
-    expect(viaHost).toBeDefined();
+    const refused = [
+      smuggled,
+      viaPairingCode,
+      viaHost,
+      viaProjectHostSetup,
+      viaParentEnvironment,
+      viaIncludeRemote,
+      viaOn,
+      viaOnClient,
+    ];
+
+    // One compile-time case per flag: a new flag without one fails here.
+    expect(refused).toHaveLength(TARGET_SELECTION_FLAGS.length);
     expect(allowed.worktree).toBe("path:/srv/project");
   });
 });
