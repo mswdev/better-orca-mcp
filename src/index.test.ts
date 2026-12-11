@@ -16,6 +16,8 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { build } from "tsup";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openOAuthDatabase } from "./auth/oauth/oauth-database.js";
+import { resolveDataLayout } from "./config/data-layout.js";
 import { writeStandInOrca } from "./test-support/gate/stand-in-orca.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -83,7 +85,7 @@ function writeFakeCli(directory: string): string {
  * HTTP with no token or opt-out, which the server itself refuses. Only the given variables and
  * PATH reach it, so no ambient Orca variable does, and the fake CLI stands in for Orca.
  */
-function runBuiltEntry(argv: readonly string[]) {
+function runBuiltEntry(argv: readonly string[], dataDirectory = join(buildDirectory, "data")) {
   return spawnSync(process.execPath, [join(buildDirectory, "index.js"), ...argv], {
     cwd: tmpdir(),
     encoding: "utf8",
@@ -91,7 +93,7 @@ function runBuiltEntry(argv: readonly string[]) {
       PATH: process.env.PATH,
       MCP_TRANSPORT: "http",
       ORCA_CLI_PATH: writeFakeCli(buildDirectory),
-      ORCA_MCP_DATA_DIR: join(buildDirectory, "data"),
+      ORCA_MCP_DATA_DIR: dataDirectory,
     },
   });
 }
@@ -134,6 +136,27 @@ describe("the built entry point, run from another directory", () => {
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
     expect(JSON.parse(run.stdout)).toEqual({ targets: [], skipped: [] });
+  });
+
+  it("runs grants list without transport settings and says there is no OAuth store yet", () => {
+    const run = runBuiltEntry(["grants", "list"], mkdtempSync(join(buildDirectory, "no-oauth-")));
+
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("No OAuth database in ORCA_MCP_DATA_DIR");
+  });
+
+  it("runs oauth unlock without transport settings against an existing OAuth store", () => {
+    const dataDirectory = mkdtempSync(join(buildDirectory, "oauth-"));
+    const layout = resolveDataLayout(dataDirectory);
+    mkdirSync(layout.oauth, { recursive: true });
+    openOAuthDatabase(layout.oauthDatabase).close();
+
+    const run = runBuiltEntry(["oauth", "unlock"], dataDirectory);
+
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("Sign-in was not locked.\n");
   });
 
   it("still refuses to start the HTTP server without authentication", () => {
