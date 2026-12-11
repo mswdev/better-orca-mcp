@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyCall } from "./arguments/call-class.js";
 import { getClassificationLookup } from "./classification-lookup.js";
+import { CLASSIFICATION_TABLE } from "./classification-table.js";
 import type { OperationClass } from "./operation.js";
 
 /** One call of a command and the class the checked-in table must give it. */
@@ -98,5 +99,33 @@ describe("reads the target forwards to what it fronts", () => {
     ];
 
     expectDecided(calls);
+  });
+});
+
+/** The decision a forwarded read's reason must state, so a reviewer sees it was decided. */
+const FRONTS_DECISION = "a target is an Orca runtime and what it fronts";
+
+/** The reasons that must state it: a flag's reason, or the row's own for a row with no flag. */
+const FORWARDED_READS: readonly { readonly operation: string; readonly flag?: string }[] = [
+  { operation: "cli:agent installed", flag: "worktree" },
+  { operation: "cli:orchestration worker-read", flag: "dispatch" },
+  { operation: "cli:orchestration worker-show", flag: "dispatch" },
+  { operation: "cli:bot list" },
+];
+
+/** The reason a forwarded read's decision is written in. */
+function reasonOf(read: (typeof FORWARDED_READS)[number]): string | undefined {
+  const row = CLASSIFICATION_TABLE.find((candidate) => candidate.operation === read.operation);
+  if (read.flag === undefined) {
+    return row?.reason;
+  }
+  return row?.argumentRule?.plainFlags.find((flag) => flag.name === read.flag)?.reason;
+}
+
+describe("the reasons of reads the target forwards", () => {
+  it("say that a target is an Orca runtime and what it fronts", () => {
+    const missing = FORWARDED_READS.filter((read) => !reasonOf(read)?.includes(FRONTS_DECISION));
+
+    expect(missing).toEqual([]);
   });
 });

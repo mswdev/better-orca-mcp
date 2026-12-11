@@ -251,8 +251,10 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/bot.ts:241; src/cli/bots/bot-work.ts",
   }),
   entry("cli:bot work list", "read", {
-    reason: "Hidden: lists the workers a bot started (bots.work.list).",
-    source: "src/cli/specs/bot.ts:233; src/cli/bots/bot-work.ts",
+    reason:
+      "Hidden: lists the workers a bot started (bots.work.list). Listing marks closed the rows whose worker or workspace is proven gone, as every bot turn's own check does; no caller value chooses them.",
+    source:
+      "src/cli/specs/bot.ts:233; src/cli/bots/bot-work.ts; src/main/bots/bot-work-record.ts:101-113,137-211; src/main/bots/bot-work-row-read.ts:25-41,221-252; src/main/bots/bot-work-store.ts:198-220",
     argumentRule: BOT_WORK_LIST_RULE,
   }),
 ];
