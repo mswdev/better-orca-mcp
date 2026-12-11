@@ -53,6 +53,7 @@ function createFakeToolDependencies(): ToolDependencies {
     targets: EMPTY_TARGETS,
     auth: { scheme: "stdio", clientId: "stdio", tier: "full" },
     mode: "stdio",
+    era: "legacy",
     env: loadEnv({ variables: {} }),
     logger: pino({ level: "silent" }),
   };
