@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
+import {
+  loadRecordedResult,
+  RECORDED_EPOCH_MS,
+  recordedPsAgentRow,
+  recordedUuid,
+} from "../../../test-support/agents/recorded-answers.js";
 import { loadAnswerFixture, WORKTREE_PS_FIXTURE } from "../../../test-support/gate/gate-fakes.js";
 import { buildCliArgs } from "../curated-operation.js";
 import {
   isWorktreeListingComplete,
+  WORKTREE_AGENTS_OPERATION,
   WORKTREE_PS_OPERATION,
   WORKTREE_PS_READ_LIMIT,
+  WorktreeAgentDetailsSchema,
+  WorktreeAgentsAnswerSchema,
   type WorktreePsAnswer,
   WorktreePsAnswerSchema,
 } from "./worktree-ps.js";
@@ -107,5 +116,42 @@ describe("WORKTREE_PS_OPERATION", () => {
     expect(() => buildCliArgs(WORKTREE_PS_OPERATION, { flags: { [flag]: "1" } })).toThrow(
       "A flag is not allowed for this operation.",
     );
+  });
+});
+
+describe("the worktree ps agent details", () => {
+  it("reads the recorded answer with its agent rows unparsed", () => {
+    const answer = WorktreeAgentsAnswerSchema.parse(loadRecordedResult("worktree-ps-terminal"));
+
+    expect(answer.worktrees.map((worktree) => worktree.agents.length)).toEqual([1, 0]);
+    expect(isWorktreeListingComplete(answer)).toBe(true);
+  });
+
+  it("reads a terminal agent's pane, handle, liveness, terminal status and clock", () => {
+    const details = WorktreeAgentDetailsSchema.parse(recordedPsAgentRow());
+
+    expect(details).toEqual({
+      paneKey: `${recordedUuid(6)}:${recordedUuid(7)}`,
+      address: `term_${recordedUuid(8)}`,
+      orcaSessionId: recordedUuid(9),
+      hasLivePty: true,
+      programStatus: { state: "idle" },
+      mainAgent: {},
+      stateStartedAt: RECORDED_EPOCH_MS,
+    });
+  });
+
+  it("reads a row from an older host that sends only the pane", () => {
+    expect(WorktreeAgentDetailsSchema.parse({ paneKey: "tab:1" })).toEqual({ paneKey: "tab:1" });
+  });
+
+  it("is worktree ps with the same flag rules", () => {
+    expect(WORKTREE_AGENTS_OPERATION.address).toEqual(WORKTREE_PS_OPERATION.address);
+    expect(buildCliArgs(WORKTREE_AGENTS_OPERATION, { flags: { limit: "1000" } })).toEqual({
+      kind: "cli",
+      positionals: [],
+      flags: { limit: "1000" },
+    });
+    expect(() => buildCliArgs(WORKTREE_AGENTS_OPERATION, { flags: { since: "1h" } })).toThrow();
   });
 });

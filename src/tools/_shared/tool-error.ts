@@ -1,6 +1,10 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { formatOperationAddress } from "../../catalog/operation.js";
+import {
+  AgentNotFoundError,
+  InvalidAgentReferenceError,
+} from "../../policy/access/agents/agent-resolution.js";
 import type { GatedFailureCode, GatedRefusal } from "../../policy/access/gated-call.js";
 import { CursorError } from "../../policy/access/item-pages.js";
 import { TargetListingError, UnknownTargetError } from "../../policy/access/target-resolution.js";
@@ -18,12 +22,17 @@ import { boundText } from "./untrusted-text.js";
  * Every error code a tool reports:
  * - `policy_denied`: the policy gate refused the call (`reason` says why);
  * - `unknown_target`: no target this client may use has that name;
+ * - `agent_not_found`: no agent on the target has the reference the client sent;
  * - `invalid_arguments`: the arguments break the tool's rules;
  * - `unexpected_answer`: Orca answered in a form this server does not read;
  * - every `OrcaBackendError` code (`target_unreachable`, `timeout`, `orca_error`, ...), and
  *   `internal` for anything unexpected.
  */
-export type ToolErrorCode = "policy_denied" | "unknown_target" | GatedFailureCode;
+export type ToolErrorCode =
+  | "policy_denied"
+  | "unknown_target"
+  | "agent_not_found"
+  | GatedFailureCode;
 
 /** What a tool error tells the client. Every field is client-safe: no stack, no raw output. */
 export interface ToolErrorDetails {
@@ -125,7 +134,8 @@ export function toolErrorFromRefusal(refusal: GatedRefusal): ToolError {
 
 /**
  * The client-safe details of a failure a tool reports on purpose: a {@link ToolError}, or one of
- * the plumbing's typed errors (unknown target, unlistable targets, bad cursor).
+ * the plumbing's typed errors (unknown target, unlistable targets, bad cursor, an agent reference
+ * that is malformed or names no agent).
  *
  * @param error - Anything a tool handler threw.
  * @returns The details, or `undefined` for an unexpected error (reported as `internal`).
@@ -140,8 +150,11 @@ export function describeExpectedFailure(error: unknown): ToolErrorDetails | unde
   if (error instanceof TargetListingError) {
     return { code: error.code, message: error.message, retryable: error.code !== "internal" };
   }
-  if (error instanceof CursorError) {
+  if (error instanceof CursorError || error instanceof InvalidAgentReferenceError) {
     return { code: "invalid_arguments", message: error.message, retryable: false };
+  }
+  if (error instanceof AgentNotFoundError) {
+    return { code: error.code, message: error.message, target: error.target, retryable: false };
   }
   return undefined;
 }

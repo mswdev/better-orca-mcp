@@ -68,8 +68,8 @@ const WorktreePsRowSchema = z.object({
   agents: z.array(AgentRowSchema),
 });
 
-/** Which execution hosts behind the target's runtime the listing covers. */
-const HostScopeSchema = z.object({
+/** Which execution hosts behind the target's runtime a listing covers (`worktree ps`, `agent list`). */
+export const HostScopeSchema = z.object({
   hostIds: z.array(z.string()),
   omittedHostIds: z.array(z.string()),
 });
@@ -103,20 +103,79 @@ export const WORKTREE_PS_OPERATION: CuratedOperation<WorktreePsAnswer> = {
 /** The `runtime:` prefix of a paired runtime's execution host id. */
 const RUNTIME_HOST_PREFIX = "runtime:";
 
+/** What {@link isWorktreeListingComplete} reads: a listing's cut flag and host scope. */
+export interface ListingScope {
+  readonly truncated: boolean;
+  readonly hostScope?: z.infer<typeof HostScopeSchema>;
+}
+
 /**
- * Whether a listing holds every worktree the target's runtime is responsible for: Orca did not
- * cut it, and every host it left out is another paired runtime (which this server reaches as a
- * target of its own, if at all). A host that does not report its scope cannot claim one.
+ * Whether a listing holds every row the target's runtime is responsible for: Orca did not cut
+ * it, and every host it left out is another paired runtime (which this server reaches as a
+ * target of its own, if at all). A host that does not report its scope cannot claim one. Reads
+ * `worktree ps` and `agent list` answers alike: both carry the same two fields.
  *
  * Orca reference (pinned commit): `hostScopeCensusIsComplete` in
  * `src/shared/execution-host/runtime-listing-host-scope.ts`.
  *
- * @param answer - A parsed `worktree ps` answer.
+ * @param answer - A parsed `worktree ps` or `agent list` answer.
  * @returns True when the listing is complete.
  */
-export function isWorktreeListingComplete(answer: WorktreePsAnswer): boolean {
+export function isWorktreeListingComplete(answer: ListingScope): boolean {
   if (answer.truncated || answer.hostScope === undefined) {
     return false;
   }
   return answer.hostScope.omittedHostIds.every((hostId) => hostId.startsWith(RUNTIME_HOST_PREFIX));
 }
+
+/**
+ * One agent row of `worktree ps` as the agent inventory reads it: the details `agent list` does
+ * not carry. Only `paneKey` is required; every other field is absent from older hosts.
+ *
+ * Orca reference (pinned commit): `RuntimeWorktreeAgentRow` in
+ * `src/shared/worktree/catalog/runtime-worktree-contracts.ts`; `address` is the terminal handle
+ * for a terminal agent and an `orca_session_id:` address for a chat (`agentAddress` in
+ * `src/main/runtime/workspaces/process-listing/runtime-worktree-agent-rows.ts`).
+ */
+export const WorktreeAgentDetailsSchema = z.object({
+  /** The pane the agent runs in; the same key `agent list` gives the row. */
+  paneKey: z.string(),
+  address: z.string().optional(),
+  orcaSessionId: z.string().nullable().optional(),
+  /** Present (`true`) only when a connected terminal process backs the row. */
+  hasLivePty: z.boolean().optional(),
+  /** The program's own terminal status (OSC 7501): `blocked` with a `kind` at a prompt. */
+  programStatus: z.object({ state: z.string(), kind: z.string().optional() }).optional(),
+  /** The main agent's last turn: `outcome` is `success`, `failure` or `cancellation`. */
+  mainAgent: z.object({ outcome: z.string().optional() }).optional(),
+  /** When the row's current state began, in milliseconds since the epoch. */
+  stateStartedAt: z.number().optional(),
+});
+
+/** One parsed agent row of `worktree ps`. */
+export type WorktreeAgentDetails = z.infer<typeof WorktreeAgentDetailsSchema>;
+
+/**
+ * The part of `worktree ps --json` the agent inventory reads. Agent rows are kept unparsed here
+ * and read one at a time with {@link WorktreeAgentDetailsSchema}, so one row a newer Orca shapes
+ * differently loses only its own details.
+ */
+export const WorktreeAgentsAnswerSchema = z.object({
+  worktrees: z.array(z.object({ agents: z.array(z.unknown()) })),
+  truncated: z.boolean(),
+  hostScope: HostScopeSchema.optional(),
+});
+
+/** A parsed `worktree ps` answer, as the agent inventory reads it. */
+export type WorktreeAgentsAnswer = z.infer<typeof WorktreeAgentsAnswerSchema>;
+
+/**
+ * `worktree ps` read for the agents' details (terminal handle, liveness, terminal status), with
+ * `--limit` only, like {@link WORKTREE_PS_OPERATION}.
+ */
+export const WORKTREE_AGENTS_OPERATION: CuratedOperation<WorktreeAgentsAnswer> = {
+  address: WORKTREE_PS_OPERATION.address,
+  positionals: [],
+  flags: WORKTREE_PS_OPERATION.flags,
+  answer: WorktreeAgentsAnswerSchema,
+};
