@@ -7,12 +7,12 @@ import { parseOperationAddress } from "./operation.js";
 const catalog = getCliCatalog();
 
 /**
- * Flag names that sound like they destroy something. A word matches at the start of the name or
- * after a `-`, with anything after it, so `--removed` and `--force-push` match as `--remove` and
- * `--force` do.
+ * Flag names that sound like they destroy something, or lift a guard that stops it. A word matches
+ * at the start of the name or after a `-`, with anything after it, so `--removed` and
+ * `--allow-system-shortcut` match as `--remove` and `--allow` do.
  */
 const DESTROYING_FLAG =
-  /(^|-)(force|delete|remove|prune|purge|hard|reset|overwrite|yes|discard|clean|kill|wipe|drop|clear)/;
+  /(^|-)(force|delete|remove|prune|purge|hard|reset|overwrite|yes|discard|clean|kill|wipe|drop|clear|allow|unsafe|skip|bypass|no-confirm)/;
 
 /** A reason names the Orca source it was checked against: a TypeScript file. */
 const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
@@ -87,7 +87,14 @@ describe("destroying-sounding flags", () => {
   });
 
   it("are found by name at the start of a word, whatever follows", () => {
-    const names = ["force", "removed", "force-push", "hard-reset", "keep-clean"];
+    const names = [
+      "force",
+      "removed",
+      "hard-reset",
+      "allow-system-shortcut",
+      "skip-checks",
+      "no-confirm",
+    ];
 
     const matched = names.filter((name) => DESTROYING_FLAG.test(name));
 
