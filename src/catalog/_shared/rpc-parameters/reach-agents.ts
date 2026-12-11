@@ -361,6 +361,12 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "filters sessions by folder; the runtime only resolves each path",
     source: "src/main/ai-vault/scope/session-scope-real-paths.ts:32",
   }),
+  valueReach("aiVault.searchSessions", "freshness", {
+    kind: "switch",
+    raisesTo: "write",
+    detail: "`wait-until-current` first runs a full reindex of the host's agent sessions",
+    source: "src/main/ai-vault-search/session-search-service-registry.ts:75",
+  }),
   valueReach("bots.roster", "allComputers", {
     kind: "switch",
     raisesTo: "write",
