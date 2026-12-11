@@ -298,7 +298,10 @@ const TASK_LIST_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `orchestration worker-list` calls only read this target's workers. */
+/**
+ * Which `orchestration worker-list` calls only read this target's workers. `--terminal-state` is
+ * the one flag that makes the runtime keep a paging snapshot, so it is not plain.
+ */
 const WORKER_LIST_RULE: ArgumentRule = {
   plainFlags: [
     {
@@ -316,14 +319,14 @@ const WORKER_LIST_RULE: ArgumentRule = {
       reason:
         "Keeps the workers of one Run (src/cli/orchestration/workers/worker-list-run-scope.ts:13-16).",
     },
-    {
-      name: "terminal-state",
-      reason:
-        "Keeps workers whose terminal is in one state, checked against the known states (src/cli/orchestration/workers/worker-terminal-handlers.ts:157-168).",
-    },
   ],
   otherFlags: [
     FULL_RECORD_FLAG,
+    {
+      name: "terminal-state",
+      reason:
+        "With more workers than one page, the runtime keeps a snapshot of the listing in a 32-entry store, so a caller can evict the snapshot another reader is paging through (src/main/runtime/rpc/methods/orchestration/worker/worker-list-method.ts:130-136; src/main/runtime/rpc/methods/orchestration/worker/fleet/worker-list-snapshot-store.ts:8,111-117).",
+    },
     {
       name: "include-remote",
       reason:
