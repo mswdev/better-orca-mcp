@@ -2,8 +2,9 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of `orca calendar`, one row per command path and alias. */
 export const CALENDAR_ROWS: readonly ClassificationEntry[] = [
-  entry("cli:calendar create", "write", {
-    reason: "Creates an event and can invite guests, who are notified (google.calendar.create).",
+  entry("cli:calendar create", "destructive", {
+    reason:
+      "Creates an event and sends invitations to its guests, which cannot be recalled (google.calendar.create).",
     source: "src/cli/specs/google-write.ts:102; src/cli/google/google-write.ts",
   }),
   entry("cli:calendar delete", "destructive", {
@@ -19,8 +20,9 @@ export const CALENDAR_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists events or calendars (google.calendar.list, google.calendar.calendars).",
     source: "src/cli/specs/google-read.ts:47; src/cli/google/google-read.ts",
   }),
-  entry("cli:calendar respond", "write", {
-    reason: "Answers an invitation as the account owner (google.calendar.respond).",
+  entry("cli:calendar respond", "destructive", {
+    reason:
+      "Sends the account owner's answer to an invitation to its organizer, which cannot be recalled (google.calendar.respond).",
     source: "src/cli/specs/google-write.ts:195; src/cli/google/google-write.ts",
   }),
   entry("cli:calendar rm", "destructive", {
@@ -37,8 +39,9 @@ export const CALENDAR_ROWS: readonly ClassificationEntry[] = [
     reason: "Finds free times from calendars; books nothing (google.calendar.suggestTime).",
     source: "src/cli/specs/google-write.ts:206; src/cli/google/google-write.ts",
   }),
-  entry("cli:calendar update", "write", {
-    reason: "Changes an event, notifying its guests unless --no-notify (google.calendar.update).",
+  entry("cli:calendar update", "destructive", {
+    reason:
+      "Changes an event and notifies its guests unless --no-notify; sent notices cannot be recalled (google.calendar.update).",
     source: "src/cli/specs/google-write.ts:139; src/cli/google/google-write.ts",
   }),
 ];

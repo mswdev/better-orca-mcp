@@ -24,8 +24,9 @@ export const DRIVE_ROWS: readonly ClassificationEntry[] = [
     reason: "Searches Drive (google.drive.search).",
     source: "src/cli/specs/google-files.ts:18; src/cli/google/google-files.ts",
   }),
-  entry("cli:drive share", "write", {
-    reason: "Shares a Drive file with people; it can be unshared (google.drive.share).",
+  entry("cli:drive share", "destructive", {
+    reason:
+      "Grants people access to a Drive file and notifies them; what they saw cannot be taken back (google.drive.share).",
     source: "src/cli/specs/google-files.ts:87; src/cli/google/google-files.ts",
   }),
   self("cli:drive upload", {
