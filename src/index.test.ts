@@ -156,7 +156,7 @@ async function auditRecordsFor(
 }
 
 describe("the built entry point serving stdio, run from another directory", () => {
-  it("lists both tools and answers orca_targets through the policy gate, writing an audit record", async () => {
+  it("lists the tools and answers orca_targets through the policy gate, writing an audit record", async () => {
     const env = stdioVariables();
     const client = await connectBuiltStdio(env);
 
@@ -164,7 +164,14 @@ describe("the built entry point serving stdio, run from another directory", () =
       const { tools } = await client.listTools();
       const result = await client.callTool({ name: "orca_targets", arguments: {} });
 
-      expect(tools.map((tool) => tool.name)).toEqual(["orca_targets", "orca_worktree_list"]);
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "orca_targets",
+        "orca_worktree_list",
+        "orca_fleet_status",
+        "orca_agent_list",
+        "orca_agent_read",
+        "orca_session_search",
+      ]);
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toMatchObject({
         targets: [
