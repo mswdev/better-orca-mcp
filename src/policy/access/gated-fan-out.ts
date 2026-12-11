@@ -9,49 +9,92 @@ import type { Target } from "../../fleet/target.js";
 import type { CuratedInput, CuratedOperation } from "./curated-operation.js";
 import { callGated, type GatedCaller, type GatedOutcome } from "./gated-call.js";
 
-/** One call to run on every target. */
-export interface GatedFanOutRequest<Answer> {
+/** Where to fan out, and the limits. */
+export interface GatedFanOutScope {
   /** Targets from `resolveTargets`, in the order results should come back. */
   readonly targets: readonly Target[];
+  /** How long each target gets (`ORCA_MCP_TARGET_TIMEOUT_MS`), from when its work starts. */
+  readonly timeoutMs: number;
+  /**
+   * How many targets are worked on at once; every target at once when omitted. Tools pass
+   * `ORCA_MCP_CLI_CONCURRENCY`. See `fanOut` for why waiting never costs a target its time.
+   */
+  readonly concurrency?: number;
+}
+
+/** One call to run on every target. */
+export interface GatedFanOutRequest<Answer> extends GatedFanOutScope {
   readonly operation: CuratedOperation<Answer>;
   readonly input?: CuratedInput;
-  /** How long each target gets (`ORCA_MCP_TARGET_TIMEOUT_MS`). */
-  readonly timeoutMs: number;
 }
+
+/**
+ * The gated work for one target: one or more `callGated` calls, made with the caller given (its
+ * signal aborts when the target's time is up) and `timeoutMs` as each call's timeout.
+ */
+export type GatedTargetTask<Answer> = (
+  caller: GatedCaller,
+  target: Target,
+) => Promise<GatedOutcome<Answer>>;
 
 /** The message for a target whose call failed in a way nothing described. */
 const UNEXPECTED_FAILURE_MESSAGE = "The call to this target failed unexpectedly.";
 
 /**
- * Runs one curated operation on every target at once. One slow, failing or denied target never
- * fails the others: each target gets its own outcome, and a target that runs out of time gets a
- * `timeout` failure while its call is cancelled.
+ * Runs one curated operation on every target. One slow, failing or denied target never fails the
+ * others: each target gets its own outcome, and a target that runs out of time gets a `timeout`
+ * failure while its call is cancelled. A target's time starts when its call starts, so a healthy
+ * target is never timed out by others' slowness; the whole fan-out ends within `fanOutBoundMs`.
  *
  * @param caller - Who is calling, for which tool; its abort signal cancels every call.
- * @param request - Targets, operation, arguments and the per-target timeout.
+ * @param request - Targets, operation, arguments, the per-target timeout and concurrency.
  * @returns One outcome per target, in the order the targets were given.
  * @example
  * const outcomes = await fanOutGated(caller, { targets, operation, timeoutMs: 15_000 });
  */
-export async function fanOutGated<Answer>(
+export function fanOutGated<Answer>(
   caller: GatedCaller,
   request: GatedFanOutRequest<Answer>,
 ): Promise<GatedOutcome<Answer>[]> {
-  const results = await fanOut(
-    request.targets,
-    (target, signal) =>
-      callGated(
-        { ...caller, signal: withCallerSignal(caller.signal, signal) },
-        {
-          target,
-          operation: request.operation,
-          input: request.input,
-          timeoutMs: request.timeoutMs,
-        },
-      ),
-    { timeoutMs: request.timeoutMs },
+  const { operation, input, timeoutMs } = request;
+  return fanOutGatedTask(
+    caller,
+    request,
+    (targetCaller, target) => callGated(targetCaller, { target, operation, input, timeoutMs }),
+    operation.address,
   );
-  return results.map((result) => toOutcome(result, request.operation.address));
+}
+
+/**
+ * Runs gated work of several calls on every target, under one per-target timeout: for a tool
+ * that needs more than one call per target (the agent inventory). The same guarantees as
+ * {@link fanOutGated}.
+ *
+ * @param caller - Who is calling, for which tool; its abort signal cancels every call.
+ * @param scope - Targets, the per-target timeout and how many targets at once.
+ * @param task - The work for one target.
+ * @param operation - The operation a timeout or unexpected failure is reported against.
+ * @returns One outcome per target, in the order the targets were given.
+ * @example
+ * const outcomes = await fanOutGatedTask(caller, { targets, timeoutMs }, (c, target) =>
+ *   readAgentInventory(c, { target, timeoutMs }), AGENT_LIST_OPERATION.address);
+ */
+export async function fanOutGatedTask<Answer>(
+  caller: GatedCaller,
+  scope: GatedFanOutScope,
+  task: GatedTargetTask<Answer>,
+  operation: OperationAddress,
+): Promise<GatedOutcome<Answer>[]> {
+  const results = await fanOut(
+    scope.targets,
+    (target, signal) =>
+      task({ ...caller, signal: withCallerSignal(caller.signal, signal) }, target),
+    {
+      timeoutMs: scope.timeoutMs,
+      ...(scope.concurrency === undefined ? {} : { concurrency: scope.concurrency }),
+    },
+  );
+  return results.map((result) => toOutcome(result, operation));
 }
 
 /** The per-target signal, also aborted when the caller's own signal aborts. */

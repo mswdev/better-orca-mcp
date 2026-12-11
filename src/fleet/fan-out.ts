@@ -11,8 +11,13 @@ export type TargetTask<Value> = (target: Target, signal: AbortSignal) => Promise
 
 /** Limits and error handling for {@link fanOut}. */
 export interface FanOutOptions {
-  /** How long each target gets (`ORCA_MCP_TARGET_TIMEOUT_MS`). */
+  /** How long each target gets (`ORCA_MCP_TARGET_TIMEOUT_MS`), counted from when its work starts. */
   readonly timeoutMs: number;
+  /**
+   * How many targets are worked on at once; every target at once when omitted. The rest wait
+   * their turn, and waiting never counts against a target's time.
+   */
+  readonly concurrency?: number;
   /**
    * Turns a thrown value into a client-safe error. The default says only that the call failed,
    * because an arbitrary error's message may hold anything.
@@ -30,22 +35,64 @@ const UNKNOWN_FAILURE: TargetHealthError = {
 };
 
 /**
- * Runs the same work on every target at once and collects every outcome. One target failing or
- * running out of time never fails the others: the result always has one entry per target, in the
- * order given.
+ * Runs the same work on every target and collects every outcome. One target failing or running
+ * out of time never fails the others: the result always has one entry per target, in the order
+ * given.
+ *
+ * Each target's time starts when its own work starts, never when the fan-out starts, so a
+ * healthy target is never reported as timed out because others were slow: with `concurrency`
+ * set, a target that waits for a free place behind slow ones still gets its full time. The whole
+ * fan-out therefore ends within {@link fanOutBoundMs}: one timeout per round of `concurrency`
+ * targets. Whatever the task does inside its time (a backend's own queue, say) is its business.
  *
  * @param targets - Where to run.
  * @param task - The work; it gets each target and a signal that aborts at its timeout.
- * @param options - Per-target timeout and error description.
+ * @param options - Per-target timeout, how many targets at once, and error description.
  * @returns One result per target.
+ * @throws Error when `concurrency` is given and is not a positive integer.
  * @example const results = await fanOut(await registry.list(), (target, signal) => probe(target, signal), { timeoutMs: 15_000 });
  */
-export function fanOut<Value>(
+export async function fanOut<Value>(
   targets: readonly Target[],
   task: TargetTask<Value>,
   options: FanOutOptions,
 ): Promise<FanOutResult<Value>[]> {
-  return Promise.all(targets.map((target) => runOne(target, task, options)));
+  const results: FanOutResult<Value>[] = [];
+  let nextIndex = 0;
+  const work = async (): Promise<void> => {
+    for (let index = nextIndex++; index < targets.length; index = nextIndex++) {
+      results[index] = await runOne(targets[index] as Target, task, options);
+    }
+  };
+  const lanes = Math.min(concurrencyOf(options, targets.length), targets.length);
+  await Promise.all(Array.from({ length: lanes }, work));
+  return results;
+}
+
+/**
+ * The longest a {@link fanOut} over `targetCount` targets takes: one target timeout for each
+ * round of `concurrency` targets (plus the time to start and settle the work).
+ *
+ * @param targetCount - How many targets.
+ * @param options - The fan-out's timeout and concurrency.
+ * @returns The bound in milliseconds; 0 for no targets.
+ * @example fanOutBoundMs(6, { timeoutMs: 15_000, concurrency: 4 }) // 30_000
+ */
+export function fanOutBoundMs(targetCount: number, options: FanOutOptions): number {
+  const rounds = Math.ceil(targetCount / concurrencyOf(options, targetCount));
+  return rounds * options.timeoutMs;
+}
+
+/** How many targets run at once: the option, or all of them. */
+function concurrencyOf(options: FanOutOptions, targetCount: number): number {
+  const { concurrency } = options;
+  if (concurrency === undefined) {
+    return Math.max(targetCount, 1);
+  }
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error("The fan-out concurrency must be a positive integer");
+  }
+  return concurrency;
 }
 
 /** Runs the task on one target, giving up when its time is up. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAN_OUT_TIMEOUT_CODE, fanOut } from "./fan-out.js";
+import { FAN_OUT_TIMEOUT_CODE, fanOut, fanOutBoundMs } from "./fan-out.js";
 import { createLocalTarget, createPairedTarget, type Target } from "./target.js";
 
 const LOCAL = createLocalTarget();
@@ -92,5 +92,89 @@ describe("fanOut", () => {
 
   it("returns nothing for no targets", async () => {
     expect(await fanOut([], async () => 1, { timeoutMs: 1000 })).toEqual([]);
+  });
+});
+
+describe("fanOut with a concurrency", () => {
+  /** Six targets: four that hang until their time is up, then two healthy ones. */
+  const HANGING = ["h1", "h2", "h3", "h4"].map((name) =>
+    createPairedTarget({ name, environmentName: name }),
+  );
+  const HEALTHY = ["ok1", "ok2"].map((name) => createPairedTarget({ name, environmentName: name }));
+  const TIMEOUT_MS = 100;
+  /** Room for timers and promise settling on a busy machine. */
+  const SCHEDULING_SLACK_MS = 150;
+
+  /** Hangs on the hanging targets until aborted; answers at once on the others. */
+  function hangOrAnswer(target: Target, signal: AbortSignal): Promise<string> {
+    if (!target.name.startsWith("h")) {
+      return Promise.resolve(`ok:${target.name}`);
+    }
+    return new Promise((resolve) => signal.addEventListener("abort", () => resolve("late")));
+  }
+
+  it("never reports a healthy target as timed out because four others hung first", async () => {
+    const options = { timeoutMs: TIMEOUT_MS, concurrency: 4 };
+    const startedAt = Date.now();
+
+    const results = await fanOut([...HANGING, ...HEALTHY], hangOrAnswer, options);
+
+    const elapsedMs = Date.now() - startedAt;
+    expect(results.map((result) => [result.target, result.ok])).toEqual([
+      ["h1", false],
+      ["h2", false],
+      ["h3", false],
+      ["h4", false],
+      ["ok1", true],
+      ["ok2", true],
+    ]);
+    expect(results.slice(0, 4).every((r) => !r.ok && r.error.code === FAN_OUT_TIMEOUT_CODE)).toBe(
+      true,
+    );
+    expect(elapsedMs).toBeLessThan(fanOutBoundMs(6, options) + SCHEDULING_SLACK_MS);
+  });
+
+  it("works on at most the given number of targets at once", async () => {
+    let running = 0;
+    let mostRunning = 0;
+    const task = async () => {
+      running += 1;
+      mostRunning = Math.max(mostRunning, running);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      running -= 1;
+      return "ok";
+    };
+
+    const results = await fanOut([...HANGING, ...HEALTHY], task, {
+      timeoutMs: 1000,
+      concurrency: 4,
+    });
+
+    expect(mostRunning).toBe(4);
+    expect(results.every((result) => result.ok)).toBe(true);
+  });
+
+  it("refuses a concurrency that is not a positive integer", async () => {
+    await expect(fanOut([FAST], hangOrAnswer, { timeoutMs: 10, concurrency: 0 })).rejects.toThrow(
+      /positive integer/,
+    );
+    expect(() => fanOutBoundMs(1, { timeoutMs: 10, concurrency: 1.5 })).toThrow(/positive integer/);
+  });
+});
+
+describe("fanOutBoundMs", () => {
+  it.each([
+    [6, 4, 2_000],
+    [4, 4, 1_000],
+    [1, 4, 1_000],
+    [9, 4, 3_000],
+    [0, 4, 0],
+  ])("bounds %i targets at concurrency %i by %i ms", (targetCount, concurrency, bound) => {
+    expect(fanOutBoundMs(targetCount, { timeoutMs: 1_000, concurrency })).toBe(bound);
+  });
+
+  it("bounds a fan-out of every target at once by one timeout", () => {
+    expect(fanOutBoundMs(6, { timeoutMs: 1_000 })).toBe(1_000);
+    expect(fanOutBoundMs(0, { timeoutMs: 1_000 })).toBe(0);
   });
 });
