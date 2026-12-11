@@ -1,19 +1,153 @@
 # better-orca-mcp
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca): it will let MCP clients observe and control Orca across every machine the operator has paired.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets MCP clients observe Orca on this machine and on every Orca runtime the operator has paired with it.
 
-> **Under construction.** This repository holds the project scaffold, shared contracts and test harness. The server does not serve MCP yet: running it validates the configuration and exits.
+> **Early version.** The server offers two read-only tools, `orca_targets` and `orca_worktree_list`. More tools, resources and prompts will follow.
+
+> [!WARNING]
+> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which is meant to let a client do anything Orca can do on every target: run commands, drive agents and remove worktrees. Set `ORCA_MCP_TIER=observe` unless you need more. The two tools in this version only read, but the tier you set now is the ceiling for every tool added later.
 
 ## Requirements
 
 - Node.js 24.11 or newer
-- Docker with Compose v2, for the integration harness only
+- The Orca CLI (`orca`, or `orca-ide` on Linux) on the machine that runs the server
+- Docker, only for the container image or the integration harness
+
+## Quick start: stdio
+
+The client starts the server as a child process and talks to it over standard input and output. In stdio mode the server also offers `local`, the Orca running on this machine, as a target.
+
+```bash
+npm ci
+npm run build
+```
+
+Then add it to your MCP client. Most clients take a JSON entry like this one:
+
+```json
+{
+  "mcpServers": {
+    "orca": {
+      "command": "node",
+      "args": ["/path/to/better-orca-mcp/dist/index.js"],
+      "env": {
+        "ORCA_MCP_TIER": "observe",
+        "ORCA_MCP_DATA_DIR": "/path/to/data",
+        "ORCA_USER_DATA_PATH": "/path/to/desktop-orca-data"
+      }
+    }
+  }
+}
+```
+
+The Orca CLI finds the Orca running on this machine through Orca's data directory. With `ORCA_MCP_DATA_DIR` set, the server's CLI uses `<ORCA_MCP_DATA_DIR>/orca` unless `ORCA_USER_DATA_PATH` says otherwise, and `local` is then unreachable. To reach `local`, set `ORCA_USER_DATA_PATH` to your desktop Orca's data directory (on macOS, `~/Library/Application Support/orca`, written out in full); the pairings saved there become the server's targets too.
+
+A stdio client runs the server with your own rights. Nothing authenticates it; the tier is the only limit.
+
+## Quick start: HTTP in a container
+
+The image runs Streamable HTTP on port 3000, keeps its data in `/data` and carries its own Orca CLI. Over HTTP there is no `local` target: the server reaches Orca only through runtimes you pair with it.
+
+```bash
+docker build -t better-orca-mcp .
+
+# Pair a remote Orca runtime (see "Pairing" below); the code is read from the file, never typed.
+docker run --rm -i -v /path/to/data:/data better-orca-mcp \
+  pair add --name build-server < /path/to/secrets/pairing-code
+
+docker run -d --name better-orca-mcp \
+  -p 127.0.0.1:3000:3000 \
+  -v /path/to/data:/data \
+  -v /path/to/secrets/bearer-token:/run/secrets/bearer-token:ro \
+  -e MCP_HTTP_BEARER_TOKEN_FILE=/run/secrets/bearer-token \
+  -e MCP_HTTP_ALLOWED_HOSTS=orca.example.com,localhost \
+  -e ORCA_MCP_TIER=observe \
+  better-orca-mcp
+```
+
+Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp` behind a TLS proxy) and send `Authorization: Bearer <token>`.
+
+## Pairing and doctor
+
+A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the server's own Orca data directory (`ORCA_USER_DATA_PATH`, by default `<ORCA_MCP_DATA_DIR>/orca`), not in your desktop Orca's.
+
+```bash
+better-orca-mcp pair add --name <name>    # reads the pairing code or link from standard input
+better-orca-mcp pair list [--json]
+better-orca-mcp pair remove --name <name>
+better-orca-mcp doctor [--json]
+```
+
+- Get a pairing code from the runtime you want to reach (for example `orca-ide pair` on a server running `orca-ide serve`). A pairing code is a secret: `pair add` accepts it only from a pipe or a redirected file, never from a terminal, and never prints it. Delete the file afterwards; a code is single use.
+- `doctor` checks every target: reachable, accepts this server's pairing, speaks a compatible protocol, and whether it runs a newer Orca than the release this server was built against. It exits non-zero when any target is unhealthy.
+
+Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the server, and with `MCP_TRANSPORT=http` if the server runs over HTTP, so `doctor` does not check `local`.
+
+## HTTP authentication
+
+The HTTP transport refuses to start without one of these:
+
+- **A bearer token**, at least 32 characters: `MCP_HTTP_BEARER_TOKEN_FILE` (preferred) or `MCP_HTTP_BEARER_TOKEN`. Every client that holds the token gets `ORCA_MCP_TIER`. A request with a missing or wrong token gets `401`.
+- **`MCP_HTTP_ALLOW_UNAUTHENTICATED=true`**, only for a trusted private network: anyone who can reach the port gets `ORCA_MCP_TIER`. The server warns at startup.
+
+OAuth (`MCP_OAUTH_*`) is not available in this version; `MCP_OAUTH_ENABLED=true` stops startup.
+
+### Host allow-list
+
+Against DNS rebinding, the server answers only requests whose `Host` (and a browser's `Origin`) names an allowed host. By default that is `localhost`, `127.0.0.1` and `[::1]`, plus the host of `MCP_PUBLIC_URL`. Behind a proxy, or when clients reach the server by another name, list every name in `MCP_HTTP_ALLOWED_HOSTS` (host names only, no ports). Other hosts get `403`.
+
+## Tiers
+
+Every call is classified by what the Orca operation can do, and runs only if that class fits the caller's tier:
+
+| Tier | Allows |
+|------|--------|
+| `observe` | `read`: listing and reading |
+| `message` | `read`, and `message`: messaging an agent or answering its question |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked |
+| `full` | Everything, including operations no class covers yet |
+
+`self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`.
+
+### What tiers do not protect
+
+- **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
+- **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states and, with later tools, terminal output and file contents. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
+- **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder.
+- **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
+
+## Restricting targets and operations
+
+- **`ORCA_MCP_TARGETS`**: a comma-separated allow-list of target names, such as `local,build-server`. Any other target is hidden: it never appears in a result or an error, and naming it gets the same `unknown_target` error as a name that does not exist. Unset means every target.
+- **`ORCA_MCP_DENY`**: comma-separated operation patterns that are always refused, whatever the tier. A pattern is `cli:<command>` or `rpc:<method>`, matched whole, with `*` as the only wildcard: `cli:computer *` refuses every `computer` subcommand, `rpc:accounts.*` every `accounts` method.
+
+An invalid entry in either variable stops the server at startup, before it accepts a client, with a message naming the entry's position.
+
+## Audit log
+
+With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
+
+## Tools
+
+Both tools are read-only, non-destructive and idempotent. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles) is under an `untrusted` key. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log).
+
+### `orca_targets`
+
+Lists the targets this client may use, each with its health: reachable, authenticated, protocol compatible, Orca version, and whether it is newer than the release this server was built against. Pass `checkHealth: false` to list names only. Paged with `limit` and `cursor`.
+
+### `orca_worktree_list`
+
+Lists worktrees on one target (`target`) or on every target: branch, path, title, linked issue or pull request, live terminals, last activity and each agent's type and state. Filter with `repository` (a repository name or id). Paged with `limit` and `cursor`; each target reports whether its listing is complete, and one failing target does not hide the others.
+
+## Configuration
+
+Configuration comes from environment variables; [`.env.example`](.env.example) lists every one with a comment.
 
 ## Development
 
 ```bash
 npm ci                  # install dependencies
-npm run dev             # run from source (validates configuration, then exits)
+npm run dev             # run from source
 npm run build           # bundle to dist/
 npm run typecheck       # TypeScript, no emit
 npm test                # unit tests (never contacts Orca)
@@ -22,7 +156,7 @@ npm run lint            # Biome check
 npm run format          # Biome format and fix
 ```
 
-Configuration comes from environment variables; `.env.example` lists every one with a comment.
+Adding a tool: the steps are in the note at the top of `src/tools/_shared/define-tool.ts`.
 
 ## Integration harness
 
@@ -44,6 +178,8 @@ sh integration/run.sh up     # build, start and pair
 sh integration/run.sh test   # run the integration tests
 sh integration/run.sh down   # remove containers, network, volume and images
 ```
+
+Set `BETTER_ORCA_MCP_HARNESS_PROJECT` to run more than one harness on the same Docker host.
 
 ## License
 
