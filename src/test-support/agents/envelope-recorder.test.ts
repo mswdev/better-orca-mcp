@@ -24,6 +24,38 @@ describe("envelopeFixture", () => {
   });
 });
 
+describe("envelopeFixture, positional values", () => {
+  it("scrubs ids that the command path keeps", () => {
+    const answer: HarnessAnswer = {
+      args: ["agent", "read", "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"],
+      exitCode: 0,
+      envelope: { ok: true },
+      stderr: "",
+    };
+
+    expect(envelopeFixture(answer).command).toBe("orca agent read <uuid-1>");
+  });
+});
+
+describe("envelopeFixture, chosen values", () => {
+  it("replaces literal values the test chose with fixed placeholders", () => {
+    const answer: HarnessAnswer = {
+      args: ["search", "quokka1234abcd"],
+      exitCode: 0,
+      envelope: { ok: true, result: { snippet: "[[quokka1234abcd]] prompt" } },
+      stderr: "",
+    };
+
+    const fixture = envelopeFixture(answer, { quokka1234abcd: "<search-token>" });
+
+    expect(fixture.command).toBe("orca search <search-token>");
+    expect(fixture.envelope).toEqual({
+      ok: true,
+      result: { snippet: "[[<search-token>]] prompt" },
+    });
+  });
+});
+
 describe("recordEnvelope", () => {
   it("refuses a fixture name that is not kebab-case", () => {
     const answer: HarnessAnswer = {

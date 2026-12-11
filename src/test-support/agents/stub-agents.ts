@@ -251,7 +251,7 @@ export async function findPsAgentRow(
 
 /**
  * Starts a chat stub in a new worktree and, when it was given a prompt, waits until `agent list`
- * shows that first turn finished.
+ * shows that first turn finished. Without a prompt it returns at once.
  *
  * @param options - Name prefix and an optional first prompt.
  * @returns The chat's session id and worktree.
@@ -262,8 +262,10 @@ export async function launchChatStub(options: StubLaunchOptions): Promise<ChatSt
     throw new Error(`expected a chat launch, got ${launch.outcome.kind}: ${launch.receipt.detail}`);
   }
   const sessionId = launch.outcome.sessionId;
-  const wanted = options.prompt === undefined ? undefined : "done";
-  await waitForAgentRow(sessionId, wanted);
+  // `agent list` shows a chat only once it has had a turn, so there is nothing to wait for yet.
+  if (options.prompt !== undefined) {
+    await waitForAgentRow(sessionId, "done");
+  }
   return { sessionId, worktreeId: launch.worktreeId };
 }
 

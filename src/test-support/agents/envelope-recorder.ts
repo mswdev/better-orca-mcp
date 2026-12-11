@@ -21,7 +21,7 @@ const JSON_INDENT = 2;
 
 /** What a fixture file holds. */
 export interface EnvelopeFixture {
-  /** The command words, without flags or values, as in `orca agent list`. */
+  /** The command words without flags or their values, as in `orca agent list`; scrubbed. */
   command: string;
   /** The arguments, scrubbed like the envelope. */
   args: unknown;
@@ -30,23 +30,44 @@ export interface EnvelopeFixture {
 }
 
 /**
+ * Literal values a test chose at random (a search word, a subject) and the fixed placeholders that
+ * replace them, such as `{ [token]: "<search-token>" }`. The scrubber cannot recognise these.
+ */
+export type FixturePlaceholders = Readonly<Record<string, string>>;
+
+/**
  * Builds the fixture for one answer. Arguments and envelope share one placeholder numbering, so
  * a handle passed in `--terminal` matches the same handle in the result.
  *
  * @param answer - One CLI answer from the harness.
+ * @param placeholders - Literal values to replace first; none by default.
  * @returns The fixture, ready to write.
  */
-export function envelopeFixture(answer: HarnessAnswer): EnvelopeFixture {
-  const scrubbed = scrubEnvelope({ args: answer.args, envelope: answer.envelope }) as {
+export function envelopeFixture(
+  answer: HarnessAnswer,
+  placeholders: FixturePlaceholders = {},
+): EnvelopeFixture {
+  // The command path keeps positional values (`agent read <session id>`), so it is scrubbed too.
+  const recorded = {
+    command: `orca ${commandPath(answer.args)}`,
+    args: answer.args,
+    envelope: answer.envelope,
+  };
+  const scrubbed = scrubEnvelope(replaceLiterals(recorded, placeholders)) as {
+    command: string;
     args: unknown;
     envelope: unknown;
   };
-  return {
-    command: `orca ${commandPath(answer.args)}`,
-    args: scrubbed.args,
-    exitCode: answer.exitCode,
-    envelope: scrubbed.envelope,
-  };
+  return { ...scrubbed, exitCode: answer.exitCode };
+}
+
+/** Replaces each literal value everywhere in a JSON-like value. */
+function replaceLiterals(value: unknown, placeholders: FixturePlaceholders): unknown {
+  const text = Object.entries(placeholders).reduce(
+    (current, [literal, placeholder]) => current.split(literal).join(placeholder),
+    JSON.stringify(value),
+  );
+  return JSON.parse(text);
 }
 
 /**
@@ -54,9 +75,14 @@ export function envelopeFixture(answer: HarnessAnswer): EnvelopeFixture {
  *
  * @param name - A kebab-case fixture name, such as `orchestration-send-delivered`.
  * @param answer - One CLI answer from the harness.
+ * @param placeholders - Literal values the test chose at random, and their fixed placeholders.
  * @throws Error when the name is not kebab-case.
  */
-export function recordEnvelope(name: string, answer: HarnessAnswer): void {
+export function recordEnvelope(
+  name: string,
+  answer: HarnessAnswer,
+  placeholders: FixturePlaceholders = {},
+): void {
   if (!FIXTURE_NAME_PATTERN.test(name)) {
     throw new Error(`fixture name must be kebab-case: ${name}`);
   }
@@ -64,6 +90,6 @@ export function recordEnvelope(name: string, answer: HarnessAnswer): void {
     return;
   }
   mkdirSync(ENVELOPES_DIRECTORY, { recursive: true });
-  const text = `${JSON.stringify(envelopeFixture(answer), null, JSON_INDENT)}\n`;
+  const text = `${JSON.stringify(envelopeFixture(answer, placeholders), null, JSON_INDENT)}\n`;
   writeFileSync(join(ENVELOPES_DIRECTORY, `${name}.json`), text);
 }
