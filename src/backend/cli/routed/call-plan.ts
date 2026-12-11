@@ -41,7 +41,11 @@ const ENVIRONMENT_FAMILY = "environment";
  *
  * Order: caller arguments are validated; a paired call to an operation that acts on this machine
  * is refused; the pinning table runs; then `--json`, the routing flag and `--host` are appended.
- * Positionals come before every flag, so no bare flag can take one as its value.
+ *
+ * Argument order, which the policy gate relies on: the operation's name words, then the caller's
+ * positionals, then the caller's flags, each one token as `--name=value` (or `--name`), then the
+ * flags the backend adds. Positionals come before every flag, so no bare flag can take one as its
+ * value, and every positional is a command word to Orca.
  *
  * @param call - Target, operation and CLI arguments.
  * @param actsOnThisMachine - The catalog's predicate.

@@ -46,6 +46,9 @@ interface CallInProgress {
  * routing itself (callers only name the target), refuses selection flags and operations that act
  * on this machine for paired targets, pins risky command options, and cuts long results into
  * pages. It has no `subscribe`.
+ *
+ * It renders every call in one order, which the policy gate relies on: name words, then
+ * positionals, then flags as single `--name=value` tokens, then its own flags (see `planCliCall`).
  */
 export class CliBackend implements OrcaBackend {
   /** Always `cli`. */

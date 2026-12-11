@@ -27,10 +27,10 @@ export type MachineCommand = (typeof MACHINE_COMMANDS)[number];
 /** The queue machine-scoped commands wait in; `:` keeps it apart from every target name. */
 export const MACHINE_QUEUE_KEY = ":machine";
 
-/** The part of `environment list --json` this path reads. Other fields are ignored. */
 /** Query values of a pairing link at least this long are registered as secrets on their own. */
 const MIN_SECRET_VALUE_LENGTH = 8;
 
+/** The part of `environment list --json` this path reads. Other fields are ignored. */
 const EnvironmentListSchema = z.object({
   environments: z.array(z.object({ id: z.string(), name: z.string() })),
 });
