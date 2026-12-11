@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import { FakePolicyGate, FakeTargetRegistry } from "../../test-support/gate/gate-fakes.js";
+import {
+  callToolOnce,
+  errorOf,
+  type ToolServerSetup,
+} from "../../test-support/gate/tool-client.js";
+import { ORCA_DESCRIBE_TOOL } from "./orca-describe.js";
+
+/** A server with only orca_describe; its gate is never called. */
+function setup(): ToolServerSetup & { gate: FakePolicyGate } {
+  const gate = new FakePolicyGate(() => {
+    throw new Error("orca_describe must not reach the gate");
+  });
+  return { tools: [ORCA_DESCRIBE_TOOL], gate, targets: new FakeTargetRegistry([]) };
+}
+
+/** Describes one operation. */
+async function describeOperation(operation: string) {
+  return callToolOnce(setup(), "orca_describe", { operation });
+}
+
+describe("orca_describe", () => {
+  it("describes a command: usage, arguments, flags with types, class and argument rule", async () => {
+    const result = await describeOperation("cli:drive read");
+
+    expect(result.structuredContent).toMatchObject({
+      operation: "cli:drive read",
+      requested: "cli:drive read",
+      positionals: ["ref"],
+      operationClass: "read",
+      argumentRule: { otherwise: "exec" },
+      localPathFlags: [
+        { flag: "download", direction: "write" },
+        { flag: "out", direction: "write" },
+      ],
+      server: { refusedFlags: expect.arrayContaining(["--environment", "--json"]) },
+    });
+    expect(result.structuredContent?.flags).toContainEqual({
+      name: "download",
+      type: "value",
+      repeatable: false,
+      refusedByServer: false,
+    });
+  });
+
+  it("says whether one of this server's own tools calls the command", async () => {
+    const curated = await describeOperation("cli:agent list");
+    const other = await describeOperation("cli:worktree list");
+
+    expect([curated.structuredContent?.curated, other.structuredContent?.curated]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("resolves an alias to its command", async () => {
+    const result = await describeOperation("cli:worktree remove");
+
+    expect(result.structuredContent).toMatchObject({
+      operation: "cli:worktree rm",
+      requested: "cli:worktree remove",
+      operationClass: "destructive",
+      argumentRule: null,
+    });
+  });
+
+  it("marks the flags this server refuses from a caller", async () => {
+    const result = await describeOperation("cli:cookie set");
+
+    const flags = result.structuredContent?.flags as { name: string; refusedByServer: boolean }[];
+    expect(flags.find((flag) => flag.name === "httpOnly")?.refusedByServer).toBe(true);
+    expect(flags.find((flag) => flag.name === "name")?.refusedByServer).toBe(false);
+  });
+
+  it("gives the facts the class does not show, with their source", async () => {
+    const result = await describeOperation("cli:terminal switch");
+
+    expect(result.structuredContent?.serverNotes).toContainEqual(
+      expect.objectContaining({ source: expect.any(String), text: expect.any(String) }),
+    );
+  });
+
+  it("describes an entry point Orca runs before its parser, which the server refuses", async () => {
+    const result = await describeOperation("cli:agent-teams-tmux");
+
+    expect(result.structuredContent).toMatchObject({
+      summary: "",
+      flags: [],
+      server: { alwaysRefused: true },
+    });
+  });
+
+  it("points an unknown command to orca_search", async () => {
+    const error = errorOf(await describeOperation("cli:worktree frobnicate"));
+
+    expect(error).toMatchObject({ code: "invalid_arguments" });
+    expect(String(error.message)).toContain("orca_search");
+  });
+
+  it("says there is no catalog of rpc: operations", async () => {
+    const error = errorOf(await describeOperation("rpc:git.diff"));
+
+    expect(String(error.message)).toContain("rpc:");
+  });
+
+  it("refuses a malformed operation", async () => {
+    expect(errorOf(await describeOperation("worktree list"))).toMatchObject({
+      code: "invalid_arguments",
+    });
+  });
+});

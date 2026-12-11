@@ -182,8 +182,13 @@ function readAnswer<Answer>(
   return { status: "succeeded", target, answer: parsed.data };
 }
 
-/** The client-safe fields of a backend error. */
-function fromBackendError(error: OrcaBackendError): GatedFailure {
+/**
+ * The client-safe fields of a backend error, as a gated failure.
+ *
+ * @param error - The error the backend raised for a call the gate allowed.
+ * @returns Its code, client-safe message, retryability, operation and Orca code where known.
+ */
+export function fromBackendError(error: OrcaBackendError): GatedFailure {
   const client = error.toClientError();
   return {
     code: client.code,

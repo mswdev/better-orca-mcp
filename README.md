@@ -3,9 +3,9 @@
 better-orca-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server for [Orca ADE](https://github.com/stablyai/orca). It lets an MCP client see and steer the coding agents, worktrees and sessions that Orca runs, on this machine and on every Orca runtime you pair with it.
 
 > [!WARNING]
-> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which lets a client do anything this server can do on every target. With this version's tools, a client at `full` or `full-confirm` can start coding agents that run without asking permission, type into their terminals and answer their permission prompts. At `message` it can send messages to agents, which can then act on them. At `observe` it can only read, but reading shows agent conversations, terminal screens and past sessions. Set `ORCA_MCP_TIER=observe` unless you need more: the tier you set is also the ceiling for every tool added later. See [Tiers](#tiers).
+> **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which lets a client do anything this server can do on every target. With this version's tools, a client at `full` or `full-confirm` can start coding agents that run without asking permission, type into their terminals, answer their permission prompts and run any Orca CLI command its tier allows, shell commands in terminals included. At `message` it can send messages to agents, which can then act on them. At `observe` it can only read, but reading shows agent conversations, terminal screens and past sessions. Set `ORCA_MCP_TIER=observe` unless you need more: the tier you set is also the ceiling for every tool added later. See [Tiers](#tiers).
 
-It offers ten [tools](#tools), two [resources](#resources) and four [prompts](#prompts).
+It offers fourteen [tools](#tools), three [resources](#resources) and four [prompts](#prompts).
 
 ## Requirements
 
@@ -185,17 +185,18 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 
 | Tier | Allows | Tools and resources it opens in this version |
 |------|--------|-------|
-| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, both resources |
-| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send` |
-| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond` and `orca_work_start` |
-| `full` (default) | Everything, including operations no class covers yet | the same as `full-confirm` |
+| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource |
+| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, and `orca_run_write` for `message` calls |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond`, `orca_work_start`, and `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves |
+| `full` (default) | Everything, including operations no class covers yet | `orca_run_write` for every call, without confirmation; over stdio also `self` calls and commands the catalog does not have |
 
-`self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`.
+`self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`; over HTTP, a command missing from the catalog is refused in every tier. Flags that make the Orca CLI open a path on the machine running this server (such as `--out` on a download) are refused over HTTP and on a paired target, and raise a call to at least `exec` over stdio on `local`.
 
 ### What tiers do not protect
 
 - **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
-- **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, with later tools, file contents. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
+- **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, through `orca_run_read`, whatever an Orca read command returns, such as files, mail and chat messages from accounts connected to Orca. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
+- **What a command does once its class fits.** `orca_run_write` runs any Orca CLI command whose class the tier allows: at `full-confirm` that includes running commands in terminals (`exec`) and changing Orca's settings and connected accounts (`admin`), with no prompt.
 - **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -212,7 +213,7 @@ With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSO
 
 ## Tools
 
-The tools that only read are read-only, non-destructive and idempotent; the three that act declare their worst case (not read-only, destructive, not idempotent). Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
+The tools that only read are read-only, non-destructive and idempotent; the four that act declare their worst case (not read-only, destructive, not idempotent). `orca_run_read` and `orca_run_write` also declare an open world: they run any command the tier allows, some of which reach services outside Orca. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
 
 ### `orca_targets`
 
@@ -254,12 +255,29 @@ Answers a terminal agent's question or permission prompt by typing into its term
 
 Starts a coding agent (`agent`, on `surface` `chat` or `terminal`, with an optional first `prompt`, `model` and `effort`) in a new worktree of a repository (`repository` by id or name, `newWorktreeName`) or in an existing worktree (`existingWorktree`), class `exec`. It checks first that the repository and worktree exist, that the agent is installed and that the model and effort are offered; nothing is created when a check fails. **The agent runs without asking permission by default**, and a new worktree runs the repository's setup scripts unless `runSetupScripts` is `false`. The result says what exists: the worktree, the agent's reference (with `mayChange` while Orca has not named it yet) and Orca's launch receipt. When the launch fails or its answer is lost, one look reports what exists; a worktree created before the failure is reported as created and never deleted.
 
+### `orca_search`
+
+Finds Orca CLI commands for a task described in plain words, best first, from the catalog of the Orca release this server was built for: each with its address (such as `cli:worktree list`), Orca's summary and its class. Commands Orca hides from its own help, and those this server always refuses, appear only with `includeHidden` or `includeRefused`. Paged with `limit` (at most 50) and `cursor`. It reaches no Orca.
+
+### `orca_describe`
+
+Describes one command by its address before it is run: usage, positional arguments, each flag and whether it takes a value or is repeatable, Orca's notes and examples, its class and why, which flags keep that class and the class any other call has, the flags this server sets or refuses, the flags that open a path on this server's machine, and facts the class does not show. An alias resolves to its command. It reaches no Orca.
+
+### `orca_run_read`
+
+Runs one command (`operation`, with `positionals` and `flags`) on one `target` and returns Orca's JSON answer under `untrusted`, with secrets removed and cut to `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`truncated: true` when it was). The policy gate classes the call by the command and the arguments given, and this tool runs it only when that class is `read`: a call whose arguments make it more, such as a download, is refused without running and pointed to `orca_run_write`. `operationClass` in the result is the class the gate applied. An `rpc:` operation is refused as `not_supported`, and a command the catalog does not have points to `orca_search`.
+
+### `orca_run_write`
+
+Runs one command the same way, whatever its class, when the caller's tier allows that class. At `full-confirm` a `destructive` call runs only after a person approves it: the client shows a prompt the server writes (the command, target, class and every argument, quoted), and only the person's answer counts, never a tool argument. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full. A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
+
 ## Resources
 
-Both are JSON, read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
+All three are JSON. The first two are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
 
 - **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out).
 - **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
+- **`orca://catalog/cli`**: every Orca CLI command this server knows, in name order, with its summary and class: the listing `orca_search` pages through, without hidden or refused commands, within `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`omittedCount` says how many were left out). It reaches no Orca.
 
 ## Prompts
 

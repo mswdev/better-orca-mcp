@@ -1,9 +1,4 @@
-import {
-  type ArgumentRule,
-  type ClassificationEntry,
-  entry,
-  self,
-} from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Which `slack find` calls only read: a name or a search, a page size and a workspace. */
 const SLACK_FIND_RULE: ArgumentRule = {
@@ -29,6 +24,27 @@ const SLACK_FIND_RULE: ArgumentRule = {
   ],
   otherFlags: [],
   otherwise: "write",
+};
+
+/** `slack read` reads messages unless a flag saves a file to the CLI's machine. */
+const SLACK_READ_RULE: ArgumentRule = {
+  plainFlags: [
+    { name: "ref", reason: "The channel, thread or message to read (slack.ts:41, refOf)." },
+    { name: "limit", reason: "How many messages to read (slack-action-args.ts:128)." },
+    { name: "before", reason: "Reads messages before this point (slack-action-args.ts:129)." },
+  ],
+  otherFlags: [
+    {
+      name: "download",
+      reason:
+        "Streams a file to the machine running the CLI, under its own name when --out is absent (slack-action-args.ts:130; slack.ts:149).",
+    },
+    {
+      name: "out",
+      reason: "Names the path the download is saved to on the CLI's machine (slack.ts:149).",
+    },
+  ],
+  otherwise: "exec",
 };
 
 /** Classification of `orca slack`, one row per command path and alias. */
@@ -75,10 +91,12 @@ export const SLACK_ROWS: readonly ClassificationEntry[] = [
     reason: "Adds or removes a reaction as the bot (connector.act).",
     source: "src/cli/specs/slack.ts:93; src/cli/slack/slack.ts",
   }),
-  self("cli:slack read", {
+  entry("cli:slack read", "read", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--download, --out).",
-    source: "src/cli/specs/slack.ts:45; src/cli/slack/slack.ts; src/cli/slack/slack.ts:149",
+      "Reads a bot's Slack messages (connector.act read); --download and --out save a file on the CLI's machine instead.",
+    source:
+      "src/cli/specs/slack.ts:45; src/cli/slack/slack.ts:134; src/cli/slack/slack-action-args.ts:127; src/cli/slack/slack.ts:149",
+    argumentRule: SLACK_READ_RULE,
   }),
   entry("cli:slack rm", "destructive", {
     reason: "Alias of slack delete.",

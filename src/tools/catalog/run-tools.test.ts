@@ -1,0 +1,355 @@
+import { describe, expect, it } from "vitest";
+import type { BackendRequest } from "../../backend/request.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { parseOperationAddress } from "../../catalog/operation.js";
+import { createLocalTarget } from "../../fleet/target.js";
+import type { AuditEvent } from "../../policy/audit-event.js";
+import { createPolicyConfig } from "../../policy/engine/policy-config.js";
+import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
+import { type MatrixColumn, TIER_MATRIX } from "../../policy/engine/tier-matrix.js";
+import { TIERS, type Tier, type TransportMode } from "../../policy/tier.js";
+import { REDACTED } from "../../redaction.js";
+import {
+  FakeBackend,
+  FakeTargetRegistry,
+  pairedTarget,
+} from "../../test-support/gate/gate-fakes.js";
+import {
+  callToolOnce,
+  errorOf,
+  type ToolServerSetup,
+} from "../../test-support/gate/tool-client.js";
+import { ORCA_RUN_READ_TOOL, RUN_READ_CLASS_HINT } from "./orca-run-read.js";
+import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
+
+/**
+ * The run tools through the real policy gate (`AuditedPolicyGate` with the checked-in
+ * classification and the pinned catalog) over a fake backend, called by a real MCP client.
+ */
+
+const MODES: readonly TransportMode[] = ["stdio", "http"];
+const RUN_TOOLS = ["orca_run_read", "orca_run_write"] as const;
+
+/** One plain call for each matrix column, on the local target. */
+const CALL_FOR_COLUMN: Readonly<Record<MatrixColumn, Record<string, unknown>>> = {
+  read: { operation: "cli:agent list" },
+  message: { operation: "cli:agent send", positionals: ["agent-1", "hello"] },
+  write: { operation: "cli:chat rename" },
+  exec: { operation: "cli:terminal create" },
+  destructive: { operation: "cli:terminal close" },
+  admin: { operation: "cli:host name" },
+  self: { operation: "cli:account list" },
+  unclassified: { operation: "cli:not-a-command" },
+};
+const COLUMNS = Object.keys(CALL_FOR_COLUMN) as MatrixColumn[];
+
+/** A gate over a fake backend, with the audit events it records and the targets it knows. */
+function buildWorld(answer: (request: BackendRequest) => unknown = () => ({ ok: true })) {
+  const events: AuditEvent[] = [];
+  const backend = new FakeBackend(answer);
+  const gate = new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: "full",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    }),
+    router: backend,
+    audit: { record: async (event) => void events.push(event) },
+  });
+  const targets = new FakeTargetRegistry([createLocalTarget(), pairedTarget("paired")]);
+  return { gate, backend, events, targets };
+}
+
+/** The server setup for a world, a tier and a transport mode. */
+function setupFor(
+  world: ReturnType<typeof buildWorld>,
+  tier: Tier,
+  mode: TransportMode,
+): ToolServerSetup {
+  return {
+    tools: [ORCA_RUN_READ_TOOL, ORCA_RUN_WRITE_TOOL],
+    gate: world.gate,
+    targets: world.targets,
+    tier,
+    mode,
+  };
+}
+
+/** What a run tool does with a column at a tier over a mode: run it, or refuse with a reason. */
+function expectedReason(
+  tool: (typeof RUN_TOOLS)[number],
+  column: MatrixColumn,
+  context: { tier: Tier; mode: TransportMode },
+): string | undefined {
+  if (column === "unclassified" && context.mode === "http") {
+    return "uncatalogued_over_http";
+  }
+  if (tool === "orca_run_read" && column !== "read") {
+    return "class_limit";
+  }
+  const rule = TIER_MATRIX[context.mode][context.tier][column];
+  if (rule === "allow") {
+    return undefined;
+  }
+  return rule === "confirm" ? "confirmation_unavailable" : rule;
+}
+
+describe("the run tools' tier matrix", () => {
+  it("uses a command of each class for its column", () => {
+    const lookup = getClassificationLookup();
+
+    const classes = COLUMNS.map((column) =>
+      lookup.lookup(parseOperationAddress(String(CALL_FOR_COLUMN[column].operation))),
+    );
+
+    expect(classes).toEqual([...COLUMNS.slice(0, -1), undefined]);
+  });
+
+  for (const tool of RUN_TOOLS) {
+    for (const mode of MODES) {
+      for (const tier of TIERS) {
+        it.each(COLUMNS)(`${tool} over ${mode} at ${tier}: %s`, async (column) => {
+          const world = buildWorld();
+          const args = { target: "local", ...CALL_FOR_COLUMN[column] };
+
+          const result = await callToolOnce(setupFor(world, tier, mode), tool, args);
+
+          const reason = expectedReason(tool, column, { tier, mode });
+          if (reason === undefined) {
+            expect(result.isError).toBeUndefined();
+            expect(result.structuredContent).toMatchObject({
+              target: "local",
+              untrusted: { ok: true },
+            });
+          } else {
+            expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason });
+            expect(world.backend.requests).toEqual([]);
+          }
+          expect(world.events.filter((event) => event.kind === "decision")).toHaveLength(1);
+        });
+      }
+    }
+  }
+});
+
+describe("orca_run_read", () => {
+  it("runs a read call at observe and reports the class the gate applied", async () => {
+    const world = buildWorld(() => ({ agents: [] }));
+
+    const result = await callToolOnce(setupFor(world, "observe", "stdio"), "orca_run_read", {
+      target: "paired",
+      operation: "cli:agent list",
+    });
+
+    expect(result.structuredContent).toEqual({
+      target: "paired",
+      operation: "cli:agent list",
+      operationClass: "read",
+      confirmedByHuman: false,
+      untrusted: { agents: [] },
+    });
+  });
+
+  it("refuses a read command whose arguments raise its class, and points to orca_run_write", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "cli:drive read",
+      flags: { download: "file-1" },
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "class_limit" });
+    expect(String(errorOf(result).message)).toContain(RUN_READ_CLASS_HINT);
+    expect(world.backend.requests).toEqual([]);
+  });
+
+  it("records the class the gate applied in the one decision it audits", async () => {
+    const world = buildWorld();
+
+    await callToolOnce(setupFor(world, "observe", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "cli:terminal close",
+    });
+
+    const decisions = world.events.filter((event) => event.kind === "decision");
+    expect(decisions).toEqual([
+      expect.objectContaining({
+        call: expect.objectContaining({ tool: "orca_run_read" }),
+        decision: expect.objectContaining({ reason: "class_limit", operationClass: "destructive" }),
+      }),
+    ]);
+  });
+});
+
+describe("the run tools' refusals", () => {
+  it.each(TIERS)("refuses a local-path flag over HTTP at %s", async (tier) => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, tier, "http"), "orca_run_write", {
+      target: "local",
+      operation: "cli:drive read",
+      positionals: ["file-1"],
+      flags: { out: "/path/to/data" },
+    });
+
+    expect(errorOf(result)).toMatchObject({
+      code: "policy_denied",
+      reason: "local_path_over_http",
+    });
+    expect(world.backend.requests).toEqual([]);
+  });
+
+  it("refuses a self command over HTTP even at full", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "http"), "orca_run_write", {
+      target: "local",
+      operation: "cli:account list",
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "self_over_http" });
+  });
+
+  it.each(MODES)("points an unknown command to orca_search over %s", async (mode) => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "observe", mode), "orca_run_read", {
+      target: "local",
+      operation: "cli:worktree frobnicate",
+    });
+
+    expect(String(errorOf(result).message)).toContain("orca_search");
+  });
+
+  it("points an unknown command to orca_search when it fails after the gate allowed it", async () => {
+    const world = buildWorld(() => {
+      throw new Error("not reached");
+    });
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      operation: "cli:worktree frobnicate",
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "internal" });
+    expect(String(errorOf(result).message)).toContain("orca_search");
+  });
+
+  it("does not point an entry point Orca runs before its parser to orca_search", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      operation: "cli:agent-teams-tmux",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(String(errorOf(result).message)).not.toContain("orca_search");
+  });
+
+  it("refuses an rpc: operation as not supported, without the gate", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      operation: "rpc:git.diff",
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "not_supported" });
+    expect(String(errorOf(result).message)).toContain("native backend");
+    expect(world.events).toEqual([]);
+  });
+
+  it("refuses a target-selection flag on a catalogued command", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      operation: "cli:agent list",
+      flags: { "pairing-code": "fake" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(world.backend.requests).toEqual([]);
+  });
+
+  it.each([
+    ["a malformed operation", { operation: "worktree list" }],
+    ["a flag in the operation", { operation: "cli:worktree list --all" }],
+    ["a positional that is a flag", { operation: "cli:agent show", positionals: ["--all"] }],
+    ["a malformed flag name", { operation: "cli:agent list", flags: { "--all": true } }],
+    ["a false switch", { operation: "cli:agent list", flags: { all: false } }],
+  ])("refuses %s as invalid arguments", async (_label, args) => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      ...args,
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "invalid_arguments" });
+    expect(world.events).toEqual([]);
+  });
+
+  it("refuses a target this client may not use", async () => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "elsewhere",
+      operation: "cli:agent list",
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "unknown_target" });
+  });
+});
+
+describe("the run tools' output", () => {
+  it("removes a pairing link and code from real-shaped output", async () => {
+    const pairingLink = "orca://pair?code=eyJ2IjoxLCJ0IjoiZmFrZSJ9";
+    const world = buildWorld(() => ({
+      environments: [
+        { name: "lab", note: `paired with ${pairingLink}`, pairingCode: "fake-code-1" },
+      ],
+    }));
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "cli:agent list",
+    });
+
+    const text = JSON.stringify(result);
+    expect(text).not.toContain(pairingLink);
+    expect(text).not.toContain("fake-code-1");
+    expect(text).toContain(REDACTED);
+  });
+
+  it("sends an answer larger than the output limit as the start of its JSON text, marked", async () => {
+    const world = buildWorld(() => ({ text: "x".repeat(200_000) }));
+
+    const result = await callToolOnce(
+      { ...setupFor(world, "full", "stdio"), variables: { ORCA_MCP_OUTPUT_LIMIT_BYTES: "65536" } },
+      "orca_run_read",
+      { target: "local", operation: "cli:agent list" },
+    );
+
+    const { structuredContent, content } = result;
+    expect(structuredContent).toMatchObject({ truncated: true });
+    expect(String(structuredContent?.untrusted)).toMatch(/^\{"text":"x+…\[truncated\]$/);
+    expect(JSON.stringify({ structuredContent, content }).length).toBeLessThanOrEqual(65_536);
+  });
+
+  it("reports a failure after the gate allowed the call with the class it applied", async () => {
+    const world = buildWorld(() => {
+      throw new Error("not a backend error");
+    });
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "cli:agent list",
+    });
+
+    expect(result.isError).toBe(true);
+  });
+});

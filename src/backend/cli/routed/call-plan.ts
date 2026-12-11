@@ -65,8 +65,9 @@ export function planCliCall(
   if (call.target.kind === "paired" && actsHere) {
     throw callError(context, "not_supported", "This operation acts on this server's own machine.");
   }
+  const words = [...call.operation.name.split(" "), ...positionals];
   const pinned = applyCommandPinning(
-    { candidates, flags: call.args.flags, targetKind: call.target.kind },
+    { candidates, words, flags: call.args.flags, targetKind: call.target.kind },
     context,
   );
   const argv = [

@@ -38,7 +38,14 @@ const TOOLS = [
   "orca_agent_wait",
   "orca_agent_respond",
   "orca_work_start",
+  "orca_search",
+  "orca_describe",
+  "orca_run_read",
+  "orca_run_write",
 ];
+const RESOURCES = ["orca://targets", "orca://doctor", "orca://catalog/cli"];
+/** A read no curated tool calls. */
+const LIST_OPERATION = "cli:worktree list";
 const CHAT_PROMPT = "hello image suite";
 /** A token no other test's prompt holds, so session search finds this file's terminal alone. */
 const SEARCH_TOKEN = uniqueName("wombatquasar").replace("-", "");
@@ -128,12 +135,49 @@ describe("the product image at its default tier", () => {
     expect(statuses).toEqual([STATUS_UNAUTHORIZED, STATUS_UNAUTHORIZED]);
   });
 
-  it("lists every tool and both resources", async () => {
+  it("lists every tool and every resource", async () => {
     const { tools } = await session.client.listTools();
     const { resources } = await session.client.listResources();
 
     expect(tools.map((tool) => tool.name)).toEqual(TOOLS);
-    expect(resources.map((resource) => resource.uri)).toEqual(["orca://targets", "orca://doctor"]);
+    expect(resources.map((resource) => resource.uri)).toEqual(RESOURCES);
+  });
+
+  it("finds, describes and runs a command no curated tool calls", async () => {
+    const found = await call<{ commands: unknown[] }>(session, "orca_search", {
+      query: "list worktrees",
+      limit: 50,
+    });
+    const described = await call(session, "orca_describe", { operation: LIST_OPERATION });
+    const ran = await call<{ untrusted: unknown }>(session, "orca_run_read", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      operation: LIST_OPERATION,
+    });
+
+    expect(found.commands).toContainEqual(
+      expect.objectContaining({ operation: LIST_OPERATION, operationClass: "read" }),
+    );
+    expect(described).toMatchObject({ operationClass: "read", curated: false });
+    expect(JSON.stringify(ran.untrusted).includes(stubs.terminal.worktreeId)).toBe(true);
+  });
+
+  it("changes a worktree's comment with orca_run_write, and orca_run_read shows it", async () => {
+    const worktree = `id:${stubs.terminal.worktreeId}`;
+    const comment = uniqueName("image-comment");
+
+    const written = await call(session, "orca_run_write", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      operation: "cli:worktree set",
+      flags: { worktree, comment },
+    });
+    const shown = await call<{ untrusted: unknown }>(session, "orca_run_read", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      operation: "cli:worktree show",
+      flags: { worktree },
+    });
+
+    expect(written).toMatchObject({ operationClass: "write", confirmedByHuman: false });
+    expect(shown.untrusted).toMatchObject({ worktree: { comment } });
   });
 
   it("reports the harness, its only target, healthy at the pinned release", async () => {
@@ -285,6 +329,21 @@ describe("the product image at the observe tier", () => {
       code: "policy_denied",
       reason: "tier",
       effect: "none",
+    });
+  });
+
+  it("refuses a write with orca_run_write: the tier allows reads only, and nothing runs", async () => {
+    const result = await session.callTool("orca_run_write", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      operation: "cli:worktree set",
+      flags: { worktree: `id:${stubs.terminal.worktreeId}`, comment: "never set at observe" },
+    });
+
+    expect(result.isError).toBe(true);
+    const [block] = result.content as { text: string }[];
+    expect(JSON.parse(block?.text ?? "{}").error).toMatchObject({
+      code: "policy_denied",
+      reason: "tier",
     });
   });
 

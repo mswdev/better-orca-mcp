@@ -16,11 +16,16 @@
  * 5. Add the tool to `TOOL_REGISTRATIONS` in `tools/registry.ts`. The registry test checks the
  *    annotations and schemas. Test the handler through a hand-written fake `PolicyGate`.
  *
- * Tools do not ask the client to confirm anything and pass no `confirm` to the gate.
+ * A tool that needs the person in the client to answer (only `orca_run_write`, to confirm a
+ * destructive call) reads `call.clientInput` and returns a `ClientInputRequest`; every other tool
+ * passes no `confirm` to the gate.
  */
 import { randomUUID } from "node:crypto";
 import type {
   CallToolResult,
+  InputRequiredResult,
+  McpServer,
+  ServerContext,
   StandardSchemaWithJSON,
   ToolAnnotations,
 } from "@modelcontextprotocol/server";
@@ -28,6 +33,7 @@ import type { Logger } from "pino";
 import type { z } from "zod";
 import type { GatedCaller } from "../../policy/access/gated-call.js";
 import { redactText } from "../../redaction.js";
+import { type ClientInput, ClientInputRequest, readClientInput } from "./client-input.js";
 import type { ToolDependencies, ToolRegistration } from "./tool-context.js";
 import { describeExpectedFailure, ToolError, toolErrorResult } from "./tool-error.js";
 import { resultBytes, toolResult } from "./tool-result.js";
@@ -45,6 +51,8 @@ export interface ToolCall<Input> {
   readonly dependencies: ToolDependencies;
   /** The caller for gated calls: gate, auth, mode, this tool's name and the request's signal. */
   readonly caller: GatedCaller;
+  /** Whether the client can show the person a prompt, and what it answered on this call. */
+  readonly clientInput: ClientInput;
 }
 
 /** A tool: what clients see in `tools/list`, and the handler that answers `tools/call`. */
@@ -59,8 +67,11 @@ export interface ToolDefinition<Input, Output extends Record<string, unknown>> {
   /** A zod schema of the output, which is the result's `structuredContent`. */
   readonly output: z.ZodType<Output> & StandardSchemaWithJSON;
   readonly annotations: ToolHints;
-  /** Answers one call. Throws a `ToolError`, or a typed plumbing error, for a failure. */
-  readonly handle: (call: ToolCall<Input>) => Promise<Output>;
+  /**
+   * Answers one call, or asks the client for input first with a `ClientInputRequest`. Throws a
+   * `ToolError`, or a typed plumbing error, for a failure.
+   */
+  readonly handle: (call: ToolCall<Input>) => Promise<Output | ClientInputRequest>;
 }
 
 /** What a client sees for an unexpected failure. */
@@ -96,7 +107,7 @@ export function defineTool<Input, Output extends Record<string, unknown>>(
       annotations: definition.annotations,
     };
     server.registerTool(definition.name, config, (args: unknown, context) =>
-      runTool(definition, { args, dependencies, signal: context.mcpReq.signal }),
+      runTool(definition, { args, dependencies, server, context }),
     );
   };
 }
@@ -105,7 +116,8 @@ export function defineTool<Input, Output extends Record<string, unknown>>(
 interface Invocation {
   readonly args: unknown;
   readonly dependencies: ToolDependencies;
-  readonly signal: AbortSignal;
+  readonly server: McpServer;
+  readonly context: ServerContext;
 }
 
 /**
@@ -124,12 +136,15 @@ function withDeferredValidation(schema: StandardSchemaWithJSON): StandardSchemaW
   };
 }
 
-/** Validates, handles and checks one call; never throws. */
+/**
+ * Validates, handles and checks one call; never throws. A request for client input is returned
+ * as it is: it holds no output, and the SDK answers the client with it.
+ */
 async function runTool<Input, Output extends Record<string, unknown>>(
   definition: ToolDefinition<Input, Output>,
   invocation: Invocation,
-): Promise<CallToolResult> {
-  const { dependencies } = invocation;
+): Promise<CallToolResult | InputRequiredResult> {
+  const { dependencies, server, context } = invocation;
   try {
     const input = parseInput<Input>(definition.input, invocation.args);
     const caller: GatedCaller = {
@@ -137,9 +152,13 @@ async function runTool<Input, Output extends Record<string, unknown>>(
       auth: dependencies.auth,
       mode: dependencies.mode,
       tool: definition.name,
-      signal: invocation.signal,
+      signal: context.mcpReq.signal,
     };
-    const output = await definition.handle({ input, dependencies, caller });
+    const clientInput = readClientInput({ server, era: dependencies.era, context });
+    const output = await definition.handle({ input, dependencies, caller, clientInput });
+    if (output instanceof ClientInputRequest) {
+      return output.result;
+    }
     return checkedResult(definition, output, dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES);
   } catch (error) {
     return failureResult(error, definition.name, dependencies.logger);

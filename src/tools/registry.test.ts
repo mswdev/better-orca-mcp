@@ -53,6 +53,7 @@ function createFakeToolDependencies(): ToolDependencies {
     targets: EMPTY_TARGETS,
     auth: { scheme: "stdio", clientId: "stdio", tier: "full" },
     mode: "stdio",
+    era: "legacy",
     env: loadEnv({ variables: {} }),
     logger: pino({ level: "silent" }),
   };
@@ -111,6 +112,8 @@ const READ_ONLY_TOOL_NAMES = [
   "orca_agent_read",
   "orca_session_search",
   "orca_agent_wait",
+  "orca_search",
+  "orca_describe",
 ];
 
 /** The tools that act. */
@@ -128,6 +131,10 @@ const PRODUCT_TOOL_NAMES = [
   "orca_agent_wait",
   "orca_agent_respond",
   "orca_work_start",
+  "orca_search",
+  "orca_describe",
+  "orca_run_read",
+  "orca_run_write",
 ];
 
 /** A test-only tool that registers with the config given. */
@@ -223,4 +230,20 @@ describe("registerTools", () => {
       expect(tool?.config.annotations).toEqual(ACTING_ANNOTATIONS);
     },
   );
+
+  it("declares orca_run_read read-only, non-destructive, idempotent and open-world", () => {
+    const tool = recordToolConfigs(TOOL_REGISTRATIONS).find(
+      (each) => each.name === "orca_run_read",
+    );
+
+    expect(tool?.config.annotations).toEqual({ ...COMPLETE_ANNOTATIONS, openWorldHint: true });
+  });
+
+  it("declares orca_run_write at its worst case, open-world: it runs any command the tier allows", () => {
+    const tool = recordToolConfigs(TOOL_REGISTRATIONS).find(
+      (each) => each.name === "orca_run_write",
+    );
+
+    expect(tool?.config.annotations).toEqual({ ...ACTING_ANNOTATIONS, openWorldHint: true });
+  });
 });

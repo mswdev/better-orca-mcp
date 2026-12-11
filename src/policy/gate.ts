@@ -30,6 +30,28 @@ export const POLICY_DENIAL_REASONS = [
   "confirmation_pending",
   /** A sandbox script asked for a `destructive` operation in the `full-confirm` tier. */
   "sandbox_destructive",
+  /**
+   * The call's arguments do not fit the command at the pinned Orca release: an unknown flag, a
+   * flag that selects a target or that the backend sets, a value of the wrong kind, positionals Orca
+   * would hand to another command, or a flag that opens a path on this server for a paired target.
+   */
+  "arguments_refused",
+  /**
+   * The pinned catalog has no such command, so nothing shows that it does not act on this server's
+   * own machine; refused over HTTP in every tier.
+   */
+  "uncatalogued_over_http",
+  /**
+   * The call makes the CLI open a path on the machine running this server (a local-path flag, or a
+   * positional that fills one); refused over HTTP in every tier, because that machine holds the
+   * server's pairing and OAuth stores.
+   */
+  "local_path_over_http",
+  /**
+   * The request set a class limit (`PolicyRequest.classLimit`) and the class the gate applied to
+   * the call is a different one, or the operation has none.
+   */
+  "class_limit",
 ] as const;
 
 /** One of {@link POLICY_DENIAL_REASONS}. */
@@ -51,6 +73,14 @@ export interface PolicyRequest {
   readonly operation: OperationAddress;
   /** Asks the human to confirm; without it, a confirmation the tier requires is `unavailable`. */
   readonly confirm?: ConfirmFn;
+  /**
+   * When set, the call runs only if the class the gate applies to it (after its argument rule and
+   * any local-path floor) is exactly this one; any other class, or none, is refused as
+   * `class_limit`. A caller that promises to do no more than read sets `read`. It is checked after
+   * the operator's and the arguments' refusals and before the tier matrix, so a limited call never
+   * reaches a confirmation prompt. It can only refuse a call, never allow one.
+   */
+  readonly classLimit?: OperationClass;
 }
 
 /** A request to decide on before the call runs, with the call's arguments when they are known. */

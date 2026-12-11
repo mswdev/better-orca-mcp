@@ -12,7 +12,7 @@ describe("describeOperation", () => {
       requested: "cli:worktree list",
       operationClass: "read",
       classReason: "Lists worktrees.",
-      curated: true,
+      curated: false,
       backend: { alwaysRefused: false, refusedOnPairedTargets: false },
       localPathFlags: [],
     });
@@ -54,11 +54,17 @@ describe("describeOperation", () => {
   });
 
   it("reports what the backend refuses and the flags that reach this machine", () => {
-    const description = describeOperation({ surface: "cli", name: "gmail read" });
+    const gmailRead = describeOperation({ surface: "cli", name: "gmail read" });
+    const pluginShot = describeOperation({ surface: "cli", name: "plugin shot" });
 
-    expect(description?.operationClass).toBe("self");
-    expect(description?.backend.refusedOnPairedTargets).toBe(true);
-    expect(description?.localPathFlags.map((row) => row.flag)).toEqual(["download", "out"]);
+    expect(gmailRead?.operationClass).toBe("read");
+    expect(gmailRead?.backend.refusedOnPairedTargets).toBe(false);
+    expect(gmailRead?.backend.refusedArguments).toEqual([
+      "on a paired target, the flags that open a path on this server, also as positionals: --download, --out",
+    ]);
+    expect(gmailRead?.localPathFlags.map((row) => row.flag)).toEqual(["download", "out"]);
+    expect(pluginShot?.operationClass).toBe("self");
+    expect(pluginShot?.backend.refusedOnPairedTargets).toBe(true);
   });
 
   it("describes a pre-parser entry point the backend always refuses", () => {

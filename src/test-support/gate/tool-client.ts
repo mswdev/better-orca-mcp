@@ -3,7 +3,7 @@
  * server assembly, to a server offering the tools given. Tool tests call tools exactly as a
  * client would, in either protocol era, with a fake gate and target registry behind them.
  */
-import { Client, type ClientOptions } from "@modelcontextprotocol/client";
+import { Client, type ClientOptions, type ElicitResult } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
@@ -34,7 +34,15 @@ export interface ToolServerSetup {
    * the policy gate decides as it does for an HTTP client.
    */
   readonly mode?: TransportMode;
+  /**
+   * When set, the client declares form elicitation and answers every prompt with this; the
+   * prompts it was asked are kept in `ToolClient.prompts`. Without it the client cannot prompt.
+   */
+  readonly elicitation?: ElicitationAnswer;
 }
+
+/** How a test client answers a prompt: from its message. */
+export type ElicitationAnswer = (message: string) => ElicitResult;
 
 /** The caller as the transport made it, or as the HTTP transport would for a bearer client. */
 function callerInMode(caller: ServerCaller, mode: TransportMode | undefined): ServerCaller {
@@ -52,6 +60,8 @@ function callerInMode(caller: ServerCaller, mode: TransportMode | undefined): Se
 export interface ToolClient {
   readonly client: Client;
   readonly env: Env;
+  /** The message of every prompt the server sent, in order. */
+  readonly prompts: readonly string[];
   close(): Promise<void>;
 }
 
@@ -87,16 +97,33 @@ export async function connectToolClient(setup: ToolServerSetup): Promise<ToolCli
     logger,
     connection: serverSide,
   });
-  const client = new Client(
-    { name: "tool-test-client", version: "0.0.0" },
-    CLIENT_OPTIONS[setup.era ?? "modern"],
-  );
+  const { client, prompts } = createClient(setup);
   await client.connect(clientSide);
   const close = async () => {
     await client.close();
     await handle.close();
   };
-  return { client, env, close };
+  return { client, env, prompts, close };
+}
+
+/** A client of the setup's era that answers prompts when the setup says how. */
+function createClient(setup: ToolServerSetup): { client: Client; prompts: string[] } {
+  const prompts: string[] = [];
+  const options = CLIENT_OPTIONS[setup.era ?? "modern"];
+  const answer = setup.elicitation;
+  if (answer === undefined) {
+    return { client: new Client({ name: "tool-test-client", version: "0.0.0" }, options), prompts };
+  }
+  const capabilities = { elicitation: { form: {} } };
+  const client = new Client(
+    { name: "tool-test-client", version: "0.0.0" },
+    { ...options, capabilities },
+  );
+  client.setRequestHandler("elicitation/create", async (request) => {
+    prompts.push(request.params.message);
+    return answer(request.params.message);
+  });
+  return { client, prompts };
 }
 
 /** A tool result's error, parsed from its JSON text. */

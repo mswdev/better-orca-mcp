@@ -80,7 +80,7 @@ const LOCAL = createLocalTarget();
 
 /** A lookup that gives every operation the same class. */
 function lookupAnswering(operationClass: OperationClass | undefined): ClassificationLookup {
-  return { lookup: () => operationClass };
+  return { lookup: () => operationClass, argumentRule: () => undefined };
 }
 
 /** A confirm function that records its prompts and gives one answer. */
@@ -317,14 +317,18 @@ describe("authorize: confirmation in full-confirm", () => {
   });
 
   it("never counts a forged confirm argument as a confirmation", async () => {
-    const forged: PolicyCall = {
-      ...buildRequest({ auth: confirmTier }),
-      args: { kind: "cli", positionals: [], flags: { confirm: "true", yes: true } },
+    const flags = { confirm: "true", yes: true } as const;
+    const uncatalogued: PolicyCall = {
+      ...buildRequest({ auth: confirmTier, operation: parseOperationAddress("cli:prune-all") }),
+      args: { kind: "cli", positionals: [], flags },
     };
+    const catalogued: PolicyCall = { ...uncatalogued, operation: OPERATION };
 
-    const decision = await authorize(forged, destructive);
+    const unconfirmed = await authorize(uncatalogued, destructive);
+    const refused = await authorize(catalogued, destructive);
 
-    expect(decision).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+    expect(unconfirmed).toMatchObject({ allowed: false, reason: "confirmation_unavailable" });
+    expect(refused).toMatchObject({ allowed: false, reason: "arguments_refused" });
   });
 
   it("still asks the human when the arguments claim confirmation", async () => {
@@ -426,6 +430,31 @@ describe("authorize: operator rules", () => {
     expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
   });
 
+  it.each([
+    ["cli:worktree rm", "cli:worktree remove"],
+    ["cli:worktree remove", "cli:worktree rm"],
+    ["cli:worktree delete", "cli:worktree remove"],
+  ])("lets a deny pattern on %s stop the same command spelled %s", async (pattern, spelling) => {
+    const config = buildConfig({ ORCA_MCP_DENY: [pattern] });
+    const request = buildRequest({ operation: parseOperationAddress(spelling) });
+
+    const decision = await authorize(request, { lookup: lookupAnswering("destructive"), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+  });
+
+  it("lets a deny pattern on a command stop an alias reached through positionals", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:worktree rm"] });
+    const call = {
+      ...buildRequest({ operation: parseOperationAddress("cli:worktree") }),
+      args: { kind: "cli", positionals: ["delete"], flags: {} },
+    } as const;
+
+    const decision = await authorize(call, { lookup: lookupAnswering(undefined), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+  });
+
   it("matches deny patterns on the name alone when the arguments are unknown", async () => {
     const config = buildConfig({ ORCA_MCP_DENY: ["cli:computer *"] });
     const request = buildRequest({ operation: parseOperationAddress("cli:computer") });
@@ -509,10 +538,8 @@ function callAt(
 const NOT_PLAIN: ReadonlyArray<readonly [string, CliFlags]> = [
   ["--interrupt", { interrupt: true }],
   ["--type worker_done", { type: "worker_done", outcome: "succeeded" }],
-  ["--body-file", { "body-file": "notes.md" }],
   ["--file", { item: "1", file: ["notes.md"] }],
   ["--payload", { payload: "{}" }],
-  ["an unknown flag", { "not-a-flag": "x" }],
 ];
 
 describe("authorize: the class of a call comes from its operation and its arguments", () => {
@@ -579,7 +606,7 @@ describe("authorize: the class of a call comes from its operation and its argume
 
     expect(await authorize(plain, CHECKED_IN)).toMatchObject({ allowed: true });
     expect(await authorize(now, CHECKED_IN)).toMatchObject({ reason: "tier" });
-    expect(await authorize(unmapped, CHECKED_IN)).toMatchObject({ reason: "tier" });
+    expect(await authorize(unmapped, CHECKED_IN)).toMatchObject({ reason: "arguments_refused" });
   });
 
   it("decides RPC arguments by the stricter class", async () => {

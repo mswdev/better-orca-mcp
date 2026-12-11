@@ -1,3 +1,4 @@
+import { findLocalPathFlags } from "./local-path-flags.js";
 import type { OperationClass } from "./operation.js";
 
 /**
@@ -80,11 +81,20 @@ function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string
   if (command === "worktree ps") {
     refusals.push("--since, which lists other targets too");
   }
+  if (command === "get") {
+    refusals.push("--what cdp-url, which returns the address that controls the browser");
+  }
   if (PARENT_PINNED_COMMANDS.includes(command)) {
     refusals.push("--parent-worktree that is empty, active or current");
   }
   if (hasPinnedFileFlag) {
     refusals.push("--file and --<name>-file on a paired target");
+  }
+  const localPathFlags = findLocalPathFlags(command).map((row) => `--${row.flag}`);
+  if (localPathFlags.length > 0) {
+    refusals.push(
+      `on a paired target, the flags that open a path on this server, also as positionals: ${localPathFlags.join(", ")}`,
+    );
   }
   for (const flag of COMMAND_OWNED_FLAG_NAMES[command] ?? []) {
     refusals.push(`--${flag}, which the server sets itself`);

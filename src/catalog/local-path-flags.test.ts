@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planCliCall } from "../backend/cli/routed/call-plan.js";
 import { applyCommandPinning } from "../backend/cli/routed/command-pinning.js";
 import { createPairedTarget } from "../fleet/target.js";
-import { getClassificationLookup, isSelfOperation } from "./classification-lookup.js";
+import { isSelfOperation } from "./classification-lookup.js";
 import { getCliCatalog } from "./cli-catalog.js";
 import {
   findLocalPathFlags,
@@ -61,16 +61,6 @@ const REVIEWED_NOT_LOCAL: Readonly<Record<string, string>> = {
   "upload --files": "read by the target's runtime's page",
 };
 
-/**
- * True when the backend's pin refuses the flag on a paired target in every form. The pin reads
- * flags only, and Orca maps positionals to flags after the backend renders them, so a flag the
- * command also takes as a positional is not covered.
- */
-function isCoveredByBackendPin(row: LocalPathFlag): boolean {
-  const positionals = catalog.findCommand(row.command)?.positionals ?? [];
-  return isBackendPinnedFileFlag(row.flag) && !positionals.includes(row.flag);
-}
-
 /** `command --flag`. */
 function keyOf(command: string, flag: string): string {
   return `${command} --${flag}`;
@@ -88,17 +78,41 @@ function plansOnPaired(command: string, positionals: readonly string[]): boolean
   }
 }
 
-/** True when the backend's pinning table refuses the flag on a paired call to `command`. */
-function backendRefusesOnPaired(command: string, flag: string): boolean {
+/**
+ * True when the backend's pinning table refuses a paired call to `command` with these flags and
+ * positionals.
+ */
+function pinRefusesOnPaired(
+  command: string,
+  args: { readonly flags?: Readonly<Record<string, string>>; readonly positionals?: string[] },
+): boolean {
+  const words = [...command.split(" "), ...(args.positionals ?? [])];
   try {
     applyCommandPinning(
-      { candidates: [command], flags: { [flag]: "x" }, targetKind: "paired" },
+      {
+        candidates: words.map((_, index) => words.slice(0, index + 1).join(" ")),
+        words,
+        flags: args.flags ?? {},
+        targetKind: "paired",
+      },
       { operation: { surface: "cli", name: command } },
     );
     return false;
   } catch {
     return true;
   }
+}
+
+/** True when the backend's pinning table refuses the flag on a paired call to `command`. */
+function backendRefusesOnPaired(command: string, flag: string): boolean {
+  return pinRefusesOnPaired(command, { flags: { [flag]: "x" } });
+}
+
+/** The positionals that reach a row's flag by position, or undefined when it has no such form. */
+function positionalsReaching(row: LocalPathFlag): string[] | undefined {
+  const names = catalog.findCommand(row.command)?.positionals ?? [];
+  const index = names.indexOf(row.flag);
+  return index < 0 ? undefined : names.slice(0, index + 1).map(() => "a.txt");
 }
 
 describe("LOCAL_PATH_FLAGS", () => {
@@ -117,16 +131,36 @@ describe("LOCAL_PATH_FLAGS", () => {
     expect(keys).toEqual([...new Set(keys)].sort());
   });
 
-  it("classes every command with a flag the backend does not pin as self", () => {
-    const lookup = getClassificationLookup();
-    const unpinned = LOCAL_PATH_FLAGS.filter((row) => !isCoveredByBackendPin(row));
+  it("is pinned by the backend on a paired target, by flag and by position", () => {
+    const byFlag = LOCAL_PATH_FLAGS.filter((row) => !backendRefusesOnPaired(row.command, row.flag));
+    const byPosition = LOCAL_PATH_FLAGS.filter((row) => {
+      const positionals = positionalsReaching(row);
+      return positionals !== undefined && !pinRefusesOnPaired(row.command, { positionals });
+    });
 
-    const notSelf = unpinned.filter(
-      (row) => lookup.lookup({ surface: "cli", name: row.command }) !== "self",
-    );
+    expect(byFlag).toEqual([]);
+    expect(byPosition).toEqual([]);
+  });
 
-    expect(unpinned.length).toBeGreaterThan(0);
-    expect(notSelf).toEqual([]);
+  it("is allowed by the backend's pin on the local target, where this machine is the target", () => {
+    const refusedHere = LOCAL_PATH_FLAGS.filter((row) => {
+      try {
+        applyCommandPinning(
+          {
+            candidates: [row.command],
+            words: row.command.split(" "),
+            flags: { [row.flag]: "x" },
+            targetKind: "local",
+          },
+          { operation: { surface: "cli", name: row.command } },
+        );
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+    expect(refusedHere).toEqual([]);
   });
 
   it("reviews every path-like flag at the pin", () => {
@@ -186,14 +220,6 @@ describe("the positional form of a local-path flag", () => {
 });
 
 describe("isBackendPinnedFileFlag", () => {
-  it("agrees with the backend's pinning table for every local-path flag", () => {
-    const disagreeing = LOCAL_PATH_FLAGS.filter(
-      (row) => isBackendPinnedFileFlag(row.flag) !== backendRefusesOnPaired(row.command, row.flag),
-    );
-
-    expect(disagreeing).toEqual([]);
-  });
-
   it("agrees with the backend's pinning table for every flag name at the pin", () => {
     const names = [
       ...new Set(catalog.commands.flatMap((command) => command.flags.map((flag) => flag.name))),

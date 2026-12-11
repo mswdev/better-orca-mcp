@@ -139,7 +139,7 @@ export function classifyCall(
   sources: CallClassSources,
 ): OperationClass | undefined {
   const rowClass = sources.lookup.lookup(operation);
-  const rule = sources.lookup.argumentRule?.(operation);
+  const rule = sources.lookup.argumentRule(operation);
   if (rowClass === undefined || rule === undefined) {
     return rowClass;
   }
