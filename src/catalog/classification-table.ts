@@ -33,6 +33,7 @@ import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestratio
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
+import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
 /**
  * The checked-in classification overlay: one class per operation, written and reviewed by hand.
@@ -134,6 +135,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
+  { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
 
 /** Orders two rows by operation, comparing UTF-16 code units so the order is the same everywhere. */
