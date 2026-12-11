@@ -551,6 +551,16 @@ describe("authorize: the class of a call comes from its operation and its argume
     },
   );
 
+  it("draws the line at the recipient: a Dispatch is write, a terminal handle a message", async () => {
+    const toDispatch: CliFlags = { subject: "Status", body: "hello", to: "dispatch:ctx_1" };
+
+    const refused = await authorize(callAt("message", SEND, { flags: toDispatch }), CHECKED_IN);
+    const allowed = await authorize(callAt("message", SEND, { flags: PLAIN_MAIL }), CHECKED_IN);
+
+    expect(refused).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+    expect(allowed).toMatchObject({ allowed: true, operationClass: "message" });
+  });
+
   it("decides a request without arguments by the stricter class", async () => {
     const request = buildRequest({ auth: authContext("message"), operation: SEND });
 

@@ -13,7 +13,7 @@ const SEND_RULE: ArgumentRule = {
     {
       name: "to",
       reason:
-        "Plain only as a terminal handle, which reaches that terminal's own or active Run or Dispatch mailbox (recipient-owner-selection.ts:21-40; dispatch-lookup.ts:81), never a follow-up (worker-follow-up-plan.ts:76-79) or a bot (bot-recipient.ts:110); dispatch:<id> starts a finished worker's follow-up (send-dispatch-target.ts:37) and bot: goes to a bot.",
+        "Plain only as one terminal handle, which Orca resolves to that terminal's own, bound Run or active Dispatch mailbox (recipient-owner-selection.ts:5-74; dispatch-lookup.ts:81), never a bot (bot-recipient.ts:110). If a working worker reports before reading the mail, Orca starts that worker's follow-up to read it (settled-worker-follow-through.ts:73-121): the same worker and worktree, in its open terminal or else a new one that resumes its conversation or starts the same agent afresh (worker-follow-up-choice.ts:65-149); the caller chooses none of it. dispatch:<id> starts a finished worker's follow-up at send time (send-dispatch-target.ts:37); bot: goes to a bot.",
       plainValue: "terminal-handle",
     },
     {
