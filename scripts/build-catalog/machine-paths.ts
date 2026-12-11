@@ -14,6 +14,13 @@ export const ORCA_PLACEHOLDER_PATHS: readonly string[] = [
   "/Users/me/orca",
 ];
 
+/**
+ * Temporary roots every machine of a kind shares. They name no machine, and Orca's own help text
+ * mentions `/tmp` (src/cli/specs/plugin-view.ts:13, `plugin open`), so they are not refused on
+ * their own: on Linux `tmpdir()` is `/tmp`. A path under one, such as the checkout, still is.
+ */
+const SHARED_TEMPORARY_ROOTS: ReadonlySet<string> = new Set(["/tmp", "/private/tmp", "/var/tmp"]);
+
 /** A home-directory path on macOS or Linux: `/Users/<name>` or `/home/<name>`. */
 const HOME_DIRECTORY_PATH = /\/(?:Users|home)\/[^/\s"'`]+/;
 
@@ -39,7 +46,8 @@ export function assertNoMachinePaths(text: string, machine: MachineIdentity): vo
     (remaining, placeholder) => remaining.replaceAll(placeholder, ""),
     text,
   );
-  if (machine.paths.some((path) => path.length > 1 && unlisted.includes(path))) {
+  const identifying = machine.paths.filter((path) => !SHARED_TEMPORARY_ROOTS.has(path));
+  if (identifying.some((path) => path.length > 1 && unlisted.includes(path))) {
     throw new Error("The generated catalog holds a path from this machine.");
   }
   if (machine.userName !== "" && hasUserNameSegment(unlisted, machine.userName)) {

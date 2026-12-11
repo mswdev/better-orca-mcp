@@ -30,6 +30,15 @@ describe("assertNoMachinePaths", () => {
     );
   });
 
+  it("accepts a shared temporary root, but not a path under it from this machine", () => {
+    const linux = { ...MACHINE, paths: [...MACHINE.paths, "/tmp"] };
+
+    expect(() => assertNoMachinePaths("so /tmp and /private/tmp match", linux)).not.toThrow();
+    expect(() => assertNoMachinePaths("/tmp/builder/orca", linux)).toThrow(
+      /path from this machine/,
+    );
+  });
+
   it("refuses one of this machine's paths", () => {
     const text = "/srv/builder/orca-checkout/src/cli/specs/core.ts";
 
