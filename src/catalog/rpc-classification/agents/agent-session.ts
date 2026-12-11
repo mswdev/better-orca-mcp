@@ -187,7 +187,7 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:agentSession.readVisualImage", "write", {
     reason:
-      "Reads an image by a caller-named path, which may lie outside the chat's folder anywhere on the host but devices and network shares.",
+      "Reads an image by a caller-named path anywhere on the host but devices and network shares; it returns only bytes that sniff as an image, at most the visual image size limit.",
     source: rpcSource(
       "structured-sessions/attachments/structured-agent-session-visual.ts:56",
       "src/main/native-chat/conversation-files/native-chat-visual-image-read.ts:56",
@@ -375,7 +375,7 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:nativeChat.readSession", "write", {
     reason:
-      "Reads an agent transcript's tail; a caller-named local transcript path is read as given.",
+      "Reads an agent transcript's tail; a caller-named local transcript path is read as given, and only lines that parse as transcript messages come back.",
     source: rpcSource(
       "native-chat/native-chat.ts:80",
       "src/main/native-chat/transcript-filesystem/ssh-transcript-path.ts:30",
