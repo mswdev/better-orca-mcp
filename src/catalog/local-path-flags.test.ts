@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { planCliCall } from "../backend/cli/routed/call-plan.js";
 import { applyCommandPinning } from "../backend/cli/routed/command-pinning.js";
-import { getClassificationLookup } from "./classification-lookup.js";
+import { createPairedTarget } from "../fleet/target.js";
+import { getClassificationLookup, isSelfOperation } from "./classification-lookup.js";
 import { getCliCatalog } from "./cli-catalog.js";
 import {
   findLocalPathFlags,
@@ -10,6 +12,7 @@ import {
 } from "./local-path-flags.js";
 
 const catalog = getCliCatalog();
+const PAIRED = createPairedTarget({ name: "paired", environmentName: "Paired Server" });
 
 /** Flag names that look like a path, a file or an output: each must be listed or reviewed here. */
 const PATH_LIKE_FLAG =
@@ -58,9 +61,31 @@ const REVIEWED_NOT_LOCAL: Readonly<Record<string, string>> = {
   "upload --files": "read by the target's runtime's page",
 };
 
+/**
+ * True when the backend's pin refuses the flag on a paired target in every form. The pin reads
+ * flags only, and Orca maps positionals to flags after the backend renders them, so a flag the
+ * command also takes as a positional is not covered.
+ */
+function isCoveredByBackendPin(row: LocalPathFlag): boolean {
+  const positionals = catalog.findCommand(row.command)?.positionals ?? [];
+  return isBackendPinnedFileFlag(row.flag) && !positionals.includes(row.flag);
+}
+
 /** `command --flag`. */
 function keyOf(command: string, flag: string): string {
   return `${command} --${flag}`;
+}
+
+/** True when the backend plans a paired call to `command` with these positionals and no flags. */
+function plansOnPaired(command: string, positionals: readonly string[]): boolean {
+  const operation = { surface: "cli", name: command } as const;
+  const args = { kind: "cli", positionals, flags: {} } as const;
+  try {
+    planCliCall({ target: PAIRED, operation, args }, isSelfOperation);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when the backend's pinning table refuses the flag on a paired call to `command`. */
@@ -94,7 +119,7 @@ describe("LOCAL_PATH_FLAGS", () => {
 
   it("classes every command with a flag the backend does not pin as self", () => {
     const lookup = getClassificationLookup();
-    const unpinned = LOCAL_PATH_FLAGS.filter((row) => !isBackendPinnedFileFlag(row.flag));
+    const unpinned = LOCAL_PATH_FLAGS.filter((row) => !isCoveredByBackendPin(row));
 
     const notSelf = unpinned.filter(
       (row) => lookup.lookup({ surface: "cli", name: row.command }) !== "self",
@@ -127,6 +152,36 @@ describe("LOCAL_PATH_FLAGS", () => {
       "out:write",
     ]);
     expect(findLocalPathFlags("status")).toEqual([]);
+  });
+});
+
+describe("the positional form of a local-path flag", () => {
+  it("is refused on a paired target for every command that takes one", () => {
+    const positional = LOCAL_PATH_FLAGS.filter((row) =>
+      catalog.findCommand(row.command)?.positionals.includes(row.flag),
+    );
+
+    const planned = positional.filter((row) => {
+      const names = catalog.findCommand(row.command)?.positionals ?? [];
+      const values = names.slice(0, names.indexOf(row.flag) + 1).map(() => "a.txt");
+      return plansOnPaired(row.command, values);
+    });
+
+    expect(positional.map((row) => `${row.command} --${row.flag}`)).toEqual([
+      "artifacts share --file",
+      "artifacts update --file",
+      "bot import read --path",
+      "drive upload --path",
+      "google client import --file",
+      "plugin check --dir",
+      "plugin create --dir",
+      "plugin inspect --path",
+      "plugin release-entry --path",
+      "plugin test --dir",
+      "plugin types --dir",
+      "plugin validate --path",
+    ]);
+    expect(planned).toEqual([]);
   });
 });
 
