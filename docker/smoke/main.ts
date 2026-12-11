@@ -1,15 +1,17 @@
 /**
  * Production image smoke test (`npm run image:smoke`).
  *
- * Builds the image for the Docker host's own platform, runs phase 1 (the image itself) and
- * phase 2 (the HTTP transport), stops at the first failed check, and always removes every
- * container and the image it created. It needs Docker with Buildx and reaches no Orca.
+ * Builds the image for the Docker host's own platform, runs phase 1 (the image itself), phase 2
+ * (the HTTP transport) and phase 3 (OAuth, with a full sign-in from a client container), stops at
+ * the first failed check, and always removes every container and the image it created. It needs
+ * Docker with Buildx and reaches no Orca.
  *
- *   npm run image:smoke                 both phases
+ *   npm run image:smoke                 every phase
  *   npm run image:smoke -- --phase=1    phase 1 only
  */
 import { readBuildInputs } from "../build-inputs.js";
 import { buildImage, hostPlatform } from "./image.js";
+import { runPhaseThree } from "./oauth/phase-3.js";
 import { runPhaseOne } from "./phase-1.js";
 import { runPhaseTwo } from "./phase-2.js";
 import { check, printLine, printSection, SmokeFailure } from "./report.js";
@@ -41,6 +43,7 @@ async function buildAndCheck(run: SmokeRun, isPhaseOneOnly: boolean): Promise<vo
   await runPhaseOne({ run, inputs });
   if (!isPhaseOneOnly) {
     await runPhaseTwo(run);
+    await runPhaseThree(run);
   }
 }
 

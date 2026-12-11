@@ -255,8 +255,14 @@ function runOrcaCli(container: string, command: readonly string[]): CliEnvelope 
   return JSON.parse(result.stdout) as CliEnvelope;
 }
 
-/** The server created its data layout with owner-only permissions, and nothing under it is wider. */
-function checkDataModes(container: string): string {
+/**
+ * The server created its data layout with owner-only permissions, and nothing under it is wider.
+ *
+ * @param container - The running server container.
+ * @returns The directories checked.
+ * @throws SmokeFailure when a directory or file has another mode or owner.
+ */
+export function checkDataModes(container: string): string {
   const subdirectories = Object.values(DATA_SUBDIRECTORIES).map((name) => `/data/${name}`);
   const directories = ["/data", ...subdirectories];
   const statArguments = ["stat", "--format", "%a %u %n", ...directories];
