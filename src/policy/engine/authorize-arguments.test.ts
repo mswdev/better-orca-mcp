@@ -326,7 +326,7 @@ describe("a flag that opens a path on this server's machine", () => {
 
     expect(overHttp).toMatchObject({ allowed: false, reason: "local_path_over_http" });
     expect(onPaired).toMatchObject({ allowed: false, reason: "arguments_refused" });
-    expect(onLocal).toMatchObject({ allowed: true, operationClass: "self" });
+    expect(onLocal).toMatchObject({ allowed: true, operationClass: "exec" });
   });
 
   it("refuses every local-path row over HTTP, by flag and, where it has one, by position", async () => {
@@ -408,5 +408,111 @@ describe("the operator's refusals come first", () => {
     );
 
     expect(decision).toMatchObject({ allowed: false, reason: "target_not_allowed" });
+  });
+});
+
+describe("the rows that open a local path only through some flags", () => {
+  const READ_ROWS = ["drive read", "gmail read", "slack read"];
+
+  it.each(READ_ROWS)(
+    "%s is read without a download flag, in every mode and target kind",
+    async (name) => {
+      const operation = parseOperationAddress(`cli:${name}`);
+      const shapes = [...everyTierAndMode(LOCAL), ...everyTierAndMode(PAIRED)].filter(
+        ([tier]) => tier === "observe",
+      );
+
+      const decisions = await Promise.all(
+        shapes.map(([tier, mode, target]) =>
+          authorize(
+            buildCall({ tier, mode, target, operation, args: { positionals: ["ref-1"] } }),
+            DEPENDENCIES,
+          ),
+        ),
+      );
+
+      expect(
+        decisions.every((decision) => decision.allowed && decision.operationClass === "read"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(READ_ROWS)(
+    "%s with --download is exec on local over stdio, refused elsewhere",
+    async (name) => {
+      const operation = parseOperationAddress(`cli:${name}`);
+      const args = { positionals: ["ref-1"], flags: { download: "file-1" } };
+
+      const atObserve = await authorize(
+        buildCall({ tier: "observe", mode: "stdio", target: LOCAL, operation, args }),
+        DEPENDENCIES,
+      );
+      const atFull = await authorize(
+        buildCall({ tier: "full", mode: "stdio", target: LOCAL, operation, args }),
+        DEPENDENCIES,
+      );
+      const onPaired = await authorize(
+        buildCall({ tier: "full", mode: "stdio", target: PAIRED, operation, args }),
+        DEPENDENCIES,
+      );
+      const overHttp = await authorize(
+        buildCall({ tier: "full", mode: "http", target: PAIRED, operation, args }),
+        DEPENDENCIES,
+      );
+
+      expect(atObserve).toMatchObject({ allowed: false, reason: "tier", operationClass: "exec" });
+      expect(atFull).toMatchObject({ allowed: true, operationClass: "exec" });
+      expect(onPaired).toMatchObject({ allowed: false, reason: "arguments_refused" });
+      expect(overHttp).toMatchObject({ allowed: false, reason: "local_path_over_http" });
+    },
+  );
+
+  it.each([
+    ["drive upload", "write", { positionals: ["/path/to/data/a.pdf"] }],
+    ["gmail draft", "write", { flags: { to: "a@example.com", body: "hi", attach: "a.pdf" } }],
+  ] as const)(
+    "%s is %s, and every local-path call of it is exec on local",
+    async (name, cls, args) => {
+      const operation = parseOperationAddress(`cli:${name}`);
+
+      const onLocal = await authorize(
+        buildCall({ tier: "full", mode: "stdio", target: LOCAL, operation, args }),
+        DEPENDENCIES,
+      );
+      const withoutArgs = await authorize(
+        {
+          ...buildCall({ tier: "full", mode: "stdio", target: PAIRED, operation, args: {} }),
+          args: undefined,
+        },
+        DEPENDENCIES,
+      );
+
+      expect(onLocal).toMatchObject({ allowed: true, operationClass: "exec" });
+      expect(withoutArgs).toMatchObject({ allowed: true, operationClass: cls });
+    },
+  );
+
+  it("allows gmail draft without a local path on a paired target over HTTP, at its own class", async () => {
+    const operation = parseOperationAddress("cli:gmail draft");
+    const args = { flags: { to: "a@example.com", subject: "Status", body: "hi" } };
+
+    const decision = await authorize(
+      buildCall({ tier: "full-confirm", mode: "http", target: PAIRED, operation, args }),
+      DEPENDENCIES,
+    );
+
+    expect(decision).toMatchObject({ allowed: true, operationClass: "write" });
+  });
+
+  it("keeps plugin shot self: it always writes a picture on this machine", async () => {
+    const operation = parseOperationAddress("cli:plugin shot");
+    const args = { positionals: ["acme.dusk"] };
+
+    const overHttp = await authorize(
+      buildCall({ tier: "full", mode: "http", target: PAIRED, operation, args }),
+      DEPENDENCIES,
+    );
+
+    expect(overHttp).toMatchObject({ allowed: false, operationClass: "self" });
   });
 });

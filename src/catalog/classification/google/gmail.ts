@@ -1,9 +1,4 @@
-import {
-  type ArgumentRule,
-  type ClassificationEntry,
-  entry,
-  self,
-} from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** `--account` on a Google read: which signed-in account reads. */
 const ACCOUNT_REASON =
@@ -41,6 +36,27 @@ const GMAIL_SEARCH_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
+/** `gmail read` reads a message unless a flag saves an attachment to the CLI's machine. */
+const GMAIL_READ_RULE: ArgumentRule = {
+  plainFlags: [
+    { name: "ref", reason: "The message or thread to read (google-read.ts:63)." },
+    { name: "offset", reason: "Where in the text to start (google-read.ts:64)." },
+    { name: "account", reason: ACCOUNT_REASON },
+  ],
+  otherFlags: [
+    {
+      name: "download",
+      reason:
+        "Saves an attachment on the machine running the CLI, under its own name when --out is absent (google-read.ts:45,54).",
+    },
+    {
+      name: "out",
+      reason: "Names the path the attachment is saved to on the CLI's machine (google-read.ts:54).",
+    },
+  ],
+  otherwise: "exec",
+};
+
 /** Classification of `orca gmail` and `orca contacts`, one row per command path and alias. */
 export const GMAIL_ROWS: readonly ClassificationEntry[] = [
   entry("cli:contacts find", "read", {
@@ -52,11 +68,11 @@ export const GMAIL_ROWS: readonly ClassificationEntry[] = [
     reason: "Archives mail; it can be moved back (google.gmail.modify).",
     source: "src/cli/specs/google-write.ts:62; src/cli/google/google-write.ts",
   }),
-  self("cli:gmail draft", {
+  entry("cli:gmail draft", "write", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--attach).",
+      "Saves a draft, which sends nothing (google.gmail.draft); --attach and --body-file are local paths, which the gate refuses on a paired target and raises to exec on local.",
     source:
-      "src/cli/specs/google-write.ts:15; src/cli/google/google-write.ts; src/cli/google/google-write.ts:113",
+      "src/cli/specs/google-write.ts:15; src/cli/google/google-write.ts:104; src/cli/google/google-write.ts:113; src/cli/google/google-write.ts:141",
   }),
   entry("cli:gmail label", "write", {
     reason: "Adds or removes Gmail labels (google.gmail.modify).",
@@ -66,11 +82,12 @@ export const GMAIL_ROWS: readonly ClassificationEntry[] = [
     reason: "Marks mail read (google.gmail.modify).",
     source: "src/cli/specs/google-write.ts:90; src/cli/google/google-write.ts",
   }),
-  self("cli:gmail read", {
+  entry("cli:gmail read", "read", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--download, --out).",
+      "Reads a message (google.gmail.read); --download and --out save an attachment on the CLI's machine instead.",
     source:
-      "src/cli/specs/google-read.ts:28; src/cli/google/google-read.ts; src/cli/google/google-read.ts:54",
+      "src/cli/specs/google-read.ts:28; src/cli/google/google-read.ts:44; src/cli/google/google-read.ts:54",
+    argumentRule: GMAIL_READ_RULE,
   }),
   entry("cli:gmail search", "read", {
     reason: "Searches mail (google.gmail.search).",

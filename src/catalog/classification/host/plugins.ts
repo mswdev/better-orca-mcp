@@ -86,10 +86,11 @@ export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
     reason: "Removes a development folder from Orca (plugins.devUnload).",
     source: "src/cli/specs/plugin.ts:293; src/cli/plugins/plugin-runtime.ts",
   }),
-  self("cli:plugin dev watch", {
+  entry("cli:plugin dev watch", "exec", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--shot); it also loads and runs the plugin's code.",
-    source: "src/cli/specs/plugin.ts:207; src/cli/plugins/dev-watch/plugin-dev-watch.ts:128",
+      "Loads and runs a plugin folder's code on the target (plugins.devLoad); on a remote target its folder is a path there and --check is refused, and --shot is a local path the gate handles.",
+    source:
+      "src/cli/specs/plugin.ts:207; src/cli/plugins/dev-watch/plugin-dev-watch.ts:117; src/cli/plugins/dev-watch/plugin-dev-watch.ts:128; src/cli/plugins/plugin-runtime.ts:89; src/cli/plugins/plugin-runtime.ts:154",
   }),
   entry("cli:plugin disable", "write", {
     reason: "Disables a plugin (plugins.setEnabled).",
@@ -132,9 +133,9 @@ export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
   }),
   self("cli:plugin shot", {
     reason:
-      "Reads or writes a caller-named file on the machine running this server through a flag the backend does not pin (--out); it also runs the plugin's code to draw it.",
+      "Writes the picture on the machine running this server on every call, to --out or a default shots folder; it also runs the plugin's code to draw it.",
     source:
-      "src/cli/specs/plugin-view.ts:26; src/cli/plugins/view/plugin-view.ts; src/cli/plugins/view/plugin-view.ts:241",
+      "src/cli/specs/plugin-view.ts:26; src/cli/plugins/view/plugin-view.ts:241; src/cli/plugins/view/plugin-view.ts:280",
   }),
   entry("cli:plugin system off", "admin", {
     reason: "Turns plugins off for the whole host (plugins.setSystemEnabled).",
