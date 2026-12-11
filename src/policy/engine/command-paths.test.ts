@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BackendArgs } from "../../backend/request.js";
+import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import { formatOperationAddress, parseOperationAddress } from "../../catalog/operation.js";
-import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
+import { hasFlagLikePositional, listCommandPaths, withEverySpelling } from "./command-paths.js";
 
 function pathsOf(operation: string, args: BackendArgs | undefined): string[] {
   return listCommandPaths(parseOperationAddress(operation), args).map(formatOperationAddress);
@@ -60,5 +61,32 @@ describe("hasFlagLikePositional", () => {
 
   it("ignores RPC parameters", () => {
     expect(hasFlagLikePositional({ kind: "rpc", params: { value: "--json" } })).toBe(false);
+  });
+});
+
+describe("withEverySpelling", () => {
+  const catalog = getCliCatalog();
+
+  it("adds the canonical name and every alias of a catalogued command", () => {
+    const paths = withEverySpelling([parseOperationAddress("cli:worktree remove")], catalog);
+
+    expect(paths.map(formatOperationAddress)).toEqual([
+      "cli:worktree remove",
+      "cli:worktree rm",
+      "cli:worktree delete",
+    ]);
+  });
+
+  it("keeps an uncatalogued path and an RPC path as they are, each once", () => {
+    const paths = withEverySpelling(
+      [
+        parseOperationAddress("cli:not-a-command"),
+        parseOperationAddress("rpc:git.diff"),
+        parseOperationAddress("cli:not-a-command"),
+      ],
+      catalog,
+    );
+
+    expect(paths.map(formatOperationAddress)).toEqual(["cli:not-a-command", "rpc:git.diff"]);
   });
 });

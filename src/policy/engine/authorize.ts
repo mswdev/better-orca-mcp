@@ -12,7 +12,7 @@ import {
   checkCallArguments,
   classWithLocalPathFloor,
 } from "./argument-check.js";
-import { listCommandPaths } from "./command-paths.js";
+import { listCommandPaths, withEverySpelling } from "./command-paths.js";
 import { type DenialContext, describeDenial } from "./denial-messages.js";
 import { matchesDenyPattern } from "./deny-patterns.js";
 import { isTargetAllowed, type PolicyConfig } from "./policy-config.js";
@@ -108,7 +108,7 @@ export async function authorize(
     column: operationClass ?? "unclassified",
     operationClass,
   };
-  const refusal = findRefusal(request, dependencies.config, check);
+  const refusal = findRefusal(request, { config: dependencies.config, catalog }, check);
   if (refusal !== undefined) {
     return deny(refusal.reason, { ...context, detail: refusal.detail });
   }
@@ -129,25 +129,35 @@ function classOfCall(
   return check.opensLocalPath ? classWithLocalPathFloor(callClass) : callClass;
 }
 
+/** What the operator's refusals are read from. */
+interface OperatorSources {
+  readonly config: PolicyConfig;
+  readonly catalog: CliCatalog;
+}
+
 /** The first refusal before the matrix: the operator's own, then the arguments' and transport's. */
 function findRefusal(
   request: AuthorizeRequest,
-  config: PolicyConfig,
+  sources: OperatorSources,
   check: ArgumentCheck,
 ): ArgumentRefusal | undefined {
-  const operatorReason = findOperatorRefusal(request, config);
+  const operatorReason = findOperatorRefusal(request, sources);
   return operatorReason === undefined ? check.refusal : { reason: operatorReason };
 }
 
-/** The operator's own refusals, which win over everything else. */
+/**
+ * The operator's own refusals, which win over everything else. A deny pattern is matched against
+ * every command path the call could run, in every spelling Orca accepts for it.
+ */
 function findOperatorRefusal(
   request: AuthorizeRequest,
-  config: PolicyConfig,
+  sources: OperatorSources,
 ): PolicyDenialReason | undefined {
+  const { config, catalog } = sources;
   if (!isTargetAllowed(config, request.target.name)) {
     return "target_not_allowed";
   }
-  const paths = listCommandPaths(request.operation, request.args);
+  const paths = withEverySpelling(listCommandPaths(request.operation, request.args), catalog);
   if (paths.some((path) => matchesDenyPattern(config.denyPatterns, path))) {
     return "denied_by_pattern";
   }

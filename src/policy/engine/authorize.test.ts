@@ -430,6 +430,31 @@ describe("authorize: operator rules", () => {
     expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
   });
 
+  it.each([
+    ["cli:worktree rm", "cli:worktree remove"],
+    ["cli:worktree remove", "cli:worktree rm"],
+    ["cli:worktree delete", "cli:worktree remove"],
+  ])("lets a deny pattern on %s stop the same command spelled %s", async (pattern, spelling) => {
+    const config = buildConfig({ ORCA_MCP_DENY: [pattern] });
+    const request = buildRequest({ operation: parseOperationAddress(spelling) });
+
+    const decision = await authorize(request, { lookup: lookupAnswering("destructive"), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+  });
+
+  it("lets a deny pattern on a command stop an alias reached through positionals", async () => {
+    const config = buildConfig({ ORCA_MCP_DENY: ["cli:worktree rm"] });
+    const call = {
+      ...buildRequest({ operation: parseOperationAddress("cli:worktree") }),
+      args: { kind: "cli", positionals: ["delete"], flags: {} },
+    } as const;
+
+    const decision = await authorize(call, { lookup: lookupAnswering(undefined), config });
+
+    expect(decision).toMatchObject({ allowed: false, reason: "denied_by_pattern" });
+  });
+
   it("matches deny patterns on the name alone when the arguments are unknown", async () => {
     const config = buildConfig({ ORCA_MCP_DENY: ["cli:computer *"] });
     const request = buildRequest({ operation: parseOperationAddress("cli:computer") });
