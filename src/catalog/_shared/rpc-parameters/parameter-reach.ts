@@ -13,6 +13,7 @@
  * Every row's `source` is relative to the Orca repository.
  */
 import { RPC_AGENT_PARAMETER_REACH } from "./reach-agents.js";
+import { RPC_BROWSER_PARAMETER_REACH } from "./reach-browser.js";
 import { RPC_FILE_PARAMETER_REACH } from "./reach-files.js";
 import { RPC_HOST_PARAMETER_REACH } from "./reach-host.js";
 import { RPC_INTEGRATION_PARAMETER_REACH } from "./reach-integrations.js";
@@ -47,6 +48,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_GIT_PARAMETER_REACH,
   ...RPC_HOST_PARAMETER_REACH,
   ...RPC_INTEGRATION_PARAMETER_REACH,
+  ...RPC_BROWSER_PARAMETER_REACH,
   ...RPC_WORKSPACE_PARAMETER_REACH,
 ].sort(compareReach);
 
