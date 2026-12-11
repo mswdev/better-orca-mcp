@@ -1,10 +1,66 @@
-import { type ClassificationEntry, entry } from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** `project list` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const PROJECT_LIST_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
+
+/** Which `project setups` calls only read: a project filter on this target's setups. */
+const PROJECT_SETUPS_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "project",
+      reason:
+        "Keeps one project's setups, resolved by reading the project list (src/cli/projects/project.ts:112,121).",
+    },
+  ],
+  otherFlags: [
+    {
+      name: "host",
+      reason:
+        "Filters by execution host or routes the read to a paired server (src/cli/projects/project.ts:113); the backend sets it itself.",
+    },
+  ],
+  otherwise: "write",
+};
+
+/** `repo list` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const REPO_LIST_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
+
+/** Which `repo search-refs` calls only read the repo's local refs. */
+const REPO_SEARCH_REFS_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "limit",
+      reason:
+        "How many refs to return, capped by the runtime (src/main/runtime/repositories/runtime-repository-ref-queries.ts:32-35).",
+    },
+    {
+      name: "query",
+      reason:
+        "The text to match against local refs; nothing is fetched (src/main/runtime/repositories/runtime-repository-ref-queries.ts:60-64).",
+    },
+    {
+      name: "repo",
+      reason:
+        "The repo whose refs are searched (src/cli/projects/repo.ts:146; runtime-repository-ref-queries.ts:37).",
+    },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** Which `repo show` calls only read: which repo. */
+const REPO_SHOW_RULE: ArgumentRule = {
+  plainFlags: [{ name: "repo", reason: "The repo to show (src/cli/projects/repo.ts:82-84)." }],
+  otherFlags: [],
+  otherwise: "write",
+};
 
 /** Classification of `orca repo` and `orca project`, one row per command path and alias. */
 export const REPO_ROWS: readonly ClassificationEntry[] = [
   entry("cli:project list", "read", {
     reason: "Lists Orca's durable projects.",
     source: "src/cli/specs/project.ts:6; src/cli/projects/project.ts",
+    argumentRule: PROJECT_LIST_RULE,
   }),
   entry("cli:project setup-clone", "exec", {
     reason:
@@ -31,6 +87,7 @@ export const REPO_ROWS: readonly ClassificationEntry[] = [
   entry("cli:project setups", "read", {
     reason: "Lists project host setups.",
     source: "src/cli/specs/project.ts:13; src/cli/projects/project.ts",
+    argumentRule: PROJECT_SETUPS_RULE,
   }),
   entry("cli:repo add", "write", {
     reason: "Registers an existing path as a project in Orca (repo.add); runs nothing.",
@@ -43,10 +100,12 @@ export const REPO_ROWS: readonly ClassificationEntry[] = [
   entry("cli:repo list", "read", {
     reason: "Lists the repositories registered in Orca.",
     source: "src/cli/specs/repo.ts:6",
+    argumentRule: REPO_LIST_RULE,
   }),
   entry("cli:repo search-refs", "read", {
     reason: "Searches a repo's branch and tag refs (repo.searchRefs).",
     source: "src/cli/specs/repo.ts:70; src/cli/projects/repo.ts",
+    argumentRule: REPO_SEARCH_REFS_RULE,
   }),
   entry("cli:repo set", "write", {
     reason: "Changes a repo's worktree visibility or browser profile (repo.update).",
@@ -59,6 +118,7 @@ export const REPO_ROWS: readonly ClassificationEntry[] = [
   entry("cli:repo show", "read", {
     reason: "Shows one registered repo (repo.show).",
     source: "src/cli/specs/repo.ts:23; src/cli/projects/repo.ts",
+    argumentRule: REPO_SHOW_RULE,
   }),
   entry("cli:repo unhide", "write", {
     reason: "Shows a hidden project again (repo.setHidden).",

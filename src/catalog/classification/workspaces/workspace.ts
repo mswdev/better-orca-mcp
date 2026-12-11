@@ -1,4 +1,133 @@
-import { type ClassificationEntry, entry } from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** `--worktree` on a workspace read: resolved by reads only. */
+const WORKSPACE_SELECTOR_REASON =
+  "Names the workspace, resolved by reads only (src/cli/workspace-selection/workspace-selector.ts:98; src/cli/references/reference.ts:47-62).";
+
+/** Which `ports` calls only read: which workspace, or every listener on its host. */
+const PORTS_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "all",
+      reason:
+        "Lists every listener the host scan found instead of one workspace's; the scan only lists (src/cli/workspace-ports/ports.ts:168-171).",
+    },
+    {
+      name: "worktree",
+      reason:
+        "The workspace whose host is scanned, resolved by reads only (src/cli/workspace-ports/ports.ts:101-127).",
+    },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** Which `reference find` calls only read stored references. */
+const REFERENCE_FIND_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "include-archived",
+      reason:
+        "Also searches archived workspaces (src/main/runtime/workspaces/references/runtime-reference-find.ts:59).",
+    },
+    {
+      name: "limit",
+      reason:
+        "How many workspaces to return (src/main/runtime/workspaces/references/runtime-reference-find.ts:49).",
+    },
+    {
+      name: "query",
+      reason:
+        "The review URL or issue key to look for in stored references (src/cli/references/reference.ts:179-187).",
+    },
+    {
+      name: "repo",
+      reason:
+        "Keeps one repo's workspaces, resolved by a read (src/main/runtime/runtime-workspace-reference-queries.ts:46-53).",
+    },
+    { name: "worktree", reason: WORKSPACE_SELECTOR_REASON },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** Which `reference list` calls only read: which workspace. */
+const REFERENCE_LIST_RULE: ArgumentRule = {
+  plainFlags: [{ name: "worktree", reason: WORKSPACE_SELECTOR_REASON }],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** Which `search` calls only read the host's session index. */
+const SEARCH_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "agent",
+      reason:
+        "Keeps one agent's sessions, checked against the known agents (src/cli/session-search/search-command-arguments.ts:59).",
+    },
+    {
+      name: "cursor",
+      reason:
+        "Continues from an earlier page's cursor (src/cli/session-search/search-command-arguments.ts:144).",
+    },
+    {
+      name: "debug",
+      reason:
+        "Adds the query planner's report to the answer (src/cli/session-search/search-command-arguments.ts:155; src/main/ai-vault-search/session-search-service-registry.ts:94).",
+    },
+    {
+      name: "index-status",
+      reason:
+        "Reads the index report instead of searching (src/cli/session-search/search-command-arguments.ts:130-138; src/main/ai-vault-search/session-search-service-registry.ts:98).",
+    },
+    {
+      name: "limit",
+      reason: "How many hits per page (src/cli/session-search/search-command-arguments.ts:143).",
+    },
+    {
+      name: "path",
+      reason:
+        "A literal path that filters results; nothing is opened (src/cli/session-search/search-command-arguments.ts:74; src/cli/specs/search.ts).",
+    },
+    {
+      name: "query",
+      reason: "The text to search for (src/cli/session-search/search-command-arguments.ts:103).",
+    },
+    {
+      name: "scope",
+      reason:
+        "conversation or all, checked by the CLI (src/cli/session-search/search-command-arguments.ts:142).",
+    },
+    {
+      name: "since",
+      reason:
+        "Keeps sessions after a timestamp (src/cli/session-search/search-command-arguments.ts:89).",
+    },
+    {
+      name: "sort",
+      reason:
+        "relevance or newest, checked by the CLI (src/cli/session-search/search-command-arguments.ts:119).",
+    },
+  ],
+  otherFlags: [
+    {
+      name: "fresh",
+      reason:
+        "Starts a full reindex sweep of the host's session index and waits up to five seconds for it (src/cli/session-search/search-command-arguments.ts:151; src/main/ai-vault-search/session-search-instance.ts:155-164).",
+    },
+  ],
+  otherwise: "write",
+};
+
+/** `status` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const STATUS_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
+
+/** `workspace cleanup preview` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const CLEANUP_PREVIEW_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
+
+/** `workspace cleanup report` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const CLEANUP_REPORT_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
 
 /** Classification of workspace files, references, cleanup, ports, search and status, one row per command path and alias. */
 export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
@@ -19,6 +148,7 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
     reason:
       "Lists the listening ports Orca detected for a workspace (workspacePorts.scanHost only reads).",
     source: "src/cli/specs/ports.ts:6; src/cli/workspace-ports/ports.ts",
+    argumentRule: PORTS_RULE,
   }),
   entry("cli:reference add", "write", {
     reason:
@@ -28,10 +158,12 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:reference find", "read", {
     reason: "Finds workspaces and agents linked to a review or issue (reference.find).",
     source: "src/cli/specs/reference.ts:44; src/cli/references/reference.ts",
+    argumentRule: REFERENCE_FIND_RULE,
   }),
   entry("cli:reference list", "read", {
     reason: "Lists the links attached to a workspace (reference.list).",
     source: "src/cli/specs/reference.ts:6; src/cli/references/reference.ts",
+    argumentRule: REFERENCE_LIST_RULE,
   }),
   entry("cli:reference remove", "write", {
     reason:
@@ -46,20 +178,24 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:search", "read", {
     reason: "Searches indexed session text; --fresh only waits for the index.",
     source: "src/cli/specs/search.ts:7",
+    argumentRule: SEARCH_RULE,
   }),
   entry("cli:status", "read", {
     reason: "Reports app, runtime and graph readiness; changes nothing.",
     source: "src/cli/specs/core.ts:25",
+    argumentRule: STATUS_RULE,
   }),
   entry("cli:workspace cleanup preview", "read", {
     reason:
       "Shows what the cleanup rules would remove; removes nothing (workspaceCleanup.preview).",
     source:
       "src/cli/specs/workspace-cleanup.ts:9; src/cli/workspaces/workspace-cleanup.ts; src/cli/workspaces/workspace-cleanup.ts:55",
+    argumentRule: CLEANUP_PREVIEW_RULE,
   }),
   entry("cli:workspace cleanup report", "read", {
     reason: "Shows past cleanup runs and the next due time (workspaceCleanup.report).",
     source: "src/cli/specs/workspace-cleanup.ts:33; src/cli/workspaces/workspace-cleanup.ts",
+    argumentRule: CLEANUP_REPORT_RULE,
   }),
   entry("cli:workspace cleanup run", "destructive", {
     reason:
