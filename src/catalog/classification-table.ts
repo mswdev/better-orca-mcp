@@ -32,6 +32,8 @@ import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-sessio
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
+import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
+import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
@@ -134,6 +136,8 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
+  { name: "projects/project", rows: RPC_PROJECT_ROWS },
+  { name: "projects/repo", rows: RPC_REPO_ROWS },
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
