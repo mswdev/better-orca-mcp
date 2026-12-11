@@ -1,0 +1,45 @@
+#!/bin/sh
+# Stub `claude` for the integration harness's Orca server container. Never install it anywhere
+# else: the stubs it starts post to the Orca hook endpoint named in their environment.
+#
+# Orca runs `claude` four ways; each gets the smallest answer that satisfies it:
+#   --version                      the version line Orca parses
+#   --output-format text           a chat title (drain the prompt, print one line)
+#   stream-json (chat or probe)    the chat stub, without a terminal
+#   anything else, in a terminal   the terminal stub
+#
+# Both stubs run on the Node runtime bundled with Orca, through a link named `claude`, so the
+# process's own name is `claude` and Orca recognises the foreground process as that agent.
+set -eu
+
+STUB_DIR=/opt/agent-stubs
+RUNTIME="$STUB_DIR/bin/claude"
+# The version Orca's own Claude fixtures report; Orca checks it before it opens a chat.
+STUB_VERSION="2.1.258 (Claude Code)"
+
+previous=
+for argument in "$@"; do
+  case "$argument" in
+    --)
+      # Everything after `--` is the prompt, never a flag.
+      break
+      ;;
+    --version)
+      printf '%s\n' "$STUB_VERSION"
+      exit 0
+      ;;
+    stream-json)
+      exec "$RUNTIME" "$STUB_DIR/chat-agent.ts" "$@"
+      ;;
+    text)
+      if [ "$previous" = --output-format ]; then
+        cat >/dev/null
+        printf '%s\n' "Stub chat"
+        exit 0
+      fi
+      ;;
+  esac
+  previous=$argument
+done
+
+exec "$RUNTIME" "$STUB_DIR/terminal-agent.ts" "$@"
