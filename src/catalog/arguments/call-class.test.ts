@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { TERMINAL_HANDLE_PATTERN } from "../../policy/access/operations/orca-identifiers.js";
 import type { CatalogDocument, CliCommandEntry } from "../catalog-entry.js";
 import type { ClassificationLookup } from "../classification.js";
 import { createClassificationLookup, getClassificationLookup } from "../classification-lookup.js";
 import { type ArgumentRule, entry } from "../classification-row.js";
 import { createCliCatalog, getCliCatalog } from "../cli-catalog.js";
 import type { OperationAddress } from "../operation.js";
-import { type CallArguments, classifyCall } from "./call-class.js";
+import { type CallArguments, classifyCall, PLAIN_VALUE_PATTERNS } from "./call-class.js";
 
 const lookup = getClassificationLookup();
 const SEND: OperationAddress = { surface: "cli", name: "orchestration send" };
@@ -29,10 +30,16 @@ const TEXT_ONLY: ArgumentRule = {
   otherwise: "write",
 };
 
-/** A lookup over one row that classes an operation `message` under {@link TEXT_ONLY}. */
-function lookupWithTextRule(operation: string): ClassificationLookup {
+/** A rule like {@link TEXT_ONLY} whose `--text` must be a terminal handle. */
+const HANDLE_TEXT_ONLY: ArgumentRule = {
+  ...TEXT_ONLY,
+  plainFlags: [{ name: "text", reason: "A handle.", plainValue: "terminal-handle" }],
+};
+
+/** A lookup over one row that classes an operation `message` under a rule. */
+function lookupWithTextRule(operation: string, argumentRule = TEXT_ONLY): ClassificationLookup {
   return createClassificationLookup([
-    entry(operation, "message", { reason: "A test row.", source: "none", argumentRule: TEXT_ONLY }),
+    entry(operation, "message", { reason: "A test row.", source: "none", argumentRule }),
   ]);
 }
 
@@ -66,6 +73,27 @@ describe("classifyCall with the checked-in table", () => {
     ["a flag Orca adds after the pin", { "new-flag": "x" }],
   ])("classes an orchestration send with %s as write", (_label, extra) => {
     expect(classifyCall(SEND, call({ ...PLAIN_MAIL, ...extra }), { lookup })).toBe("write");
+  });
+
+  it.each([
+    ["a terminal handle Orca issues", HANDLE],
+    ["a terminal handle of hex digits", "term_0123456789abcdef0123456789abcdef"],
+  ])("keeps a send to %s a message", (_label, to) => {
+    expect(classifyCall(SEND, call({ ...PLAIN_MAIL, to }), { lookup })).toBe("message");
+  });
+
+  it.each([
+    ["a Dispatch, which can start a finished worker's follow-up", "dispatch:ctx_1"],
+    ["a bot", "bot:helper"],
+    ["a Run", "run:run_1"],
+    ["a group", "@all"],
+    ["an agent session", SESSION],
+    ["a terminal handle with a trailing newline", `${HANDLE}\n`],
+    ["a bare term_ prefix", "term_"],
+    ["two recipients", [HANDLE, HANDLE]],
+    ["a bare switch", true],
+  ])("classes a send to %s as write", (_label, to) => {
+    expect(classifyCall(SEND, call({ ...PLAIN_MAIL, to }), { lookup })).toBe("write");
   });
 
   it("classes a call whose arguments are not known with the stricter class", () => {
@@ -142,6 +170,26 @@ describe("classifyCall with other sources", () => {
     });
 
     expect(operationClass).toBe("message");
+  });
+
+  it("checks the value a positional fills against the flag's kind", () => {
+    const catalog = createCliCatalog(documentWithEarlierVariadicParent());
+    const note: OperationAddress = { surface: "cli", name: "note" };
+    const sources = { lookup: lookupWithTextRule("cli:note", HANDLE_TEXT_ONLY), catalog };
+
+    expect(classifyCall(note, call({}, [HANDLE]), sources)).toBe("message");
+    expect(classifyCall(note, call({}, [HANDLE, "dispatch:ctx_1"]), sources)).toBe("write");
+  });
+
+  it("gives positionals of a command that takes none the stricter class", () => {
+    const list: OperationAddress = { surface: "cli", name: "worktree list" };
+    const sources = { lookup: lookupWithTextRule("cli:worktree list") };
+
+    expect(classifyCall(list, call({}, ["x"]), sources)).toBe("write");
+  });
+
+  it("matches a terminal handle exactly as the policy layer does", () => {
+    expect(PLAIN_VALUE_PATTERNS["terminal-handle"]).toEqual(TERMINAL_HANDLE_PATTERN);
   });
 
   it("gives positionals Orca would hand to another command the stricter class", () => {

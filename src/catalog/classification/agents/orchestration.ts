@@ -13,7 +13,8 @@ const SEND_RULE: ArgumentRule = {
     {
       name: "to",
       reason:
-        "The recipient, which every send needs (orchestration-send-spec.ts:10); a finished worker's dispatch:<id> starts its follow-up (worker-follow-up.ts:159), which only a rule on the value could see.",
+        "Plain only as a terminal handle, which reaches that terminal's own or active Run or Dispatch mailbox (recipient-owner-selection.ts:21-40; dispatch-lookup.ts:81), never a follow-up (worker-follow-up-plan.ts:76-79) or a bot (bot-recipient.ts:110); dispatch:<id> starts a finished worker's follow-up (send-dispatch-target.ts:37) and bot: goes to a bot.",
+      plainValue: "terminal-handle",
     },
     {
       name: "subject",

@@ -538,6 +538,19 @@ describe("authorize: the class of a call comes from its operation and its argume
     expect(decision).toEqual({ allowed: true, operationClass: "write", confirmedByHuman: false });
   });
 
+  it.each([["dispatch:ctx_1"], ["bot:helper"], ["run:run_1"], ["@all"], [`${HANDLE}\n`]])(
+    "refuses a send to %j in the message tier and allows it where write is",
+    async (to) => {
+      const flags: CliFlags = { subject: "Status", body: "hello", to };
+
+      const message = await authorize(callAt("message", SEND, { flags }), CHECKED_IN);
+      const full = await authorize(callAt("full-confirm", SEND, { flags }), CHECKED_IN);
+
+      expect(message).toMatchObject({ allowed: false, reason: "tier", operationClass: "write" });
+      expect(full).toMatchObject({ allowed: true, operationClass: "write" });
+    },
+  );
+
   it("decides a request without arguments by the stricter class", async () => {
     const request = buildRequest({ auth: authContext("message"), operation: SEND });
 

@@ -140,6 +140,14 @@ describe("CLASSIFICATION_TABLE", () => {
 describe("argument rules", () => {
   const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
 
+  it("limits the values only of plain flags", () => {
+    const limitedOthers = CLASSIFICATION_TABLE.flatMap(
+      (row) => row.argumentRule?.otherFlags.filter((flag) => flag.plainValue !== undefined) ?? [],
+    );
+
+    expect(limitedOthers).toEqual([]);
+  });
+
   it("give every message row a rule, so no flag of a message command is trusted by default", () => {
     const messageRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "message");
 

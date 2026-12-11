@@ -27,6 +27,7 @@ describe("describeOperation", () => {
     expect(send?.argumentRule?.otherwise).toBe("write");
     expect(plain).toEqual(["to", "subject", "body", "priority", "delivery", "retry-request"]);
     expect(send?.argumentRule?.otherFlags.map((flag) => flag.name)).toContain("interrupt");
+    expect(send?.argumentRule?.plainFlags[0]).toMatchObject({ plainValue: "terminal-handle" });
     expect(send?.backend.refusedArguments).toContain("--from, which the server sets itself");
     expect(list?.argumentRule).toBeUndefined();
   });

@@ -1,16 +1,29 @@
 import type { OperationClass } from "./operation.js";
 
 /** One flag of an argument rule, with why it is or is not plain, from Orca's source. */
+/**
+ * A kind of value a plain flag may be limited to. `terminal-handle` is one `term_` handle, which
+ * Orca resolves only to that terminal's own mailbox.
+ */
+export type PlainValueKind = "terminal-handle";
+
+/** One flag of an argument rule, with the reason for its place there. */
 export interface RuleFlag {
   /** The flag's name, without dashes. */
   readonly name: string;
   /** One line, naming the Orca source it was checked against. */
   readonly reason: string;
+  /**
+   * When set, the flag is plain only with a single value of this kind. Any other value, a repeated
+   * flag or a bare switch makes the call not plain.
+   */
+  readonly plainValue?: PlainValueKind;
 }
 
 /**
  * Which calls of an operation keep its class. A call keeps the row's class only when its arguments
- * are known and every flag it passes, and every flag its positionals fill, is plain; every other
+ * are known and every flag it passes, and every flag its positionals fill, is plain (with a value of
+ * the flag's {@link RuleFlag.plainValue} kind, where it names one); every other
  * call has the class {@link ArgumentRule.otherwise}, which is stricter. Nothing a caller sends can
  * lower a class.
  */
