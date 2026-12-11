@@ -86,14 +86,87 @@ Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the se
 
 The HTTP transport refuses to start without one of these:
 
-- **A bearer token**, at least 32 characters: `MCP_HTTP_BEARER_TOKEN_FILE` (preferred) or `MCP_HTTP_BEARER_TOKEN`. Every client that holds the token gets `ORCA_MCP_TIER`. A request with a missing or wrong token gets `401`.
-- **`MCP_HTTP_ALLOW_UNAUTHENTICATED=true`**, only for a trusted private network: anyone who can reach the port gets `ORCA_MCP_TIER`. The server warns at startup.
-
-OAuth (`MCP_OAUTH_*`) is not available in this version; `MCP_OAUTH_ENABLED=true` stops startup.
+- **OAuth**, for hosted clients such as Claude and ChatGPT: `MCP_OAUTH_ENABLED=true`. See [OAuth](#oauth).
+- **A bearer token**, at least 32 characters: `MCP_HTTP_BEARER_TOKEN_FILE` (preferred) or `MCP_HTTP_BEARER_TOKEN`. Every client that holds the token gets `ORCA_MCP_TIER`. A request with a missing or wrong token gets `401`. With OAuth on, a bearer token keeps working beside it; OAuth is tried first.
+- **`MCP_HTTP_ALLOW_UNAUTHENTICATED=true`**, only for a trusted private network: anyone who can reach the port gets `ORCA_MCP_TIER`. The server warns at startup. It is ignored, with a warning, while a bearer token or OAuth is configured.
 
 ### Host allow-list
 
 Against DNS rebinding, the server answers only requests whose `Host` (and a browser's `Origin`) names an allowed host. By default that is `localhost`, `127.0.0.1` and `[::1]`, plus the host of `MCP_PUBLIC_URL`. Behind a proxy, or when clients reach the server by another name, list every name in `MCP_HTTP_ALLOWED_HOSTS` (host names only, no ports). Other hosts get `403`.
+
+## OAuth
+
+Hosted MCP clients such as Claude (claude.ai, Claude Desktop, Claude Code) and ChatGPT sign in with OAuth instead of a static token. With OAuth on, the server is its own authorization server: one operator, one password, no user accounts and no identity provider. You approve each client once in your browser and choose its tier there; the client then refreshes its tokens on its own.
+
+### Set it up
+
+OAuth works over HTTP only (on stdio it is ignored, with a warning). Run the server behind a TLS proxy that answers on a public https name:
+
+```bash
+docker run -d --name better-orca-mcp \
+  -p 127.0.0.1:3000:3000 \
+  -v /path/to/data:/data \
+  -v /path/to/secrets/operator-password:/run/secrets/operator-password:ro \
+  -e MCP_OAUTH_ENABLED=true \
+  -e MCP_PUBLIC_URL=https://orca.example.com \
+  -e MCP_OAUTH_OPERATOR_PASSWORD_FILE=/run/secrets/operator-password \
+  -e ORCA_MCP_TIER=observe \
+  better-orca-mcp
+```
+
+- **`MCP_PUBLIC_URL`**: the origin clients reach, https and no path. It is the OAuth issuer, and `<MCP_PUBLIC_URL>/mcp` is the protected resource. The OAuth endpoints take their scheme and host from it, never from forwarding headers.
+- **The operator password**, at least 12 characters: `MCP_OAUTH_OPERATOR_PASSWORD_FILE` (preferred) or `MCP_OAUTH_OPERATOR_PASSWORD`. It is what you type to approve a client.
+- **`ORCA_MCP_DATA_DIR`** (`/data` in the image): the grant store and keys live in its `oauth/` directory, with mode 0600. Treat it as a secret, like the pairings.
+
+In the client, add a custom connector (or remote MCP server) with the URL `https://orca.example.com/mcp`, and leave the client id and secret empty. The client then identifies itself with a client metadata document that the server fetches from the client's own host: `claude.ai` for Claude Code, and `chatgpt.com` for ChatGPT when client metadata documents (CIMD) are the registration method chosen for the connector. Anthropic's documentation does not give the host of hosted Claude's document; if its sign-in shows "Unknown client", see [Metadata hosts and redirect URIs](#metadata-hosts-and-redirect-uris).
+
+The client then opens your browser at the sign-in page. It shows the client's name, its client id, who publishes its details (or that it registered itself, so its name is only its own claim) and where the approval goes. Choose a tier, type the operator password and allow.
+
+### Tiers at sign-in
+
+- The page offers every tier up to `ORCA_MCP_TIER`, with none preselected. A client that asks for a narrower scope is offered only the tiers in it.
+- The client's tokens carry the tier you chose (scope `orca:<tier>`). Restarting with a lower `ORCA_MCP_TIER` lowers every client above it; a higher one raises no one, so sign in again to choose a higher tier.
+- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it.
+
+### Grants and the sign-in lock
+
+```bash
+better-orca-mcp grants list [--json]       # id, tier, live tokens, created, client name, client id
+better-orca-mcp grants revoke <grant-id>   # one grant and all its tokens
+better-orca-mcp grants revoke --all
+better-orca-mcp oauth unlock               # clears the sign-in lock
+```
+
+These commands need only `ORCA_MCP_DATA_DIR`, not the password or the transport settings, and they work while the server runs: in the container, `docker exec better-orca-mcp node /app/dist/index.js grants list`. They never print a token. A revoked client is refused from its next request on.
+
+When a client revokes its access token, its tokens go but its grant stays listed, with no live token, until it expires or you revoke it. The server keeps at most 200 grants, and past that a new approval fails, so revoke grants you no longer need.
+
+Five wrong passwords in a row lock sign-in for 15 minutes, for everyone, and the lock survives a restart; while it holds, even the right password is refused. **Anyone who can reach the sign-in page can trigger the lock**, without knowing anything. It stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears it at once and says whether a lock was in force and until when.
+
+### Keep the sign-in page private
+
+Only your own browser needs the sign-in page: `/oauth/authorize`, the paths under it, and `/oauth/interaction`. A hosted client's servers need `/mcp`, the two `/.well-known/` metadata documents, `/oauth/token` and `/oauth/revoke` (and `/oauth/register` with dynamic registration). If your proxy can, serve the sign-in paths only to the networks your browser uses.
+
+Two ceilings, each for the whole server and each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
+
+- **30 new sign-ins a minute.** Past it, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on.
+- **10 client metadata documents fetched a minute.** Past it, a client whose document the server has not cached is treated as unknown until the minute is over: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. A client whose document is cached needs no fetch and keeps working. A document stays cached as long as its publisher allows, between 30 seconds and a day. Claude Code's and ChatGPT's documents allow five minutes today, less than an access token's ten, so most refreshes need a fetch. **Ten requests a minute that name unknown clients are enough to fill the ceiling, and while they last, clients you approved cannot refresh or sign in.** Anyone who can reach the token endpoint can send them.
+
+With dynamic registration on, a third ceiling allows 8 registrations a minute; past it, registration answers `429`.
+
+### Metadata hosts and redirect URIs
+
+- A hosted client's id is the https address of its client metadata document. The server fetches it only from a host in `MCP_OAUTH_CLIENT_METADATA_HOSTS` (default `claude.ai,chatgpt.com`), over https with no port, and refuses any other before connecting. If a client's sign-in shows "Unknown client", the `client_id` in the sign-in page's address names the host its document is on; add that host if you trust it.
+- An approval returns only to a redirect URI on the allow-list: by default `https://claude.ai/api/mcp/auth_callback`, `https://chatgpt.com/connector_platform_oauth_redirect`, and `http://localhost/callback` and `http://127.0.0.1/callback` at any port (Claude Code and other local clients). A client whose document names no allowed redirect URI is refused. Add others with `MCP_OAUTH_REDIRECT_URIS`; if ChatGPT's connector settings show another redirect URI for this server, add that exact address.
+
+### Dynamic registration
+
+Off by default. With `MCP_OAUTH_DYNAMIC_REGISTRATION=true`, any client that can reach the server can register itself, with no credential, and the name it gives is only its own claim (the sign-in page says so). Approving it still needs the operator password, and its redirect URIs must be on the allow-list. The server keeps at most 100 registered clients and removes one that has held no grant for a day.
+
+### Not supported
+
+- **Browser-only clients**, which exchange their code from a web page: the token endpoint refuses a request that carries a browser `Origin`.
+- **`DEBUG=oidc-provider:*` in production.** The OAuth library's debug lines go straight to standard error, around the server's redaction.
 
 ## Tiers
 
