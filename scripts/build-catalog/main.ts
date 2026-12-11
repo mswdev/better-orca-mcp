@@ -19,6 +19,7 @@ import {
   serializeCatalogDocument,
 } from "./catalog-document.js";
 import { buildCommandEntries } from "./command-entries.js";
+import { assertOnlyExampleValues } from "./example-values.js";
 import {
   findPreParserCommands,
   findRefusingCommands,
@@ -95,6 +96,7 @@ async function main(argv: readonly string[]): Promise<void> {
     paths: machinePaths(sourceDirectory),
     userName: userInfo().username,
   });
+  assertOnlyExampleValues(text);
   if (!argv.includes(CHECK_FLAG)) {
     writeFileSync(join(REPOSITORY_ROOT, CATALOG_FILE), text);
     process.stdout.write(`Wrote ${CATALOG_FILE}\n`);

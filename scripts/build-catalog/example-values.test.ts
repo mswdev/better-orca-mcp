@@ -1,0 +1,67 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  assertOnlyExampleValues,
+  ORCA_EXAMPLE_ADDRESSES,
+  ORCA_EXAMPLE_EMAILS,
+  ORCA_EXAMPLE_UUIDS,
+} from "./example-values.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const COMMITTED_CATALOG = resolve(
+  HERE,
+  "..",
+  "..",
+  "src",
+  "catalog",
+  "generated",
+  "orca-cli-catalog.json",
+);
+const ALL_EXAMPLES = [...ORCA_EXAMPLE_ADDRESSES, ...ORCA_EXAMPLE_EMAILS, ...ORCA_EXAMPLE_UUIDS];
+
+describe("assertOnlyExampleValues", () => {
+  it("accepts every listed example, loopback and the unspecified address", () => {
+    const text = [...ALL_EXAMPLES.map((example) => example.value), "127.0.0.1", "0.0.0.0"].join(
+      " ",
+    );
+
+    expect(() => assertOnlyExampleValues(text)).not.toThrow();
+  });
+
+  it("accepts range shorthand, version numbers and handles that are not email-shaped", () => {
+    const text = "LAN (10/8, 172.16/12, 192.168/16); v1.4.302.1; git@host; notes-panel@v1.4.0";
+
+    expect(() => assertOnlyExampleValues(text)).not.toThrow();
+  });
+
+  it("refuses an unlisted address, without repeating it", () => {
+    const run = () => assertOnlyExampleValues("orca pair --address 192.0.2.10");
+
+    expect(run).toThrow(/an address that is not one of Orca's listed examples/);
+    expect(run).not.toThrow(/192\.0\.2\.10/);
+  });
+
+  it("refuses an unlisted email-shaped string", () => {
+    expect(() => assertOnlyExampleValues("--with someone@example.org")).toThrow(
+      /email-shaped string/,
+    );
+  });
+
+  it("refuses an unlisted UUID, in either case", () => {
+    expect(() => assertOnlyExampleValues("runtime:00000000-0000-4000-8000-000000000000")).toThrow(
+      /UUID/,
+    );
+    expect(() => assertOnlyExampleValues("3540ECF3-47C3-4876-B825-81BF5D6B3595")).toThrow(/UUID/);
+  });
+
+  it("lists only values the committed catalog still holds", () => {
+    const catalog = readFileSync(COMMITTED_CATALOG, "utf8");
+
+    const stale = ALL_EXAMPLES.filter((example) => !catalog.includes(example.value));
+
+    expect(stale).toEqual([]);
+    expect(() => assertOnlyExampleValues(catalog)).not.toThrow();
+  });
+});
