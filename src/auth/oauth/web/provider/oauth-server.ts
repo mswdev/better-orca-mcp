@@ -7,6 +7,12 @@ import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.j
 import { findLiveAccessToken } from "../../access-token-lookup.js";
 import { createModelAdapterFactory } from "../../model-adapter.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
+import {
+  type DocumentFetch,
+  type DocumentFetchLimits,
+  limitDocumentFetches,
+  RememberedDocuments,
+} from "../document-fetches.js";
 import { OAuthAuthenticator } from "../oauth-authenticator.js";
 import { OAUTH_PATHS, type OAuthUrls, oauthUrlsFor } from "../oauth-urls.js";
 import { OperatorLogin } from "../operator-login.js";
@@ -23,11 +29,7 @@ import { createAuthorizationHandler, createResumeHandler } from "./authorization
 import { InteractionFormGuard } from "./form-token.js";
 import { InteractionPages } from "./interaction-handlers.js";
 import { renderLibraryError } from "./interaction-page.js";
-import {
-  createProviderConfiguration,
-  type DocumentFetch,
-  limitDocumentFetches,
-} from "./provider-configuration.js";
+import { createProviderConfiguration } from "./provider-configuration.js";
 import { createProviderHandler } from "./provider-mount.js";
 import { PROVIDER_ROUTES, RESUME_SEGMENT_PATTERN } from "./provider-routes.js";
 
@@ -141,6 +143,14 @@ function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions
 /** The global `fetch`, as the library's default calls it (`lib/helpers/defaults.js`). */
 const globalFetch: DocumentFetch = (input, init) => globalThis.fetch(input, init);
 
+/** The fetch ceiling and the memory of good answers, on one clock. */
+function documentFetchLimits(now: () => number = Date.now): DocumentFetchLimits {
+  return {
+    ceiling: new RequestCeiling(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, now),
+    memory: new RememberedDocuments(now),
+  };
+}
+
 /** The library, configured, trusting the forwarding headers the mount pins. */
 function createProvider(
   options: OAuthServerOptions,
@@ -158,10 +168,7 @@ function createProvider(
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
     renderError: renderLibraryError,
-    fetch: limitDocumentFetches(
-      options.fetch ?? globalFetch,
-      new RequestCeiling(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, options.now ?? Date.now),
-    ),
+    fetch: limitDocumentFetches(options.fetch ?? globalFetch, documentFetchLimits(options.now)),
   });
   const provider = new Provider(urls.issuer, configuration);
   provider.proxy = true;

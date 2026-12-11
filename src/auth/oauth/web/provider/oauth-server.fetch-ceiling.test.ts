@@ -53,7 +53,7 @@ function unknownClientId(index: number): string {
 
 /**
  * Moves the library's clock (`Date`) on, leaving timers alone; the server's own clock, which the
- * ceiling reads, stays where the test put it.
+ * ceiling and the remembered documents read, stays where the test put it.
  */
 function moveLibraryClock(milliseconds: number): void {
   const later = Date.now() + milliseconds;
@@ -164,6 +164,21 @@ describe("the metadata-document fetch ceiling", () => {
 
     expect(refreshed.status).toBe(200);
     expect(server.documents.fetched).toEqual([LOCAL_CLIENT_ID]);
+  });
+
+  it("refreshes a known client from its last good document once the cache has let it go", async () => {
+    const { server } = await startWithClock();
+    const { tokens } = await signInLocalClient(server);
+    moveLibraryClock(DOCUMENT_CACHE_MS + ONE_MINUTE_MS);
+    await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE - 1);
+
+    const refreshed = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+    const unknown = await authorize(server.origin, unknownClientId(-1));
+
+    expect(refreshed.status).toBe(200);
+    expect(unknown.status).toBe(400);
+    expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
+    expect(server.documents.fetched.filter((url) => url === LOCAL_CLIENT_ID)).toHaveLength(1);
   });
 
   it("keeps a client whose document is cached working while the ceiling is full", async () => {

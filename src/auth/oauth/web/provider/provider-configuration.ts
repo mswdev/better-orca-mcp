@@ -6,6 +6,7 @@ import {
 } from "oidc-provider";
 import type { Tier } from "../../../../policy/tier.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
+import type { DocumentFetch } from "../document-fetches.js";
 import { OAUTH_PATHS, type OAuthUrls } from "../oauth-urls.js";
 import type { RedirectAllowList } from "../redirect-allow-list.js";
 import { tierScopesUpTo } from "../tier-scopes.js";
@@ -45,37 +46,6 @@ export const MAX_DOCUMENT_CACHE_SECONDS = SECONDS_PER_DAY;
 const CLIENT_METADATA_DOCUMENT_DRAFT = "draft-03";
 /** The one account: the operator, who signs in with the operator password. */
 export const OPERATOR_ACCOUNT_ID = "operator";
-
-/** The function the library fetches client metadata documents with. */
-export type DocumentFetch = NonNullable<Configuration["fetch"]>;
-
-/** A ceiling the fetches take from (`RequestCeiling`). */
-export interface FetchCeiling {
-  /** Takes one slot; false when the window is full. */
-  tryTake(): boolean;
-}
-
-/** Why a fetch past the ceiling fails; the library logs only that the fetch failed. */
-const FETCH_CEILING_MESSAGE = "Too many client metadata documents fetched in the last minute";
-
-/**
- * Puts the library's document fetches under a ceiling. Past it the fetch fails before any
- * connection, and the library treats the client as unknown (`lib/helpers/client_id_metadata_document.js`
- * turns a failed fetch into `invalid_client`). A cached document needs no fetch, so a client
- * whose document is cached keeps working while the ceiling is full.
- *
- * @param fetch - The fetch to limit; given the library's URL and options unchanged.
- * @param ceiling - The ceiling each fetch takes one slot from.
- * @returns The limited fetch.
- */
-export function limitDocumentFetches(fetch: DocumentFetch, ceiling: FetchCeiling): DocumentFetch {
-  return async (input, init) => {
-    if (!ceiling.tryTake()) {
-      throw new Error(FETCH_CEILING_MESSAGE);
-    }
-    return await fetch(input, init);
-  };
-}
 
 /** What the configuration is built from. */
 export interface ProviderSettings {
