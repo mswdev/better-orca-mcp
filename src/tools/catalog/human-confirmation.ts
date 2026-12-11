@@ -26,12 +26,26 @@ import { ConfirmationTickets } from "./confirmation-tickets.js";
 
 /** The key of the one input request a confirmation prompt sends. */
 export const CONFIRMATION_INPUT_KEY = "confirm";
-/** The most arguments a prompt lists; it says how many more there are. */
-export const MAX_PROMPT_ARGUMENTS = 12;
-/** The longest argument value a prompt shows; a longer one is cut and marked. */
-export const MAX_PROMPT_VALUE_LENGTH = 160;
-/** What follows a value that was cut. */
-const CUT_MARKER = "…(cut)";
+/** The most arguments a prompt shows; a call with more is never put to the person. */
+export const MAX_PROMPT_ARGUMENTS = 24;
+/** The longest argument value a prompt shows; a call with a longer one is never put to the person. */
+export const MAX_PROMPT_VALUE_LENGTH = 512;
+/**
+ * Characters a person cannot see, or that change how what they see reads: controls, format
+ * characters (bidirectional marks, embeddings, overrides and isolates, zero-width characters, the
+ * byte order mark, tags), private-use and unassigned code points, every separator except the
+ * plain space, and every default-ignorable code point (such as variation selectors and fillers).
+ * A prompt shows each as an escape. (`JSON.stringify` already escapes C0 controls and lone
+ * surrogates.)
+ */
+const INVISIBLE_CHARACTERS =
+  /(?! )[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
+/** Hex digits in a `\uXXXX` escape; a code point past them is shown as `\u{XXXXX}`. */
+const ESCAPE_DIGITS = 4;
+/** The radix of a `\uXXXX` escape. */
+const HEX_RADIX = 16;
+/** Said under the arguments when the redactor hid a value. */
+const HIDDEN_VALUES_LINE = "Some values that look like secrets are hidden above.";
 
 /** The form the person fills in: one yes-or-no box. */
 const ConfirmationFormSchema = z.object({
@@ -59,6 +73,8 @@ export interface ClientConfirmation {
   readonly confirm: ConfirmFn;
   /** The prompt to return when the gate answered `confirmation_pending`; undefined before. */
   pendingRequest(): ClientInputRequest | undefined;
+  /** True when the call was not put to the person because a prompt could not show all of it. */
+  wasTooLongToShow(): boolean;
 }
 
 /**
@@ -75,26 +91,26 @@ export function confirmThroughClient(
   tickets: ConfirmationTickets = PROCESS_TICKETS,
 ): ClientConfirmation {
   let pending: ClientInputRequest | undefined;
+  let isTooLong = false;
   const confirm: ConfirmFn = async (prompt) => {
     const subject = confirmationSubject(call, prompt);
     const answer = await readAnswer(clientInput, subject, tickets);
     if (answer !== undefined) {
       return answer;
     }
-    if (!clientInput.canElicit) {
+    const message = promptMessage(call, prompt);
+    isTooLong = message === undefined;
+    if (!clientInput.canElicit || message === undefined) {
       return "unavailable";
     }
-    const request = inputRequired.elicit({
-      message: promptMessage(call, prompt),
-      requestedSchema: ConfirmationFormSchema,
-    });
+    const request = inputRequired.elicit({ message, requestedSchema: ConfirmationFormSchema });
     const requestState = await tickets.issue(subject);
     pending = new ClientInputRequest(
       inputRequired({ inputRequests: { [CONFIRMATION_INPUT_KEY]: request }, requestState }),
     );
     return "pending";
   };
-  return { confirm, pendingRequest: () => pending };
+  return { confirm, pendingRequest: () => pending, wasTooLongToShow: () => isTooLong };
 }
 
 /**
@@ -140,41 +156,61 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
 }
 
 /**
- * The text the person reads: what runs, where, its class, and its arguments. Each value is
- * JSON-quoted, so no value can add a line or pass for another argument, and long values and long
- * lists are cut with a note saying so. Secrets are removed at the strict level.
+ * The text the person reads: what runs, where, its class, and every argument, in full. Each value
+ * is JSON-quoted with invisible and reordering characters escaped, so no value can add a line,
+ * hide text or pass for another argument; flags come in name order, switches first. Secrets are
+ * removed at the strict level, which replaces whatever looks like one (a caller can shape a value
+ * so that it does), and then the prompt says that values are hidden, so the person can decline a
+ * call they cannot fully see.
  *
  * @param call - The call as it will run.
  * @param prompt - What the gate asks to confirm.
- * @returns The prompt's message.
+ * @returns The prompt's message, or undefined when the call has more arguments, or a longer value,
+ *   than a prompt shows: such a call is never put to the person, so no argument is left out.
  */
-export function promptMessage(call: ConfirmationCall, prompt: ConfirmationPrompt): string {
-  const lines = [
+export function promptMessage(
+  call: ConfirmationCall,
+  prompt: ConfirmationPrompt,
+): string | undefined {
+  const argumentLines = argumentLinesOf(call);
+  if (argumentLines === undefined) {
+    return undefined;
+  }
+  const text = [
     `An MCP client asks to run a ${prompt.operationClass} Orca command. Allow it?`,
     `Command: ${formatOperationAddress(prompt.operation)}`,
     `Target: ${prompt.target}`,
     `Class: ${prompt.operationClass}`,
-    ...argumentLines(call),
-  ];
-  return redactText(lines.join("\n"));
+    ...argumentLines,
+  ].join("\n");
+  const redacted = redactText(text);
+  return redacted === text ? text : `${redacted}\n${HIDDEN_VALUES_LINE}`;
 }
 
-/** The argument lines: none, or each argument up to the limit and a count of the rest. */
-function argumentLines(call: ConfirmationCall): string[] {
-  const rendered = [
-    ...call.positionals.map(quoted),
-    ...Object.entries(call.flags).flatMap(([name, value]) => flagWords(name, value)),
-  ];
-  if (rendered.length === 0) {
-    return ["Arguments: none"];
+/** The argument lines, or undefined when a prompt cannot show every argument in full. */
+function argumentLinesOf(call: ConfirmationCall): string[] | undefined {
+  const values = [...call.positionals, ...Object.values(call.flags).flat()];
+  if (values.some((value) => typeof value === "string" && value.length > MAX_PROMPT_VALUE_LENGTH)) {
+    return undefined;
   }
-  const shown = rendered.slice(0, MAX_PROMPT_ARGUMENTS).map((argument) => `  ${argument}`);
-  const hidden = rendered.length - shown.length;
-  const more = hidden > 0 ? [`  (${hidden} more arguments not shown)`] : [];
-  return ["Arguments:", ...shown, ...more];
+  const words = [...call.positionals.map(quoted), ...flagWordsInOrder(call.flags)];
+  if (words.length > MAX_PROMPT_ARGUMENTS) {
+    return undefined;
+  }
+  return words.length === 0
+    ? ["Arguments: none"]
+    : ["Arguments:", ...words.map((word) => `  ${word}`)];
 }
 
-/** One flag as the CLI receives it: a bare switch, or one `--name=value` per value. */
+/** Every flag as the CLI receives it, switches first, each group in name order. */
+function flagWordsInOrder(flags: CliFlags): string[] {
+  const byName = Object.entries(flags).sort(([left], [right]) => left.localeCompare(right));
+  const switches = byName.filter(([, value]) => value === true);
+  const valued = byName.filter(([, value]) => value !== true);
+  return [...switches, ...valued].flatMap(([name, value]) => flagWords(name, value));
+}
+
+/** One flag: a bare switch, or one `--name=value` per value. */
 function flagWords(name: string, value: CliFlagValue): string[] {
   if (value === true) {
     return [`--${name}`];
@@ -183,10 +219,13 @@ function flagWords(name: string, value: CliFlagValue): string[] {
   return values.map((each) => `--${name}=${quoted(each)}`);
 }
 
-/** A value, cut at the prompt's limit, as a JSON string. */
+/** A value as a JSON string, with every invisible or reordering character escaped. */
 function quoted(value: string): string {
-  if (value.length <= MAX_PROMPT_VALUE_LENGTH) {
-    return JSON.stringify(value);
-  }
-  return `${JSON.stringify(value.slice(0, MAX_PROMPT_VALUE_LENGTH))}${CUT_MARKER}`;
+  return JSON.stringify(value).replace(INVISIBLE_CHARACTERS, escapedCodePoint);
+}
+
+/** One character as `\uXXXX`, or as `\u{XXXXX}` past the Basic Multilingual Plane. */
+function escapedCodePoint(character: string): string {
+  const code = Number(character.codePointAt(0)).toString(HEX_RADIX);
+  return code.length > ESCAPE_DIGITS ? `\\u{${code}}` : `\\u${code.padStart(ESCAPE_DIGITS, "0")}`;
 }
