@@ -36,7 +36,16 @@ interface AuditLine {
   readonly callId?: string;
   readonly tool?: string;
   readonly origin?: string;
+  readonly operation?: string;
   readonly client?: { readonly scheme?: string };
+}
+
+/** What one product's audit log must and must not hold. */
+export interface AuditExpectation {
+  /** Tool and resource names that must have made calls. */
+  readonly callers: readonly string[];
+  /** Operations that must never have reached the gate's audit, such as a refused send. */
+  readonly forbiddenOperations: readonly string[];
 }
 
 /**
@@ -107,10 +116,10 @@ export function readAuditLog(compose: HarnessCompose, service: ProductService): 
  * client from a tool or resource, and every expected tool or resource made calls.
  *
  * @param text - The audit log.
- * @param expectedCallers - Tool and resource names that must appear.
+ * @param expected - The callers that must appear and the operations that must not.
  * @returns A detail line with the counts.
  */
-export function checkAuditLog(text: string, expectedCallers: readonly string[]): string {
+export function checkAuditLog(text: string, expected: AuditExpectation): string {
   const records = text
     .split("\n")
     .filter((line) => line !== "")
@@ -130,8 +139,12 @@ export function checkAuditLog(text: string, expectedCallers: readonly string[]):
     "a record not made by a bearer client's tool or resource",
   );
   const callers = new Set(records.map((record) => record.tool));
-  const missing = expectedCallers.filter((caller) => !callers.has(caller));
+  const missing = expected.callers.filter((caller) => !callers.has(caller));
   expectThat(missing.length === 0, `no audit records for ${missing.join(", ")}`);
+  const forbidden = records.filter((record) =>
+    expected.forbiddenOperations.includes(record.operation ?? ""),
+  );
+  expectThat(forbidden.length === 0, `${forbidden.length} audit records of a refused operation`);
   return `${records.length} records for ${eventsByCall.size} calls, each one decision and at most one outcome`;
 }
 

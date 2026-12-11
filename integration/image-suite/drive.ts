@@ -29,6 +29,7 @@ import { HARNESS_ENVIRONMENT_NAME } from "../../src/test-support/orca-cli.js";
 import { parsePairingOffer } from "../../src/test-support/pairing-offer.js";
 import { composeSettingsFromEnvironment, HarnessCompose } from "./harness-compose.js";
 import {
+  type AuditExpectation,
   checkAuditLog,
   checkDataFiles,
   checkHealthy,
@@ -46,7 +47,7 @@ const START_TIMEOUT_MS = 5 * 60 * 1000;
 /** The runner-side tests start stub agents and read them through both products. */
 const TEST_TIMEOUT_MS = 20 * 60 * 1000;
 const PAIRED_OUTPUT = `Paired ${HARNESS_ENVIRONMENT_NAME}.`;
-/** The read tools every full-tier run calls, and the doctor resource's audit name. */
+/** The tools the full-tier product's tests call, and the doctor resource's audit name. */
 const FULL_TIER_CALLERS = [
   "orca_targets",
   "orca_worktree_list",
@@ -56,10 +57,16 @@ const FULL_TIER_CALLERS = [
   "orca_session_search",
   "orca-doctor",
 ];
-const OBSERVE_TIER_CALLERS = ["orca_targets", "orca-doctor"];
-const EXPECTED_CALLERS: Readonly<Record<ProductService, readonly string[]>> = {
-  product: FULL_TIER_CALLERS,
-  "product-observe": OBSERVE_TIER_CALLERS,
+/**
+ * What each product's audit must hold. The observe product refuses `orca_agent_send` before any
+ * backend call, so neither of its send operations may appear.
+ */
+const EXPECTED_AUDITS: Readonly<Record<ProductService, AuditExpectation>> = {
+  product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [] },
+  "product-observe": {
+    callers: ["orca_targets", "orca-doctor"],
+    forbiddenOperations: ["cli:agent send", "cli:orchestration send"],
+  },
 };
 const EXIT_FAILURE = 1;
 
@@ -169,7 +176,7 @@ async function checkProducts(compose: HarnessCompose): Promise<ScanSource[]> {
       checkDataFiles(compose, service),
     );
     const text = readAuditLog(compose, service);
-    await check(`${service}: audit log`, () => checkAuditLog(text, EXPECTED_CALLERS[service]));
+    await check(`${service}: audit log`, () => checkAuditLog(text, EXPECTED_AUDITS[service]));
     audits.push({ name: `${service} audit log`, text });
   }
   return audits;

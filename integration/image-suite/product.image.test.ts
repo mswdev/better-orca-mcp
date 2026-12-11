@@ -29,13 +29,17 @@ import {
 
 const PINNED_VERSION = loadOrcaPin().version;
 const STATUS_UNAUTHORIZED = 401;
-const READ_TOOLS = [
+const TOOLS = [
   "orca_targets",
   "orca_worktree_list",
   "orca_fleet_status",
   "orca_agent_list",
   "orca_agent_read",
   "orca_session_search",
+  "orca_agent_send",
+  "orca_agent_wait",
+  "orca_agent_respond",
+  "orca_work_start",
 ];
 const CHAT_PROMPT = "hello image suite";
 /** A token no other test's prompt holds, so session search finds this file's terminal alone. */
@@ -94,24 +98,28 @@ async function startStubs(): Promise<Stubs> {
   return { terminal, chat: chat.sessionId };
 }
 
-beforeAll(() => {
+let stubs: Stubs;
+
+beforeAll(async () => {
   assertInsideRunner();
   rmSync(RESULTS_PATH, { force: true });
+  stubs = await startStubs();
+});
+
+afterAll(async () => {
+  if (stubs !== undefined) await closeTerminal(stubs.terminal.handle);
+  await removeCreatedWorktrees();
 });
 
 describe("the product image at its default tier", () => {
-  let stubs: Stubs;
   let session: ProductSession;
 
   beforeAll(async () => {
-    stubs = await startStubs();
     session = await ProductSession.connect(FULL_PRODUCT);
   });
 
   afterAll(async () => {
     await session?.close();
-    if (stubs !== undefined) await closeTerminal(stubs.terminal.handle);
-    await removeCreatedWorktrees();
   });
 
   it("refuses a request without the bearer token, and with a wrong one", async () => {
@@ -123,11 +131,11 @@ describe("the product image at its default tier", () => {
     expect(statuses).toEqual([STATUS_UNAUTHORIZED, STATUS_UNAUTHORIZED]);
   });
 
-  it("lists the read tools and both resources", async () => {
+  it("lists every tool and both resources", async () => {
     const { tools } = await session.client.listTools();
     const { resources } = await session.client.listResources();
 
-    expect(tools.map((tool) => tool.name)).toEqual(READ_TOOLS);
+    expect(tools.map((tool) => tool.name)).toEqual(TOOLS);
     expect(resources.map((resource) => resource.uri)).toEqual(["orca://targets", "orca://doctor"]);
   });
 
@@ -265,6 +273,22 @@ describe("the product image at the observe tier", () => {
 
   it("refuses a request without its bearer token", async () => {
     expect(await initializeStatus(OBSERVE_PRODUCT)).toBe(STATUS_UNAUTHORIZED);
+  });
+
+  it("refuses a message to an agent: the tier allows reads only, and nothing is sent", async () => {
+    const result = await session.callTool("orca_agent_send", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      agent: `s.${stubs.chat}`,
+      message: "never sent from the observe tier",
+    });
+
+    expect(result.isError).toBe(true);
+    const [block] = result.content as { text: string }[];
+    expect(JSON.parse(block?.text ?? "{}").error).toMatchObject({
+      code: "policy_denied",
+      reason: "tier",
+      effect: "none",
+    });
   });
 
   it("reads at observe: the harness is healthy, and the doctor resource names the tier", async () => {
