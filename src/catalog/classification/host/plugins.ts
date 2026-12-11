@@ -1,4 +1,32 @@
-import { type ClassificationEntry, entry, self } from "../../classification-row.js";
+import {
+  type ArgumentRule,
+  type ClassificationEntry,
+  entry,
+  self,
+} from "../../classification-row.js";
+
+/** `plugin catalog list` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const PLUGIN_CATALOG_LIST_RULE: ArgumentRule = {
+  plainFlags: [],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** `plugin list` takes no flags of its own; any flag a later Orca adds is not trusted. */
+const PLUGIN_LIST_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
+
+/** Which `plugin logs` calls only read: which plugin. */
+const PLUGIN_LOGS_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "plugin",
+      reason:
+        "The plugin whose buffered log lines are read; reading drains nothing (src/cli/plugins/plugin-runtime.ts:220-223; src/main/plugins/logging/plugin-log-buffer.ts:29-33).",
+    },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
 
 /** Classification of `orca plugin`, one row per command path and alias. */
 export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
@@ -10,6 +38,7 @@ export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
   entry("cli:plugin catalog list", "read", {
     reason: "Lists the host's plugin catalogs (plugins.catalogList).",
     source: "src/cli/specs/plugin-install.ts:71; src/cli/plugins/plugin-install.ts",
+    argumentRule: PLUGIN_CATALOG_LIST_RULE,
   }),
   entry("cli:plugin catalog remove", "destructive", {
     reason: "Alias of plugin catalog rm.",
@@ -81,10 +110,12 @@ export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
   entry("cli:plugin list", "read", {
     reason: "Lists the host's plugins (plugins.list).",
     source: "src/cli/specs/plugin.ts:129; src/cli/plugins/plugin-runtime.ts",
+    argumentRule: PLUGIN_LIST_RULE,
   }),
   entry("cli:plugin logs", "read", {
     reason: "Prints a plugin's recent log lines (plugins.getLogs).",
     source: "src/cli/specs/plugin.ts:139; src/cli/plugins/plugin-runtime.ts",
+    argumentRule: PLUGIN_LOGS_RULE,
   }),
   entry("cli:plugin open", "exec", {
     reason: "Shows a plugin's panel or editor, which runs the plugin's code (plugins.open).",

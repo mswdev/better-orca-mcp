@@ -123,17 +123,22 @@ describe("classifyCall with the checked-in table", () => {
   ])("classes agent send with %s with the stricter class", (_label, args) => {
     expect(classifyCall(AGENT_SEND, args, { lookup })).toBe("write");
   });
-
-  it("leaves operations without a rule, and unclassified ones, as the lookup has them", () => {
-    const list: OperationAddress = { surface: "cli", name: "worktree list" };
-    const unknown: OperationAddress = { surface: "cli", name: "not a command" };
-
-    expect(classifyCall(list, call({ anything: true }), { lookup })).toBe("read");
-    expect(classifyCall(unknown, call(), { lookup })).toBeUndefined();
-  });
 });
 
 describe("classifyCall with other sources", () => {
+  it("leaves operations without a rule, and unclassified ones, as the lookup has them", () => {
+    const sources = {
+      lookup: createClassificationLookup([
+        entry("cli:worktree list", "read", { reason: "A test row.", source: "none" }),
+      ]),
+    };
+    const list: OperationAddress = { surface: "cli", name: "worktree list" };
+    const unknown: OperationAddress = { surface: "cli", name: "not a command" };
+
+    expect(classifyCall(list, call({ anything: true }), sources)).toBe("read");
+    expect(classifyCall(unknown, call(), sources)).toBeUndefined();
+  });
+
   it("classes by operation alone for a lookup with no argument rules", () => {
     const operationOnly: ClassificationLookup = { lookup: () => "message" };
 

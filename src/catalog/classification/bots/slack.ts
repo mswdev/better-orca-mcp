@@ -1,4 +1,35 @@
-import { type ClassificationEntry, entry, self } from "../../classification-row.js";
+import {
+  type ArgumentRule,
+  type ClassificationEntry,
+  entry,
+  self,
+} from "../../classification-row.js";
+
+/** Which `slack find` calls only read: a name or a search, a page size and a workspace. */
+const SLACK_FIND_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "limit",
+      reason: "How many search results to return (src/cli/slack/slack-action-args.ts:197-200).",
+    },
+    {
+      name: "query",
+      reason: "A channel or person to find by name or link (src/cli/slack/slack.ts:49-57).",
+    },
+    {
+      name: "search",
+      reason:
+        "Words to search messages for instead (src/cli/slack/slack.ts:50-60; src/cli/slack/slack-action-args.ts:194-201).",
+    },
+    {
+      name: "workspace",
+      reason:
+        "Which Slack workspace is searched (src/cli/slack/slack.ts:58-60; src/main/runtime/rpc/methods/connector-act.ts:36-43).",
+    },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
 
 /** Classification of `orca slack`, one row per command path and alias. */
 export const SLACK_ROWS: readonly ClassificationEntry[] = [
@@ -26,6 +57,7 @@ export const SLACK_ROWS: readonly ClassificationEntry[] = [
   entry("cli:slack find", "read", {
     reason: "Lists channels or people, or searches Slack (connector.act).",
     source: "src/cli/specs/slack.ts:22; src/cli/slack/slack.ts",
+    argumentRule: SLACK_FIND_RULE,
   }),
   entry("cli:slack list", "write", {
     reason: "Makes a Slack list and shares it with a channel (connector.act).",

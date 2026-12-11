@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { isBackendOwnedFlag, TARGET_SELECTION_FLAG_NAMES } from "./backend-handling.js";
+import type { ClassificationEntry, RuleFlag } from "./classification-row.js";
 import { CLASSIFICATION_FAMILIES, CLASSIFICATION_TABLE } from "./classification-table.js";
 import { getCliCatalog } from "./cli-catalog.js";
+import { findLocalPathFlags } from "./local-path-flags.js";
 import { isOperationClass, parseOperationAddress } from "./operation.js";
 
 /**
@@ -8,6 +11,9 @@ import { isOperationClass, parseOperationAddress } from "./operation.js";
  * (`src/cli/index.ts`, `src/cli/cli-main.ts`). They are the only rows allowed to name no command.
  */
 const PRE_PARSER_ENTRY_POINTS: readonly string[] = ["agent-teams-tmux", "mcp stdio-bridge"];
+
+/** A flag reason names the Orca source it was checked against: a TypeScript file. */
+const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
 
 const catalog = getCliCatalog();
 
@@ -137,6 +143,17 @@ describe("CLASSIFICATION_TABLE", () => {
   });
 });
 
+/** Every flag a row's rule names, plain first. */
+function ruleFlagsOf(row: ClassificationEntry): readonly RuleFlag[] {
+  return [...(row.argumentRule?.plainFlags ?? []), ...(row.argumentRule?.otherFlags ?? [])];
+}
+
+/** The canonical command a row names. */
+function commandNameOf(row: ClassificationEntry): string {
+  const name = parseOperationAddress(row.operation).name;
+  return catalog.findCommand(name)?.name ?? name;
+}
+
 describe("argument rules", () => {
   const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
 
@@ -157,6 +174,15 @@ describe("argument rules", () => {
     expect(unruled.map((row) => row.operation)).toEqual([]);
   });
 
+  it("give every read row a rule, so no flag of a read command is trusted by default", () => {
+    const readRows = CLASSIFICATION_TABLE.filter((row) => row.operationClass === "read");
+
+    const unruled = readRows.filter((row) => row.argumentRule === undefined);
+
+    expect(readRows.length).toBeGreaterThan(0);
+    expect(unruled.map((row) => row.operation)).toEqual([]);
+  });
+
   it("sort every flag of the command at the pin into plain or not, once each", () => {
     const mismatched = ruled.filter((row) => {
       const command = catalog.findCommand(parseOperationAddress(row.operation).name);
@@ -173,17 +199,36 @@ describe("argument rules", () => {
     expect(mismatched.map((row) => row.operation)).toEqual([]);
   });
 
-  it("give every flag a one-line reason", () => {
-    const flags = ruled.flatMap((row) => [
-      ...(row.argumentRule?.plainFlags ?? []),
-      ...(row.argumentRule?.otherFlags ?? []),
-    ]);
-
-    const unexplained = flags.filter(
-      (flag) => flag.reason.trim() === "" || flag.reason.includes("\n"),
+  it("give every flag a one-line reason that names the Orca source", () => {
+    const flags = ruled.flatMap((row) =>
+      ruleFlagsOf(row).map((flag) => ({ operation: row.operation, ...flag })),
     );
 
-    expect(unexplained.map((flag) => flag.name)).toEqual([]);
+    const unexplained = flags.filter(
+      (flag) =>
+        flag.reason.trim() === "" ||
+        flag.reason.includes("\n") ||
+        !NAMES_ORCA_SOURCE.test(flag.reason),
+    );
+
+    expect(unexplained.map((flag) => `${flag.operation} --${flag.name}`)).toEqual([]);
+  });
+
+  it("never make plain a flag the backend sets or refuses, or one the CLI opens as a path here", () => {
+    const wrong = ruled.flatMap((row) => {
+      const command = commandNameOf(row);
+      const localPaths = findLocalPathFlags(command).map((path) => path.flag);
+      return (row.argumentRule?.plainFlags ?? [])
+        .filter(
+          (flag) =>
+            TARGET_SELECTION_FLAG_NAMES.includes(flag.name) ||
+            isBackendOwnedFlag(command, flag.name) ||
+            localPaths.includes(flag.name),
+        )
+        .map((flag) => `${row.operation} --${flag.name}`);
+    });
+
+    expect(wrong).toEqual([]);
   });
 
   it("name a stricter class than the row's for calls that are not plain", () => {
