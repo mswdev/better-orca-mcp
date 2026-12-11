@@ -79,19 +79,7 @@ const PENDING_READ_ROWS: readonly string[] = [
   "cli:linear view list",
   "cli:linear view projects",
   "cli:linear view show",
-  "cli:mcp list",
   "cli:network",
-  "cli:orchestration dispatch-show",
-  "cli:orchestration gate-list",
-  "cli:orchestration inbox",
-  "cli:orchestration request-show",
-  "cli:orchestration run-current",
-  "cli:orchestration run-list",
-  "cli:orchestration run-show",
-  "cli:orchestration task-list",
-  "cli:orchestration worker-list",
-  "cli:orchestration worker-read",
-  "cli:orchestration worker-show",
   "cli:pdf",
   "cli:plugin catalog list",
   "cli:plugin list",
@@ -120,11 +108,6 @@ const PENDING_READ_ROWS: readonly string[] = [
   "cli:tab profile list",
   "cli:tab profile show",
   "cli:tab show",
-  "cli:terminal list",
-  "cli:terminal read",
-  "cli:terminal show",
-  "cli:terminal wait",
-  "cli:terminal-daemon status",
   "cli:webhooks calls",
   "cli:webhooks check",
   "cli:webhooks list",
@@ -138,7 +121,7 @@ const PENDING_READ_ROWS: readonly string[] = [
 ];
 
 /** How many rows {@link PENDING_READ_ROWS} may hold. Lower it as rows get their rules. */
-const PENDING_READ_ROW_LIMIT = 118;
+const PENDING_READ_ROW_LIMIT = 101;
 
 /** A flag reason names the Orca source it was checked against: a TypeScript file. */
 const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
