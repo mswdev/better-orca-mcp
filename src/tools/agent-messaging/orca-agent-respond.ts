@@ -118,7 +118,7 @@ async function respondToAgent(call: ToolCall<Input>): Promise<Output> {
     target,
     operation: TERMINAL_SEND_OPERATION,
   });
-  if (authorization.status === "denied") {
+  if (authorization.status !== "allowed") {
     throw toolErrorFromActionRefusal(authorization);
   }
   const resolved = await findNamedAgent(call.caller, target, call.input.agent);

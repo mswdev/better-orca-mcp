@@ -11,7 +11,7 @@ import type {
   PolicyDecision,
   PolicyExecution,
   PolicyGate,
-  PolicyRequest,
+  PolicyQuery,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
@@ -66,10 +66,11 @@ export class AuditedPolicyGate implements PolicyGate {
    * Decides whether a request may run, asking the human when the tier requires it. Records
    * nothing and calls no backend; `execute` does both.
    *
-   * @param request - Caller, transport, origin, target and operation.
+   * @param request - Caller, transport, origin, target and operation, and the call's arguments
+   *   when they are known.
    * @returns The decision.
    */
-  authorize(request: PolicyRequest): Promise<PolicyDecision> {
+  authorize(request: PolicyQuery): Promise<PolicyDecision> {
     return authorize(request, this.options);
   }
 
