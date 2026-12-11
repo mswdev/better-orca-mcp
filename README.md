@@ -32,15 +32,14 @@ Then add it to your MCP client. Most clients take a JSON entry like this one:
       "args": ["/path/to/better-orca-mcp/dist/index.js"],
       "env": {
         "ORCA_MCP_TIER": "observe",
-        "ORCA_MCP_DATA_DIR": "/path/to/data",
-        "ORCA_USER_DATA_PATH": "/path/to/desktop-orca-data"
+        "ORCA_MCP_DATA_DIR": "/path/to/data"
       }
     }
   }
 }
 ```
 
-The Orca CLI finds the Orca running on this machine through Orca's data directory. With `ORCA_MCP_DATA_DIR` set, the server's CLI uses `<ORCA_MCP_DATA_DIR>/orca` unless `ORCA_USER_DATA_PATH` says otherwise, and `local` is then unreachable. To reach `local`, set `ORCA_USER_DATA_PATH` to your desktop Orca's data directory (on macOS, `~/Library/Application Support/orca`, written out in full); the pairings saved there become the server's targets too.
+Over stdio the server's Orca CLI uses Orca's own data directory, as the `orca` command in your shell does: it reaches the Orca running on this machine as `local`, and every machine your desktop Orca has paired with is a target too. `ORCA_MCP_DATA_DIR` holds only the server's own files (the audit log). Set `ORCA_USER_DATA_PATH` only to point the CLI at another Orca data directory.
 
 A stdio client runs the server with your own rights. Nothing authenticates it; the tier is the only limit.
 
@@ -69,7 +68,7 @@ Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp
 
 ## Pairing and doctor
 
-A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the Orca data directory the server's CLI uses (`ORCA_USER_DATA_PATH`, by default `<ORCA_MCP_DATA_DIR>/orca`). That is the server's own, unless you point `ORCA_USER_DATA_PATH` at your desktop Orca's data directory, as the stdio quick start does: then `pair add` and `pair remove` change your desktop Orca's saved pairings.
+A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the Orca data directory the server's CLI uses (`ORCA_USER_DATA_PATH`). Over HTTP that defaults to `<ORCA_MCP_DATA_DIR>/orca`, the server's own (`/data/orca` in the image). Over stdio it defaults to Orca's own data directory, so `pair add` and `pair remove` change your desktop Orca's saved pairings, unless you set `ORCA_USER_DATA_PATH`.
 
 ```bash
 better-orca-mcp pair add --name <name>    # reads the pairing code or link from standard input

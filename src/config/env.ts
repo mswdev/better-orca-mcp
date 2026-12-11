@@ -12,7 +12,7 @@ import { resolveSecret, type SecretFileReader } from "./secrets.js";
 
 /**
  * Validated server configuration. Secrets supplied through `<NAME>_FILE` have been read into
- * `<NAME>`, and `ORCA_USER_DATA_PATH` has its derived default.
+ * `<NAME>`, and `ORCA_USER_DATA_PATH` has its derived default over HTTP.
  */
 export type Env = Omit<RawEnv, "MCP_HTTP_BEARER_TOKEN_FILE" | "MCP_OAUTH_OPERATOR_PASSWORD_FILE">;
 
@@ -31,7 +31,7 @@ const OperatorEnvSchema = RawEnvSchema.pick({
   ORCA_MCP_TARGET_TIMEOUT_MS: true,
 });
 
-/** Validated operator command configuration, with the derived `ORCA_USER_DATA_PATH` default. */
+/** Validated operator command configuration, with the same `ORCA_USER_DATA_PATH` default. */
 export type OperatorEnv = z.infer<typeof OperatorEnvSchema>;
 
 /** Where configuration comes from; injectable for tests. */
@@ -81,10 +81,7 @@ export function loadOperatorEnv(
   variables: Record<string, string | undefined> = process.env,
 ): OperatorEnv {
   const raw = parseVariables(OperatorEnvSchema, variables);
-  return {
-    ...raw,
-    ORCA_USER_DATA_PATH: raw.ORCA_USER_DATA_PATH ?? defaultOrcaDataPath(raw.ORCA_MCP_DATA_DIR),
-  };
+  return { ...raw, ORCA_USER_DATA_PATH: resolveOrcaDataPath(raw) };
 }
 
 /** Parses variables with a schema, throwing one error that lists every invalid variable. */
@@ -162,16 +159,36 @@ function resolveEnv(raw: RawEnv, readFile: SecretFileReader | undefined): Env {
       },
       readFile,
     ),
-    ORCA_USER_DATA_PATH: raw.ORCA_USER_DATA_PATH ?? defaultOrcaDataPath(raw.ORCA_MCP_DATA_DIR),
+    ORCA_USER_DATA_PATH: resolveOrcaDataPath(raw),
   };
 }
 
+/** The settings the Orca data path is derived from. */
+type OrcaDataPathSettings = Pick<
+  RawEnv,
+  "MCP_TRANSPORT" | "ORCA_MCP_DATA_DIR" | "ORCA_USER_DATA_PATH"
+>;
+
 /**
- * Orca's data lives under the server's data directory when one is set (`/data/orca` in the
- * image). Without one, the local Orca's own default applies, so stdio mode shares its pairings.
+ * The Orca data directory the server's CLI uses. An explicit `ORCA_USER_DATA_PATH` always wins.
+ * Over HTTP it defaults to `<ORCA_MCP_DATA_DIR>/orca` (`/data/orca` in the image), so the
+ * server keeps its own pairings in its data volume. Over stdio it stays unset, so the CLI uses
+ * Orca's own default: that is how it finds the Orca running on this machine (`local`), and its
+ * saved pairings are the operator's own.
+ *
+ * Orca reference (pinned commit): `getDefaultUserDataPath` in
+ * `src/cli/runtime/profile/metadata.ts` reads `ORCA_USER_DATA_PATH` first, then the platform's
+ * default under the home directory.
  */
-function defaultOrcaDataPath(dataDirectory: string | undefined): string | undefined {
-  return dataDirectory === undefined ? undefined : join(dataDirectory, DATA_SUBDIRECTORIES.orca);
+function resolveOrcaDataPath(settings: OrcaDataPathSettings): string | undefined {
+  if (settings.ORCA_USER_DATA_PATH !== undefined) {
+    return settings.ORCA_USER_DATA_PATH;
+  }
+  const dataDirectory = settings.ORCA_MCP_DATA_DIR;
+  if (settings.MCP_TRANSPORT !== "http" || dataDirectory === undefined) {
+    return undefined;
+  }
+  return join(dataDirectory, DATA_SUBDIRECTORIES.orca);
 }
 
 /** Rules that span more than one variable. */
