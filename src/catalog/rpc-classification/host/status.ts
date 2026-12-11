@@ -20,9 +20,14 @@ export const RPC_STATUS_ROWS: readonly ClassificationEntry[] = [
       "src/main/environment-doctor/environment-doctor-host.ts:26",
     ),
   }),
-  entry("rpc:preflight.agentModels", "read", {
-    reason: "Reads the models an installed agent offers on the workspace's host.",
-    source: rpcSource("preflight/preflight.ts:50", "preflight/workspace-agent-models.ts"),
+  entry("rpc:preflight.agentModels", "write", {
+    reason:
+      "Lists the models an installed agent offers on the workspace's host, waiting for a listing that can start the agent's CLI headless, such as a short-lived Codex app-server.",
+    source: rpcSource(
+      "preflight/preflight.ts:50",
+      "preflight/workspace-agent-models.ts:44",
+      "src/main/codex/structured/catalog/codex-model-catalog-probe.ts:135",
+    ),
   }),
   entry("rpc:preflight.check", "read", {
     reason: "Checks which required tools the host has installed.",

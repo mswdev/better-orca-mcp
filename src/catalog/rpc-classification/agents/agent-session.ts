@@ -134,9 +134,14 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
     reason: "Manages a chat agent's MCP servers, which run commands.",
     source: rpcSource("structured-sessions/catalog/structured-agent-session-mcp.ts:24"),
   }),
-  entry("rpc:agentSession.modelCatalog", "read", {
-    reason: "Lists the models a chat's agent offers.",
-    source: rpcSource("structured-sessions/catalog/structured-agent-session-options-read.ts:88"),
+  entry("rpc:agentSession.modelCatalog", "write", {
+    reason:
+      "Lists the models a chat's agent offers; a relist, a wait for listing or a stale catalog can start the agent's CLI headless, such as a short-lived Codex app-server.",
+    source: rpcSource(
+      "structured-sessions/catalog/structured-agent-session-options-read.ts:88",
+      "src/main/native-chat/agent-model-catalog/agent-model-catalog-lookup.ts:57",
+      "src/main/codex/structured/catalog/codex-model-catalog-probe.ts:135",
+    ),
   }),
   entry("rpc:agentSession.options", "read", {
     reason: "Reads a chat's options and models.",
