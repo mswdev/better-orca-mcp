@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { z } from "zod";
 import { DATA_SUBDIRECTORIES } from "./data-layout.js";
 import {
   MIN_BEARER_TOKEN_LENGTH,
@@ -13,6 +14,24 @@ import { resolveSecret, type SecretFileReader } from "./secrets.js";
  * `<NAME>`, and `ORCA_USER_DATA_PATH` has its derived default.
  */
 export type Env = Omit<RawEnv, "MCP_HTTP_BEARER_TOKEN_FILE" | "MCP_OAUTH_OPERATOR_PASSWORD_FILE">;
+
+/**
+ * What the operator commands (`pair`, `doctor`) read. `MCP_TRANSPORT` only decides whether the
+ * local Orca is a target; no secret and no transport authentication rule is part of it.
+ */
+const OperatorEnvSchema = RawEnvSchema.pick({
+  MCP_TRANSPORT: true,
+  ORCA_CLI_PATH: true,
+  ORCA_MCP_DATA_DIR: true,
+  ORCA_USER_DATA_PATH: true,
+  ORCA_MCP_CALL_TIMEOUT_MS: true,
+  ORCA_MCP_CLI_CONCURRENCY: true,
+  ORCA_MCP_OUTPUT_LIMIT_BYTES: true,
+  ORCA_MCP_TARGET_TIMEOUT_MS: true,
+});
+
+/** Validated operator command configuration, with the derived `ORCA_USER_DATA_PATH` default. */
+export type OperatorEnv = z.infer<typeof OperatorEnvSchema>;
 
 /** Where configuration comes from; injectable for tests. */
 export interface EnvSources {
@@ -39,7 +58,40 @@ interface EnvIssue {
  * if (env.MCP_TRANSPORT === "http") startHttp(env);
  */
 export function loadEnv(sources: EnvSources = {}): Env {
-  const parsed = RawEnvSchema.safeParse(withoutEmptyValues(sources.variables ?? process.env));
+  const raw = parseVariables(RawEnvSchema, sources.variables ?? process.env);
+  throwIfAny(findSecretConflicts(raw));
+  const env = resolveEnv(raw, sources.readFile);
+  throwIfAny(findCrossFieldIssues(env));
+  return env;
+}
+
+/**
+ * Validates only what the operator commands use, so they run where the server would refuse to
+ * start: an image that defaults to HTTP with no token, for example. Secrets are not read.
+ *
+ * @param variables - Raw variables, `process.env` by default.
+ * @returns The operator configuration.
+ * @throws Error naming every invalid variable it reads.
+ * @example
+ * const env = loadOperatorEnv();
+ * process.exitCode = await runOperatorCommand(argv, createOperatorDependencies(env));
+ */
+export function loadOperatorEnv(
+  variables: Record<string, string | undefined> = process.env,
+): OperatorEnv {
+  const raw = parseVariables(OperatorEnvSchema, variables);
+  return {
+    ...raw,
+    ORCA_USER_DATA_PATH: raw.ORCA_USER_DATA_PATH ?? defaultOrcaDataPath(raw.ORCA_MCP_DATA_DIR),
+  };
+}
+
+/** Parses variables with a schema, throwing one error that lists every invalid variable. */
+function parseVariables<Schema extends z.ZodType>(
+  schema: Schema,
+  variables: Record<string, string | undefined>,
+): z.infer<Schema> {
+  const parsed = schema.safeParse(withoutEmptyValues(variables));
   if (!parsed.success) {
     throw configurationError(
       parsed.error.issues.map((issue) => ({
@@ -48,10 +100,7 @@ export function loadEnv(sources: EnvSources = {}): Env {
       })),
     );
   }
-  throwIfAny(findSecretConflicts(parsed.data));
-  const env = resolveEnv(parsed.data, sources.readFile);
-  throwIfAny(findCrossFieldIssues(env));
-  return env;
+  return parsed.data;
 }
 
 /**

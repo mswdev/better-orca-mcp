@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type EnvSources, loadEnv } from "./env.js";
+import { type EnvSources, loadEnv, loadOperatorEnv } from "./env.js";
 
 const BEARER_TOKEN = "b".repeat(32);
 const OPERATOR_PASSWORD = "correct-horse-battery";
@@ -251,3 +251,63 @@ function captureError(action: () => unknown): Error {
   }
   throw new Error("expected an error");
 }
+
+describe("loadOperatorEnv", () => {
+  it("accepts the image's HTTP defaults with no token, which the server refuses", () => {
+    const variables = {
+      MCP_TRANSPORT: "http",
+      ORCA_MCP_DATA_DIR: "/path/to/data",
+      ORCA_CLI_PATH: "/path/to/orca-ide",
+    };
+
+    const env = loadOperatorEnv(variables);
+
+    expect(() => load(variables)).toThrow(/MCP_TRANSPORT: http requires/);
+    expect(env).toEqual({
+      MCP_TRANSPORT: "http",
+      ORCA_CLI_PATH: "/path/to/orca-ide",
+      ORCA_MCP_DATA_DIR: "/path/to/data",
+      ORCA_USER_DATA_PATH: "/path/to/data/orca",
+      ORCA_MCP_CALL_TIMEOUT_MS: 30_000,
+      ORCA_MCP_CLI_CONCURRENCY: 4,
+      ORCA_MCP_OUTPUT_LIMIT_BYTES: 65_536,
+      ORCA_MCP_TARGET_TIMEOUT_MS: 15_000,
+    });
+  });
+
+  it("ignores secrets and settings it does not use, even invalid ones", () => {
+    const env = loadOperatorEnv({
+      MCP_HTTP_BEARER_TOKEN_FILE: "/path/to/missing-token",
+      MCP_OAUTH_ENABLED: "true",
+      MCP_HTTP_PORT: "not-a-port",
+    });
+
+    expect(env).not.toHaveProperty("MCP_HTTP_BEARER_TOKEN");
+    expect(env.MCP_TRANSPORT).toBe("stdio");
+    expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
+  });
+
+  it("keeps an explicit ORCA_USER_DATA_PATH", () => {
+    const env = loadOperatorEnv({
+      ORCA_MCP_DATA_DIR: "/path/to/data",
+      ORCA_USER_DATA_PATH: "/path/to/orca",
+    });
+
+    expect(env.ORCA_USER_DATA_PATH).toBe("/path/to/orca");
+  });
+
+  it("refuses an invalid value it reads, naming every one", () => {
+    const variables = { ORCA_CLI_PATH: "relative/orca", ORCA_MCP_CLI_CONCURRENCY: "0" };
+
+    expect(() => loadOperatorEnv(variables)).toThrow(/ORCA_CLI_PATH: .*ORCA_MCP_CLI_CONCURRENCY: /);
+  });
+
+  it("reads process.env when no variables are given", () => {
+    vi.stubEnv("ORCA_MCP_DATA_DIR", "/path/to/data");
+
+    const env = loadOperatorEnv();
+
+    vi.unstubAllEnvs();
+    expect(env.ORCA_MCP_DATA_DIR).toBe("/path/to/data");
+  });
+});
