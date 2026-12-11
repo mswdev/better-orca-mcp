@@ -32,6 +32,101 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "agentSession.conversationCommand command":
     "an agent conversation command name, such as compact, not a host command",
   "agentSession.setOption key": "the name of the chat option to set",
+  "browser.back expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.check expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.click expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.clientHost.attach pageInventory[].currentUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.commandResult result.expectedUrlMismatch.actualUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.commandResult result.expectedUrlMismatch.expectedUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.fileChannel.begin documentUrl":
+    "the page's address, recorded with the download",
+  "browser.clientHost.pageMetadata faviconUrl":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.pageMetadata url":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.cookie.delete url": "chooses which cookie is deleted; nothing is fetched",
+  "browser.cookie.get url": "chooses which cookies are returned; nothing is fetched",
+  "browser.cookie.set path": "a cookie's path attribute, not a file",
+  "browser.dblclick expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dialogAccept expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dialogDismiss expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.download expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.drag expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.dropFiles expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.eval expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.fill expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.find expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.focus expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.forward expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.goto expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.grab.viewportBridge token":
+    "pairs a viewer's overlay messages with its own bridge; not a credential",
+  "browser.hover expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keyboardInsertText expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keypress expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.keypress key": "a key name, not a secret",
+  "browser.mouseClick expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseDown expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseMove expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseUp expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.mouseWheel expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.profileImportFromBrowser supportsPartitionSkippedCookies":
+    "says the client can show skipped cookies; not a secret",
+  "browser.reload expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.scroll expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.scrollIntoView expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.select expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.selectAll expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.get key": "a storage entry's name, not a secret",
+  "browser.storage.local.set expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.local.set key": "a storage entry's name, not a secret",
+  "browser.storage.session.clear expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.session.get key": "a storage entry's name, not a secret",
+  "browser.storage.session.set expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.storage.session.set key": "a storage entry's name, not a secret",
+  "browser.type expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.upload expectUrl":
+    "the URL the page must be at before the command acts; it is compared, never loaded",
+  "browser.wait url": "a URL pattern the page must reach; nothing is fetched",
   "computer.hotkey key": "the key or key combination to press, not a secret",
   "computer.pressKey key": "the key or key combination to press, not a secret",
   "files.listAll excludePaths": "a glob that filters names out of the listing",
@@ -154,6 +249,7 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "agentSession.subscribe": ["capabilities.liveTextViewer.shown"],
   "agentSession.subscribeTurnCompletions": ["includePrompts"],
   "aiVault.listSessions": ["includeAntigravityIdeSessions", "unlimited", "force", "scopeOnly"],
+  "browser.grab.pickedPresent": ["interactive"],
   "files.listAll": ["includeIgnored", "followSymlinks"],
   "files.readDir": ["followSymlinks", "after.isDirectory"],
   "files.readDocPreviewChunk": ["media"],
