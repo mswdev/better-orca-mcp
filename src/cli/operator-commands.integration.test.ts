@@ -2,7 +2,8 @@
  * Container integration tests for the operator commands, wired as production wires them. They
  * run only inside the harness runner container (see integration/run.sh), which is paired with
  * the harness server as `harness` and has no Orca runtime of its own. No test here removes or
- * replaces that pairing: the `pair add` round trip runs in an Orca store of its own.
+ * replaces that pairing: the `pair add` round trip runs in an Orca store of its own, and serves
+ * the new pairing to an MCP client before removing it.
  */
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,6 +15,11 @@ import { loadOrcaPin } from "../config/orca-pin.js";
 import { pipedInput, TextCollector } from "../test-support/operator-fakes.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../test-support/orca-cli.js";
 import { readPairingOffer } from "../test-support/pairing-offer.js";
+import {
+  connectStdioServer,
+  freshDataDirectory,
+  serverVariables,
+} from "../test-support/server/server-process.js";
 import { runOperatorCommand } from "./operator-commands.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from "./operator-context.js";
 import { createOperatorDependencies } from "./operator-wiring.js";
@@ -198,6 +204,30 @@ describe("a pairing round trip in an Orca store of its own", () => {
     });
   });
 
+  it("serves the new pairing to an MCP client from the real entry point", async () => {
+    const data = freshDataDirectory();
+    const server = await connectStdioServer(
+      serverVariables(data.path, { ORCA_USER_DATA_PATH: store, ORCA_MCP_TARGETS: PROBE_NAME }),
+    );
+    try {
+      const result = await server.client.callTool({ name: "orca_targets", arguments: {} });
+      outputs.push({ exitCode: EXIT_SUCCESS, stdout: JSON.stringify(result), stderr: "" });
+
+      expect(result.structuredContent).toMatchObject({
+        targets: [
+          {
+            name: PROBE_NAME,
+            kind: "paired",
+            health: { healthy: true, orcaVersion: loadOrcaPin().version },
+          },
+        ],
+      });
+    } finally {
+      await server.close();
+      data.remove();
+    }
+  });
+
   it("removes it, leaving the store empty", async () => {
     const removed = await inStore(["pair", "remove", "--name", PROBE_NAME]);
     const listed = await inStore(["pair", "list", "--json"]);
@@ -215,7 +245,7 @@ describe("a pairing round trip in an Orca store of its own", () => {
     expect(printed.some((text) => offer.secrets.some((secret) => text.includes(secret)))).toBe(
       false,
     );
-    expect(outputs).toHaveLength(5);
+    expect(outputs).toHaveLength(6);
     expect(namesIn(runnerList.stdout)).toEqual([HARNESS_ENVIRONMENT_NAME]);
   });
 });
