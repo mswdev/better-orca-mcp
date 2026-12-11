@@ -1,17 +1,18 @@
 /**
  * Generates the operation catalog from Orca's own command registry at the pinned commit.
  *
- *   npm run catalog          writes src/catalog/generated/orca-cli-catalog.json
- *   npm run catalog:check    regenerates into a temporary directory and fails unless the result is
- *                            byte-identical to the committed file
+ *   npm run catalog          writes src/catalog/generated/orca-cli-catalog.json (CLI commands) and
+ *                            src/catalog/generated/orca-rpc-catalog.json (runtime methods)
+ *   npm run catalog:check    regenerates into a temporary directory and fails unless each result is
+ *                            byte-identical to its committed file
  *
  * The Orca checkout comes from scripts/fetch-orca-source (BETTER_ORCA_MCP_ORCA_SOURCE_DIR names an
  * existing one). The checkout is only read.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
-import { loadOrcaPin } from "../../src/config/orca-pin.js";
+import { basename, join } from "node:path";
+import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
 import { ensureOrcaCheckout, REPOSITORY_ROOT } from "../fetch-orca-source/orca-checkout.js";
 import {
   buildCatalogDocument,
@@ -28,9 +29,16 @@ import {
 } from "./local-only.js";
 import { assertNoMachinePaths } from "./machine-paths.js";
 import { loadOrcaModules, type OrcaModules } from "./orca-modules.js";
+import { buildMethodEntries } from "./rpc/method-entries.js";
+import { buildRpcCatalogDocument } from "./rpc/rpc-document.js";
+import { loadRpcRegistry } from "./rpc/rpc-registry.js";
 
-/** The committed catalog, relative to this repository. */
+/** The committed CLI catalog, relative to this repository. */
 export const CATALOG_FILE = join("src", "catalog", "generated", "orca-cli-catalog.json");
+/** The committed runtime-method catalog, relative to this repository. */
+export const RPC_CATALOG_FILE = join("src", "catalog", "generated", "orca-rpc-catalog.json");
+/** Where Orca's package imports (only `zod`) resolve from. */
+const NODE_MODULES = join(REPOSITORY_ROOT, "node_modules");
 /** The flag that compares instead of writing. */
 const CHECK_FLAG = "--check";
 
@@ -54,11 +62,15 @@ function findLocalOnly(modules: OrcaModules, read: (path: string) => string) {
   };
 }
 
-/** Generates the catalog's text from the pinned checkout. */
-async function generateCatalogText(): Promise<{ text: string; sourceDirectory: string }> {
-  const pin = loadOrcaPin();
-  const sourceDirectory = await ensureOrcaCheckout(pin);
-  const modules = await loadOrcaModules(sourceDirectory, join(REPOSITORY_ROOT, "node_modules"));
+/** One generated file: where it is committed and its fresh text. */
+interface GeneratedFile {
+  readonly file: string;
+  readonly text: string;
+}
+
+/** Generates the CLI catalog's text from the pinned checkout. */
+async function generateCatalogText(pin: OrcaPin, sourceDirectory: string): Promise<string> {
+  const modules = await loadOrcaModules(sourceDirectory, NODE_MODULES);
   const mismatches = findHandlerMismatches(modules);
   if (mismatches.length > 0) {
     throw new Error(`Specs and handlers disagree for ${mismatches.length} commands.`);
@@ -67,7 +79,14 @@ async function generateCatalogText(): Promise<{ text: string; sourceDirectory: s
   const { findings, preParserEntryPoints } = findLocalOnly(modules, read);
   const commands = buildCommandEntries(modules, findings);
   const document = buildCatalogDocument({ release: pin, modules, commands, preParserEntryPoints });
-  return { text: serializeCatalogDocument(document), sourceDirectory };
+  return serializeCatalogDocument(document);
+}
+
+/** Generates the runtime-method catalog's text from the pinned checkout. */
+async function generateRpcCatalogText(pin: OrcaPin, sourceDirectory: string): Promise<string> {
+  const registry = await loadRpcRegistry(sourceDirectory, NODE_MODULES);
+  const document = buildRpcCatalogDocument(pin, buildMethodEntries(registry));
+  return serializeCatalogDocument(document);
 }
 
 /** Every path that names this machine, with symbolic links resolved too. */
@@ -77,35 +96,49 @@ function machinePaths(sourceDirectory: string): string[] {
 }
 
 /** Writes the text to a fresh temporary directory and compares it with the committed file. */
-function checkAgainstCommitted(text: string): boolean {
+function matchesCommitted(generated: GeneratedFile): boolean {
   const directory = mkdtempSync(join(tmpdir(), "better-orca-mcp-catalog-"));
   try {
-    const regenerated = join(directory, "orca-cli-catalog.json");
-    writeFileSync(regenerated, text);
-    const committed = readFileSync(join(REPOSITORY_ROOT, CATALOG_FILE));
+    const regenerated = join(directory, basename(generated.file));
+    writeFileSync(regenerated, generated.text);
+    const committed = readFileSync(join(REPOSITORY_ROOT, generated.file));
     return readFileSync(regenerated).equals(committed);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-/** Generates, guards and then writes or checks the catalog. */
+/** Generates both catalogs and refuses either if it names this machine or holds an unlisted value. */
+async function generateGuarded(): Promise<GeneratedFile[]> {
+  const pin = loadOrcaPin();
+  const sourceDirectory = await ensureOrcaCheckout(pin);
+  const generated = [
+    { file: CATALOG_FILE, text: await generateCatalogText(pin, sourceDirectory) },
+    { file: RPC_CATALOG_FILE, text: await generateRpcCatalogText(pin, sourceDirectory) },
+  ];
+  const machine = { paths: machinePaths(sourceDirectory), userName: userInfo().username };
+  for (const { text } of generated) {
+    assertNoMachinePaths(text, machine);
+    assertOnlyExampleValues(text);
+  }
+  return generated;
+}
+
+/** Generates, guards and then writes or checks the catalogs. */
 async function main(argv: readonly string[]): Promise<void> {
-  const { text, sourceDirectory } = await generateCatalogText();
-  assertNoMachinePaths(text, {
-    paths: machinePaths(sourceDirectory),
-    userName: userInfo().username,
-  });
-  assertOnlyExampleValues(text);
+  const generated = await generateGuarded();
   if (!argv.includes(CHECK_FLAG)) {
-    writeFileSync(join(REPOSITORY_ROOT, CATALOG_FILE), text);
-    process.stdout.write(`Wrote ${CATALOG_FILE}\n`);
+    for (const { file, text } of generated) {
+      writeFileSync(join(REPOSITORY_ROOT, file), text);
+      process.stdout.write(`Wrote ${file}\n`);
+    }
     return;
   }
-  if (!checkAgainstCommitted(text)) {
-    throw new Error(`${CATALOG_FILE} is stale; run npm run catalog and commit the result.`);
+  const stale = generated.filter((output) => !matchesCommitted(output)).map(({ file }) => file);
+  if (stale.length > 0) {
+    throw new Error(`Stale: ${stale.join(", ")}; run npm run catalog and commit the result.`);
   }
-  process.stdout.write(`${CATALOG_FILE} is up to date\n`);
+  process.stdout.write(`Up to date: ${generated.map(({ file }) => file).join(", ")}\n`);
 }
 
 try {

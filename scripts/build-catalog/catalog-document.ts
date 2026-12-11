@@ -8,6 +8,7 @@ import {
   CatalogDocumentSchema,
   type CliCommandEntry,
   type PreParserEntryPoint,
+  type RpcCatalogDocument,
 } from "../../src/catalog/catalog-entry.js";
 import { compareCodeUnits } from "./command-entries.js";
 import type { OrcaModules } from "./orca-modules.js";
@@ -73,10 +74,10 @@ function globalFlags(modules: OrcaModules): CatalogDocument["cli"]["globalFlags"
  * Serializes a document. Keys keep the order the builders wrote them in, so the text depends
  * only on the data.
  *
- * @param document - A built document.
+ * @param document - A built document: the CLI catalog or the runtime-method catalog.
  * @returns Its JSON text, with a final newline.
  */
-export function serializeCatalogDocument(document: CatalogDocument): string {
+export function serializeCatalogDocument(document: CatalogDocument | RpcCatalogDocument): string {
   return `${JSON.stringify(document, null, JSON_INDENT)}\n`;
 }
 
