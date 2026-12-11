@@ -42,3 +42,42 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm run integration
+
+  # Builds the production image for linux/amd64 and linux/arm64 without pushing or loading it
+  # anywhere, then runs the image smoke test on the runner's own architecture. No registry
+  # login, no push and no secrets: the smoke test generates its own fake bearer token.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - name: Typecheck the image scripts
+        run: npx tsc -p docker
+      - name: Read the build arguments from package.json and orca-pin.json
+        id: build-args
+        run: |
+          {
+            echo "list<<BUILD_ARGS_END"
+            npx --no-install tsx docker/build-args.ts
+            echo "BUILD_ARGS_END"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - name: Build for linux/amd64 and linux/arm64 (not pushed)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: ${{ steps.build-args.outputs.list }}
+      - name: Smoke test on the runner's architecture
+        run: npm run image:smoke

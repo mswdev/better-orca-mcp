@@ -1,9 +1,14 @@
-# Build context allow-list: the harness images need only these.
+# Build context allow-list, shared by the production image (Dockerfile) and the integration
+# harness images (integration/Dockerfile). Everything is excluded unless listed below, so local
+# notes, .env files, git metadata, node_modules and build output never reach a build.
 *
 !package.json
 !package-lock.json
 !tsconfig.json
+!tsup.config.ts
 !vitest.integration.config.ts
 !orca-pin.json
+!LICENSE
 !src
 !integration
+!docker/healthcheck.mjs
