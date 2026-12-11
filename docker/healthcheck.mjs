@@ -3,7 +3,15 @@
 // It sends one `POST /mcp` without credentials over loopback. A server that requires
 // authentication must answer 401, which means "up and locked"; any other answer is unhealthy,
 // because a locked server that lets an anonymous request through is broken. In the explicit
-// unauthenticated mode (MCP_HTTP_ALLOW_UNAUTHENTICATED=true) any answer below 500 means "up".
+// unauthenticated mode (MCP_HTTP_ALLOW_UNAUTHENTICATED=true) a 2xx answer means "up", and so does
+// 401, because a configured bearer token overrides that mode. Every other status is unhealthy:
+// 403 means the server refused the request's Host, which a working probe never causes.
+//
+// The server answers only Host names on its allow-list (DNS-rebinding protection), whatever
+// address it binds: MCP_HTTP_ALLOWED_HOSTS when set, otherwise the loopback names and the host of
+// MCP_PUBLIC_URL. So the probe connects to loopback (or the bound address) but sends the first
+// listed name as Host, or a loopback name when no list is set.
+//
 // The request carries no credential, and the one line it prints (kept by Docker in the health
 // log) holds only the status or the connection error code. As in the server's own configuration,
 // an empty variable (NAME=) counts as unset.
@@ -16,7 +24,8 @@ const WILDCARD_ADDRESSES = new Set(["0.0.0.0", "::"]);
 /** Below Docker's own 5 s timeout, so the probe reports its own failure. */
 const PROBE_TIMEOUT_MS = 4000;
 const STATUS_UNAUTHORIZED = 401;
-const STATUS_SERVER_ERROR = 500;
+const STATUS_SUCCESS_MIN = 200;
+const STATUS_SUCCESS_MAX = 299;
 const EXIT_HEALTHY = 0;
 const EXIT_UNHEALTHY = 1;
 const PING_REQUEST = JSON.stringify({ jsonrpc: "2.0", id: "healthcheck", method: "ping" });
@@ -38,14 +47,14 @@ function readVariable(environment, name) {
  *
  * @param {number} status - HTTP status of the answer.
  * @param {NodeJS.ProcessEnv} environment - The server's environment.
- * @returns {boolean} True for 401, or for any status below 500 in unauthenticated mode.
+ * @returns {boolean} True for 401, or for a 2xx status in unauthenticated mode.
  */
 function isHealthyStatus(status, environment) {
   if (status === STATUS_UNAUTHORIZED) {
     return true;
   }
   const isOpen = readVariable(environment, "MCP_HTTP_ALLOW_UNAUTHENTICATED") === "true";
-  return isOpen && status < STATUS_SERVER_ERROR;
+  return isOpen && status >= STATUS_SUCCESS_MIN && status <= STATUS_SUCCESS_MAX;
 }
 
 /**
@@ -60,8 +69,9 @@ function connectAddress(environment) {
 }
 
 /**
- * The Host header to send. The server refuses Host values outside MCP_HTTP_ALLOWED_HOSTS
- * (DNS-rebinding protection), so the first allowed host is used when a list is set.
+ * The Host header to send: the first MCP_HTTP_ALLOWED_HOSTS entry, read as the server reads the
+ * list (comma-separated, trimmed, empty entries dropped, case-insensitive), or a loopback name,
+ * which the server always allows when no list is set.
  *
  * @param {NodeJS.ProcessEnv} environment - The server's environment.
  * @param {string} port - The port the server listens on.
@@ -70,13 +80,9 @@ function connectAddress(environment) {
 function hostHeader(environment, port) {
   const allowedHosts = (readVariable(environment, "MCP_HTTP_ALLOWED_HOSTS") ?? "")
     .split(",")
-    .map((entry) => entry.trim())
+    .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => entry.length > 0);
-  if (allowedHosts.length > 0) {
-    return allowedHosts[0];
-  }
-  const address = connectAddress(environment);
-  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`;
+  return allowedHosts[0] ?? `${LOOPBACK_ADDRESS}:${port}`;
 }
 
 /**

@@ -18,6 +18,8 @@ const CASES = [
   { name: "a locked server answering 403 is unhealthy", answer: 403, open: false, healthy: false },
   { name: "an open server answering 200 is healthy", answer: 200, open: true, healthy: true },
   { name: "an open server answering 401 is healthy", answer: 401, open: true, healthy: true },
+  { name: "an open server answering 403 is unhealthy", answer: 403, open: true, healthy: false },
+  { name: "an open server answering 405 is unhealthy", answer: 405, open: true, healthy: false },
   { name: "an open server answering 500 is unhealthy", answer: 500, open: true, healthy: false },
   {
     name: "empty MCP_HTTP_HOST and MCP_HTTP_PORT count as unset",
@@ -76,20 +78,26 @@ async function runCase(testCase) {
 }
 
 /**
- * Checks the request itself: POST /mcp, no credential, and the first allowed host as Host.
+ * Checks the request itself: POST /mcp, no credential, and the expected Host header. The server
+ * answers only Host names on its allow-list (403 otherwise), so the probe sends the first
+ * configured name, or a loopback name when no list is configured.
  *
+ * @param {Record<string, string>} variables - Server variables for this case.
+ * @param {string} expectedHost - The Host header the probe must send.
  * @returns {Promise<boolean>} True when the request was as expected.
  */
-async function runRequestShapeCase() {
+async function runRequestShapeCase(variables, expectedHost) {
   fake.status = STATUS_UNAUTHORIZED;
-  await runProbe({ MCP_HTTP_ALLOWED_HOSTS: " orca.example.com , localhost" });
+  await runProbe(variables);
   const request = fake.lastRequest;
   const passed =
     request?.method === "POST" &&
     request.url === "/mcp" &&
-    request.headers.host === "orca.example.com" &&
+    request.headers.host === expectedHost &&
     request.headers.authorization === undefined;
-  process.stdout.write(`${passed ? "ok" : "FAIL"} sends POST /mcp, no credential, allowed Host\n`);
+  process.stdout.write(
+    `${passed ? "ok" : "FAIL"} sends POST /mcp with no credential and Host ${expectedHost}\n`,
+  );
   return passed;
 }
 
@@ -97,6 +105,10 @@ const results = [];
 for (const testCase of CASES) {
   results.push(await runCase(testCase));
 }
-results.push(await runRequestShapeCase());
+const listedHosts = { MCP_HTTP_ALLOWED_HOSTS: " , Orca.Example.com , localhost" };
+results.push(await runRequestShapeCase(listedHosts, "orca.example.com"));
+const loopbackHost = `127.0.0.1:${FAKE_SERVER_PORT}`;
+results.push(await runRequestShapeCase({}, loopbackHost));
+results.push(await runRequestShapeCase({ MCP_HTTP_ALLOWED_HOSTS: " , " }, loopbackHost));
 server.close();
 process.exitCode = results.every(Boolean) ? 0 : EXIT_FAILED;
