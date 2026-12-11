@@ -8,9 +8,8 @@ import {
 import type { GatedFailureCode, GatedRefusal } from "../../policy/access/gated-call.js";
 import { CursorError } from "../../policy/access/item-pages.js";
 import { TargetListingError, UnknownTargetError } from "../../policy/access/target-resolution.js";
+import { toErrorMessage } from "../../policy/access/untrusted-text.js";
 import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../policy/gate.js";
-import { redactText } from "../../redaction.js";
-import { boundText } from "./untrusted-text.js";
 
 /**
  * The one error shape every tool returns, with `isError: true`. A tool reports a failure by
@@ -98,22 +97,8 @@ export const ToolErrorDetailsSchema = z.object({
   effect: z.enum(ACTION_EFFECTS).optional(),
 });
 
-/**
- * The longest error message a tool returns, in characters. Messages can quote Orca (already
- * redacted and cut by the backend) or what the client sent, so every one is bounded.
- */
-export const MAX_ERROR_MESSAGE_LENGTH = 512;
-
-/**
- * An error message as a tool returns it: strictly redacted, without control characters, and at
- * most {@link MAX_ERROR_MESSAGE_LENGTH} characters.
- *
- * @param message - The message.
- * @returns The message, safe and bounded.
- */
-export function toErrorMessage(message: string): string {
-  return boundText(redactText(message), MAX_ERROR_MESSAGE_LENGTH);
-}
+// Defined below the tools, so resources word their errors the same way.
+export { MAX_ERROR_MESSAGE_LENGTH, toErrorMessage } from "../../policy/access/untrusted-text.js";
 
 /** A failure a tool reports to its client. */
 export class ToolError extends Error {
