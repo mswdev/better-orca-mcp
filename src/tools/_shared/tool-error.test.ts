@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
 import {
+  AgentNotFoundError,
+  InvalidAgentReferenceError,
+} from "../../policy/access/agents/agent-resolution.js";
+import {
   describeExpectedFailure,
   MAX_ERROR_MESSAGE_LENGTH,
   ToolError,
@@ -89,6 +93,25 @@ describe("toolErrorFromRefusal", () => {
 });
 
 describe("describeExpectedFailure", () => {
+  it("describes a malformed agent reference as invalid arguments", () => {
+    expect(describeExpectedFailure(new InvalidAgentReferenceError())).toEqual({
+      code: "invalid_arguments",
+      message: new InvalidAgentReferenceError().message,
+      retryable: false,
+    });
+  });
+
+  it("describes an agent that is not found, naming only the target", () => {
+    const error = new AgentNotFoundError(ALPHA);
+
+    expect(describeExpectedFailure(error)).toEqual({
+      code: "agent_not_found",
+      message: error.message,
+      target: "alpha",
+      retryable: false,
+    });
+  });
+
   it("does not describe an unexpected error", () => {
     expect(describeExpectedFailure(new Error("boom"))).toBeUndefined();
     expect(describeExpectedFailure("boom")).toBeUndefined();

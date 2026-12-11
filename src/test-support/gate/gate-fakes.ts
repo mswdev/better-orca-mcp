@@ -201,3 +201,20 @@ export function manyWorktreesAnswer(count: number): Record<string, unknown> {
   }));
   return { ...recorded, worktrees, totalCount: count };
 }
+
+/**
+ * Answers each call by its command path (`agent list`, `worktree ps`, ...); a call to any other
+ * command fails the test.
+ *
+ * @param answers - One answer per command path.
+ * @returns The gate answer.
+ */
+export function answerByOperation(answers: Readonly<Record<string, GateAnswer>>): GateAnswer {
+  return (call) => {
+    const answer = answers[call.operation.name];
+    if (answer === undefined) {
+      throw new Error(`unexpected call: ${call.operation.name}`);
+    }
+    return answer(call);
+  };
+}
