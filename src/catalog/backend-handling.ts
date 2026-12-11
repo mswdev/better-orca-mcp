@@ -1,3 +1,4 @@
+import { findLocalPathFlags } from "./local-path-flags.js";
 import type { OperationClass } from "./operation.js";
 
 /**
@@ -85,6 +86,12 @@ function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string
   }
   if (hasPinnedFileFlag) {
     refusals.push("--file and --<name>-file on a paired target");
+  }
+  const localPathFlags = findLocalPathFlags(command).map((row) => `--${row.flag}`);
+  if (localPathFlags.length > 0) {
+    refusals.push(
+      `on a paired target, the flags that open a path on this server, also as positionals: ${localPathFlags.join(", ")}`,
+    );
   }
   for (const flag of COMMAND_OWNED_FLAG_NAMES[command] ?? []) {
     refusals.push(`--${flag}, which the server sets itself`);

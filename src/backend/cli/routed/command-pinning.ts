@@ -1,3 +1,5 @@
+import { findLocalPathUses } from "../../../catalog/arguments/local-path-uses.js";
+import { getCliCatalog } from "../../../catalog/cli-catalog.js";
 import type { TargetKind } from "../../../fleet/target.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
@@ -30,6 +32,8 @@ export const ORCHESTRATION_SENDER_LABEL = "better-orca-mcp";
 export interface PinningInput {
   /** Every command path Orca might dispatch (see `commandCandidates`). */
   readonly candidates: readonly string[];
+  /** The operation's words followed by the caller's positionals, as Orca reads them. */
+  readonly words: readonly string[];
   /** The caller's flags. */
   readonly flags: CliFlags;
   /** Whether the call goes to the local runtime or a paired one. */
@@ -109,6 +113,41 @@ function isFileFlag(name: string): boolean {
   return name === FILE_FLAG_NAME || name.endsWith(FILE_FLAG_SUFFIX);
 }
 
+/** Separates the words of a command path. */
+const WORD_SEPARATOR = " ";
+
+/**
+ * The local-path flags (`LOCAL_PATH_FLAGS` in the catalog) a call would use if Orca dispatched one
+ * candidate: the flags it passes, and the ones the words after the candidate's path fill as
+ * positionals. A candidate the catalog does not have uses none.
+ */
+function localPathUsesOf(candidate: string, input: PinningInput): string[] {
+  const command = getCliCatalog().findCommand(candidate);
+  if (command === undefined) {
+    return [];
+  }
+  const positionals = input.words.slice(candidate.split(WORD_SEPARATOR).length);
+  return findLocalPathUses(command, { positionals, flags: input.flags });
+}
+
+/**
+ * Refuses, on a paired target, a call that makes the CLI open a path on this machine: every flag
+ * of the catalog's local-path list, and every positional that fills one, checked against each
+ * command Orca might dispatch. The policy gate refuses the same calls first; this keeps the
+ * backend safe for any caller.
+ */
+function refuseLocalPathsOnPaired(input: PinningInput): PinningEffect {
+  if (input.targetKind !== "paired") {
+    return KEEP;
+  }
+  const opensLocalPath = input.candidates.some(
+    (candidate) => localPathUsesOf(candidate, input).length > 0,
+  );
+  return opensLocalPath
+    ? refuse("invalid_arguments", "This call opens a file on this server, not on the target.")
+    : KEEP;
+}
+
 const PINNING_ROWS: readonly PinningRow[] = [
   ...["mcp stdio-bridge", "agent-teams-tmux", "claude-teams"].map((command) => ({
     command,
@@ -175,6 +214,14 @@ const PINNING_ROWS: readonly PinningRow[] = [
       input.targetKind === "paired" && Object.keys(input.flags).some(isFileFlag)
         ? refuse("invalid_arguments", "File flags read this server's files; pass the text instead.")
         : KEEP,
+  },
+  {
+    command: EVERY_COMMAND,
+    source:
+      "LOCAL_PATH_FLAGS in src/catalog/local-path-flags.ts (each row's own source); normalizeCommandPositionals in src/cli/arguments/args.ts",
+    // Download, out, attach, path and dir flags open a path where the CLI runs, by flag or by
+    // the positional Orca maps onto them.
+    pin: refuseLocalPathsOnPaired,
   },
 ];
 

@@ -26,6 +26,7 @@ function input(
   const words = command.split(" ");
   return {
     candidates: words.map((_, index) => words.slice(0, index + 1).join(" ")),
+    words,
     flags,
     targetKind,
   };
@@ -144,5 +145,53 @@ describe("applyCommandPinning", () => {
 
   it("does not mistake a flag that merely contains 'file' for a file flag", () => {
     expect(outcome(input("worktree list", { profile: "x", "files-modified": true }))).toEqual([]);
+  });
+  it.each([
+    ["drive read", { out: "/path/to/data/doc.pdf" }],
+    ["gmail read", { download: "a.pdf" }],
+    ["gmail draft", { attach: "a.pdf" }],
+    ["plugin dev watch", { shot: "/path/to/data/shot.png" }],
+  ])(
+    "refuses %s with a local-path flag on a paired target, and allows it on local",
+    (command, flags) => {
+      expect(outcome(input(command, flags, "paired"))).toBe("invalid_arguments");
+      expect(outcome(input(command, flags, "local"))).toEqual([]);
+    },
+  );
+
+  it("refuses a positional that fills a local-path flag on a paired target", () => {
+    const words = ["drive", "upload", "report.pdf"];
+    const byPosition: PinningInput = {
+      candidates: ["drive", "drive upload"],
+      words,
+      flags: {},
+      targetKind: "paired",
+    };
+
+    expect(outcome(byPosition)).toBe("invalid_arguments");
+    expect(outcome({ ...byPosition, targetKind: "local" })).toEqual([]);
+  });
+
+  it("refuses a local-path positional reached through command words in the positionals", () => {
+    const viaPositionals: PinningInput = {
+      candidates: ["drive", "drive upload"],
+      words: ["drive", "upload", "report.pdf"],
+      flags: {},
+      targetKind: "paired",
+    };
+
+    expect(outcome({ ...viaPositionals, candidates: ["drive"] })).toEqual([]);
+    expect(outcome(viaPositionals)).toBe("invalid_arguments");
+  });
+
+  it("allows a command's other positionals and flags on a paired target", () => {
+    const read: PinningInput = {
+      candidates: ["drive", "drive read"],
+      words: ["drive", "read", "doc-ref"],
+      flags: { offset: "2" },
+      targetKind: "paired",
+    };
+
+    expect(outcome(read)).toEqual([]);
   });
 });

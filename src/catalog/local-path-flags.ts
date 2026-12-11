@@ -11,6 +11,10 @@
  * paths it only checks for existence when the target is this machine, and fixed temporary files
  * are not listed. A command reaches a flag as a positional too: Orca maps positionals to flags.
  *
+ * The policy gate refuses every row over HTTP and on a paired target, and raises a call that uses
+ * one to at least `exec` over stdio on the `local` target. The backend refuses every row on a paired
+ * target as well (`command-pinning.ts`).
+ *
  * Every row's `source` is relative to the Orca repository.
  */
 
@@ -287,10 +291,12 @@ export const LOCAL_PATH_FLAGS: readonly LocalPathFlag[] = [
 ];
 
 /**
- * True when the backend's pinning table already refuses the flag on a paired target: `--file` and
- * every `--<name>-file`. A copy of `isFileFlag` in `src/backend/cli/routed/command-pinning.ts`,
- * which the catalog cannot import (it sits below the backend); `local-path-flags.test.ts` keeps
- * the two in step.
+ * True when the backend's name rule refuses the flag on a paired target: `--file` and every
+ * `--<name>-file`, on every command, so that a file flag Orca adds after the pin is refused before
+ * it is reviewed. Beside that rule, the backend refuses every row of {@link LOCAL_PATH_FLAGS} on a
+ * paired target, by flag and by the positional that fills it. A copy of `isFileFlag` in
+ * `src/backend/cli/routed/command-pinning.ts`, which the catalog cannot import (it sits below the
+ * backend); `local-path-flags.test.ts` keeps the two in step.
  *
  * @param flag - A flag name without `--`.
  * @returns Whether the backend refuses it on a paired target.

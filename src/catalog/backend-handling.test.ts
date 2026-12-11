@@ -97,6 +97,7 @@ describe("describeBackendHandling", () => {
     ]);
     expect(handlingOf("jira create").refusedArguments).toEqual([
       "--file and --<name>-file on a paired target",
+      "on a paired target, the flags that open a path on this server, also as positionals: --body-file",
     ]);
     expect(handlingOf("status").refusedArguments).toEqual([]);
   });
