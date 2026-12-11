@@ -42,6 +42,7 @@ describe("mapCliFailure: recorded failures", () => {
     ["unknown-flag", "invalid_arguments", "invalid_argument"],
     ["agent-wait-bad-receipt", "invalid_arguments", "invalid_argument"],
     ["worktree-create-unknown-ssh-host", "invalid_arguments", "invalid_argument"],
+    ["environment-add-already-paired", "invalid_arguments", "invalid_argument"],
     ["worktree-list-local-unavailable", "target_unreachable", "runtime_unavailable"],
     ["terminal-read-stale-handle", "orca_error", "terminal_handle_stale"],
     ["orchestration-send-full-failure", "orca_error", "no_active_sender_terminal"],

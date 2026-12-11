@@ -3,7 +3,7 @@
  */
 import { Readable } from "node:stream";
 import type { BackendResult, OrcaBackend } from "../backend/backend.js";
-import type { NewPairing } from "../backend/cli/machine/machine-cli.js";
+import type { NewPairing, SavedPairing } from "../backend/cli/machine/machine-cli.js";
 import type { BackendRequest } from "../backend/request.js";
 import type { OperatorDependencies, PairingStore, TextSink } from "../cli/operator-context.js";
 import type { PairingCodeSource } from "../cli/pairing-code-input.js";
@@ -30,6 +30,8 @@ export class FakePairingStore implements PairingStore {
   readonly removed: string[] = [];
   /** An error every call throws, when set. */
   failure?: Error;
+  /** What the next `addEnvironment` reports Orca saved, when set; else the asked name, added. */
+  nextSave?: SavedPairing;
 
   /**
    * @param environments - The saved environments to start with.
@@ -43,10 +45,15 @@ export class FakePairingStore implements PairingStore {
   }
 
   /** {@inheritDoc PairingStore.addEnvironment} */
-  async addEnvironment(pairing: NewPairing): Promise<void> {
+  async addEnvironment(pairing: NewPairing): Promise<SavedPairing> {
     this.throwIfFailing();
     this.added.push(pairing);
-    this.environments.push({ id: `id-${pairing.name}`, name: pairing.name });
+    const saved = this.nextSave ?? {
+      environment: { id: `id-${pairing.name}`, name: pairing.name },
+      updatedExisting: false,
+    };
+    this.environments.push(saved.environment);
+    return saved;
   }
 
   /** {@inheritDoc PairingStore.removeEnvironment} */

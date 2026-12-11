@@ -1,9 +1,11 @@
+import type { SavedPairing } from "../backend/cli/machine/machine-cli.js";
 import { isValidTargetName, LOCAL_TARGET_NAME, type PairedTarget } from "../fleet/target.js";
 import {
   deriveTargetName,
   isEnvironmentId,
   type SavedEnvironment,
 } from "../fleet/target-naming.js";
+import { redactText } from "../redaction.js";
 import { OperatorUsageError, parseOperatorOptions, requireName } from "./operator-arguments.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, type OperatorDependencies } from "./operator-context.js";
 import { readPairingCode } from "./pairing-code-input.js";
@@ -15,11 +17,12 @@ const INVALID_NAME_MESSAGE =
 
 /**
  * `pair add --name <name>`: saves a pairing under a new target name, reading the one-time code
- * from standard input. The code is never printed or logged.
+ * from standard input. The code is never printed or logged. It reports what Orca saved: when
+ * Orca used another name or refreshed an existing pairing, it says so and fails.
  *
  * @param args - Arguments after `pair add`.
  * @param dependencies - Standard streams and the pairing store.
- * @returns The exit code.
+ * @returns Success when Orca saved a new pairing under the name; failure otherwise.
  * @throws OperatorUsageError for a bad command line or an invalid or taken name;
  *   PairingCodeInputError for unusable input; OrcaBackendError when Orca refuses the code.
  */
@@ -33,7 +36,11 @@ export async function pairAdd(
   }
   assertNameAvailable(await dependencies.pairings.listEnvironments(), name);
   const pairingCode = await readPairingCode(dependencies.stdin);
-  await dependencies.pairings.addEnvironment({ name, pairingCode });
+  const saved = await dependencies.pairings.addEnvironment({ name, pairingCode });
+  if (saved.updatedExisting || saved.environment.name !== name) {
+    dependencies.stderr.write(`${describeOtherSave(saved, name)}\n`);
+    return EXIT_FAILURE;
+  }
   dependencies.stdout.write(`Paired ${name}.\n`);
   return EXIT_SUCCESS;
 }
@@ -115,6 +122,15 @@ function assertNameAvailable(environments: readonly SavedEnvironment[], name: st
       `${name} is the id of a saved environment, which Orca would select instead; choose another name.`,
     );
   }
+}
+
+/** Says plainly what Orca saved instead of a new pairing under the asked name. */
+function describeOtherSave(saved: SavedPairing, name: string): string {
+  const used = `"${saved.environment.name}" (${saved.environment.id})`;
+  const message = saved.updatedExisting
+    ? `Orca refreshed its existing pairing with that server, saved as ${used}, instead of adding ${name}.`
+    : `Orca saved the pairing as ${used}, not ${name}.`;
+  return printable(redactText(`${message} No target named ${name} was added; see \`pair list\`.`));
 }
 
 /** True when a saved environment already has this name, or would make this target name. */

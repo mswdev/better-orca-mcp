@@ -30,10 +30,34 @@ export const MACHINE_QUEUE_KEY = ":machine";
 /** Query values of a pairing link at least this long are registered as secrets on their own. */
 const MIN_SECRET_VALUE_LENGTH = 8;
 
+/** An environment's id and name, as Orca's `environment` commands report them. */
+const EnvironmentSchema = z.object({ id: z.string(), name: z.string() });
+
 /** The part of `environment list --json` this path reads. Other fields are ignored. */
-const EnvironmentListSchema = z.object({
-  environments: z.array(z.object({ id: z.string(), name: z.string() })),
+const EnvironmentListSchema = z.object({ environments: z.array(EnvironmentSchema) });
+
+/**
+ * The part of `environment add --json` this path reads (`src/cli/hosts/environment.ts:53-68`,
+ * pinned release: `{ environment }`). `updatedExisting` is not in that answer; it is read in case
+ * a later Orca reports a refreshed pairing there.
+ */
+const EnvironmentAddSchema = z.object({
+  environment: EnvironmentSchema,
+  updatedExisting: z.boolean().optional(),
 });
+
+/** What Orca saved for a pairing code. */
+export interface SavedPairing {
+  /** The environment Orca saved the pairing in: its id and the name it is saved under. */
+  readonly environment: SavedEnvironment;
+  /**
+   * True when Orca refreshed an existing pairing with the same server instead of adding one
+   * (`updatedExisting` in `runtime-environment-store-operations.ts:89-105`). At the pinned
+   * release the CLI never does: it refuses a code for a server it already has
+   * (`runtime-environment-pairing-replace-guards.ts:56-57`).
+   */
+  readonly updatedExisting: boolean;
+}
 
 /** A pairing to save. */
 export interface NewPairing {
@@ -63,11 +87,7 @@ export class MachineCli {
   async listEnvironments(): Promise<readonly SavedEnvironment[]> {
     const context = machineContext("environment list");
     const result = await this.run(context, []);
-    const parsed = EnvironmentListSchema.safeParse(result);
-    if (!parsed.success) {
-      throw callError(context, "internal", "Orca listed its environments in an unexpected form.");
-    }
-    return parsed.data.environments;
+    return parseAnswer(EnvironmentListSchema, result, context).environments;
   }
 
   /**
@@ -76,9 +96,11 @@ export class MachineCli {
    * so the redactor removes it from anything that might echo it.
    *
    * @param pairing - The name and the pairing code.
-   * @throws Error when the name is not a usable target name; OrcaBackendError when Orca refuses.
+   * @returns What Orca saved: read it, because it may differ from what was asked.
+   * @throws Error when the name is not a usable target name; OrcaBackendError when Orca refuses
+   *   or answers in an unexpected form.
    */
-  async addEnvironment(pairing: NewPairing): Promise<void> {
+  async addEnvironment(pairing: NewPairing): Promise<SavedPairing> {
     const target = createPairedTarget({ name: pairing.name, environmentName: pairing.name });
     const context = machineContext("environment add", target.name);
     assertNoNul(pairing.pairingCode, context);
@@ -86,10 +108,12 @@ export class MachineCli {
     // Orca takes the code only as `--pairing-code <code>` (src/cli/specs/environment.ts:54-56), so
     // it is in this child's argument list for the moment the exchange takes. The code is single
     // use and its offer expires.
-    await this.run(context, [
+    const result = await this.run(context, [
       renderFlag("name", target.environmentName),
       renderFlag("pairing-code", pairing.pairingCode),
     ]);
+    const saved = parseAnswer(EnvironmentAddSchema, result, context);
+    return { environment: saved.environment, updatedExisting: saved.updatedExisting === true };
   }
 
   /**
@@ -113,6 +137,19 @@ export class MachineCli {
     });
     return outcome.result;
   }
+}
+
+/** Validates a command's result, refusing one in a form this path does not know. */
+function parseAnswer<Schema extends z.ZodType>(
+  schema: Schema,
+  result: unknown,
+  context: CallContext,
+): z.infer<Schema> {
+  const parsed = schema.safeParse(result);
+  if (!parsed.success) {
+    throw callError(context, "internal", "Orca answered in an unexpected form.");
+  }
+  return parsed.data;
 }
 
 /** The error context of a machine-scoped command. */

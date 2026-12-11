@@ -60,6 +60,40 @@ describe("pairAdd", () => {
     expect(setup.pairings.added).toEqual([]);
   });
 
+  it("fails and names the environment when Orca saved the pairing under another name", async () => {
+    const setup = fakeOperatorSetup({ stdin: pipedInput(FAKE_CODE) });
+    setup.pairings.nextSave = {
+      environment: { id: "id-9", name: "Other Name" },
+      updatedExisting: false,
+    };
+
+    const exitCode = await pairAdd(["--name", "build-server"], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_FAILURE);
+    expect(setup.stdout.text).toBe("");
+    expect(setup.stderr.text).toBe(
+      'Orca saved the pairing as "Other Name" (id-9), not build-server. No target named build-server was added; see `pair list`.\n',
+    );
+    expect(setup.stderr.text).not.toContain("fake-code");
+  });
+
+  it("fails and names the environment when Orca refreshed an existing pairing", async () => {
+    const setup = fakeOperatorSetup({ stdin: pipedInput(FAKE_CODE) });
+    setup.pairings.nextSave = {
+      environment: { id: "id-9", name: "older" },
+      updatedExisting: true,
+    };
+
+    const exitCode = await pairAdd(["--name", "build-server"], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_FAILURE);
+    expect(setup.stdout.text).toBe("");
+    expect(setup.stderr.text).toBe(
+      'Orca refreshed its existing pairing with that server, saved as "older" (id-9), instead of adding build-server. No target named build-server was added; see `pair list`.\n',
+    );
+    expect(setup.stderr.text).not.toContain("fake-code");
+  });
+
   it("refuses a missing name", async () => {
     const setup = fakeOperatorSetup();
 

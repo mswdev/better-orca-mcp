@@ -9,10 +9,15 @@ import { MACHINE_COMMANDS, MACHINE_QUEUE_KEY, MachineCli } from "./machine-cli.j
 const TIMEOUT_MS = 30_000;
 const FAKE_CODE = "orca://pair?code=fake-pairing-code-for-tests";
 
-/** The recorded `environment list` result. */
-function recordedEnvironmentList(): unknown {
-  const envelope = parseCliEnvelope(loadCliFixture("environment-list"));
+/** The `result` of a recorded successful run. */
+function recordedResult(fixture: "environment-list" | "environment-add"): unknown {
+  const envelope = parseCliEnvelope(loadCliFixture(fixture));
   return envelope.kind === "success" ? envelope.result : undefined;
+}
+
+/** A runner that answers the next run with the recorded `environment add` result. */
+function addingRunner(): FakeCommandRunner {
+  return new FakeCommandRunner().answer({ result: recordedResult("environment-add") });
 }
 
 afterEach(() => clearSecretValues());
@@ -23,7 +28,7 @@ describe("MachineCli", () => {
   });
 
   it("lists saved environments from the recorded output, with no routing flag", async () => {
-    const runner = new FakeCommandRunner().answer({ result: recordedEnvironmentList() });
+    const runner = new FakeCommandRunner().answer({ result: recordedResult("environment-list") });
 
     const environments = await new MachineCli(runner, TIMEOUT_MS).listEnvironments();
 
@@ -45,7 +50,7 @@ describe("MachineCli", () => {
   });
 
   it("adds a pairing with the code as one argument, and registers it as a secret", async () => {
-    const runner = new FakeCommandRunner();
+    const runner = addingRunner();
     const bareCode = "fake-bare-pairing-code-for-tests";
 
     await new MachineCli(runner, TIMEOUT_MS).addEnvironment({
@@ -65,7 +70,7 @@ describe("MachineCli", () => {
   });
 
   it("registers a pairing link's inner code too, so an echo of either form is redacted", async () => {
-    const runner = new FakeCommandRunner();
+    const runner = addingRunner();
 
     await new MachineCli(runner, TIMEOUT_MS).addEnvironment({
       name: "build-server",
@@ -77,6 +82,44 @@ describe("MachineCli", () => {
       `echoed ${REDACTED} and ${REDACTED}`,
     );
   });
+
+  it("reports what Orca saved, from the recorded answer", async () => {
+    const saved = await new MachineCli(addingRunner(), TIMEOUT_MS).addEnvironment({
+      name: "fixture-probe",
+      pairingCode: FAKE_CODE,
+    });
+
+    expect(saved).toEqual({
+      environment: { id: "00000000-0000-4000-8000-000000000001", name: "fixture-probe" },
+      updatedExisting: false,
+    });
+  });
+
+  it("reads updatedExisting when Orca reports a refreshed pairing", async () => {
+    const answer = { environment: { id: "id-1", name: "older-name" }, updatedExisting: true };
+    const runner = new FakeCommandRunner().answer({ result: answer });
+
+    const saved = await new MachineCli(runner, TIMEOUT_MS).addEnvironment({
+      name: "build-server",
+      pairingCode: FAKE_CODE,
+    });
+
+    expect(saved).toEqual(answer);
+  });
+
+  it.each([null, { environment: { id: "id-1" } }, { environment: {}, updatedExisting: "yes" }])(
+    "refuses the add answer %j",
+    async (result) => {
+      const runner = new FakeCommandRunner().answer({ result });
+
+      const failure = new MachineCli(runner, TIMEOUT_MS).addEnvironment({
+        name: "build-server",
+        pairingCode: FAKE_CODE,
+      });
+
+      await expect(failure).rejects.toMatchObject({ code: "internal" });
+    },
+  );
 
   it("refuses an invalid name or a NUL in the code before running", async () => {
     const runner = new FakeCommandRunner();

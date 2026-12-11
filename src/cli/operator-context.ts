@@ -1,5 +1,5 @@
 import type { OrcaBackend } from "../backend/backend.js";
-import type { NewPairing } from "../backend/cli/machine/machine-cli.js";
+import type { NewPairing, SavedPairing } from "../backend/cli/machine/machine-cli.js";
 import type { TargetInventory } from "../fleet/saved-target-registry.js";
 import type { TargetName } from "../fleet/target.js";
 import type { SavedEnvironment } from "../fleet/target-naming.js";
@@ -21,8 +21,8 @@ export interface TextSink {
 export interface PairingStore {
   /** Lists saved environments. */
   listEnvironments(): Promise<readonly SavedEnvironment[]>;
-  /** Saves a pairing from a one-time code. */
-  addEnvironment(pairing: NewPairing): Promise<void>;
+  /** Saves a pairing from a one-time code, returning what Orca saved. */
+  addEnvironment(pairing: NewPairing): Promise<SavedPairing>;
   /** Removes a paired target's saved environment. */
   removeEnvironment(target: { name: TargetName; environmentName: string }): Promise<void>;
 }
