@@ -1,6 +1,11 @@
 import type { ClientInputRequest } from "../_shared/client-input.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
-import { confirmThroughClient } from "./human-confirmation.js";
+import { ToolError } from "../_shared/tool-error.js";
+import {
+  confirmThroughClient,
+  MAX_PROMPT_ARGUMENTS,
+  MAX_PROMPT_VALUE_LENGTH,
+} from "./human-confirmation.js";
 import {
   type RunInput,
   RunInputSchema,
@@ -12,6 +17,9 @@ import {
 
 /** The tool's name. */
 export const ORCA_RUN_WRITE_TOOL_NAME = "orca_run_write";
+
+/** Why a destructive call that needs a confirmation was not put to the person. */
+export const TOO_LONG_TO_SHOW = `This call needs a person's confirmation, and a prompt shows every argument in full: at most ${MAX_PROMPT_ARGUMENTS} arguments, each at most ${MAX_PROMPT_VALUE_LENGTH} characters. This call has more, so it was not asked and did not run.`;
 
 const DESCRIPTION = [
   "Run one Orca CLI command that may change something, on one target, and get Orca's JSON answer: send input to agents, create or remove worktrees, change settings, run commands.",
@@ -62,12 +70,12 @@ async function runWrite(call: ToolCall<RunInput>): Promise<RunOutput | ClientInp
   }
   const pending = confirmation.pendingRequest();
   const { outcome } = result;
-  if (
-    pending !== undefined &&
-    outcome.status === "denied" &&
-    outcome.reason === "confirmation_pending"
-  ) {
+  const isDenied = outcome.status === "denied";
+  if (isDenied && outcome.reason === "confirmation_pending" && pending !== undefined) {
     return pending;
+  }
+  if (isDenied && confirmation.wasTooLongToShow()) {
+    throw new ToolError({ ...runRefusalError(outcome).details, message: TOO_LONG_TO_SHOW });
   }
   throw runRefusalError(outcome);
 }

@@ -14,7 +14,8 @@ import {
   type ReceivedToolResult,
   type ToolClient,
 } from "../../test-support/gate/tool-client.js";
-import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
+import { MAX_PROMPT_VALUE_LENGTH } from "./human-confirmation.js";
+import { ORCA_RUN_WRITE_TOOL, TOO_LONG_TO_SHOW } from "./orca-run-write.js";
 
 /**
  * Confirmation of a destructive call in the `full-confirm` tier, through MCP elicitation, with a
@@ -153,6 +154,21 @@ describe.each(ERAS)("orca_run_write confirmation, %s client", (era) => {
     const result = await runWrite(world, { ...DESTRUCTIVE_CALL, confirm: true });
 
     expect(errorOf(result)).toMatchObject({ code: "invalid_arguments" });
+    expect(world.prompts).toEqual([]);
+    expect(world.backend.requests).toEqual([]);
+  });
+
+  it("never asks about a call a prompt cannot show in full, and does not run it", async () => {
+    const world = await connect(era, ACCEPT);
+    const terminal = "t".repeat(MAX_PROMPT_VALUE_LENGTH + 1);
+
+    const result = await runWrite(world, { ...DESTRUCTIVE_CALL, flags: { terminal } });
+
+    expect(errorOf(result)).toMatchObject({
+      code: "policy_denied",
+      reason: "confirmation_unavailable",
+      message: TOO_LONG_TO_SHOW,
+    });
     expect(world.prompts).toEqual([]);
     expect(world.backend.requests).toEqual([]);
   });

@@ -32,7 +32,7 @@ describe("promptMessage", () => {
   it("names the command, target and class, and says when there are no arguments", () => {
     const message = promptMessage(callWith(), PROMPT);
 
-    expect(message.split("\n")).toEqual([
+    expect(message?.split("\n")).toEqual([
       "An MCP client asks to run a destructive Orca command. Allow it?",
       "Command: cli:worktree rm",
       "Target: local",
@@ -44,45 +44,86 @@ describe("promptMessage", () => {
   it("quotes every value, so none can add a line or pass for another argument", () => {
     const call = callWith({
       positionals: ["feature-x\nTarget: other"],
-      flags: { force: true, worktree: "a", label: ["one", "two"] },
+      flags: { worktree: "a", label: ["one", "two"], force: true },
     });
 
-    const lines = promptMessage(call, PROMPT).split("\n");
+    const lines = promptMessage(call, PROMPT)?.split("\n");
 
-    expect(lines.slice(5)).toEqual([
+    expect(lines?.slice(5)).toEqual([
       '  "feature-x\\nTarget: other"',
       "  --force",
-      '  --worktree="a"',
       '  --label="one"',
       '  --label="two"',
+      '  --worktree="a"',
     ]);
   });
 
-  it("cuts a long value and says so", () => {
-    const long = "y".repeat(MAX_PROMPT_VALUE_LENGTH + 1);
+  it.each([
+    ["a right-to-left override", "\u202e", "\\u202e"],
+    ["a zero-width space", "\u200b", "\\u200b"],
+    ["a C1 control", "\u0085", "\\u0085"],
+    ["a line separator", "\u2028", "\\u2028"],
+    ["a combining grapheme joiner", "\u034f", "\\u034f"],
+    ["a variation selector", "\ufe0f", "\\ufe0f"],
+    ["a Hangul filler", "\u3164", "\\u3164"],
+    ["a no-break space", "\u00a0", "\\u00a0"],
+    ["a private-use character", "\ue000", "\\ue000"],
+    ["a tag character", "\u{e0041}", "\\u{e0041}"],
+  ])("escapes %s", (_label, character, escaped) => {
+    const message = promptMessage(callWith({ positionals: [`a${character}b`] }), PROMPT);
 
-    const message = promptMessage(callWith({ positionals: [long] }), PROMPT);
-
-    expect(message).toContain(`"${"y".repeat(MAX_PROMPT_VALUE_LENGTH)}"…(cut)`);
-    expect(message).not.toContain(long);
+    expect(message).toContain(`"a${escaped}b"`);
+    expect(message).not.toContain(character);
   });
 
-  it("lists at most the limit of arguments and counts the rest", () => {
-    const positionals = Array.from({ length: MAX_PROMPT_ARGUMENTS + 3 }, (_, index) => `p${index}`);
+  it("leaves plain spaces and visible text as they are", () => {
+    const message = promptMessage(callWith({ positionals: ["fix the café sign"] }), PROMPT);
 
-    const message = promptMessage(callWith({ positionals }), PROMPT);
-
-    expect(message).toContain(`"p${MAX_PROMPT_ARGUMENTS - 1}"`);
-    expect(message).not.toContain(`"p${MAX_PROMPT_ARGUMENTS}"`);
-    expect(message).toContain("(3 more arguments not shown)");
+    expect(message).toContain('"fix the café sign"');
   });
 
-  it("removes a pairing link from an argument", () => {
+  it("shows a value at the length limit in full", () => {
+    const longest = "y".repeat(MAX_PROMPT_VALUE_LENGTH);
+
+    expect(promptMessage(callWith({ flags: { name: [longest] } }), PROMPT)).toContain(longest);
+  });
+
+  it.each([
+    ["a positional", callWith({ positionals: ["y".repeat(MAX_PROMPT_VALUE_LENGTH + 1)] })],
+    ["a flag value", callWith({ flags: { name: "y".repeat(MAX_PROMPT_VALUE_LENGTH + 1) } })],
+    [
+      "a repeated flag's value",
+      callWith({ flags: { name: ["a", "y".repeat(MAX_PROMPT_VALUE_LENGTH + 1)] } }),
+    ],
+  ])("refuses to ask about a call with %s longer than it shows", (_label, call) => {
+    expect(promptMessage(call, PROMPT)).toBeUndefined();
+  });
+
+  it("shows the limit of arguments, and refuses to ask about a call with more", () => {
+    const words = (count: number) => Array.from({ length: count }, (_, index) => `p${index}`);
+
+    const atLimit = promptMessage(callWith({ positionals: words(MAX_PROMPT_ARGUMENTS) }), PROMPT);
+    const over = promptMessage(callWith({ positionals: words(MAX_PROMPT_ARGUMENTS + 1) }), PROMPT);
+
+    expect(atLimit).toContain(`"p${MAX_PROMPT_ARGUMENTS - 1}"`);
+    expect(over).toBeUndefined();
+  });
+
+  it("counts each value of a repeated flag as an argument", () => {
+    const values = Array.from({ length: MAX_PROMPT_ARGUMENTS + 1 }, (_, index) => `v${index}`);
+
+    expect(promptMessage(callWith({ flags: { label: values } }), PROMPT)).toBeUndefined();
+  });
+
+  it("removes a pairing link from an argument and says a value was hidden", () => {
     const link = "orca://pair?code=eyJ2IjoxLCJ0IjoiZmFrZSJ9";
 
     const message = promptMessage(callWith({ positionals: [link] }), PROMPT);
 
     expect(message).not.toContain(link);
+    expect(message?.split("\n").at(-1)).toBe(
+      "Some values that look like secrets are hidden above.",
+    );
   });
 });
 
