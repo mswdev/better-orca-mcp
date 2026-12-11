@@ -723,8 +723,19 @@ describe("redactValue", () => {
 });
 
 describe("redaction time on large inputs", () => {
-  /** Time limit per input: linear runs take milliseconds; a quadratic run takes minutes. */
-  const TIME_LIMIT_MS = 2_000;
+  /**
+   * Limit on the CPU time this thread spends redacting one input at one level. It measures the
+   * thread's own CPU time (`process.threadCpuUsage`, which leaves out V8's helper threads), not
+   * wall-clock time, because CPU time ignores the other work on the machine: with eight full test
+   * suites running at once, the wall-clock time of these runs rose up to a hundredfold (past 3 s),
+   * while the CPU time of every run longer than a few milliseconds rose at most 1.5-fold (worst
+   * 231 ms). The slowest inputs cost twice as much at twice the size; one quadratic pattern tried
+   * here took 8 to 16 s of CPU, so the limit still separates the two by far. The growth between
+   * sizes is not checked as well: the CPU time of runs under a millisecond varies up to threefold
+   * under load, so a ratio would flake where the absolute limit does not.
+   */
+  const CPU_TIME_LIMIT_MS = 2_000;
+  const MICROSECONDS_PER_MILLISECOND = 1_000;
   const ONE_MEGABYTE = 1_000_000;
   const FIVE_MEGABYTES = 5_000_000;
 
@@ -758,13 +769,19 @@ describe("redaction time on large inputs", () => {
       "many short cursors",
       `${base64urlJson({ i: "i", g: 1, o: 2, k: "k" })} `.repeat(ONE_MEGABYTE / 40),
     ],
-  ])("handles %s within the time limit at both levels", (_name, text) => {
+  ])("handles %s within the CPU-time limit at both levels", (_name, text) => {
     for (const redact of [redactText, redactContentText]) {
-      const started = performance.now();
+      const before = process.threadCpuUsage();
 
       redact(text);
 
-      expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
+      expect(threadCpuMillisecondsSince(before)).toBeLessThan(CPU_TIME_LIMIT_MS);
     }
   });
+
+  /** The user and system CPU time this thread has used since `before`, in milliseconds. */
+  function threadCpuMillisecondsSince(before: NodeJS.CpuUsage): number {
+    const used = process.threadCpuUsage(before);
+    return (used.user + used.system) / MICROSECONDS_PER_MILLISECOND;
+  }
 });
