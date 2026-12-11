@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
 import { getCliCatalog } from "../cli-catalog.js";
 import {
   DEFAULT_SEARCH_LIMIT,
@@ -20,9 +21,54 @@ describe("searchCommands", () => {
 
     expect(first).toEqual({
       name: "worktree list",
+      surface: "cli",
       summary: "List Orca-managed worktrees",
       operationClass: "read",
     });
+  });
+
+  it("leaves runtime methods out unless asked for", () => {
+    const results = searchCommands("show git blame for a file", { limit: MAX_SEARCH_LIMIT });
+
+    expect(results.every((result) => result.surface === "cli")).toBe(true);
+  });
+
+  it("finds a runtime method, with the reason for its class as its summary", () => {
+    const results = searchCommands("git blame", { includeMethods: true, limit: 3 });
+
+    const blame = results.find((result) => result.name === "git.blame");
+    expect(blame).toEqual({
+      name: "git.blame",
+      surface: "rpc",
+      summary: "Shows blame for a file in a worktree.",
+      operationClass: "read",
+    });
+  });
+
+  it("ranks a method only methods match first", () => {
+    const [first] = searchCommands("blame", { includeMethods: true });
+
+    expect(first).toMatchObject({ name: "git.blame", surface: "rpc" });
+  });
+
+  it("keeps the best command first, above the method named like it", () => {
+    const results = searchCommands("worktree show", {
+      includeMethods: true,
+      limit: MAX_SEARCH_LIMIT,
+    });
+
+    const order = results.map((result) => `${result.surface}:${result.name}`);
+    expect(order[0]).toBe("cli:worktree show");
+    expect(order.indexOf("rpc:worktree.show")).toBeGreaterThan(0);
+  });
+
+  it("finds an unclassified method, with an empty summary and no class", () => {
+    const pending = PENDING_RPC_METHODS.find((name) => name.startsWith("browser.")) ?? "";
+
+    const results = searchCommands(pending, { includeMethods: true, limit: MAX_SEARCH_LIMIT });
+
+    const found = results.find((result) => result.name === pending);
+    expect(found).toMatchObject({ surface: "rpc", summary: "", operationClass: undefined });
   });
 
   it("finds a command by one of its aliases", () => {
@@ -69,7 +115,9 @@ describe("searchCommands", () => {
     const bridge = searchCommands("mcp stdio bridge", { includeRefused: true, limit: 1 });
     const teams = searchCommands("claude teams", { includeRefused: true, limit: 1 });
 
-    expect(bridge).toEqual([{ name: "mcp stdio-bridge", summary: "", operationClass: "self" }]);
+    expect(bridge).toEqual([
+      { name: "mcp stdio-bridge", surface: "cli", summary: "", operationClass: "self" },
+    ]);
     expect(teams.map((result) => result.name)).toEqual(["claude-teams"]);
   });
 
@@ -101,11 +149,26 @@ describe("findCommands", () => {
     expect(all.length).toBeGreaterThan(DEFAULT_SEARCH_LIMIT);
     expect(all.slice(0, DEFAULT_SEARCH_LIMIT)).toEqual(searchCommands("worktree"));
   });
+
+  it("lists the runtime methods after the commands, each in name order, when asked", () => {
+    const listed = findCommands(undefined, { includeMethods: true });
+
+    const methods = listed.filter((entry) => entry.surface === "rpc").map((entry) => entry.name);
+    const firstMethod = listed.findIndex((entry) => entry.surface === "rpc");
+    expect(listed.slice(firstMethod).every((entry) => entry.surface === "rpc")).toBe(true);
+    expect(methods).toEqual([...methods].sort((left, right) => left.localeCompare(right)));
+    expect(methods).toEqual(expect.arrayContaining(["git.diff", ...PENDING_RPC_METHODS]));
+  });
 });
 
 describe("toCommandListing", () => {
   it("gives the address, summary and class", () => {
-    const result = { name: "worktree list", summary: "List", operationClass: "read" as const };
+    const result = {
+      name: "worktree list",
+      surface: "cli" as const,
+      summary: "List",
+      operationClass: "read" as const,
+    };
 
     expect(toCommandListing(result)).toEqual({
       operation: "cli:worktree list",
@@ -115,8 +178,24 @@ describe("toCommandListing", () => {
   });
 
   it("gives null for an unclassified command", () => {
-    const result = { name: "worktree list", summary: "", operationClass: undefined };
+    const result = {
+      name: "worktree list",
+      surface: "cli" as const,
+      summary: "",
+      operationClass: undefined,
+    };
 
     expect(toCommandListing(result).operationClass).toBeNull();
+  });
+
+  it("gives a runtime method its rpc address", () => {
+    const result = {
+      name: "git.diff",
+      surface: "rpc" as const,
+      summary: "",
+      operationClass: undefined,
+    };
+
+    expect(toCommandListing(result).operation).toBe("rpc:git.diff");
   });
 });
