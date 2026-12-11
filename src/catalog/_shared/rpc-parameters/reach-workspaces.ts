@@ -100,9 +100,19 @@ export const RPC_WORKSPACE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a command the runtime runs, now or when it starts the terminal or server",
     source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:30",
   }),
+  selectorReach("project.update", "updates.config.mcpServers{}.url", {
+    selector: "third-party",
+    detail: "stored; an MCP server the project's agents connect to",
+    source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:30",
+  }),
   valueReach("project.update", "updates.config.secretConnectors.onepassword", {
     kind: "secret",
     detail: "1Password connector settings the runtime later uses to resolve secrets",
+    source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:30",
+  }),
+  selectorReach("project.update", "updates.localWindowsRuntimePreference.distro", {
+    selector: "record",
+    detail: "stored; the WSL distro the project prefers",
     source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:30",
   }),
   selectorReach("project.update", "updates.members[].gitRemoteIdentity.remoteName", {
@@ -192,6 +202,11 @@ export const RPC_WORKSPACE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "the Git host the project's provider identity names",
     source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:73",
   }),
+  selectorReach("projectHostSetup.clone", "url", {
+    selector: "third-party",
+    detail: "any Git URL the runtime clones from; the caller chooses the endpoint",
+    source: "src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:73",
+  }),
   selectorReach("projectHostSetup.create", "hostId", {
     selector: "other-machine",
     detail: "a saved SSH connection or execution host the call acts on",
@@ -262,14 +277,29 @@ export const RPC_WORKSPACE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     source: "src/main/runtime/rpc/methods/projects/repo.ts:162",
   }),
+  selectorReach("repo.checkCloneTarget", "url", {
+    selector: "third-party",
+    detail: "a Git URL whose clone target is checked",
+    source: "src/main/runtime/rpc/methods/projects/repo.ts:162",
+  }),
   pathReach("repo.clone", "destination", {
     access: "write",
     scope: "host",
     source: "src/main/runtime/rpc/methods/projects/repo.ts:145",
   }),
+  selectorReach("repo.clone", "url", {
+    selector: "third-party",
+    detail: "any Git URL the runtime clones from; the caller chooses the endpoint",
+    source: "src/main/runtime/rpc/methods/projects/repo.ts:145",
+  }),
   pathReach("repo.cloneCancellable", "destination", {
     access: "write",
     scope: "host",
+    source: "src/main/runtime/rpc/methods/projects/repo-clone-cancel-methods.ts:11",
+  }),
+  selectorReach("repo.cloneCancellable", "url", {
+    selector: "third-party",
+    detail: "any Git URL the runtime clones from; the caller chooses the endpoint",
     source: "src/main/runtime/rpc/methods/projects/repo-clone-cancel-methods.ts:11",
   }),
   pathReach("repo.create", "parentPath", {

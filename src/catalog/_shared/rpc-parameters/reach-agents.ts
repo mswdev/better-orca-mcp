@@ -176,6 +176,11 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a file the started agent resumes from",
     source: "src/main/runtime/rpc/methods/agent-launch/agent-launch.ts:240",
   }),
+  selectorReach("agentHooks.prepareCodexForWslPane", "wslDistro", {
+    selector: "other-machine",
+    detail: "a WSL distro on the runtime's machine, which the call can start",
+    source: "src/main/runtime/rpc/methods/agent-hooks/agent-hooks.ts:8",
+  }),
   pathReach("agentSession.create", "accountHome.path", {
     access: "run-in",
     scope: "host",
@@ -187,6 +192,12 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail:
       "a host file handed to the chat's agent as an attachment; whether Orca limits it to its attachment store was not traced",
+    source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:123",
+  }),
+  selectorReach("agentSession.create", "firstMessage.body.blocks[].url", {
+    selector: "third-party",
+    detail:
+      "an image the message carries, as a data URL or a link; whether the runtime fetches a remote one was not traced",
     source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:123",
   }),
   pathReach("agentSession.create", "firstMessage.body.skills[].path", {
@@ -201,6 +212,11 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a saved SSH connection or execution host the call acts on",
     source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:123",
   }),
+  selectorReach("agentSession.create", "location.wslDistro", {
+    selector: "other-machine",
+    detail: "a WSL distro on the runtime's machine, which the call can start",
+    source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:123",
+  }),
   pathReach("agentSession.ensure", "accountHome.path", {
     access: "run-in",
     scope: "host",
@@ -211,6 +227,16 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     selector: "other-machine",
     detail: "a saved SSH connection or execution host the call acts on",
     source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:133",
+  }),
+  selectorReach("agentSession.ensure", "location.wslDistro", {
+    selector: "other-machine",
+    detail: "a WSL distro on the runtime's machine, which the call can start",
+    source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:133",
+  }),
+  valueReach("agentSession.mcp", "operation.callbackUrl", {
+    kind: "secret",
+    detail: "an MCP server's OAuth callback URL, which carries the authorization code",
+    source: "src/shared/agent-session/options/protocol/agent-session-mcp.ts:38",
   }),
   valueReach("agentSession.modelCatalog", "relist", {
     kind: "switch",
@@ -230,6 +256,13 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail:
       "a host file handed to the chat's agent as an attachment; whether Orca limits it to its attachment store was not traced",
+    source:
+      "src/main/runtime/rpc/methods/structured-sessions/conversation/structured-agent-session-queued-methods.ts:31",
+  }),
+  selectorReach("agentSession.queuedMessageUpdate", "images[].url", {
+    selector: "third-party",
+    detail:
+      "an image the message carries, as a data URL or a link; whether the runtime fetches a remote one was not traced",
     source:
       "src/main/runtime/rpc/methods/structured-sessions/conversation/structured-agent-session-queued-methods.ts:31",
   }),
@@ -257,6 +290,12 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail:
       "a host file handed to the chat's agent as an attachment; whether Orca limits it to its attachment store was not traced",
+    source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:140",
+  }),
+  selectorReach("agentSession.send", "body.blocks[].url", {
+    selector: "third-party",
+    detail:
+      "an image the message carries, as a data URL or a link; whether the runtime fetches a remote one was not traced",
     source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:140",
   }),
   pathReach("agentSession.send", "body.skills[].path", {

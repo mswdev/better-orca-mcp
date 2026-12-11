@@ -194,7 +194,9 @@ describe("argument rules", () => {
 
   it("give every read row a rule, so no flag of a read command is trusted by default", () => {
     // Runtime-method rows carry no rule: a method is classed at the strictest class its parameters
-    // allow, and the parameter-reach table reviews every switch of a read method instead.
+    // allow. The parameter-reach table reviews every switch of a read method and every parameter
+    // whose name says it selects, names a path, carries a secret or names a command; other
+    // parameters (ids, cursors, limits, queries) are not reviewed one by one.
     const readRows = CLASSIFICATION_TABLE.filter(
       (row) => row.operationClass === "read" && row.operation.startsWith("cli:"),
     );

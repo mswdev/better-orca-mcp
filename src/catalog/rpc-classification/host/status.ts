@@ -51,9 +51,14 @@ export const RPC_STATUS_ROWS: readonly ClassificationEntry[] = [
       "Lists the agents installed on a workspace's host; it refuses to start a stopped WSL distro.",
     source: rpcSource("preflight/preflight.ts:43", "preflight/preflight-workspace-target.ts:11"),
   }),
-  entry("rpc:preflight.refreshAgents", "read", {
-    reason: "Re-detects installed agents on a workspace's host and refreshes the cached list.",
-    source: rpcSource("preflight/preflight.ts:97"),
+  entry("rpc:preflight.refreshAgents", "write", {
+    reason:
+      "Re-detects installed agents on a workspace's host and refreshes the cached list; with `userInitiated` it also drops running model listings and marks every model catalog stale, so the next reads start agent CLIs again.",
+    source: rpcSource(
+      "preflight/preflight.ts:97",
+      "src/main/preflight/workspace-agent-detection.ts:226",
+      "src/main/native-chat/agent-model-catalog/agent-model-catalog-inputs.ts:109",
+    ),
   }),
   entry("rpc:runtime.automaticWork.resume", "exec", {
     reason: "Resumes the host's paused automatic work, which runs automations and their agents.",
