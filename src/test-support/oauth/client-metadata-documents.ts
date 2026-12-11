@@ -19,6 +19,12 @@ export const NARROW_SCOPE_CLIENT_ID = `${BASE}/narrow-scope-client.json`;
 export const NO_TIER_CLIENT_ID = `${BASE}/no-tier-client.json`;
 /** A client that only authenticates with a signed JWT, which this server does not offer. */
 export const JWT_ONLY_CLIENT_ID = `${BASE}/jwt-only-client.json`;
+/**
+ * A hosted client with every field of ChatGPT's document (as published on 2026-12-10, hosts
+ * replaced): it prefers a signed JWT in the older singular field, also offers `none` in the list,
+ * names a signing algorithm, and lists a grant type this server does not offer.
+ */
+export const JWT_PREFERRING_CLIENT_ID = `${BASE}/jwt-preferring-client.json`;
 /** A client whose only redirect URI is outside the allow-list. */
 export const DISALLOWED_REDIRECT_CLIENT_ID = `${BASE}/disallowed-redirect-client.json`;
 /** A client whose name tries to inject markup and control characters. */
@@ -75,6 +81,25 @@ const DOCUMENTS: ReadonlyMap<string, Record<string, unknown>> = new Map<
       redirect_uris: LOOPBACK_REDIRECTS,
       ...PUBLIC_CLIENT,
       token_endpoint_auth_method: "private_key_jwt",
+      jwks_uri: `${BASE}/jwks.json`,
+    },
+  ],
+  [
+    JWT_PREFERRING_CLIENT_ID,
+    {
+      client_name: "JWT-preferring client",
+      client_uri: `https://${CLIENT_METADATA_HOST}/`,
+      logo_uri: "https://static.example.com/logo.png",
+      redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+      grant_types: [
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      ],
+      response_types: ["code"],
+      token_endpoint_auth_method: "private_key_jwt",
+      token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+      token_endpoint_auth_signing_alg: "RS256",
       jwks_uri: `${BASE}/jwks.json`,
     },
   ],
