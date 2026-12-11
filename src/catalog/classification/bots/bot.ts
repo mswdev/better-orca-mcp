@@ -157,9 +157,11 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
     reason: "Signs one of a bot's tools in to its service (bots.tools.signIn.start).",
     source: "src/cli/specs/bot.ts:221; src/cli/bots/bot-tools.ts",
   }),
-  entry("cli:bot tools rm", "write", {
-    reason: "Removes a tool from a bot; it can be added again (bots.tools.remove).",
-    source: "src/cli/specs/bot.ts:214; src/cli/bots/bot-tools.ts",
+  entry("cli:bot tools rm", "destructive", {
+    reason:
+      "Removes a tool from a bot and signs it out, deleting its stored sign-in, which only a person can redo (bots.tools.remove).",
+    source:
+      "src/cli/specs/bot.ts:214; src/main/runtime/rpc/methods/bots-tools.ts:263; src/main/bots/bot-tools-removal.ts:27",
   }),
   entry("cli:bot work forget", "write", {
     reason:

@@ -45,7 +45,9 @@ import type { ClassificationEntry } from "./classification-row.js";
  *   and driving a browser, an emulator or the desktop.
  * - `message`: messaging an existing agent. A command that consumes or rebinds another agent's
  *   mail, or answers for it, is not `read` and not `message`; it is `write`.
- * - `destructive`: no way back: what it removes, ends or sends cannot be restored or recalled.
+ * - `destructive`: no way back: what it removes, ends or sends cannot be restored or recalled. That
+ *   includes any command that removes a stored sign-in, credential, token or saved data, whatever
+ *   else it does: only a person can sign in again, and lost data cannot be brought back.
  * - `admin`: accounts, credentials, pairings, settings, skills and host administration.
  * - `self`: a command that acts on the machine running this server whatever target is named:
  *   every command Orca's `ignoresRemoteSelection` lists, the entry points Orca runs before its

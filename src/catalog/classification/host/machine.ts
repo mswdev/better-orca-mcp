@@ -12,10 +12,10 @@ export const MACHINE_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/specs/diagnostics.ts:6; src/cli/diagnostics/diagnostics.ts; src/main/runtime/rpc/methods/host-management/diagnostics.ts:6",
   }),
-  self("cli:open", {
-    reason: "Launches the Orca desktop app on this machine.",
-    source:
-      "src/cli/specs/core.ts:14; src/cli/runtime/client.ts:307 (openOrca launches the local app)",
+  entry("cli:open", "exec", {
+    reason:
+      "On the local target it launches or wakes the Orca desktop app (desktop.openWindowInBackground); on a paired target it only reports status.",
+    source: "src/cli/specs/core.ts:14; src/cli/runtime/client.ts:307",
   }),
   self("cli:profile state exports", {
     reason: "Lists this machine's profile backups.",
@@ -26,9 +26,11 @@ export const MACHINE_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/dispatch/remote-selection-scope.ts:19; src/cli/specs/profile-state.ts:12 (destructive)",
   }),
-  self("cli:skills get", {
-    reason: "Prints a skill guide bundled with this machine's CLI.",
-    source: "src/cli/specs/skills.ts:57; src/cli/skills/skill-guide-get.ts:137",
+  entry("cli:skills get", "read", {
+    reason:
+      "Prints a skill guide bundled with the CLI, reading the target's sharing settings to choose its sections (settings.get).",
+    source:
+      "src/cli/specs/skills.ts:57; src/cli/skills/skill-guide-get.ts:137; src/cli/skills/skill-guide-host-gate.ts:23",
   }),
   self("cli:skills install", {
     reason: "Writes skills into this machine's agent folders.",
@@ -39,17 +41,17 @@ export const MACHINE_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/specs/skills.ts:15; src/cli/skills/skill-sharing.ts:40 (rejectForwardedSkillFilesystem)",
   }),
-  self("cli:skills list", {
-    reason: "Lists the skill guides bundled with this machine's CLI.",
-    source:
-      "src/cli/specs/skills.ts:46; src/cli/skills/skills.ts:8 (reads the CLI's bundled guides only)",
+  entry("cli:skills list", "read", {
+    reason:
+      "Lists the skill guides bundled with the CLI; it takes no path and does not refuse a remote runtime.",
+    source: "src/cli/specs/skills.ts:46; src/cli/skills/skills.ts:8",
   }),
   self("cli:skills share", {
     reason: "Publishes skills installed on this machine behind a link.",
     source:
       "src/cli/specs/skills.ts:26; src/cli/skills/skill-sharing.ts:40 (rejectForwardedSkillFilesystem)",
   }),
-  self("cli:skills show", {
+  entry("cli:skills show", "read", {
     reason: "Alias of skills get.",
     source: "alias of `skills get` in src/cli/specs/skills.ts:57",
   }),

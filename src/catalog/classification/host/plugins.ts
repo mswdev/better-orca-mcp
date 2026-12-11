@@ -123,9 +123,11 @@ export const PLUGINS_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/specs/plugin.ts:39; src/cli/plugins/plugin-cli-output.ts:24 (resolveLocalPluginPath)",
   }),
-  entry("cli:plugin uninstall", "admin", {
-    reason: "Removes an installed plugin from the host (plugins.uninstall, host-admin).",
-    source: "src/cli/specs/plugin-install.ts:60; src/cli/plugins/plugin-install.ts",
+  entry("cli:plugin uninstall", "destructive", {
+    reason:
+      "Removes an installed plugin and deletes its saved data and storage, which cannot be brought back (plugins.uninstall).",
+    source:
+      "src/cli/specs/plugin-install.ts:60; src/main/runtime/rpc/methods/plugins/plugin-install-methods.ts:119; src/main/plugins/installation/plugin-removal.ts:49; src/main/startup/plugin-startup/main-process-plugin-rpc.ts:38",
   }),
   entry("cli:plugin update", "exec", {
     reason: "Updates installed plugin code (plugins.update).",

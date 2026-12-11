@@ -13,9 +13,11 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
       "Mails the coordinator a question and, with --wait, consumes the answer from the named terminal's mailbox (orchestration.ask, orchestration.check).",
     source: "src/cli/specs/orchestration.ts:215; src/cli/orchestration/orchestration-handlers.ts",
   }),
-  entry("cli:orchestration brief", "read", {
-    reason: "Prints a dispatch's brief (orchestration.brief reads).",
-    source: "src/cli/specs/orchestration.ts:209; src/cli/orchestration/orchestration-handlers.ts",
+  entry("cli:orchestration brief", "write", {
+    reason:
+      "Prints a dispatch's brief, and a fetch with no caller identity, as every fetch through this server is, stamps the dispatch as fetched: the readiness signal for a carried worker launch (orchestration.brief).",
+    source:
+      "src/cli/specs/orchestration.ts:209; src/main/runtime/orchestration/workers/launch/dispatch-brief-delivery.ts:216; src/main/runtime/orchestration/db/dispatch-context/dispatch-brief.ts:95",
   }),
   entry("cli:orchestration check", "write", {
     reason:
@@ -70,10 +72,11 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source:
       "src/cli/specs/orchestration.ts:103; src/main/runtime/rpc/methods/orchestration/messaging/message-methods.ts:19",
   }),
-  entry("cli:orchestration reply", "message", {
+  entry("cli:orchestration reply", "write", {
     reason:
-      "Stores a reply in an existing agent's mailbox; Orca types only its fixed pointer line (orchestration.reply).",
-    source: "src/cli/specs/orchestration.ts:91; src/cli/orchestration/orchestration-handlers.ts",
+      "Answers a pending question for the agent it was asked of, as whoever --from names; Orca checks that name only against caller evidence, which this server never passes, so it answers for another agent (orchestration.reply).",
+    source:
+      "src/cli/specs/orchestration.ts:91; src/main/runtime/rpc/methods/orchestration/messaging/reply-method.ts:70; src/main/runtime/rpc/methods/orchestration/messaging/reply-access.ts:28; src/main/runtime/rpc/methods/orchestration/runs/run-scope.ts",
   }),
   entry("cli:orchestration request-show", "read", {
     reason:
