@@ -140,7 +140,7 @@ Lists worktrees on one target (`target`) or on every target: branch, path, title
 
 ### `orca_fleet_status`
 
-One overview of every machine (or one `target`): whether it answers, its coding agents counted by state (`working`, `waiting_for_user`, `done`), and the agents waiting for a person with what they wait for (`question`, `permission` or `sign_in`) and the last line of each one's last message. Two Orca calls per machine, never one per agent, and machines are read `ORCA_MCP_CLI_CONCURRENCY` at a time, so the call returns within `ceil(machines / ORCA_MCP_CLI_CONCURRENCY) × ORCA_MCP_TARGET_TIMEOUT_MS`. An unreachable machine is shown with its error. The result stays small; when it is cut, `seeMore` says how to see the rest.
+One overview of every machine (or one `target`): whether it answers, its coding agents counted by state (`working`, `waiting_for_user`, `done`), and the agents waiting for a person with what they wait for (`question`, `permission` or `sign_in`) and the last line of each one's last message. Two Orca calls per machine, never one per agent, and machines are read `ORCA_MCP_CLI_CONCURRENCY` at a time, so the call returns within `ceil(machines / ORCA_MCP_CLI_CONCURRENCY) × ORCA_MCP_TARGET_TIMEOUT_MS`. `ORCA_MCP_CLI_CONCURRENCY` also bounds the CLI processes per machine, so at the default of 4 one fleet read can run 8 CLI processes. An unreachable machine is shown with its error. The result stays small; when it is cut, `seeMore` says how to see the rest.
 
 ### `orca_agent_list`
 
