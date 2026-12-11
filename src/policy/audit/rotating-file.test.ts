@@ -112,6 +112,28 @@ describe("RotatingFile", () => {
     expect(contents.join("")).toBe(LINE.repeat(9));
   });
 
+  it("closes once every append already started has finished", async () => {
+    const file = new RotatingFile({ path, maxBytes: 1024, keptFiles: 2 });
+    const appends = [file.append(LINE), file.append(LINE)];
+
+    await file.close();
+
+    expect(await readFile(path, "utf8")).toBe(LINE.repeat(2));
+    await Promise.all(appends);
+  });
+
+  it("closes even when an append in flight fails", async () => {
+    const file = new RotatingFile({
+      path: join(directory, "missing", "audit.log"),
+      maxBytes: 64,
+      keptFiles: 1,
+    });
+    const failed = file.append(LINE).catch((error: unknown) => error);
+
+    await expect(file.close()).resolves.toBeUndefined();
+    expect(await failed).toMatchObject({ code: "ENOENT" });
+  });
+
   it("rejects when the directory is missing, and keeps working once it exists", async () => {
     const subdirectory = join(directory, "later");
     const file = new RotatingFile({

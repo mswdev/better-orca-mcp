@@ -60,6 +60,7 @@ function failingFile(error: unknown) {
     append: async () => {
       throw error;
     },
+    close: async () => undefined,
   };
 }
 
@@ -94,7 +95,10 @@ describe("AuditLog", () => {
 
   it("writes each record to the file as one JSON line", async () => {
     const lines: string[] = [];
-    const file = { append: async (text: string) => void lines.push(text) };
+    const file = {
+      append: async (text: string) => void lines.push(text),
+      close: async () => undefined,
+    };
 
     await new AuditLog(new RecordingLogger(), file).record(EVENT);
 
@@ -134,12 +138,33 @@ describe("AuditLog", () => {
 
   it("rejects when the record reaches no destination", async () => {
     const lines: string[] = [];
-    const file = { append: async (text: string) => void lines.push(text) };
+    const file = {
+      append: async (text: string) => void lines.push(text),
+      close: async () => undefined,
+    };
 
     await expect(new AuditLog(new BrokenLogger(), file).record(EVENT)).rejects.toThrow(
       "stderr closed",
     );
     expect(lines).toEqual([]);
+  });
+});
+
+describe("AuditLog.close", () => {
+  it("waits for the file's writes in flight", async () => {
+    const events: string[] = [];
+    const file = {
+      append: async () => undefined,
+      close: async () => void events.push("file closed"),
+    };
+
+    await new AuditLog(new RecordingLogger(), file).close();
+
+    expect(events).toEqual(["file closed"]);
+  });
+
+  it("resolves at once without a file", async () => {
+    await expect(new AuditLog(new RecordingLogger()).close()).resolves.toBeUndefined();
   });
 });
 

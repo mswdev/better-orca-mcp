@@ -1,43 +1,19 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Logger } from "pino";
-import type { Env } from "../config/env.js";
-import type { TargetRegistry } from "../fleet/target-registry.js";
-import type { AuthContext } from "../policy/auth-context.js";
-import type { PolicyGate } from "../policy/gate.js";
-import type { TransportMode } from "../policy/tier.js";
+import type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.js";
+import { ORCA_TARGETS_TOOL } from "./targets/orca-targets.js";
+import { ORCA_WORKTREE_LIST_TOOL } from "./worktrees/orca-worktree-list.js";
+
+export type { ToolDependencies, ToolRegistration } from "./_shared/tool-context.js";
 
 /**
- * Everything a tool needs, built once per MCP server instance (one HTTP request, or one stdio
- * connection). `resources/` and `prompts/` declare the same fields: the layer rules forbid
- * sibling units from sharing a type, and the server passes one object that satisfies all three.
- */
-export interface ToolDependencies {
-  /** The only path to Orca. A tool never reaches a backend any other way. */
-  readonly gate: PolicyGate;
-  /** The targets a tool may name. */
-  readonly targets: TargetRegistry;
-  /** Who is calling, as the transport established it. */
-  readonly auth: AuthContext;
-  /** How the caller reached this server. */
-  readonly mode: TransportMode;
-  /** The validated configuration. */
-  readonly env: Env;
-  /** The server's logger (stderr, redacted). */
-  readonly logger: Logger;
-}
-
-/**
- * Registers one tool on a server. Every tool declares all four annotations (`readOnlyHint`,
- * `destructiveHint`, `idempotentHint`, `openWorldHint`), an input schema and an output schema;
- * the registry test fails otherwise.
- */
-export type ToolRegistration = (server: McpServer, dependencies: ToolDependencies) => void;
-
-/**
- * Every tool, in registration order. The tool list is the same for every caller of one server
+ * Every tool, in registration order. This file is the one place that gathers the tools from
+ * their feature directories. The tool list is the same for every caller of one server
  * process: MCP `2026-07-28` forbids `tools/list` from varying per connection.
  */
-export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [];
+export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
+  ORCA_TARGETS_TOOL,
+  ORCA_WORKTREE_LIST_TOOL,
+];
 
 /**
  * Registers tools on a server.

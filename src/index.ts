@@ -1,10 +1,17 @@
 import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
+import { SurfaceBackendRouter } from "./backend/backend-router.js";
+import { createOrcaAccess } from "./backend/orca-access.js";
+import { getClassificationLookup } from "./catalog/classification-lookup.js";
 import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.js";
 import { createOperatorDependencies } from "./cli/operator-wiring.js";
-import { ensureDataLayout } from "./config/data-layout.js";
+import { type DataLayout, ensureDataLayout } from "./config/data-layout.js";
 import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
 import { createLogger } from "./logging.js";
+import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
+import { createAuditLog } from "./policy/audit/audit-log.js";
+import { createPolicyConfig, isTargetAllowed } from "./policy/engine/policy-config.js";
+import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
 import { redactText, registerSecretValues } from "./redaction.js";
 import { buildServer, type CallerServerFactory, type ServerDependencies } from "./server.js";
 import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
@@ -25,6 +32,8 @@ interface Composition {
   readonly logger: Logger;
   readonly events: ServerEvents;
   readonly createServer: CallerServerFactory;
+  /** Finishes what the composition opened (the audit log), after the transport has closed. */
+  readonly close: () => Promise<void>;
 }
 
 /**
@@ -50,27 +59,63 @@ async function main(): Promise<void> {
   registerSecretValues([env.MCP_HTTP_BEARER_TOKEN, env.MCP_OAUTH_OPERATOR_PASSWORD]);
   const logger = createLogger(env.LOG_LEVEL);
   installProcessGuards(logger);
-  if (env.ORCA_MCP_DATA_DIR !== undefined) {
-    await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
-  }
-  const composition = compose(env, logger);
+  const dataLayout =
+    env.ORCA_MCP_DATA_DIR === undefined ? undefined : await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
+  // Everything is built before a transport starts: an invalid ORCA_MCP_TARGETS or ORCA_MCP_DENY
+  // stops the process here, with a message naming the entry, before any client can connect.
+  const composition = compose(env, logger, dataLayout);
   const transport =
     env.MCP_TRANSPORT === "http" ? await startHttp(composition) : startStdio(composition);
-  installShutdownHandlers(transport, logger);
+  installShutdownHandlers(closingAlso(transport, composition.close), logger);
 }
 
-/** Builds what both transports share: the event bus and the per-caller server factory. */
-function compose(env: Env, logger: Logger): Composition {
+/**
+ * Builds what every server instance shares, once per process: the Orca access, the policy gate
+ * with its audit log, the target registry tools see, the event bus and the per-caller server
+ * factory. Building a server instance (once per HTTP request) only registers tools on it.
+ */
+function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): Composition {
+  const policyConfig = createPolicyConfig(env);
+  const access = createOrcaAccess(env);
+  const audit = createAuditLog({ logger, ...(dataLayout === undefined ? {} : { dataLayout }) });
+  const gate = new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config: policyConfig,
+    router: new SurfaceBackendRouter({ cli: access.backend }),
+    audit,
+  });
+  // Tools, resources and prompts see only the targets the operator allows (ORCA_MCP_TARGETS).
+  const targets = new AllowedTargetRegistry(access.registry, (name) =>
+    isTargetAllowed(policyConfig, name),
+  );
   const events = createServerEvents(logger);
   const dependencies: ServerDependencies = {
     env,
     logger,
     changes: events.publisher,
-    // The policy gate and the target registry are added here once they exist:
-    // `gate: createPolicyGate(...)` and `targets: createTargetRegistry(...)`. Until both are
-    // present the server offers no tools, resources or prompts.
+    gate,
+    targets,
   };
-  return { env, logger, events, createServer: (caller) => buildServer(dependencies, caller) };
+  return {
+    env,
+    logger,
+    events,
+    createServer: (caller) => buildServer(dependencies, caller),
+    close: () => audit.close(),
+  };
+}
+
+/** The transport's handle, also closing what the composition opened once the transport is closed. */
+function closingAlso(transport: TransportHandle, close: () => Promise<void>): TransportHandle {
+  return {
+    close: async () => {
+      try {
+        await transport.close();
+      } finally {
+        await close();
+      }
+    },
+  };
 }
 
 /** Starts Streamable HTTP and logs the ready line. */
