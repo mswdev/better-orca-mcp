@@ -38,6 +38,7 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "integration": "sh integration/run.sh",
+    "image:smoke": "tsc -p docker && tsx docker/smoke/main.ts",
     "lint": "biome check .",
     "format": "biome check --write ."
   },
