@@ -69,7 +69,7 @@ Clients connect to `http://localhost:3000/mcp` (or `https://orca.example.com/mcp
 
 ## Pairing and doctor
 
-A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the server's own Orca data directory (`ORCA_USER_DATA_PATH`, by default `<ORCA_MCP_DATA_DIR>/orca`), not in your desktop Orca's.
+A **target** is a machine the server can act on: `local` (stdio only) or a paired Orca runtime, addressed by the name you pair it under. Pairings live in the Orca data directory the server's CLI uses (`ORCA_USER_DATA_PATH`, by default `<ORCA_MCP_DATA_DIR>/orca`). That is the server's own, unless you point `ORCA_USER_DATA_PATH` at your desktop Orca's data directory, as the stdio quick start does: then `pair add` and `pair remove` change your desktop Orca's saved pairings.
 
 ```bash
 better-orca-mcp pair add --name <name>    # reads the pairing code or link from standard input
