@@ -8,8 +8,8 @@
  *   content.
  * - **Content** ({@link redactContentText}, `redactValue(value, "content")`): removes only what can
  *   be recognised with certainty (registered secrets, `orca://` links raw or percent-encoded, the
- *   web client's `pairing=` parameter, base64 JSON that holds a credential-named key, such as a
- *   bare pairing code, and JWTs). For result payloads that carry observed content (terminal
+ *   web client's `pairing=` parameter, base64 JSON that holds a credential-named key or a value
+ *   this level would remove, such as a bare pairing code, and JWTs). For result payloads that carry observed content (terminal
  *   output, file contents, diffs, session text) and values a client sends back (Orca's base64 JSON
  *   page cursors), which the heuristics would corrupt: `const token = load()` and a cursor must
  *   reach the client unchanged. Observed content can still hold other secrets; this level does
@@ -117,6 +117,9 @@ const MAX_DECODED_RUN_LENGTH = 128 * 1024;
 
 /** A JSON object key in decoded text: a quoted name without escapes, then a colon. Linear-time. */
 const JSON_KEY_PATTERN = /"([^"\\]+)"[ \t\r\n]*:/g;
+
+/** Characters per base64 group: a run joined to another can start a code at any of these offsets. */
+const BASE64_GROUP_LENGTH = 4;
 
 /**
  * Object keys whose string value is a credential, compared after lowercasing and dropping
@@ -246,11 +249,11 @@ export function redactText(text: string): string {
 /**
  * The content level. Removes only what can be recognised with certainty: registered literal
  * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, JWTs,
- * and base64 JSON that holds a credential-named key (bare pairing codes, whole or cut short,
- * whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or alone). It leaves code,
- * configuration and prose alone, so `token = value`, `password: x` and an `Authorization` header
- * in a code sample pass unchanged, and it keeps Orca's base64 JSON page cursors, so a client can
- * send them back. Idempotent and linear-time.
+ * and base64 JSON that holds a credential-named key or a value this level would remove (bare
+ * pairing codes, whole or cut short, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
+ * alone). It leaves code, configuration and prose alone, so `token = value`, `password: x` and an
+ * `Authorization` header in a code sample pass unchanged, and it keeps Orca's base64 JSON page
+ * cursors, so a client can send them back. Idempotent and linear-time.
  *
  * @param text - Observed content: terminal output, file contents, diffs, session text.
  * @returns The text with every recognised secret replaced by {@link REDACTED}.
@@ -266,17 +269,19 @@ export function redactContentText(text: string): string {
 
 /**
  * Decides one base64 JSON run at the content level. A JWT (dot-separated segments) is removed.
- * Any other run is decoded and removed only when it holds a credential: a credential-named key
- * at any depth of the decoded JSON or, when that does not parse (a code cut short, or a run
- * longer than {@link MAX_DECODED_RUN_LENGTH}), a credential key name in the decoded text. Orca's
- * page cursors (base64url JSON of ids, offsets and hashes, as `encodeSessionSearchCursor`,
+ * Any other run is decoded and removed only when it holds a credential: in parsed JSON, a
+ * credential-named key at any depth or a string the content level would change (a pairing link,
+ * a nested pairing code, a registered secret); in decoded text that does not parse (a code cut
+ * short, a run longer than {@link MAX_DECODED_RUN_LENGTH}, or runs joined together), a credential
+ * key name at any base64 alignment, or text the content level would change. Orca's page cursors
+ * (base64url JSON of ids, offsets, hashes and search hits, as `encodeSessionSearchCursor`,
  * `encodeRunListCursor` and `encodeWorkerOutputCursor` build them) hold none, so they pass.
  */
 function redactEncodedJsonRun(run: string): string {
   if (run.includes(".")) {
     return REDACTED;
   }
-  return holdsCredentialKey(decodeBase64Prefix(run)) ? REDACTED : run;
+  return holdsCredential(run) ? REDACTED : run;
 }
 
 /** Decodes the first {@link MAX_DECODED_RUN_LENGTH} characters of base64 or base64url text. */
@@ -285,15 +290,30 @@ function decodeBase64Prefix(run: string): string {
   return Buffer.from(run.slice(0, MAX_DECODED_RUN_LENGTH), "base64").toString("utf8");
 }
 
-/** Whether decoded text holds a content-level credential key, parsed as JSON when it can be. */
-function holdsCredentialKey(text: string): boolean {
+/** Whether a base64 JSON run holds a credential, judged on its parsed JSON when it parses. */
+function holdsCredential(run: string): boolean {
+  const text = decodeBase64Prefix(run);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return showsCredentialKeyName(text);
+    return showsCredential(run, text);
   }
-  return hasCredentialKeyAtAnyDepth(parsed);
+  return hasCredentialAtAnyDepth(parsed);
+}
+
+/**
+ * Whether a run whose decoded text is not whole JSON shows a credential. A pairing code joined
+ * to another run decodes as noise from the run's start, so key names are looked for at every
+ * base64 alignment. Each nested decode is shorter than its run, so the work stays linear.
+ */
+function showsCredential(run: string, text: string): boolean {
+  for (let offset = 0; offset < BASE64_GROUP_LENGTH; offset += 1) {
+    if (showsCredentialKeyName(decodeBase64Prefix(run.slice(offset)))) {
+      return true;
+    }
+  }
+  return redactContentText(text) !== text;
 }
 
 /** Whether text that is not whole JSON shows a key, `"name":`, that is a credential key. */
@@ -306,23 +326,39 @@ function showsCredentialKeyName(text: string): boolean {
   return false;
 }
 
-/** Whether parsed JSON has a content-level credential key at any depth. */
-function hasCredentialKeyAtAnyDepth(root: unknown): boolean {
+/** Whether parsed JSON holds a credential anywhere: see {@link isCredentialNode}. */
+function hasCredentialAtAnyDepth(root: unknown): boolean {
   // A loop, not recursion: decoded text can nest thousands of levels deep.
   const pending: unknown[] = [root];
   while (pending.length > 0) {
     const value = pending.pop();
-    if (value === null || typeof value !== "object") {
-      continue;
-    }
-    if (Object.keys(value).some((key) => isCredentialKey(key, "content"))) {
+    if (isCredentialNode(value)) {
       return true;
     }
-    for (const child of Object.values(value)) {
+    for (const child of childrenOf(value)) {
       pending.push(child);
     }
   }
   return false;
+}
+
+/**
+ * Whether one node of parsed JSON is a credential itself: an object with a content-level
+ * credential key, or a string the content level would change.
+ */
+function isCredentialNode(value: unknown): boolean {
+  if (typeof value === "string") {
+    return redactContentText(value) !== value;
+  }
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  return Object.keys(value).some((key) => isCredentialKey(key, "content"));
+}
+
+/** The direct children of a parsed JSON value: array items or object values. */
+function childrenOf(value: unknown): unknown[] {
+  return value !== null && typeof value === "object" ? Object.values(value) : [];
 }
 
 /**

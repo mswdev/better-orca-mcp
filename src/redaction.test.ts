@@ -310,6 +310,35 @@ describe("redactContentText", () => {
   });
 });
 
+/** A ranked session search cursor, `ss2.` and base64url JSON (`encodeRankedSessionSearchCursor`). */
+const RANKED_CURSOR = `ss2.${base64urlJson({
+  v: 2,
+  i: "incarnation-1",
+  g: 3,
+  r: "phrase",
+  k: "AbCdEfGhIjKlMnOp",
+  o: 20,
+  hits: [{ s: 1, m: 2, score: 0.5, d: 3 }],
+})}`;
+
+/** A search hit as the merged cursor embeds it, with session text that mentions a token. */
+const SEARCH_HIT = {
+  accountHome: null,
+  agent: "claude",
+  executionHostId: "local",
+  sessionId: "session-1",
+  title: "Fix the token refresh",
+  cwd: "/path/to/project",
+  branch: "main",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  messageCount: 12,
+  score: 0.9,
+  source: { presence: "present" },
+  evidence: { snippet: "const token = load();", role: "assistant", timestamp: null },
+  resumeCommand: "claude --resume session-1",
+  structuredSession: { sessionId: "chat-1", workspaceId: "workspace-1" },
+};
+
 /** Orca's page cursors at the pinned commit, built the way their encoders build them (fake values). */
 const CURSORS: readonly { name: string; cursor: string }[] = [
   {
@@ -332,6 +361,21 @@ const CURSORS: readonly { name: string; cursor: string }[] = [
   {
     name: "a prefixed worker-output cursor",
     cursor: `owr1_${base64urlJson({ v: 1, d: "ctx-1", s: "transcript", i: "source-1", p: 1200, c: "checkpoint-1" })}`,
+  },
+  { name: "a ranked session search cursor", cursor: RANKED_CURSOR },
+  {
+    name: "a merged all-hosts search cursor",
+    cursor: base64urlJson({
+      v: 2,
+      k: "query-key",
+      a: "local",
+      l: 20,
+      s: "relevance",
+      h: {
+        local: { c: RANKED_CURSOR, e: 1, g: 3, p: [SEARCH_HIT] },
+        "ssh:ssh-1700000000000-abc123": { c: null, e: 0, g: 1 },
+      },
+    }),
   },
   {
     name: "a prefixed Linear issue-list cursor",
@@ -367,6 +411,15 @@ function inlineSourceMap(sourcesContent: string): string {
     mappings: "AAAA",
   };
   return `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`;
+}
+
+/** Wraps a value in base64url JSON `layers` times, each layer holding the one inside. */
+function nestBase64Json(inner: string, layers: number): string {
+  let wrapped = inner;
+  for (let layer = 0; layer < layers; layer += 1) {
+    wrapped = base64urlJson({ d: wrapped });
+  }
+  return wrapped;
 }
 
 /** JSON nested this many objects deep, to prove the decoded-JSON walk needs no recursion. */
@@ -425,6 +478,25 @@ describe("redactContentText on base64 JSON", () => {
 
     expect(redactContentText(`bearer ${jwt} end`)).toBe(`bearer ${REDACTED} end`);
   });
+
+  it.each([
+    ["a pairing link", () => base64urlJson({ page: { note: `pair with ${LINK}` } })],
+    ["a nested pairing code", () => base64urlJson({ page: { blob: CODE } })],
+    ["a registered secret", () => base64urlJson({ page: { note: FAKE_PASSWORD } })],
+  ])("removes base64 JSON whose string value holds %s", (_name, build) => {
+    registerSecretValues([FAKE_PASSWORD]);
+
+    expect(redactContentText(build())).toBe(REDACTED);
+  });
+
+  it.each([0, 1, 2, 3])(
+    "removes a pairing code joined to a run %i characters out of alignment",
+    (shift) => {
+      const joined = `eyJ${"a".repeat(16 + shift)}${CODE}`;
+
+      expect(redactContentText(joined)).toBe(REDACTED);
+    },
+  );
 
   it("removes base64 JSON with a credential key at any depth", () => {
     const nested = base64urlJson({
@@ -681,6 +753,7 @@ describe("redaction time on large inputs", () => {
       "quotes and backslashes in decoded runs",
       `${Buffer.from(`{"${'\\"'.repeat(40_000)}`).toString("base64url")} `.repeat(40),
     ],
+    ["nested base64 JSON layers", `${nestBase64Json("x".repeat(1_000), 15)} `.repeat(60)],
     [
       "many short cursors",
       `${base64urlJson({ i: "i", g: 1, o: 2, k: "k" })} `.repeat(ONE_MEGABYTE / 40),
