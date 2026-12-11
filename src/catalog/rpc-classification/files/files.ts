@@ -61,7 +61,7 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:files.read", "read", {
     reason:
-      "Reads a worktree file's text; the runtime resolves symlinks and refuses a real path outside Orca's allowed roots (its repositories, worktrees, project folders and workspace folder), so a link can reach another of those but not the rest of the host.",
+      "Reads a worktree file's contents as text; the runtime resolves symlinks and refuses a real path outside Orca's allowed roots (its repositories, worktrees, project folders and workspace folder), so a link can reach another of those but not the rest of the host.",
     source: rpcSource(
       "files/files.ts:101",
       "src/main/runtime/files/file-reads.ts:291",
