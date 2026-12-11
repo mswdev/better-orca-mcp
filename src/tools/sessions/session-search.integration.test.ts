@@ -6,13 +6,13 @@
  */
 import type { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { waitFor } from "../../test-support/_shared/wait-for.js";
 import {
   closeTerminal,
   launchTerminalStub,
   type TerminalStub,
   uniqueName,
 } from "../../test-support/agents/stub-agents.js";
-import { waitFor } from "../../test-support/agents/wait-for.js";
 import { removeCreatedWorktrees } from "../../test-support/agents/workspace-cleanup.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import {

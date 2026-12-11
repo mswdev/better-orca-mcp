@@ -4,9 +4,9 @@
  * starts a stub; nothing here can reach a real agent or account.
  */
 import { randomUUID } from "node:crypto";
+import { waitFor } from "../_shared/wait-for.js";
 import { OrcaCliHarnessError } from "../orca-cli.js";
 import { type HarnessAnswer, onHarness, requireResult, resultOf } from "./harness-client.js";
-import { waitFor } from "./wait-for.js";
 import { rememberWorktree } from "./workspace-cleanup.js";
 
 /** The agent id the stub answers to on the harness server. */

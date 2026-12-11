@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { waitFor } from "../_shared/wait-for.js";
 import { recordEnvelope } from "./envelope-recorder.js";
 import { onHarness, requireResult } from "./harness-client.js";
 import {
@@ -10,7 +11,6 @@ import {
   waitForProgramStatus,
 } from "./stub-agents.js";
 import { waitForStubRecord } from "./stub-records.js";
-import { waitFor } from "./wait-for.js";
 import { removeCreatedWorktrees } from "./workspace-cleanup.js";
 
 /** The parts of `agent read` the tests read. */

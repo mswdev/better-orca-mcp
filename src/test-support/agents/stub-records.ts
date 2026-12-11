@@ -4,8 +4,9 @@
  * exactly as it arrived), `prompt` (each submitted prompt) and `exit`. Base64 keeps the input off
  * the screen as text, so Orca's screen heuristics never react to it.
  */
+
+import { waitFor } from "../_shared/wait-for.js";
 import { resultOf } from "./harness-client.js";
-import { waitFor } from "./wait-for.js";
 
 /** What every stub record line starts with (`integration/agents/terminal-agent.ts`). */
 export const STUB_RECORD_PREFIX = "[stub-agent]";

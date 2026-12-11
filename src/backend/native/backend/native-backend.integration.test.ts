@@ -8,9 +8,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEnv } from "../../../config/env.js";
 import { createLocalTarget, createPairedTarget } from "../../../fleet/target.js";
+import { waitFor } from "../../../test-support/_shared/wait-for.js";
 import { onHarness, resultOf } from "../../../test-support/agents/harness-client.js";
 import { HARNESS_PROJECT_PATH } from "../../../test-support/agents/stub-agents.js";
-import { waitFor } from "../../../test-support/agents/wait-for.js";
 import {
   connectionsOpenedSince,
   establishedConnections,
