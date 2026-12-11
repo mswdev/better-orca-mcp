@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { loadCliFixture } from "../../test-support/cli-fakes.js";
-import { type CliFailure, parseCliEnvelope } from "./envelope.js";
 import {
   type CallContext,
   callError,
   MAX_ORCA_DATA_BYTES,
   MAX_ORCA_MESSAGE_LENGTH,
-  mapCliFailure,
-} from "./error-mapping.js";
+} from "../_shared/error-shaping.js";
+import { type CliFailure, parseCliEnvelope } from "./envelope.js";
+import { mapCliFailure } from "./error-mapping.js";
 
 const CONTEXT: CallContext = {
   target: parseTargetName("harness"),

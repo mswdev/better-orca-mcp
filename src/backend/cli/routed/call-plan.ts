@@ -1,6 +1,7 @@
 import type { OperationAddress } from "../../../catalog/operation.js";
 import { type ExecutionHost, formatExecutionHostFlag } from "../../../fleet/execution-host.js";
 import { LOCAL_TARGET_NAME, type Target } from "../../../fleet/target.js";
+import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { CliArgs } from "../../request.js";
 import {
   assertNotBareLink,
@@ -9,7 +10,6 @@ import {
   renderPositionals,
 } from "../argument-rendering.js";
 import type { CliInvocation } from "../cli-invocation.js";
-import { type CallContext, callError } from "../error-mapping.js";
 import { commandCandidates } from "./command-candidates.js";
 import { applyCommandPinning } from "./command-pinning.js";
 

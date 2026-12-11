@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTargetName } from "../../../fleet/target.js";
+import { parseTargetName } from "../../fleet/target.js";
 import {
   MAX_STORED_PAGE_BYTES,
   MAX_STORED_PAGES,

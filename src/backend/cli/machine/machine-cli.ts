@@ -3,9 +3,9 @@ import type { OperationAddress } from "../../../catalog/operation.js";
 import { createPairedTarget, type TargetName } from "../../../fleet/target.js";
 import type { SavedEnvironment } from "../../../fleet/target-naming.js";
 import { registerSecretValues } from "../../../redaction.js";
+import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { assertNoNul, renderFlag } from "../argument-rendering.js";
 import type { CliCommandRunner } from "../cli-invocation.js";
-import { type CallContext, callError } from "../error-mapping.js";
 
 /**
  * The machine-scoped path: Orca's `environment` commands, which manage the pairings saved on the

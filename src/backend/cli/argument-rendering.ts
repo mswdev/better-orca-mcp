@@ -1,5 +1,5 @@
+import { type CallContext, callError } from "../_shared/error-shaping.js";
 import { TARGET_SELECTION_FLAGS } from "../request.js";
-import { type CallContext, callError } from "./error-mapping.js";
 
 /**
  * Renders caller arguments as CLI tokens that Orca's parser reads back exactly.

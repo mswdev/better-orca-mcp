@@ -1,10 +1,11 @@
 import { redactValue } from "../../redaction.js";
+import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
+import { type CallContext, callError } from "../_shared/error-shaping.js";
 import type { OrcaBackendError } from "../errors.js";
 import { buildChildEnvironment } from "./child-environment.js";
 import { neutralWorkingDirectory, resolveCliExecutable } from "./cli-executable.js";
-import { ConcurrencyLimiter, QueueWaitAbortedError } from "./concurrency-limiter.js";
 import { parseCliEnvelope } from "./envelope.js";
-import { type CallContext, callError, mapCliFailure } from "./error-mapping.js";
+import { mapCliFailure } from "./error-mapping.js";
 import {
   type ProcessOutcome,
   type ProcessRunner,

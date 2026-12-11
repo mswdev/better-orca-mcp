@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import type { OperationAddress } from "../../../catalog/operation.js";
-import type { TargetName } from "../../../fleet/target.js";
+import type { OperationAddress } from "../../catalog/operation.js";
+import type { TargetName } from "../../fleet/target.js";
 
 /** How long an unread remainder is kept. */
 export const OUTPUT_PAGE_TTL_MS = 5 * 60 * 1000;
