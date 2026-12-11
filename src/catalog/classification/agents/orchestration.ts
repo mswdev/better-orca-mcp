@@ -563,9 +563,10 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/orchestration-worker-specs.ts:175; src/cli/orchestration/orchestration-handlers.ts",
   }),
   entry("cli:orchestration worker-show", "read", {
-    reason: "Shows one worker Dispatch (orchestration.workerShow reads).",
+    reason:
+      "Shows one worker Dispatch (orchestration.workerShow reads). It also settles a start or stop that an earlier runtime left behind, as restart recovery does, and only that: the check compares the worker's stamped runtime id with this runtime's own random id, which a caller cannot choose, so a worker of the running runtime is never touched.",
     source:
-      "src/cli/specs/orchestration-worker-specs.ts:68; src/cli/orchestration/orchestration-handlers.ts",
+      "src/cli/specs/orchestration-worker-specs.ts:68; src/main/runtime/rpc/methods/orchestration/worker/worker-control.ts:64-75; src/main/runtime/orchestration/workers/turn-stops/awaiting-worker-start-report.ts:126-166; src/main/runtime/orchestration/db/worker-dispatch/restart-cut-worker-start.ts:28; src/main/runtime/construction/runtime-identity-state.ts:90; src/main/runtime/rpc/methods/orchestration/worker/start/local-worker-start-dispatch.ts:134; src/main/runtime/rpc/methods/orchestration/worker/stop/single-worker-stop.ts:51,135",
     argumentRule: WORKER_SHOW_RULE,
   }),
   entry("cli:orchestration worker-start", "exec", {
