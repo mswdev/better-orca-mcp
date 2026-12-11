@@ -12,6 +12,13 @@
 # process's own name is `claude` and Orca recognises the foreground process as that agent.
 set -eu
 
+# The harness server image's sentinel: a variable and a file, both required. Outside that
+# container the hook variables in the environment can name a real Orca, so refuse first.
+if [ "${BETTER_ORCA_MCP_HARNESS_SERVER:-}" != 1 ] || [ ! -f /etc/better-orca-mcp-harness-server ]; then
+  echo "stub agent: refusing to run outside the integration harness server container" >&2
+  exit 3
+fi
+
 STUB_DIR=/opt/agent-stubs
 RUNTIME="$STUB_DIR/bin/claude"
 # The version Orca's own Claude fixtures report; Orca checks it before it opens a chat.

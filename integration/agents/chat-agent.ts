@@ -11,7 +11,32 @@
  * Run by Node with type stripping, so this file uses only erasable TypeScript and `node:` imports.
  */
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
+
+/**
+ * The harness server image's sentinel (`integration/Dockerfile`, server stage): a variable and a
+ * file, both required. Checked first, before the stub reads its input or writes anything: it
+ * belongs to the harness container only, where its terminal sibling posts to Orca's hooks.
+ */
+const SERVER_SENTINEL_ENV = "BETTER_ORCA_MCP_HARNESS_SERVER";
+const SERVER_SENTINEL_FILE = "/etc/better-orca-mcp-harness-server";
+/** Exit status when the stub refuses to run. */
+const REFUSED_EXIT_CODE = 3;
+
+/** Exits at once, with one plain line, unless this is the harness server container. */
+function refuseOutsideHarnessServer(): void {
+  if (process.env[SERVER_SENTINEL_ENV] === "1" && existsSync(SERVER_SENTINEL_FILE)) {
+    return;
+  }
+  process.stderr.write(
+    "stub agent: refusing to run outside the integration harness server container\n",
+  );
+  process.exit(REFUSED_EXIT_CODE);
+}
+
+refuseOutsideHarnessServer();
+
 
 /** Prompt words that change a turn. Anything else gets an immediate reply. */
 const DIRECTIVES = {
