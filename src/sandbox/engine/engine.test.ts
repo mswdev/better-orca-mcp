@@ -17,6 +17,7 @@ import {
   MAX_RESULT_BYTES,
   MAX_SCRIPT_BYTES,
   MAX_VALUE_DEPTH,
+  MIN_MEMORY_BYTES,
   SANDBOX_LIMITS,
   type SandboxLimits,
   SCRIPT_WALL_TIME_MS,
@@ -503,7 +504,10 @@ describe("SandboxEngine: runs leave nothing behind and see nothing of each other
     "many runs, ending every way, leave no worker, port or timer behind",
     async () => {
       const slots = new ScriptSlots(MAX_CONCURRENT_SCRIPTS);
-      const leakEngine = engineWith({ wallTimeMs: SHORT_WALL_TIME_MS }, slots);
+      const leakEngine = engineWith(
+        { wallTimeMs: LEAK_TEST_WALL_TIME_MS, memoryBytes: MIN_MEMORY_BYTES },
+        slots,
+      );
       const resourcesBefore = countResources();
 
       const outcomes = await runEveryEndingInBatches(leakEngine, LEAK_TEST_ROUNDS);
@@ -565,6 +569,11 @@ const EVERY_ENDING: readonly (readonly [string, string])[] = [
   ["function deeper(n) { return deeper(n + 1) + 1 } return deeper(0)", "stack_limit"],
   ["const kept = []; while (true) kept.push('x'.repeat(1 << 20) + kept.length)", "memory_limit"],
 ];
+/**
+ * The leak test's deadline. Every ending but the two deadline ones must finish well before it, on
+ * a loaded CI runner too, where starting a worker from source takes most of a second.
+ */
+const LEAK_TEST_WALL_TIME_MS = 3_000;
 /** How many times the leak test runs every ending. */
 const LEAK_TEST_ROUNDS = 3;
 /** Six batches, four of them waiting for the short deadline and the grace period at worst. */
