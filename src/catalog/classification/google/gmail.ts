@@ -39,8 +39,8 @@ const GMAIL_SEARCH_RULE: ArgumentRule = {
 /** `gmail read` reads a message unless a flag saves an attachment to the CLI's machine. */
 const GMAIL_READ_RULE: ArgumentRule = {
   plainFlags: [
-    { name: "ref", reason: "The message or thread to read (google-read.ts:63)." },
-    { name: "offset", reason: "Where in the text to start (google-read.ts:64)." },
+    { name: "ref", reason: "The message or thread to read (google-read.ts:66)." },
+    { name: "offset", reason: "Where in the text to start (google-read.ts:67)." },
     { name: "account", reason: ACCOUNT_REASON },
   ],
   otherFlags: [

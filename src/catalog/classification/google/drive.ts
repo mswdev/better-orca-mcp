@@ -39,8 +39,8 @@ const DRIVE_SEARCH_RULE: ArgumentRule = {
 /** `drive read` reads a file's text unless a flag saves the file to the CLI's machine. */
 const DRIVE_READ_RULE: ArgumentRule = {
   plainFlags: [
-    { name: "ref", reason: "The Drive file to read (google-files.ts:157)." },
-    { name: "offset", reason: "Where in the text to start (google-files.ts:158)." },
+    { name: "ref", reason: "The Drive file to read (google-files.ts:159)." },
+    { name: "offset", reason: "Where in the text to start (google-files.ts:160)." },
     { name: "account", reason: ACCOUNT_REASON },
   ],
   otherFlags: [

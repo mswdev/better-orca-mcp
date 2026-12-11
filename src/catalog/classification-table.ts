@@ -58,9 +58,9 @@ import type { ClassificationEntry } from "./classification-row.js";
  * - `self`: a command that acts on the machine running this server whatever target is named:
  *   every command Orca's `ignoresRemoteSelection` lists, the entry points Orca runs before its
  *   argument parser, commands whose handler refuses a remote runtime, and commands that read or
- *   write a file on this machine on every call, whatever flags are passed. A command that opens
- *   a path on this machine only through some of its flags (`LOCAL_PATH_FLAGS`) keeps the class of
- *   its effect: the gate refuses those flags over HTTP and on a paired target, and raises a call
+ *   write a file on this machine even on a call that passes no local-path flag or positional. A
+ *   command that opens a path on this machine only through its local-path flags or the
+ *   positionals that fill them (`LOCAL_PATH_FLAGS`) keeps the class of its effect: the gate refuses those flags over HTTP and on a paired target, and raises a call
  *   that uses one to at least `exec` on the `local` target. `self`
  *   outranks `destructive`: a destructive `self` command stays `self`, because `self` is refused
  *   wherever `destructive` is (and over HTTP in every tier as well).

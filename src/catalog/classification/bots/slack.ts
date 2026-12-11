@@ -29,7 +29,7 @@ const SLACK_FIND_RULE: ArgumentRule = {
 /** `slack read` reads messages unless a flag saves a file to the CLI's machine. */
 const SLACK_READ_RULE: ArgumentRule = {
   plainFlags: [
-    { name: "ref", reason: "The channel, thread or message to read (slack.ts:137)." },
+    { name: "ref", reason: "The channel, thread or message to read (slack.ts:41, refOf)." },
     { name: "limit", reason: "How many messages to read (slack-action-args.ts:128)." },
     { name: "before", reason: "Reads messages before this point (slack-action-args.ts:129)." },
   ],
