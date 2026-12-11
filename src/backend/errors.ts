@@ -1,6 +1,17 @@
 import type { OperationAddress } from "../catalog/operation.js";
 import type { TargetName } from "../fleet/target.js";
 
+/**
+ * A read-only JSON value, as `JSON.parse` returns one: used for Orca's own error `data`.
+ */
+export type ReadonlyJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly ReadonlyJsonValue[]
+  | { readonly [key: string]: ReadonlyJsonValue };
+
 /** Every way a backend call can fail. Closed: add a code here before using it. */
 export const ORCA_BACKEND_ERROR_CODES = [
   "target_unreachable",
@@ -53,6 +64,17 @@ export interface OrcaBackendErrorOptions {
   operation?: OperationAddress;
   /** Orca's own error code, for `orca_error` (Orca answered `ok: false`). */
   orcaCode?: string;
+  /**
+   * Orca's own error `data`, which a caller needs to retry safely: for example whether the
+   * call's effects were applied (`effectsApplied`), whether the request was sent at all
+   * (`requestSent`), or a request id to replay. The backend sets it only after redacting it at
+   * the content level (`redactValue(data, "content")`, so ids and cursors survive) and bounding
+   * its size; never raw. Omitted when Orca sent none.
+   *
+   * Orca reference (pinned commit): `hasNoEffects` and `isRequestUnsent` in
+   * `src/cli/runtime/connection/client-error-recovery.ts`.
+   */
+  orcaData?: ReadonlyJsonValue;
   /** Whether retrying unchanged may succeed; defaults by code. */
   retryable?: boolean;
   /** Underlying failure, for server-side logs only. Must already be redacted. */
@@ -66,6 +88,8 @@ export interface ClientSafeBackendError {
   readonly target?: TargetName;
   readonly operation?: OperationAddress;
   readonly orcaCode?: string;
+  /** Orca's own error `data`, already redacted and bounded (see `OrcaBackendErrorOptions`). */
+  readonly orcaData?: ReadonlyJsonValue;
   readonly retryable: boolean;
 }
 
@@ -82,6 +106,8 @@ export class OrcaBackendError extends Error {
   readonly operation?: OperationAddress;
   /** Orca's own error code, for `orca_error`. */
   readonly orcaCode?: string;
+  /** Orca's own error `data`, already redacted and bounded (see `OrcaBackendErrorOptions`). */
+  readonly orcaData?: ReadonlyJsonValue;
   /** Whether retrying unchanged may succeed. */
   readonly retryable: boolean;
 
@@ -99,6 +125,7 @@ export class OrcaBackendError extends Error {
     this.target = options.target;
     this.operation = options.operation;
     this.orcaCode = options.orcaCode;
+    this.orcaData = options.orcaData;
     this.retryable = options.retryable ?? RETRYABLE_CODES.has(options.code);
   }
 
@@ -115,6 +142,7 @@ export class OrcaBackendError extends Error {
       ...(this.target === undefined ? {} : { target: this.target }),
       ...(this.operation === undefined ? {} : { operation: this.operation }),
       ...(this.orcaCode === undefined ? {} : { orcaCode: this.orcaCode }),
+      ...(this.orcaData === undefined ? {} : { orcaData: this.orcaData }),
     };
   }
 }

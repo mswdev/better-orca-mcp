@@ -92,6 +92,27 @@ describe("toClientError", () => {
     });
   });
 
+  it("carries Orca's error data, so a caller can retry safely", () => {
+    const orcaData = { effectsApplied: false, requestSent: true, nextSteps: ["retry"] };
+    const error = new OrcaBackendError({ code: "orca_error", orcaCode: "busy", orcaData });
+
+    expect(error.orcaData).toEqual(orcaData);
+    expect(error.toClientError()).toEqual({
+      code: "orca_error",
+      message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error,
+      orcaCode: "busy",
+      orcaData,
+      retryable: false,
+    });
+  });
+
+  it("accepts only JSON values as Orca's error data", () => {
+    // @ts-expect-error: a function is not JSON.
+    const withFunction = new OrcaBackendError({ code: "orca_error", orcaData: { retry: () => 1 } });
+
+    expect(withFunction.toClientError().orcaData).toBeDefined();
+  });
+
   it("omits unset optional fields", () => {
     expect(new OrcaBackendError({ code: "internal" }).toClientError()).toEqual({
       code: "internal",
