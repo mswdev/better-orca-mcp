@@ -32,6 +32,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "agentSession.conversationCommand command":
     "an agent conversation command name, such as compact, not a host command",
   "agentSession.setOption key": "the name of the chat option to set",
+  "computer.hotkey key": "the key or key combination to press, not a secret",
+  "computer.pressKey key": "the key or key combination to press, not a secret",
   "files.listAll excludePaths": "a glob that filters names out of the listing",
   "files.open relativePath": "opens a tab; the editor reads the file later through files.read",
   "files.openDiff oldPath": "opens a tab; the editor reads the file later through files.read",
