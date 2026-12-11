@@ -7,6 +7,21 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a Jira API token the runtime stores on the host",
     source: "src/main/runtime/rpc/methods/integrations/jira/jira.ts:75",
   }),
+  selectorReach("jira.connect", "siteUrl", {
+    selector: "third-party",
+    detail: "the Jira site the runtime connects to and stores; the caller chooses the endpoint",
+    source: "src/main/runtime/rpc/methods/integrations/jira/jira.ts:75",
+  }),
+  selectorReach("preflight.agentModels", "worktreeHostId", {
+    selector: "record",
+    detail: "must equal the host the worktree's record names",
+    source: "src/main/runtime/rpc/methods/preflight/installed-agents.ts:63",
+  }),
+  selectorReach("preflight.detectAgents", "worktreeHostId", {
+    selector: "record",
+    detail: "must equal the host the worktree's record names",
+    source: "src/main/runtime/rpc/methods/preflight/installed-agents.ts:63",
+  }),
   selectorReach("preflight.detectRemoteAgents", "connectionId", {
     selector: "other-machine",
     detail: "a saved SSH connection or execution host the call acts on",
@@ -16,6 +31,23 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     selector: "other-machine",
     detail: "a saved SSH connection or execution host the call acts on",
     source: "src/main/runtime/rpc/methods/preflight/preflight.ts:90",
+  }),
+  selectorReach("preflight.installedAgents", "worktreeHostId", {
+    selector: "record",
+    detail: "must equal the host the worktree's record names",
+    source: "src/main/runtime/rpc/methods/preflight/installed-agents.ts:63",
+  }),
+  valueReach("preflight.refreshAgents", "userInitiated", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "drops running model listings and marks every model catalog stale, so the next reads start agent CLIs again",
+    source: "src/main/native-chat/agent-model-catalog/agent-model-catalog-inputs.ts:109",
+  }),
+  selectorReach("preflight.refreshAgents", "worktreeHostId", {
+    selector: "record",
+    detail: "must equal the host the worktree's record names",
+    source: "src/main/runtime/rpc/methods/preflight/installed-agents.ts:63",
   }),
   valueReach("settings.mutateAgentLaunch", "userArgs", {
     kind: "command",
@@ -30,6 +62,12 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
   valueReach("settings.update", "agentDefaultEnv", {
     kind: "secret",
     detail: "default agent environment variables the runtime stores; they often hold API keys",
+    source: "src/main/runtime/rpc/methods/client-state/client-ui.ts:118",
+  }),
+  selectorReach("settings.update", "giteaApiBaseUrl", {
+    selector: "third-party",
+    detail:
+      "stored; the Gitea API endpoint the runtime later calls with the host's Gitea credentials",
     source: "src/main/runtime/rpc/methods/client-state/client-ui.ts:118",
   }),
   selectorReach("settings.update", "githubProjects.activeProject.host", {

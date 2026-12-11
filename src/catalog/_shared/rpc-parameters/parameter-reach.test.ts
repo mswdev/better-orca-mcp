@@ -18,9 +18,9 @@ const CLASSES: ReadonlyMap<string, OperationClass> = new Map(
 
 /** Parameter names that look like a selector, a path, a secret or a command. */
 const CANDIDATE_NAMES = [
-  /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host)$/i,
+  /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i,
   /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination)$/i,
-  /(token|secret|password|apikey|credential|literalvalue|pairingcode|privatekey|passphrase|cookie|env|auth)$/i,
+  /(token|tokens|secret|secrets|password|apikey|credential|credentials|literalvalue|pairingcode|privatekey|passphrase|cookie|cookies|env|auth|authorization|headers|^key|^code)$/i,
   /(command|commands|cmd|cmdoverrides|commandoverride|script|scripts|hook|hooks|args|argv)$/i,
 ];
 
@@ -31,6 +31,7 @@ const CANDIDATE_NAMES = [
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "agentSession.conversationCommand command":
     "an agent conversation command name, such as compact, not a host command",
+  "agentSession.setOption key": "the name of the chat option to set",
   "files.listAll excludePaths": "a glob that filters names out of the listing",
   "files.open relativePath": "opens a tab; the editor reads the file later through files.read",
   "files.openDiff oldPath": "opens a tab; the editor reads the file later through files.read",
@@ -51,12 +52,25 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "stored review data that names a file; nothing is opened",
   "git.history historyToken": "a paging cursor, not a credential",
   "git.remoteFileUrl relativePath": "builds a web URL for the file; nothing is opened",
+  "jira.addIssueComment key": "a Jira issue key, not a credential",
+  "jira.getIssue key": "a Jira issue key, not a credential",
+  "jira.getIssueStream key": "a Jira issue key, not a credential",
+  "jira.issueComments key": "a Jira issue key, not a credential",
+  "jira.issueCommentsStream key": "a Jira issue key, not a credential",
+  "jira.listAssignableUsers key": "a Jira issue key, not a credential",
+  "jira.listTransitions key": "a Jira issue key, not a credential",
+  "jira.lookupIssueSummary key": "a Jira issue key, not a credential",
+  "jira.updateIssue key": "a Jira issue key, not a credential",
   "orchestration.ask compatibilityCliCommand": "only text in the hints the reply shows",
   "orchestration.ask compatibilityWindowsCommand": "only text in the hints the reply shows",
   "orchestration.check compatibilityCliCommand": "only text in the hints the reply shows",
+  "orchestration.federationAck settlements[].lifecycle.code":
+    "a lifecycle status code the remote runtime reports",
   "project.setSecretBinding profile": "a secret provider profile name",
   "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
     "an AWS profile name",
+  "session.tabs.createTerminal resumeProviderSession.key":
+    "names which provider field holds the session id, such as session_id",
   "session.tabs.openFile oldPath":
     "opens a tab; the editor reads the file later through files.read",
   "session.tabs.openFile relativePath":
@@ -65,6 +79,10 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "terminal.ackOutput streamToken":
     "a cursor into the caller's own output stream, not a credential",
   "terminal.adoptOrphans topology.tabs[].root": "the root of a pane layout tree, not a path",
+  "terminal.create resumeProviderSession.key":
+    "names which provider field holds the session id, such as session_id",
+  "terminal.ensureAgentSession providerSession.key":
+    "names which provider field holds the session id, such as session_id",
   "terminal.split inheritCwd": "an object; its fallback is the folder the split terminal starts in",
   "terminal.subscribe resume.streamToken":
     "a cursor into the caller's own output stream, not a credential",
@@ -81,6 +99,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "worktree.set mobileDiffReview.files": "stored review state keyed by file; nothing is opened",
   "worktree.set mobileDiffReview.files{}.filePath":
     "stored review data that names a file; nothing is opened",
+  "worktree.set mobileDiffReview.files{}.key":
+    "stored review state keyed by file; nothing is opened",
   "worktree.set mobileDiffReview.files{}.oldPath":
     "stored review data that names a file; nothing is opened",
 };
@@ -147,7 +167,6 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "orchestration.workerRead": ["source"],
   "preflight.check": ["force"],
   "preflight.installedAgents": ["configuredWindowsRuntime"],
-  "preflight.refreshAgents": ["configuredWindowsRuntime", "userInitiated"],
   "terminal.inspectProcess": ["scanChildProcesses"],
   "terminal.read": ["screen"],
   "terminal.resolveActive": ["requireUnambiguous"],
@@ -220,11 +239,21 @@ function leafName(path: string): string {
   return (path.split(".").at(-1) ?? path).replace(/\[\]|\{\}/g, "");
 }
 
-/** True when the schema is a boolean or a fixed set of values. */
+/**
+ * True when the schema is a boolean or a fixed set of values, alone or with null: `type` may list
+ * `boolean`, and every non-null branch of an `anyOf` may be a switch or a single constant.
+ */
 function isSwitch(schema: Schema): boolean {
+  const types: unknown[] = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (types.includes("boolean") || Array.isArray(schema.enum)) {
+    return true;
+  }
   const branches = Array.isArray(schema.anyOf) ? schema.anyOf.map(asSchema) : [];
-  const constUnion = branches.length > 0 && branches.every((branch) => branch && "const" in branch);
-  return schema.type === "boolean" || Array.isArray(schema.enum) || constUnion;
+  const choices = branches.filter((branch) => branch?.type !== "null");
+  return (
+    choices.length > 0 &&
+    choices.every((branch) => branch !== undefined && ("const" in branch || isSwitch(branch)))
+  );
 }
 
 /** `method parameter`, the key both reviewed lists use. */

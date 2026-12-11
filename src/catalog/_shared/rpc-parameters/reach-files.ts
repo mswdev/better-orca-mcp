@@ -1,4 +1,4 @@
-import { pathReach, type RpcParameterReach, valueReach } from "./reach-row.js";
+import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./reach-row.js";
 
 /** What the parameters of the runtime's methods for file access (`files`) reach, by method, then by parameter. */
 export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
@@ -7,13 +7,43 @@ export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     source: "src/main/runtime/rpc/methods/files/files.ts:217",
   }),
+  selectorReach("files.commitUpload", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.commitUpload", "finalRelativePath", { access: "write", scope: "worktree" }),
   pathReach("files.commitUpload", "tempRelativePath", { access: "write", scope: "worktree" }),
   pathReach("files.copy", "destinationRelativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.copy", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.copy", "sourceRelativePath", { access: "read", scope: "worktree" }),
+  selectorReach("files.createDir", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.createDir", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.createDirNoClobber", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.createDirNoClobber", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.createFile", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.createFile", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.delete", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   valueReach("files.delete", "recursive", {
     kind: "switch",
     raisesTo: "destructive",
@@ -21,6 +51,11 @@ export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:200",
   }),
   pathReach("files.delete", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.formatText", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.formatText", "relativePath", {
     access: "probe",
     scope: "worktree",
@@ -85,8 +120,18 @@ export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a host file under a grant files.resolveTerminalPath issues for any path",
     source: "src/main/runtime/rpc/methods/files/files-terminal-artifact-methods.ts:24",
   }),
+  selectorReach("files.rename", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.rename", "newRelativePath", { access: "write", scope: "worktree" }),
   pathReach("files.rename", "oldRelativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.replaceWithUpload", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.replaceWithUpload", "finalRelativePath", { access: "write", scope: "worktree" }),
   pathReach("files.replaceWithUpload", "tempRelativePath", { access: "write", scope: "worktree" }),
   pathReach("files.resolveTerminalPath", "cwd", {
@@ -94,6 +139,11 @@ export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail: "the folder a printed path is resolved against; the grant it issues has no path limit",
     source: "src/main/runtime/terminal/terminal-path-resolver.ts:163",
+  }),
+  selectorReach("files.saveBegin", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
   }),
   pathReach("files.saveBegin", "relativePath", { access: "write", scope: "worktree" }),
   pathReach("files.stat", "relativePath", { access: "list", scope: "worktree" }),
@@ -103,10 +153,35 @@ export const RPC_FILE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a host file under a grant files.resolveTerminalPath issues for any path",
     source: "src/main/runtime/rpc/methods/files/files-terminal-artifact-methods.ts:47",
   }),
+  selectorReach("files.uploadBegin", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.uploadBegin", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.write", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.write", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.writeBase64", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.writeBase64", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.writeBase64Chunk", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.writeBase64Chunk", "relativePath", { access: "write", scope: "worktree" }),
+  selectorReach("files.writeIfUnchanged", "expectedExecutionHostId", {
+    selector: "record",
+    detail: "refuses the change unless the worktree is still on this execution host",
+    source: "src/main/runtime/rpc/methods/files/files-mutation-methods.ts:25",
+  }),
   pathReach("files.writeIfUnchanged", "relativePath", { access: "write", scope: "worktree" }),
   pathReach("files.writeTerminalArtifact", "absolutePath", {
     access: "write",
