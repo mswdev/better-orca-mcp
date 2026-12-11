@@ -1,10 +1,31 @@
-import { type ClassificationEntry, entry } from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** `browser identity get` (and its alias) takes no flags of its own; any flag a later Orca adds is not trusted. */
+const BROWSER_IDENTITY_GET_RULE: ArgumentRule = {
+  plainFlags: [],
+  otherFlags: [],
+  otherwise: "write",
+};
+
+/** Which `extension list` calls only read: which browser profile's extensions. */
+const EXTENSION_LIST_RULE: ArgumentRule = {
+  plainFlags: [
+    {
+      name: "profile",
+      reason:
+        "The browser profile whose extensions are listed (src/cli/browser/browser-extension.ts:13-17; src/main/runtime/rpc/methods/browser/browser-extension-rpc-methods.ts:11-17).",
+    },
+  ],
+  otherFlags: [],
+  otherwise: "write",
+};
 
 /** Classification of browser page state, capture and settings, one row per command path and alias. */
 export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:browser identity get", "read", {
     reason: "Shows the browser identity the host uses (browser.identity.get).",
     source: "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts",
+    argumentRule: BROWSER_IDENTITY_GET_RULE,
   }),
   entry("cli:browser identity set", "admin", {
     reason:
@@ -15,6 +36,7 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
     reason: "Alias of browser identity get.",
     source:
       "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts (alias of browser identity get)",
+    argumentRule: BROWSER_IDENTITY_GET_RULE,
   }),
   entry("cli:capture start", "write", {
     reason:
@@ -36,9 +58,11 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
       "Writes caller text to the system clipboard of the machine showing the browser (browser.clipboardWrite).",
     source: "src/cli/specs/browser-advanced.ts:199; src/cli/browser/browser-env.ts",
   }),
-  entry("cli:console", "read", {
-    reason: "Shows captured console entries (browser.console).",
-    source: "src/cli/specs/browser-advanced.ts:102; src/cli/browser/browser-capture.ts",
+  entry("cli:console", "exec", {
+    reason:
+      "Shows the page's console entries (browser.console), but is not a read. Page admission wakes the page first, even with no flags: it restores a page Memory Saver freed, starts a saved serve page, or sends browser:activateView to the window, and a caller chooses the page and the moment.",
+    source:
+      "src/cli/specs/browser-advanced.ts:102; src/cli/browser/browser-capture.ts; src/main/runtime/browser/commands/browser-command-page-admission.ts:21-80; src/main/runtime/browser/commands/browser-command-targets.ts:53-120,153-176,239-300",
   }),
   entry("cli:cookie delete", "destructive", {
     reason: "Deletes a cookie; Orca marks it destructive (browser.cookie.delete).",
@@ -64,6 +88,7 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:extension list", "read", {
     reason: "Lists installed browser extensions (browser.extensionList).",
     source: "src/cli/specs/browser-advanced.ts:7; src/cli/browser/browser-extension.ts",
+    argumentRule: EXTENSION_LIST_RULE,
   }),
   entry("cli:extension reload", "exec", {
     reason: "Reloads an unpacked extension, which runs its code (browser.extensionReload).",
@@ -81,13 +106,17 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
     reason: "Pauses the page's matching requests (browser.intercept.enable).",
     source: "src/cli/specs/browser-advanced.ts:72; src/cli/browser/browser-capture.ts",
   }),
-  entry("cli:intercept list", "read", {
-    reason: "Lists paused requests (browser.intercept.list).",
-    source: "src/cli/specs/browser-advanced.ts:84; src/cli/browser/browser-capture.ts",
+  entry("cli:intercept list", "exec", {
+    reason:
+      "Lists paused requests (browser.intercept.list), but is not a read. Page admission wakes the page first, even with no flags: it restores a page Memory Saver freed, starts a saved serve page, or sends browser:activateView to the window, and a caller chooses the page and the moment.",
+    source:
+      "src/cli/specs/browser-advanced.ts:84; src/cli/browser/browser-capture.ts; src/main/runtime/browser/commands/browser-command-page-admission.ts:21-80; src/main/runtime/browser/commands/browser-command-targets.ts:53-120,153-176,239-300",
   }),
-  entry("cli:network", "read", {
-    reason: "Shows captured network requests (browser.network).",
-    source: "src/cli/specs/browser-advanced.ts:108; src/cli/browser/browser-capture.ts",
+  entry("cli:network", "exec", {
+    reason:
+      "Shows the page's network requests (browser.network), but is not a read. Page admission wakes the page first, even with no flags: it restores a page Memory Saver freed, starts a saved serve page, or sends browser:activateView to the window, and a caller chooses the page and the moment.",
+    source:
+      "src/cli/specs/browser-advanced.ts:108; src/cli/browser/browser-capture.ts; src/main/runtime/browser/commands/browser-command-page-admission.ts:21-80; src/main/runtime/browser/commands/browser-command-targets.ts:53-120,153-176,239-300",
   }),
   entry("cli:set credentials", "exec", {
     reason: "Sets HTTP authentication credentials the page sends (browser.setCredentials).",
