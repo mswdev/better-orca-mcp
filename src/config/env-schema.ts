@@ -8,6 +8,7 @@ import {
   parseCommaList,
 } from "./env-fields.js";
 import { LOG_LEVELS, TIERS, TRANSPORT_MODES } from "./literals.js";
+import { DEFAULT_CLIENT_METADATA_HOSTS, normalizeClientMetadataHost } from "./oauth-settings.js";
 
 const DEFAULT_HTTP_HOST = "127.0.0.1";
 const DEFAULT_HTTP_PORT = 3000;
@@ -55,6 +56,10 @@ const authShape = {
     .string()
     .optional()
     .transform((value, context) => parseRedirectUris(value, context)),
+  MCP_OAUTH_CLIENT_METADATA_HOSTS: z
+    .string()
+    .optional()
+    .transform((value, context) => parseClientMetadataHosts(value, context)),
 };
 
 /** What callers may do. Target names and deny patterns stay raw strings; higher layers parse them. */
@@ -114,6 +119,30 @@ function parseRedirectUris(
     }
   }
   return entries;
+}
+
+/**
+ * Parses the hosts whose OAuth client metadata documents may be fetched, reporting each entry
+ * that is not a DNS name (the message never repeats the entry).
+ *
+ * @param value - Raw comma-separated list, or `undefined` when unset.
+ * @param context - zod refinement context used to report invalid entries.
+ * @returns Lowercased host names; Claude's and ChatGPT's when unset.
+ */
+function parseClientMetadataHosts(
+  value: string | undefined,
+  context: z.core.$RefinementCtx,
+): string[] {
+  const entries = parseCommaList(value) ?? DEFAULT_CLIENT_METADATA_HOSTS;
+  const hosts = entries.map(normalizeClientMetadataHost);
+  if (hosts.some((host) => host === undefined)) {
+    context.addIssue({
+      code: "custom",
+      message:
+        "each entry must be a DNS host name such as claude.ai: no scheme, port, path, wildcard, IP address or loopback name",
+    });
+  }
+  return hosts.filter((host) => host !== undefined);
 }
 
 /**

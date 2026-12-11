@@ -228,6 +228,79 @@ describe("loadEnv OAuth", () => {
     expect(error.message).toMatch(/ORCA_MCP_DATA_DIR: required/);
   });
 
+  it.each([
+    ["a path", "https://orca.example.com/orca", /no path, query, fragment or user name/],
+    ["a query", "https://orca.example.com/?x=1", /no path, query, fragment or user name/],
+    ["a fragment", "https://orca.example.com/#top", /no path, query, fragment or user name/],
+    ["a user name", "https://operator@orca.example.com", /no path, query, fragment or user name/],
+    ["a password", "https://:secret-value@orca.example.com", /no path, query, fragment/],
+    ["http on a public host", "http://orca.example.com", /must use https:/],
+    ["http on a private address", "http://192.0.2.10:3000", /must use https:/],
+  ])("refuses a public URL with %s when OAuth is on", (_case, publicUrl, message) => {
+    const error = captureError(() =>
+      load({
+        MCP_OAUTH_ENABLED: "true",
+        MCP_PUBLIC_URL: publicUrl,
+        MCP_OAUTH_OPERATOR_PASSWORD: OPERATOR_PASSWORD,
+        ORCA_MCP_DATA_DIR: "/data",
+      }),
+    );
+
+    expect(error.message).toMatch(/MCP_PUBLIC_URL: .* when OAuth is on/);
+    expect(error.message).toMatch(message);
+    expect(error.message).not.toContain("secret-value");
+  });
+
+  it.each([
+    "http://127.0.0.1:3000",
+    "http://localhost:3000",
+    "http://[::1]:3000",
+    "https://orca.example.com/",
+  ])("accepts the public URL %s when OAuth is on", (publicUrl) => {
+    const env = load({
+      MCP_OAUTH_ENABLED: "true",
+      MCP_PUBLIC_URL: publicUrl,
+      MCP_OAUTH_OPERATOR_PASSWORD: OPERATOR_PASSWORD,
+      ORCA_MCP_DATA_DIR: "/data",
+    });
+
+    expect(env.MCP_PUBLIC_URL).toBe(publicUrl);
+  });
+
+  it("keeps accepting a public URL with a path while OAuth is off", () => {
+    const env = load({ MCP_PUBLIC_URL: "http://orca.example.com/orca" });
+
+    expect(env.MCP_PUBLIC_URL).toBe("http://orca.example.com/orca");
+  });
+
+  it("fetches client metadata documents from Claude and ChatGPT by default", () => {
+    const env = load({});
+
+    expect(env.MCP_OAUTH_CLIENT_METADATA_HOSTS).toEqual(["claude.ai", "chatgpt.com"]);
+  });
+
+  it("reads the client metadata hosts, lowercased", () => {
+    const env = load({ MCP_OAUTH_CLIENT_METADATA_HOSTS: "Claude.AI, client.example.com" });
+
+    expect(env.MCP_OAUTH_CLIENT_METADATA_HOSTS).toEqual(["claude.ai", "client.example.com"]);
+  });
+
+  it.each([
+    "*.example.com",
+    "https://client.example.com",
+    "client.example.com:443",
+    "client.example.com/oauth",
+    "192.0.2.10",
+    "localhost",
+    "app.localhost",
+    "[::1]",
+  ])("refuses the client metadata host %s without repeating it", (entry) => {
+    const error = captureError(() => load({ MCP_OAUTH_CLIENT_METADATA_HOSTS: entry }));
+
+    expect(error.message).toMatch(/MCP_OAUTH_CLIENT_METADATA_HOSTS: each entry must be a DNS/);
+    expect(error.message).not.toContain(entry);
+  });
+
   it("accepts OAuth with everything it needs and opt-in dynamic registration", () => {
     const env = load({
       MCP_OAUTH_ENABLED: "true",
