@@ -20,8 +20,9 @@ export const RPC_SSH_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports a saved SSH connection's state.",
     source: rpcSource("ssh/ssh.ts:96"),
   }),
-  entry("rpc:ssh.listEditableTargets", "read", {
-    reason: "Lists saved SSH connections with their editable settings.",
+  entry("rpc:ssh.listEditableTargets", "admin", {
+    reason:
+      "Lists saved SSH connections with their addresses, users, identity files, jump hosts and proxy commands, which Orca keeps out of its display-only listings.",
     source: rpcSource("ssh/ssh.ts:146"),
   }),
   entry("rpc:ssh.listRemovedTargetLabels", "read", {

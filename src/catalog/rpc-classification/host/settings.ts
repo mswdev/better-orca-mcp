@@ -3,13 +3,21 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of the runtime's settings (`settings`). */
 export const RPC_SETTINGS_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:settings.get", "read", {
-    reason: "Reads the runtime's client settings.",
-    source: rpcSource("client-state/client-ui.ts:108"),
+  entry("rpc:settings.get", "admin", {
+    reason:
+      "Reads the runtime's client settings, which include the agent default environment and can hold credentials; classed with the settings it exposes.",
+    source: rpcSource(
+      "client-state/client-ui.ts:108",
+      "src/main/runtime/client/settings/runtime-client-settings.ts:93",
+    ),
   }),
-  entry("rpc:settings.getAgentLaunch", "read", {
-    reason: "Reads the agent launch settings.",
-    source: rpcSource("client-state/client-ui.ts:92"),
+  entry("rpc:settings.getAgentLaunch", "admin", {
+    reason:
+      "Reads the agent launch settings, including the agent default environment, which can hold credentials.",
+    source: rpcSource(
+      "client-state/client-ui.ts:92",
+      "src/main/runtime/client/settings/runtime-client-settings.ts:93",
+    ),
   }),
   entry("rpc:settings.getTerminalQuickCommands", "read", {
     reason: "Reads the terminal quick commands.",
