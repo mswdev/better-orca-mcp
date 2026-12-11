@@ -1,6 +1,6 @@
 import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./reach-row.js";
 
-/** What the parameters of the runtime's methods for connected services (Jira, Linear, GitHub, GitLab, Bitbucket and hosted reviews) reach, by method, then by parameter. */
+/** What the parameters of the runtime's methods for connected services (Jira, Linear, GitHub, GitLab, Bitbucket, hosted reviews and Google) reach, by method, then by parameter. */
 export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
   valueReach("bitbucket.connect", "accessToken", {
     kind: "secret",
@@ -427,6 +427,304 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail:
       "the GitLab host glab sends the runtime's credentials to; the caller chooses the endpoint",
     source: "src/main/gitlab/projects/gitlab-project-ref-resolution.ts:212",
+  }),
+  valueReach("google.bot.connected", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.bot.set", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.calendars", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.create", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.delete", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.get", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.list", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.respond", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.suggestTime", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.calendar.update", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.client.export", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.client.import", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.client.import", "file", {
+    kind: "secret",
+    detail: "a Google OAuth client file's text, its secret included, which the runtime stores",
+    source: "src/main/google/google-connect.ts:140",
+  }),
+  valueReach("google.contacts.find", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.default.set", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.disconnect", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.docs.append", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.docs.comment", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.docs.create", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.docs.read", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.docs.replace", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.download", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.list", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.mkdir", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.move", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.read", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.search", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.share", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.drive.upload", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.attachment", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.draft", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.modify", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.read", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.search", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.gmail.send", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.sheets.append", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.sheets.create", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.sheets.read", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.sheets.upsert", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.sheets.write", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.signIn.start", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.status", "botToken", {
+    kind: "secret",
+    callerOnly: true,
+    detail:
+      "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
+    source: "src/main/bots/bot-of-caller.ts:42",
+  }),
+  valueReach("google.status", "check", {
+    kind: "switch",
+    raisesTo: "write",
+    detail: "probes each account's services and saves what it finds",
+    source: "src/main/google/google-connect.ts:190",
   }),
   valueReach("jira.connect", "apiToken", {
     kind: "secret",

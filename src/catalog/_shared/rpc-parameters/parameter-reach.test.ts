@@ -75,6 +75,18 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "gitlab.updateMRState projectRef.path": "a project or file path at GitLab, not on disk",
   "gitlab.workItemByPath path": "a project or file path at GitLab, not on disk",
   "gitlab.workItemDetails projectRef.path": "a project or file path at GitLab, not on disk",
+  "google.bot.set basedOn.on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.bot.set on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.calendar.list pageToken": "a paging cursor, not a credential",
+  "google.docs.comment on": "a switch or the text a comment is anchored to; it names no machine",
+  "google.docs.create folder": "a Drive folder, not a path on disk",
+  "google.drive.list folder": "a Drive folder, not a path on disk",
+  "google.drive.list pageToken": "a paging cursor, not a credential",
+  "google.drive.move folder": "a Drive folder, not a path on disk",
+  "google.drive.search pageToken": "a paging cursor, not a credential",
+  "google.drive.upload folder": "a Drive folder, not a path on disk",
+  "google.gmail.search pageToken": "a paging cursor, not a credential",
+  "google.sheets.upsert key": "the column that identifies the row, not a secret",
   "jira.addIssueComment key": "a Jira issue key, not a credential",
   "jira.getIssue key": "a Jira issue key, not a credential",
   "jira.getIssueStream key": "a Jira issue key, not a credential",
@@ -396,8 +408,16 @@ describe("RPC_PARAMETER_REACH", () => {
     expect(offending).toEqual([]);
   });
 
-  it("keeps a method that takes a secret off read", () => {
-    expect(keysWhere((row) => row.kind === "secret" && classOf(row) === "read")).toEqual([]);
+  it("keeps a method that takes a secret off read, unless the secret only says who the caller is", () => {
+    const offending = keysWhere(
+      (row) => row.kind === "secret" && row.callerOnly !== true && classOf(row) === "read",
+    );
+
+    expect(offending).toEqual([]);
+  });
+
+  it("marks only secrets as saying who the caller is", () => {
+    expect(keysWhere((row) => row.callerOnly === true && row.kind !== "secret")).toEqual([]);
   });
 
   it("classes a method that runs a caller-named command as exec, admin or destructive", () => {

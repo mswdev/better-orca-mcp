@@ -1,0 +1,197 @@
+import { rpcSource } from "../../_shared/rpc-source.js";
+import { type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** Classification of Google (`google`): Gmail, Calendar, Contacts, Drive, Docs and Sheets, called as an account signed in on the host with its stored OAuth tokens. `account` only picks a connected account. A `botToken` only narrows a call to that bot's accounts; without one, or from a paired device, the caller acts as the owner (`src/main/bots/bot-of-caller.ts:42`). Mail, files and events are what those accounts hold; a read hands out no token or signed link. Writes that reach other people (sending mail, invitations, sharing) cannot be recalled, so they are destructive, as Orca's CLI rows class them. */
+export const RPC_GOOGLE_ROWS: readonly ClassificationEntry[] = [
+  entry("rpc:google.bot.connected", "write", {
+    reason:
+      "Answers a bot's Google setup card in the owner's Orca, telling the bot its account is connected.",
+    source: rpcSource("google.ts:263"),
+  }),
+  entry("rpc:google.bot.set", "admin", {
+    reason:
+      "Turns a bot's access to Google on or off and sets which connected accounts it may use.",
+    source: rpcSource("google.ts:222"),
+  }),
+  entry("rpc:google.calendar.calendars", "read", {
+    reason: "Lists the account's calendars.",
+    source: rpcSource("google-read.ts:56"),
+  }),
+  entry("rpc:google.calendar.create", "destructive", {
+    reason:
+      "Creates a calendar event and sends invitations to its guests, which cannot be recalled.",
+    source: rpcSource("google-write.ts:54"),
+  }),
+  entry("rpc:google.calendar.delete", "destructive", {
+    reason: "Deletes a calendar event, or a whole series, and can notify its guests.",
+    source: rpcSource("google-write.ts:77"),
+  }),
+  entry("rpc:google.calendar.get", "read", {
+    reason: "Shows one calendar event, with its meeting link.",
+    source: rpcSource("google-read.ts:64"),
+  }),
+  entry("rpc:google.calendar.list", "read", {
+    reason: "Lists calendar events in a time range.",
+    source: rpcSource("google-read.ts:48"),
+  }),
+  entry("rpc:google.calendar.respond", "destructive", {
+    reason: "Answers an invitation, which the organiser is told of.",
+    source: rpcSource("google-write.ts:85"),
+  }),
+  entry("rpc:google.calendar.suggestTime", "read", {
+    reason: "Finds free times across calendars; books nothing.",
+    source: rpcSource("google-write.ts:96"),
+  }),
+  entry("rpc:google.calendar.update", "destructive", {
+    reason: "Changes a calendar event and can notify its guests.",
+    source: rpcSource("google-write.ts:69"),
+  }),
+  entry("rpc:google.client.export", "admin", {
+    reason: "Returns the host's Google OAuth client, its secret included.",
+    source: rpcSource("google.ts:144", "src/main/google/google-connect.ts:158"),
+  }),
+  entry("rpc:google.client.import", "admin", {
+    reason:
+      "Stores a Google OAuth client, sent as its file's text with its secret, as the client Orca signs in with.",
+    source: rpcSource("google.ts:134", "src/main/google/google-connect.ts:140"),
+  }),
+  entry("rpc:google.contacts.find", "read", {
+    reason: "Looks a person's email address up by name in the account's contacts.",
+    source: rpcSource("google-read.ts:72"),
+  }),
+  entry("rpc:google.default.set", "admin", {
+    reason: "Chooses which connected Google account Orca uses by default.",
+    source: rpcSource("google.ts:206"),
+  }),
+  entry("rpc:google.disconnect", "destructive", {
+    reason:
+      "Disconnects a Google account and deletes its stored tokens; with `revoke`, Google ends the grant too.",
+    source: rpcSource("google.ts:195"),
+  }),
+  entry("rpc:google.docs.append", "write", {
+    reason: "Appends text to a Google Doc.",
+    source: rpcSource("google-files.ts:139"),
+  }),
+  entry("rpc:google.docs.comment", "write", {
+    reason: "Comments on a Google Doc as the account.",
+    source: rpcSource("google-files.ts:154"),
+  }),
+  entry("rpc:google.docs.create", "write", {
+    reason: "Creates a Google Doc.",
+    source: rpcSource("google-files.ts:128"),
+  }),
+  entry("rpc:google.docs.read", "read", {
+    reason: "Reads a Google Doc's text.",
+    source: rpcSource("google-files.ts:121"),
+  }),
+  entry("rpc:google.docs.replace", "write", {
+    reason: "Replaces text in a Google Doc, or suggests the change.",
+    source: rpcSource("google-files.ts:146"),
+  }),
+  entry("rpc:google.drive.download", "read", {
+    reason: "Returns a Drive file's bytes in the answer; nothing is written on the host.",
+    source: rpcSource("google-files.ts:73", "src/main/google/google-drive-read.ts:136"),
+  }),
+  entry("rpc:google.drive.list", "read", {
+    reason: "Lists a Drive folder.",
+    source: rpcSource("google-files.ts:58"),
+  }),
+  entry("rpc:google.drive.mkdir", "write", {
+    reason: "Makes a Drive folder.",
+    source: rpcSource("google-files.ts:92"),
+  }),
+  entry("rpc:google.drive.move", "write", {
+    reason: "Moves a Drive file into another folder.",
+    source: rpcSource("google-files.ts:103"),
+  }),
+  entry("rpc:google.drive.read", "read", {
+    reason: "Reads a Drive file's text.",
+    source: rpcSource("google-files.ts:66"),
+  }),
+  entry("rpc:google.drive.search", "read", {
+    reason: "Searches Drive.",
+    source: rpcSource("google-files.ts:50"),
+  }),
+  entry("rpc:google.drive.share", "destructive", {
+    reason:
+      "Grants people access to a Drive file and can notify them; what they saw cannot be taken back.",
+    source: rpcSource("google-files.ts:110"),
+  }),
+  entry("rpc:google.drive.upload", "write", {
+    reason: "Uploads data the caller sends as a Drive file.",
+    source: rpcSource("google-files.ts:81"),
+  }),
+  entry("rpc:google.finishSignIn", "admin", {
+    reason:
+      "Finishes connecting a Google account the same caller started, storing its tokens on the host.",
+    source: rpcSource("google.ts:180"),
+  }),
+  entry("rpc:google.gmail.attachment", "read", {
+    reason: "Returns a mail attachment's bytes in the answer; nothing is written on the host.",
+    source: rpcSource("google-read.ts:40", "src/main/google/google-gmail-read.ts:234"),
+  }),
+  entry("rpc:google.gmail.draft", "write", {
+    reason: "Creates or updates a Gmail draft.",
+    source: rpcSource("google-write.ts:27"),
+  }),
+  entry("rpc:google.gmail.modify", "write", {
+    reason:
+      "Adds or removes Gmail labels, which archives, marks read or moves mail; it can be undone.",
+    source: rpcSource("google-write.ts:46"),
+  }),
+  entry("rpc:google.gmail.read", "read", {
+    reason: "Reads a mail message or thread.",
+    source: rpcSource("google-read.ts:32"),
+  }),
+  entry("rpc:google.gmail.search", "read", {
+    reason: "Searches mail.",
+    source: rpcSource("google-read.ts:24"),
+  }),
+  entry("rpc:google.gmail.send", "destructive", {
+    reason: "Sends a Gmail draft, which cannot be recalled.",
+    source: rpcSource("google-write.ts:38"),
+  }),
+  entry("rpc:google.sheets.append", "write", {
+    reason: "Appends rows to a Google Sheet.",
+    source: rpcSource("google-files.ts:188"),
+  }),
+  entry("rpc:google.sheets.create", "write", {
+    reason: "Creates a Google Sheet.",
+    source: rpcSource("google-files.ts:165"),
+  }),
+  entry("rpc:google.sheets.read", "read", {
+    reason: "Reads Google Sheet cells.",
+    source: rpcSource("google-files.ts:173"),
+  }),
+  entry("rpc:google.sheets.upsert", "write", {
+    reason: "Updates or adds a row in a Google Sheet by a key column.",
+    source: rpcSource("google-files.ts:196"),
+  }),
+  entry("rpc:google.sheets.write", "write", {
+    reason: "Writes Google Sheet cells, replacing what is there.",
+    source: rpcSource("google-files.ts:180"),
+  }),
+  entry("rpc:google.signIn.cancel", "write", {
+    reason: "Cancels a Google sign-in the same caller started.",
+    source: rpcSource("google.ts:188"),
+  }),
+  entry("rpc:google.signIn.start", "admin", {
+    reason:
+      "Starts connecting a Google account: an OAuth sign-in that can open a browser on the host.",
+    source: rpcSource("google.ts:154"),
+  }),
+  entry("rpc:google.signIn.wait", "admin", {
+    reason:
+      "Waits for progress on a Google sign-in the same caller started; part of connecting an account.",
+    source: rpcSource("google.ts:172"),
+  }),
+  entry("rpc:google.status", "write", {
+    reason:
+      "Shows the connected Google accounts, their services and the OAuth client's state; with `check` it probes each account and saves what it finds, so it is not read.",
+    source: rpcSource(
+      "google.ts:109",
+      "src/main/runtime/rpc/methods/google-status-read.ts:43",
+      "src/main/google/google-connect.ts:190",
+    ),
+  }),
+];
