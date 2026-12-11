@@ -42,9 +42,9 @@ import { type ScanSource, SecretSet, scannerFindsPlantedSecret } from "./secret-
 
 /** Random bytes per bearer token; hex-encoded it is 64 characters. */
 const TOKEN_BYTES = 32;
-/** Starting and health-checking both products. */
+/** Starting and health-checking the products. */
 const START_TIMEOUT_MS = 5 * 60 * 1000;
-/** The runner-side tests start stub agents and read them through both products. */
+/** The runner-side tests start stub agents and drive them through the products. */
 const TEST_TIMEOUT_MS = 20 * 60 * 1000;
 const PAIRED_OUTPUT = `Paired ${HARNESS_ENVIRONMENT_NAME}.`;
 /** The tools the full-tier product's tests call, and the doctor resource's audit name. */
@@ -55,18 +55,27 @@ const FULL_TIER_CALLERS = [
   "orca_agent_list",
   "orca_agent_read",
   "orca_session_search",
+  "orca_agent_send",
+  "orca_agent_wait",
+  "orca_agent_respond",
+  "orca_work_start",
   "orca-doctor",
 ];
 /**
- * What each product's audit must hold. The observe product refuses `orca_agent_send` after
- * finding the agent and before sending, so neither of its send operations may be allowed or run;
- * the refusal itself is recorded as a denial.
+ * What each product's audit must hold. A tool refused for the tier never has the operation it
+ * would have run allowed or run; the gate records the refusal as a denial. So the observe product
+ * never sends, and the message product never types into a terminal, creates a worktree or
+ * launches an agent.
  */
 const EXPECTED_AUDITS: Readonly<Record<ProductService, AuditExpectation>> = {
   product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [] },
   "product-observe": {
     callers: ["orca_targets", "orca-doctor"],
     forbiddenOperations: ["cli:agent send", "cli:orchestration send"],
+  },
+  "product-message": {
+    callers: ["orca_agent_send"],
+    forbiddenOperations: ["cli:terminal send", "cli:worktree create", "cli:agent launch"],
   },
 };
 const EXIT_FAILURE = 1;
@@ -84,7 +93,7 @@ async function main(): Promise<void> {
       pairProduct(compose, service, secrets),
     );
   }
-  await check("both products started and healthy", () => startProducts(compose));
+  await check("every product started and healthy", () => startProducts(compose));
   printSection("Image suite: runner tests against the products over HTTP");
   const testOutput = runRunnerTests(compose);
   printSection("Image suite: host checks");
@@ -131,7 +140,7 @@ function pairProduct(compose: HarnessCompose, service: ProductService, secrets: 
   return `"${PAIRED_OUTPUT}", the link by standard input`;
 }
 
-/** Starts both products and waits until Docker reports them healthy. */
+/** Starts every product and waits until Docker reports them healthy. */
 function startProducts(compose: HarnessCompose): string {
   compose.output(["up", "--detach", "--wait", "--no-deps", ...PRODUCT_SERVICES], {
     timeoutMs: START_TIMEOUT_MS,
@@ -193,7 +202,7 @@ async function checkNoSecretAnywhere(
     expectThat(scannerFindsPlantedSecret(), "the scanner missed the planted value");
     expectThat(
       secrets.size >= PRODUCT_SERVICES.length * 2,
-      "fewer secrets than two tokens and two links",
+      "fewer secrets than a token and a link per product",
     );
     return `${secrets.size} secret forms held`;
   });

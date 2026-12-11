@@ -36,6 +36,12 @@ export const OBSERVE_PRODUCT: Product = {
   tokenFile: "/run/image-secrets/product-observe.token",
 };
 
+/** The product at the `message` tier. */
+export const MESSAGE_PRODUCT: Product = {
+  host: "product-message",
+  tokenFile: "/run/image-secrets/product-message.token",
+};
+
 /**
  * The product's MCP endpoint.
  *
