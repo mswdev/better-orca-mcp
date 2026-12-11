@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { checkOrcaCli, describeTargetProblem, orcaCliVersionReader } from "./doctor-checks.js";
+import {
+  checkOrcaCli,
+  describeListingFailure,
+  describeTargetProblem,
+  orcaCliVersionReader,
+} from "./doctor-checks.js";
+import { TargetListingError } from "./target-resolution.js";
 
 const PINNED = "1.4.302";
 
@@ -73,5 +79,23 @@ describe("orcaCliVersionReader", () => {
     const read = orcaCliVersionReader("/path/to/missing-orca-cli");
 
     expect(await read()).toEqual({ status: "not_found" });
+  });
+});
+
+describe("describeListingFailure", () => {
+  it("gives the backend's standard sentence for the code, not the failure's own message", () => {
+    const failure = new TargetListingError("target_unreachable", "No runtime at /path/to/home.");
+
+    expect(describeListingFailure(failure)).toEqual({
+      code: "target_unreachable",
+      words: "The targets could not be listed. The target's Orca could not be reached.",
+    });
+  });
+
+  it("counts anything else as internal", () => {
+    expect(describeListingFailure(new Error("fake-secret"))).toEqual({
+      code: "internal",
+      words: "The targets could not be listed. An internal error occurred while calling Orca.",
+    });
   });
 });

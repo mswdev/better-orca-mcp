@@ -5,7 +5,12 @@
  * paths on the operator's machine.
  */
 import { type CliVersionReading, sharedCliVersionProbe } from "../../backend/cli/cli-version.js";
+import {
+  DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
+  type OrcaBackendErrorCode,
+} from "../../backend/errors.js";
 import { isNewerVersion } from "../../fleet/target-health-check.js";
+import { TargetListingError } from "./target-resolution.js";
 
 export type { CliVersionReading } from "../../backend/cli/cli-version.js";
 
@@ -122,4 +127,27 @@ const OTHER_TARGET_PROBLEM = "The status check failed; the audit log records the
  */
 export function describeTargetProblem(code: string): string {
   return TARGET_PROBLEM_WORDS.get(code) ?? OTHER_TARGET_PROBLEM;
+}
+
+/** Why the targets could not be listed, in fixed words. */
+export interface ListingFailure {
+  /** The backend's code, or `internal`. */
+  readonly code: OrcaBackendErrorCode;
+  /** The code's standard sentence, never the failure's own message, which can quote Orca. */
+  readonly words: string;
+}
+
+/**
+ * Says why the targets could not be listed, from the failure's code alone.
+ *
+ * @param error - What `listVisibleTargets` threw: a `TargetListingError`, or anything else,
+ *   which counts as `internal`.
+ * @returns The code and its words.
+ */
+export function describeListingFailure(error: unknown): ListingFailure {
+  const code = error instanceof TargetListingError ? error.code : "internal";
+  return {
+    code,
+    words: `The targets could not be listed. ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES[code]}`,
+  };
 }
