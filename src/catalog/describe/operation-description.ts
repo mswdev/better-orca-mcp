@@ -14,6 +14,7 @@ import {
   type OperationAddress,
   type OperationClass,
 } from "../operation.js";
+import { findOperationNotes, type OperationNote } from "./operation-notes.js";
 
 /** Everything the catalog knows about one operation. */
 export interface OperationDescription {
@@ -40,6 +41,8 @@ export interface OperationDescription {
   readonly backend: BackendHandling;
   /** Flags the CLI opens as paths on the machine running this server. */
   readonly localPathFlags: readonly LocalPathFlag[];
+  /** Facts the class and flags do not show, such as a side effect on this server's machine. */
+  readonly notes: readonly OperationNote[];
 }
 
 /** Where a description's facts come from; the checked-in sources by default. */
@@ -98,5 +101,6 @@ export function describeOperation(
     preParserEntryPoint: sources.catalog.findPreParserEntryPoint(name),
     backend: describeBackendHandling(name, row?.operationClass, hasPinnedFileFlag(command)),
     localPathFlags: findLocalPathFlags(name),
+    notes: findOperationNotes(command),
   };
 }
