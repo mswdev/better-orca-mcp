@@ -9,8 +9,9 @@ export const RPC_SSH_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("ssh/ssh.ts:153"),
   }),
   entry("rpc:ssh.browseDir", "write", {
-    reason: "Lists a caller-named folder on a saved SSH connection, reaching that host.",
-    source: rpcSource("ssh/ssh.ts:196"),
+    reason:
+      "Lists a caller-named folder on a saved SSH connection the runtime already holds, reaching that host; it opens no connection and returns names only.",
+    source: rpcSource("ssh/ssh.ts:196", "src/main/ssh/filesystem/ssh-remote-directory-browse.ts:9"),
   }),
   entry("rpc:ssh.connect", "admin", {
     reason: "Connects to a saved SSH connection with the runtime's own keys and agent.",
