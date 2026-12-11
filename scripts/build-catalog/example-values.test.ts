@@ -10,14 +10,9 @@ import {
 } from "./example-values.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const COMMITTED_CATALOG = resolve(
-  HERE,
-  "..",
-  "..",
-  "src",
-  "catalog",
-  "generated",
-  "orca-cli-catalog.json",
+const GENERATED = resolve(HERE, "..", "..", "src", "catalog", "generated");
+const COMMITTED_CATALOGS = ["orca-cli-catalog.json", "orca-rpc-catalog.json"].map((name) =>
+  resolve(GENERATED, name),
 );
 const ALL_EXAMPLES = [...ORCA_EXAMPLE_ADDRESSES, ...ORCA_EXAMPLE_EMAILS, ...ORCA_EXAMPLE_UUIDS];
 
@@ -63,12 +58,22 @@ describe("assertOnlyExampleValues", () => {
     expect(() => assertOnlyExampleValues("3540ECF3-47C3-4876-B825-81BF5D6B3595")).toThrow(/UUID/);
   });
 
-  it("lists only values the committed catalog still holds", () => {
-    const catalog = readFileSync(COMMITTED_CATALOG, "utf8");
+  it("accepts the nil and max UUIDs, which Zod's UUID pattern holds", () => {
+    const text = "00000000-0000-0000-0000-000000000000|FFFFFFFF-ffff-ffff-ffff-ffffffffffff";
 
-    const stale = ALL_EXAMPLES.filter((example) => !catalog.includes(example.value));
+    expect(() => assertOnlyExampleValues(text)).not.toThrow();
+  });
+
+  it("lists only values the committed catalogs still hold", () => {
+    const catalogs = COMMITTED_CATALOGS.map((file) => readFileSync(file, "utf8"));
+
+    const stale = ALL_EXAMPLES.filter(
+      (example) => !catalogs.some((catalog) => catalog.includes(example.value)),
+    );
 
     expect(stale).toEqual([]);
-    expect(() => assertOnlyExampleValues(catalog)).not.toThrow();
+    for (const catalog of catalogs) {
+      expect(() => assertOnlyExampleValues(catalog)).not.toThrow();
+    }
   });
 });

@@ -68,7 +68,18 @@ function isIdentifyingAddress(found: string): boolean {
   return isAddress && !NON_IDENTIFYING_ADDRESS.test(found);
 }
 
-/** Every email-shaped string and every UUID is checked against its list. */
+/**
+ * UUIDs that name nothing: the nil and max UUIDs (RFC 9562), which Zod writes into the pattern of
+ * every `z.uuid()` parameter in the runtime-method catalog.
+ */
+const NON_IDENTIFYING_UUID = /^(?:0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$/i;
+
+/** True for a UUID that could name something: any but the nil and max UUIDs. */
+function isIdentifyingUuid(found: string): boolean {
+  return !NON_IDENTIFYING_UUID.test(found);
+}
+
+/** Every email-shaped string is checked against its list. */
 function isAlwaysChecked(): boolean {
   return true;
 }
@@ -87,7 +98,7 @@ const CHECKS = [
     needsListing: isAlwaysChecked,
     allowed: ORCA_EXAMPLE_EMAILS,
   },
-  { kind: "a UUID", pattern: UUID, needsListing: isAlwaysChecked, allowed: ORCA_EXAMPLE_UUIDS },
+  { kind: "a UUID", pattern: UUID, needsListing: isIdentifyingUuid, allowed: ORCA_EXAMPLE_UUIDS },
 ] as const;
 
 /** True when a found value is one of the listed examples, exactly. */
@@ -97,7 +108,8 @@ function isListed(found: string, allowed: readonly OrcaExampleValue[]): boolean 
 
 /**
  * Throws when the text holds an IPv4 address other than `0.0.0.0`, loopback and the listed
- * examples, or an email-shaped string or a UUID that is not listed. The message names the kind of
+ * examples, an email-shaped string that is not listed, or a UUID other than the nil and max UUIDs
+ * that is not listed. The message names the kind of
  * value and the rule, never the value found.
  *
  * @param text - The generated text.
