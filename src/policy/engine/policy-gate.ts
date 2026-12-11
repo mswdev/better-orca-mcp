@@ -253,8 +253,10 @@ function findInvalidCall(
  *
  * Only classified paths are refused, because the checked-in table is not a list of every command.
  * At the pinned release that leaves no gap: the only commands that also have subcommands are
- * `pair` and `serve`, whose subcommands are all classified `self`, and `bot chats` and
- * `bot tools`, which are unclassified like their subcommands, so each needs `full` either way.
+ * `pair`, `serve`, `bot chats` and `bot tools`, and every one of their subcommands is classified
+ * (`self` under `pair` and `serve`; `bot chats open` is `write`; `bot tools add` is `exec`,
+ * `bot tools connect` `admin` and `bot tools rm` `destructive`), so a positional that names one
+ * is always refused.
  */
 function findCommandPathExtension(
   call: PolicyCall,
