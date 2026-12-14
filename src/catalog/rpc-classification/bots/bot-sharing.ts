@@ -74,9 +74,14 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
       "src/main/skills/runtime-transfer/skill-client-mediated-transfer.ts:20",
     ),
   }),
-  entry("rpc:bots.share.status", "read", {
-    reason: "Reads a bot's share state.",
-    source: rpcSource("bots-share.ts:91"),
+  entry("rpc:bots.share.status", "admin", {
+    reason:
+      "Returns every live link the owner has made for bots, from the Orca cloud, each with its `url`, which anyone holding it can open; with `botId`, that bot's link also carries when its version was published. A share link is a credential, so this is not read.",
+    source: rpcSource(
+      "bots-share.ts:90-100",
+      "src/main/bots/sharing/bot-share-service.ts:170-200",
+      "src/shared/bots/bot-share-status.ts:9-24",
+    ),
   }),
   entry("rpc:bots.share.stop", "write", {
     reason: "Stops a bot's share link.",
