@@ -12,6 +12,4 @@
 export const PENDING_RPC_METHODS: readonly string[] = [
   "desktop.openWindowInBackground",
   "linkPreview.get",
-  "reference.find",
-  "reference.list",
 ];

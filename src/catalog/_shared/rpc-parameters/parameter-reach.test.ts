@@ -48,6 +48,12 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    ["reference.find", "reference.list"].map((method) => [
+      `${method} cwd`,
+      "only compared with the paths of the workspaces Orca lists, to choose the `current` one; Orca opens nothing there (src/main/runtime/workspaces/references/runtime-reference-catalog.ts:179-213)",
+    ]),
+  ),
   "botShare.revokePhone deviceId":
     "names one of the calling computer's own phones on this host; Orca ends that phone and no other, and the call reaches no other machine (src/main/runtime/rpc/server/runtime-rpc-bot-share-devices.ts:27-33)",
   ...Object.fromEntries(
@@ -584,6 +590,7 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "orchestration.workerRead": ["source"],
   "preflight.check": ["force"],
   "preflight.installedAgents": ["configuredWindowsRuntime"],
+  "reference.find": ["includeArchived"],
   "terminal.inspectProcess": ["scanChildProcesses"],
   "terminal.read": ["screen"],
   "terminal.resolveActive": ["requireUnambiguous"],
