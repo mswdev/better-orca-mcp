@@ -107,6 +107,7 @@ describe("the classification table's file structure", () => {
       "accounts",
       "automations",
       "bots",
+      "host-capabilities",
       "mcp-servers",
       "notifications",
       "orca-account",

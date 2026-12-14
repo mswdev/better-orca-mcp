@@ -347,6 +347,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "a blob's key, checked against its kind's pattern and compared with the staged set; it names no path (src/main/persistence/migrating-orcad-catalog/blob-transfer/orcad-migration-blob-staging.ts:320-330)",
   "orcad.migration.stageBlobChunk blob.key":
     "a blob's key, checked against its kind's pattern; with the digest it names the staged file inside Orca's own staging folder (src/main/persistence/migrating-orcad-catalog/blob-transfer/orcad-migration-blob-staging.ts:320-330)",
+  "host.declareAccount account.computer":
+    "the name of the claiming desktop's computer, shown with its account; Orca reaches no machine by it",
   "orcaAccount.signIn.complete redirectUri":
     "sent to Orca Cloud with the code, which honours it only if the code was issued for it; the host does not contact it (src/main/orca-profiles/orca-server-sign-in-run.ts:121-130)",
   "pairing.createOffer address":
