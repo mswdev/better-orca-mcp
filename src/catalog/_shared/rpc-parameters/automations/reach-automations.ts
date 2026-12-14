@@ -11,9 +11,9 @@ const DESTINATION_CHECK =
 const SOURCE_LABEL =
   "src/main/runtime/integrations/automations/runtime-automation-controller.ts:172; src/main/persistence/scheduling-automations/automation-run-operations.ts:130";
 
-/** The rows an automation's definition fields share between create and update, under `prefix`. */
-function definitionRows(method: string, prefix: string): RpcParameterReach[] {
-  const commands = [
+/** The agent arguments and pre-check command each run uses, under `prefix`. */
+function commandRows(method: string, prefix: string): RpcParameterReach[] {
+  const agentArguments = [
     "extraAgentArgs",
     "launchSetupPatch.copy.agentArgs",
     "launchSetupPatch.copy.extraAgentArgs",
@@ -25,7 +25,19 @@ function definitionRows(method: string, prefix: string): RpcParameterReach[] {
       source: "src/shared/rpc-contract/automations/automation-params.ts:35-104",
     }),
   );
-  const labels = [
+  return [
+    ...agentArguments,
+    valueReach(method, `${prefix}precheck.command`, {
+      kind: "command",
+      detail: "a command the host runs before each run to decide whether the run goes ahead",
+      source: `${SELECTORS}:50-61`,
+    }),
+  ];
+}
+
+/** The task-source fields Orca keeps only as a label, under `prefix`. */
+function sourceLabelRows(method: string, prefix: string): RpcParameterReach[] {
+  return [
     "sourceContext.hostId",
     "sourceContext.providerIdentity.host",
     "sourceContext.providerIdentity.siteUrl",
@@ -38,14 +50,11 @@ function definitionRows(method: string, prefix: string): RpcParameterReach[] {
       source: SOURCE_LABEL,
     }),
   );
+}
+
+/** The triggers and the run place of an automation, under `prefix`. */
+function triggerAndPlaceRows(method: string, prefix: string): RpcParameterReach[] {
   return [
-    ...commands,
-    ...labels,
-    valueReach(method, `${prefix}precheck.command`, {
-      kind: "command",
-      detail: "a command the host runs before each run to decide whether the run goes ahead",
-      source: `${SELECTORS}:50-61`,
-    }),
     selectorReach(method, `${prefix}on`, {
       selector: "third-party",
       detail:
@@ -63,6 +72,15 @@ function definitionRows(method: string, prefix: string): RpcParameterReach[] {
       detail: "must equal the resolved repository's path, or the call is refused",
       source: "src/main/runtime/integrations/automations/runtime-automation-run-context.ts:13-23",
     }),
+  ];
+}
+
+/** The rows an automation's definition fields share between create and update, under `prefix`. */
+function definitionRows(method: string, prefix: string): RpcParameterReach[] {
+  return [
+    ...commandRows(method, prefix),
+    ...sourceLabelRows(method, prefix),
+    ...triggerAndPlaceRows(method, prefix),
   ];
 }
 

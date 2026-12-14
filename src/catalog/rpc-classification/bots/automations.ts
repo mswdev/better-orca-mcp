@@ -18,10 +18,12 @@ export const RPC_AUTOMATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:automation.list", "read", {
     reason:
-      "Lists scheduled automations, with each one-time wait whose run has started, from Orca's automation store; it changes nothing.",
+      "Lists scheduled automations, with each one-time wait whose run has started, from Orca's automation store. It keeps a memo of the full list keyed on the store's own state; `selector` only filters that list afterwards, so no caller can change what a later read sees.",
     source: rpcSource(
       "automations/automations.ts:75",
-      "src/main/runtime/integrations/automations/runtime-automation-controller.ts:101-106",
+      "src/main/persistence/loading-store/automation-state/automation-persistence.ts:108-119",
+      "src/main/persistence/scheduling-automations/automation-owner-projection.ts:159-203",
+      "src/main/runtime/rpc/google-rules-for-client.ts:8-27",
     ),
   }),
   entry("rpc:automation.runNow", "exec", {
@@ -30,18 +32,20 @@ export const RPC_AUTOMATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:automation.runs", "read", {
     reason:
-      "Lists an automation's run history, or shows one run, from Orca's automation store; `preview` only cuts each row's output to a preview. It changes nothing.",
+      "Lists an automation's run history, or shows one run, from Orca's automation store; `expectedOwner` is checked against the saved owner without contacting it, and `preview` only cuts each row's output to a preview. It changes nothing.",
     source: rpcSource(
       "automations/automations.ts:195",
-      "src/main/runtime/integrations/automations/runtime-automation-controller.ts:80-99",
+      "src/main/runtime/workspaces/persisted-surfaces/automation-api-operations.ts:28-86",
+      "src/main/persistence/scheduling-automations/automation-owner-projection.ts:247-265",
     ),
   }),
   entry("rpc:automation.show", "read", {
     reason:
-      "Shows one automation and its owner metadata, from Orca's automation store; `expectedOwner` only refuses a mismatch. It changes nothing.",
+      "Shows one automation and its owner metadata, from Orca's automation store; `expectedOwner` is checked against the saved owner without contacting it and only refuses a mismatch. It changes nothing.",
     source: rpcSource(
       "automations/automations.ts:95",
-      "src/main/runtime/integrations/automations/runtime-automation-controller.ts:108-118",
+      "src/main/runtime/workspaces/persisted-surfaces/automation-api-operations.ts:88-92",
+      "src/main/persistence/scheduling-automations/automation-owner-projection.ts:247-265",
     ),
   }),
   entry("rpc:automation.update", "exec", {

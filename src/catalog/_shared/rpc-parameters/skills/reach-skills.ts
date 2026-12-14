@@ -26,10 +26,10 @@ function distroRows(method: string, prefix: string, detail: string): RpcParamete
 
 const DISCOVERY_ROWS: readonly RpcParameterReach[] = [
   pathReach("skills.discover", "cwd", {
-    access: "read",
+    access: "list",
     scope: "host",
     detail:
-      "a folder anywhere on the host; Orca lists the skills in its `.agents` and agents' `skills` folders, returns each one's SKILL.md name and description, and reads Claude's plugin settings for it",
+      "a folder anywhere on the host; Orca lists the skills in its `.agents` and agents' `skills` folders and returns only each SKILL.md's name and description, using Claude's plugin settings for it only to find plugin skill folders",
     source: `${PROJECT_ROOTS}; src/main/skills/discovery/skill-native-discovery.ts:241-264`,
   }),
   ...distroRows(

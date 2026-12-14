@@ -5,27 +5,30 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 export const RPC_SPEECH_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:speech.dictation.cancel", "write", {
     reason:
-      "Cancels the calling client's dictation and discards its audio. Through this server every client shares one connection per target, so it can reach any client's dictation.",
+      "Cancels the calling device's dictation and discards its audio. Dictations are keyed by the caller's paired device, so a local caller is refused; through this server every client of a paired target shares that device, so it can reach any client's dictation.",
     source: rpcSource(
       "speech/speech.ts:76",
       "src/main/runtime/speech/runtime-mobile-dictation-controller.ts:186-196",
+      "src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts:224-228",
     ),
   }),
   entry("rpc:speech.dictation.chunk", "write", {
     reason:
-      "Feeds caller audio into the calling client's dictation, to be transcribed by the chosen speech model: a local model on the host, or a cloud service with the key saved on the host. Through this server every client shares one connection per target, so it can reach any client's dictation.",
+      "Feeds caller audio into the calling device's dictation, to be transcribed by the chosen speech model: a local model on the host, or a cloud service with the key saved on the host. Dictations are keyed by the caller's paired device, so a local caller is refused; through this server every client of a paired target shares that device, so it can reach any client's dictation.",
     source: rpcSource(
       "speech/speech.ts:61",
       "src/main/runtime/speech/runtime-mobile-dictation-controller.ts:125-160",
+      "src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts:224-228",
     ),
   }),
   entry("rpc:speech.dictation.finish", "exec", {
     reason:
-      "Ends the calling client's dictation and returns its text. With dictation cleanup on in settings, it first runs the configured text-generation agent on the transcribed text, which comes from the caller's audio, in a folder Orca keeps for it. Through this server every client shares one connection per target, so it can reach any client's dictation.",
+      "Ends the calling device's dictation and returns its text. With dictation cleanup on in settings, it first runs the configured text-generation agent on the transcribed text, which comes from the caller's audio, in a folder Orca keeps for it. Dictations are keyed by the caller's paired device, so a local caller is refused; through this server every client of a paired target shares that device, so it can reach any client's dictation.",
     source: rpcSource(
       "speech/speech.ts:68",
       "src/main/runtime/speech/runtime-mobile-dictation-controller.ts:161-185",
       "src/main/speech/dictation-cleanup-service.ts:37-80",
+      "src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts:224-228",
     ),
   }),
   entry("rpc:speech.dictation.setup", "admin", {
@@ -38,10 +41,11 @@ export const RPC_SPEECH_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:speech.dictation.start", "write", {
     reason:
-      "Starts a dictation for the calling client with a ready speech model, ending that client's earlier dictation; dictation must be on in settings. Through this server every client shares one connection per target, so it can reach any client's dictation.",
+      "Starts a dictation for the calling device with a ready speech model, ending that device's earlier dictation; dictation must be on in settings. Dictations are keyed by the caller's paired device, so a local caller is refused; through this server every client of a paired target shares that device, so it can reach any client's dictation.",
     source: rpcSource(
       "speech/speech.ts:53",
       "src/main/runtime/speech/runtime-mobile-dictation-controller.ts:49-123",
+      "src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts:224-228",
     ),
   }),
   entry("rpc:speech.models.delete", "destructive", {
@@ -87,7 +91,12 @@ export const RPC_SPEECH_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:speech.openAiKey.status", "read", {
     reason:
-      "Says whether an OpenAI speech key is saved and how it is protected at rest; it checks the file's presence and shape and never decrypts the key.",
-    source: rpcSource("speech/speech.ts:84", "src/main/speech/openai-api-key-store.ts:54-83"),
+      "Says whether an OpenAI speech key is saved and how it is protected at rest; it checks that the key file exists and reads its ciphertext only to classify the sealing, never decrypting the key.",
+    source: rpcSource(
+      "speech/speech.ts:84",
+      "src/main/speech/openai-api-key-store.ts:38-83",
+      "src/main/credentials/credential-file-io.ts:24-44",
+      "src/main/credentials/credential-file-protection.ts:8-18",
+    ),
   }),
 ];

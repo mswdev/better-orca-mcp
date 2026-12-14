@@ -42,7 +42,7 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:skills.discover", "write", {
     reason:
-      "Lists the skills in the agents' skill folders on the host or in a WSL distro, and in the `.agents` and agents' `skills` folders under `cwd`, which the caller can name anywhere on the host. It returns each skill's paths and its SKILL.md name and description, and reads Claude's plugin settings for `cwd`. A stopped WSL distro is refused rather than started.",
+      "Lists the skills in the agents' skill folders on the host or in a WSL distro, and in the `.agents` and agents' `skills` folders under `cwd`, which the caller can name anywhere on the host. It returns each skill's paths and only the name and description from its SKILL.md, and uses Claude's plugin settings for `cwd` only to find plugin skill folders. A stopped WSL distro is refused rather than started.",
     source: rpcSource(
       "skills/skills.ts:82",
       "src/main/runtime/rpc/methods/skills/skills.ts:84-100",
@@ -62,16 +62,19 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:skills.getInstallProgress", "read", {
     reason:
       "Returns the in-memory progress of the skill install named by `operationId`, which can be any client's; it starts, wakes or changes nothing.",
-    source: rpcSource("skills/skills.ts:187"),
+    source: rpcSource(
+      "skills/skills.ts:187",
+      "src/main/runtime/integrations/skill/runtime-skill-install-commands.ts:197-199",
+    ),
   }),
   entry("rpc:skills.install", "destructive", {
     reason:
-      "Installs a skill package into the agents' skill folders. With `conflictResolution` `replace-and-discard-local` it replaces a skill there that was edited locally or not installed by Orca: Orca moves the old folder aside during the swap and deletes it once the install commits, so no copy is kept. The fetch checks also hold: (1) Orca chooses the folders: each agent's skill folder in the runtime's home, a WSL distro's home or a workspace it knows by id; SSH destinations and local-file packages are refused. (2) Only regular-file entries whose relative paths have no `..` are written, each under Orca's staging folder. (3) A packaged Orca downloads only over https from its one hard-coded storage origin, and the archive must match the package's declared digest; a staged upload's bytes come from the caller.",
+      "Installs a skill package into the agents' skill folders. With `conflictResolution` `replace-and-discard-local` it replaces a skill there that was edited locally or not installed by Orca: Orca moves the old folder aside and deletes it once the install commits, so no copy is kept. Orca chooses the folders (each agent's skill folder in the runtime's home, a WSL distro's home or a workspace it knows by id; SSH destinations and local-file packages are refused), and writes only regular-file entries whose relative paths have no `..`. The caller chooses the bytes: a staged upload's come from the caller, and a download may be any object on Orca's one allowed storage origin, a public object store, checked only against a digest the caller also supplies.",
     source: rpcSource(
       "skills/skills.ts:149",
       "src/main/skills/install/skill-install-transaction-result.ts:58-68",
       "src/main/skills/install/skill-install-transaction.ts:200-271",
-      "src/main/skills/install/skill-install-recovery.ts:119-135",
+      "src/main/skills/install/skill-install-recovery.ts:119-153",
       "src/main/runtime/integrations/skill/runtime-skill-install-commands.ts:83-104",
       "src/main/skills/install/skill-install-request.ts:46-72",
       "src/main/skills/package-archive/skill-package-tar.ts:178-187",
@@ -81,7 +84,7 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:skills.installBundle", "destructive", {
     reason:
-      "Installs the chosen skills from a bundle into the agents' skill folders. A `conflictDecisions` entry of `replace-and-discard-local` replaces a skill edited locally or not installed by Orca, and as in skills.install no copy is kept. The same three fetch checks as skills.install hold: Orca chooses the folders, entries cannot leave them, and a packaged Orca downloads only from its one storage origin.",
+      "Installs the chosen skills from a bundle into the agents' skill folders. A `conflictDecisions` entry of `replace-and-discard-local` replaces a skill edited locally or not installed by Orca, and as in skills.install no copy is kept. As there, Orca chooses the folders and entries cannot leave them, but the caller chooses the bytes: a staged upload, or any object on Orca's one allowed storage origin checked against a digest the caller supplies.",
     source: rpcSource(
       "skills/skills.ts:170",
       "src/main/skills/install/skill-bundle-installation.ts:212-237",
@@ -101,10 +104,12 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:skills.planBundledOrca", "read", {
     reason:
-      "Plans which of Orca's own bundled skills an install or update would add or replace in the host's global agent skill folders, which Orca chooses; it writes nothing and runs nothing in WSL. `names` picks among the skills Orca ships, and `force` only marks which of Orca's planned paths may be replaced.",
+      "Plans which of Orca's own bundled skills an install or update would add or replace in the host's global agent skill folders, which Orca chooses; it writes nothing and runs nothing in WSL. It finds the installed agents with Orca's PATH probe, which reads the login shell's PATH as preflight.installedAgents does. `names` picks among the skills Orca ships, and `force` only marks which of Orca's planned paths may be replaced.",
     source: rpcSource(
       "skills/skills.ts:127",
       "src/main/runtime/integrations/skill/runtime-bundled-skill-install.ts:24-57",
+      "src/main/skills/bundled-skill-install/bundled-skill-local-host.ts:25-62",
+      "src/main/skills/bundled-skill-install/bundled-skill-installation.ts:17-29",
       "src/main/skills/bundled-skill-install/bundled-skill-plan.ts:241-250,309-332",
     ),
   }),
