@@ -189,6 +189,17 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a saved SSH target",
     source: "src/main/runtime/rpc/methods/ssh/ssh.ts:169",
   }),
+  valueReach("pairing.exchangeTicket", "deviceToken", {
+    kind: "secret",
+    detail:
+      "a token the client generated to replace its pairing token; Orca saves only its hash, and only for an unexchanged pairing ticket inside its window",
+    source: "src/main/runtime/rpc/server/pairing/pairing-ticket-exchange.ts:44-87",
+  }),
+  selectorReach("pairing.revokeDevice", "deviceId", {
+    selector: "record",
+    detail: "a device paired with this runtime, which loses its access",
+    source: "src/main/runtime/rpc/server/runtime-rpc-mobile-pairing.ts:28",
+  }),
   selectorReach("runtimeEnvironment.wakeRecipeVm", "environment", {
     selector: "other-machine",
     detail:

@@ -343,6 +343,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "project.setSecretBinding profile": "a secret provider profile name",
   "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
     "an AWS profile name",
+  "pairing.createOffer address":
+    "the address written into the offer for the new device to dial; the runtime does not contact it (src/main/runtime/rpc/server/pairing/pairing-offer-requests.ts:81-88)",
   "session.tabs.createTerminal resumeProviderSession.key":
     "names which provider field holds the session id, such as session_id",
   "session.tabs.openFile oldPath":
