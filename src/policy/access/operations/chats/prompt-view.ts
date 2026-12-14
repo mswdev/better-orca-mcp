@@ -43,7 +43,9 @@ const REFUSING_INTENTS: ReadonlySet<string> = new Set(["reject_once", "reject_al
  * The fields of an approval as Orca writes them at the pinned commit (`AgentJournalApprovalItem`
  * and `AgentJournalPromptOption` in `src/shared/agent-session/journal/agent-session-journal-types.ts`,
  * the ask rule and subjects in `agent-session-journal-approval-subject.ts`). A field outside these
- * is one a newer Orca added and this server does not show.
+ * is one a newer Orca added and this server does not show. The fields known but not shown are
+ * typed in `chat-reads.ts` as what they are, never text: `personOnly` and `declineFeedback` are
+ * flags, `completedAt` a time, `resolution` the prompt's state.
  */
 const APPROVAL_FIELDS: ReadonlySet<string> = new Set([
   "kind",

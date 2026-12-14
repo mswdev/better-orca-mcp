@@ -165,8 +165,12 @@ function receiveControlResponse(frame: Frame): void {
     return;
   }
   session.pendingRequestId = null;
-  const decision = ((response.response ?? {}) as Frame).behavior;
-  finishTurn(`Stub answered: the request was ${decision === "allow" ? "allowed" : "refused"}.`);
+  const reply = (response.response ?? {}) as Frame;
+  const decision = reply.behavior === "allow" ? "allowed" : "refused";
+  // A question's answers come back in the tool's input, keyed by question (Claude's own shape).
+  const answers = ((reply.updatedInput ?? {}) as Frame).answers;
+  const received = answers === undefined ? "" : ` with answers ${JSON.stringify(answers)}`;
+  finishTurn(`Stub answered: the request was ${decision}${received}.`);
 }
 
 /** The text of a user frame's message, whether a string or text blocks. */

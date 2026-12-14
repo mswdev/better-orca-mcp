@@ -99,9 +99,13 @@ const ApprovalBodySchema = z.looseObject({
       text: z.string().optional(),
       filePath: z.string().optional(),
       url: z.string().optional(),
+      /** When a page's work was reported finished; a time, never text. */
+      completedAt: z.number().optional(),
     })
     .optional(),
   personOnly: z.literal(true).optional(),
+  /** Whether declining also carries the person's words; a flag, never text. */
+  declineFeedback: z.literal(true).optional(),
   detail: z.string().nullable(),
   options: z.array(PromptOptionSchema),
   resolution: ResolutionSchema,
