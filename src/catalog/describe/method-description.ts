@@ -1,6 +1,8 @@
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { findParameterReach } from "../_shared/rpc-parameters/parameter-reach.js";
+import type { RpcParameterReach } from "../_shared/rpc-parameters/reach-row.js";
 import type { BackendHandling } from "../backend-handling.js";
+import type { RpcMethodEntry } from "../catalog-entry.js";
 import { formatOperationAddress } from "../operation.js";
 import {
   CHECKED_IN_SOURCES,
@@ -41,6 +43,17 @@ export const RPC_STREAM_BACKEND_HANDLING: BackendHandling = {
   ],
 };
 
+/** A runtime method's description: an operation's, with the method's own entry and reach. */
+export interface MethodDescription extends OperationDescription {
+  /** The runtime method's catalog entry, with its parameters. */
+  readonly method: RpcMethodEntry;
+  /**
+   * What the method's parameters reach: selectors, paths, secrets, commands, callers and the
+   * switches that raise its class. Empty for a method with none recorded.
+   */
+  readonly parameterReach: readonly RpcParameterReach[];
+}
+
 /**
  * Describes a runtime method: its class and reason, its catalog entry with its parameters, what
  * its parameters reach, and how the native backend treats it. Kept apart from
@@ -57,7 +70,7 @@ export const RPC_STREAM_BACKEND_HANDLING: BackendHandling = {
 export function describeMethod(
   name: string,
   sources: DescriptionSources = CHECKED_IN_SOURCES,
-): OperationDescription | undefined {
+): MethodDescription | undefined {
   const method = (sources.rpcCatalog ?? getRpcCatalog()).findMethod(name);
   if (method === undefined) {
     return undefined;

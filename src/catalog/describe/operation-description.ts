@@ -1,7 +1,6 @@
 import type { RpcCatalog } from "../_shared/rpc-catalog.js";
-import type { RpcParameterReach } from "../_shared/rpc-parameters/reach-row.js";
 import { type BackendHandling, describeBackendHandling } from "../backend-handling.js";
-import type { CliCommandEntry, PreParserEntryPoint, RpcMethodEntry } from "../catalog-entry.js";
+import type { CliCommandEntry, PreParserEntryPoint } from "../catalog-entry.js";
 import type { ArgumentRule, ClassificationEntry } from "../classification-row.js";
 import { CLASSIFICATION_TABLE } from "../classification-table.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
@@ -45,13 +44,6 @@ export interface OperationDescription {
   readonly localPathFlags: readonly LocalPathFlag[];
   /** Facts the class and flags do not show, such as a side effect on this server's machine. */
   readonly notes: readonly OperationNote[];
-  /** The runtime method's catalog entry, with its parameters; undefined for a CLI command. */
-  readonly method: RpcMethodEntry | undefined;
-  /**
-   * What the runtime method's parameters reach: selectors, paths, secrets, commands and the
-   * switches that raise its class. Empty for a CLI command and for a method with none recorded.
-   */
-  readonly parameterReach: readonly RpcParameterReach[];
 }
 
 /** Where a description's facts come from; the checked-in sources by default. */
@@ -136,7 +128,5 @@ function describeCommand(
     backend: describeBackendHandling(name, row?.operationClass, hasPinnedFileFlag(command)),
     localPathFlags: findLocalPathFlags(name),
     notes: findOperationNotes(command),
-    method: undefined,
-    parameterReach: [],
   };
 }

@@ -84,11 +84,22 @@ describe("describeOperation", () => {
     expect(description?.classReason).toBeUndefined();
   });
 
-  it("gives a command no runtime method and no parameter reach", () => {
+  it("describes a command with the fields orca_describe had before runtime methods", () => {
     const description = describeOperation({ surface: "cli", name: "worktree list" });
 
-    expect(description?.method).toBeUndefined();
-    expect(description?.parameterReach).toEqual([]);
+    expect(Object.keys(description ?? {}).sort()).toEqual([
+      "address",
+      "argumentRule",
+      "backend",
+      "classReason",
+      "command",
+      "curated",
+      "localPathFlags",
+      "notes",
+      "operationClass",
+      "preParserEntryPoint",
+      "requested",
+    ]);
   });
 
   it("knows no unknown command", () => {
