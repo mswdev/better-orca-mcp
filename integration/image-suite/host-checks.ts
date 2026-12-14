@@ -50,6 +50,8 @@ export interface AuditExpectation {
    * be recorded as a denial (the gate audits a tool's refused pre-check); nothing else may be.
    */
   readonly forbiddenOperations: readonly string[];
+  /** Operations the suite ran exactly once: each must have one allowed decision and one outcome. */
+  readonly ranOnce?: readonly string[];
 }
 
 /**
@@ -128,6 +130,17 @@ export function checkAuditLog(text: string, expected: AuditExpectation): string 
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as AuditLine);
+  const callCount = checkEachCallShape(records);
+  expectThat(
+    records.every(isBearerClientRecord),
+    "a record not made by a bearer client's tool, resource or script",
+  );
+  checkExpectedRecords(records, expected);
+  return `${records.length} records for ${callCount} calls, each one decision and at most one outcome`;
+}
+
+/** Every call has one decision and at most one outcome; returns how many calls there were. */
+function checkEachCallShape(records: readonly AuditLine[]): number {
   const eventsByCall = new Map<string, string[]>();
   for (const record of records) {
     const events = eventsByCall.get(record.callId ?? "") ?? [];
@@ -138,10 +151,11 @@ export function checkAuditLog(text: string, expected: AuditExpectation): string 
     malformed.length === 0,
     `${malformed.length} calls without one decision and at most one outcome`,
   );
-  expectThat(
-    records.every(isBearerClientRecord),
-    "a record not made by a bearer client's tool, resource or script",
-  );
+  return eventsByCall.size;
+}
+
+/** The expected callers made calls, refused operations never ran, and once-run ones ran once. */
+function checkExpectedRecords(records: readonly AuditLine[], expected: AuditExpectation): void {
   const callers = new Set(records.map((record) => record.tool));
   const missing = expected.callers.filter((caller) => !callers.has(caller));
   expectThat(missing.length === 0, `no audit records for ${missing.join(", ")}`);
@@ -152,7 +166,19 @@ export function checkAuditLog(text: string, expected: AuditExpectation): string 
     forbidden.length === 0,
     `${forbidden.length} audit records that allowed or ran a refused operation`,
   );
-  return `${records.length} records for ${eventsByCall.size} calls, each one decision and at most one outcome`;
+  for (const operation of expected.ranOnce ?? []) {
+    checkRanOnce(records, operation);
+  }
+}
+
+/** One operation was decided once, allowed, and ran once: one decision and one outcome. */
+function checkRanOnce(records: readonly AuditLine[], operation: string): void {
+  const lines = records.filter((record) => record.operation === operation);
+  const shape = lines.map((record) => `${record.event}:${record.decision ?? ""}`).join(",");
+  expectThat(
+    shape === "decision:allowed,outcome:" && lines[0]?.callId === lines[1]?.callId,
+    `${operation}: the audit log holds ${shape || "nothing"}, not one allowed decision and one outcome`,
+  );
 }
 
 /** True for the record of a denial: the gate refused, so nothing ran. */

@@ -1,8 +1,24 @@
+import {
+  type RefusedValueRule,
+  RPC_BACKEND_SET_PARAMETERS,
+  RPC_REFUSED_METHODS,
+  RPC_REFUSED_PARAMETERS,
+  RPC_REFUSED_VALUES,
+  RPC_SELECTOR_VALUE_RULES,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_UNCLASSIFIED_REFUSED_NAMES,
+  type SelectorValueRule,
+} from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { findParameterReach } from "../_shared/rpc-parameters/parameter-reach.js";
-import type { RpcParameterReach } from "../_shared/rpc-parameters/reach-row.js";
+import {
+  PATH_SCOPES,
+  type PathScopeName,
+  type RpcParameterReach,
+} from "../_shared/rpc-parameters/reach-row.js";
 import type { BackendHandling } from "../backend-handling.js";
 import type { RpcMethodEntry } from "../catalog-entry.js";
+import { getClassificationLookup } from "../classification-lookup.js";
 import { formatOperationAddress } from "../operation.js";
 import {
   CHECKED_IN_SOURCES,
@@ -11,37 +27,158 @@ import {
   type OperationDescription,
 } from "./operation-description.js";
 
-/** The parameters the native backend refuses on every runtime method. */
-const ANOTHER_RUNTIME_REFUSAL =
-  "a parameter whose name holds `host` and whose value names another runtime (`runtime:<id>`)";
+/**
+ * What the gate refuses on every runtime method's call, in words (`findRpcRefusals` in
+ * `src/policy/engine/rpc-check.ts`, which reads the same rules).
+ */
+const EVERY_METHOD_REFUSALS: readonly string[] = [
+  "a top-level parameter the method does not declare",
+  "a parameter named like a caller identity, at any depth (`callerX`, `senderPaneKey`, `terminalPaneKey`, `botToken`, `launchToken`, `…compatibilityEvidence`)",
+  "a `runtime:<id>` value under any key named like a host or connection, at any depth: it names another Orca runtime",
+];
 
 /**
- * How the native backend treats a runtime method that answers once, copied from `src/backend/`
- * because the catalog sits below the backend in the layer order. It refuses parameters that name
- * another runtime as the execution host (`checkRequest` in
- * `src/backend/native/backend/request-checks.ts`) and adds nothing. No method is refused outright,
- * and none is `self`, so none is refused on a paired target.
+ * What the gate also refuses on a method with no class (`findUnclassifiedNames` in
+ * `src/policy/engine/rpc-check.ts`), which has no reach rows to say where a parameter reaches.
  */
-export const RPC_BACKEND_HANDLING: BackendHandling = {
-  alwaysRefused: false,
-  refusedOnPairedTargets: false,
-  refusedArguments: [ANOTHER_RUNTIME_REFUSAL],
-  addedFlags: [],
-};
+const UNCLASSIFIED_REFUSAL =
+  "while the method has no class: a parameter at any depth named for another machine, runtime, environment, address or pairing (`environmentId`, `hostId`, `…RuntimeId`, `…Url`, `address`, `on`, …) or for a caller (`callerX`, `…PaneKey`, `from`, `terminalHandle`)";
+
+/** Why a streaming method is refused: the gate and the backend serve single answers only. */
+const STREAMING_REFUSAL = "every call: it streams, and this server answers single calls only";
+
+/** Why a method that ends a subscription is refused. */
+const SUBSCRIPTION_REFUSAL =
+  "every call: it ends a subscription, and this server manages its own subscriptions";
+
+/** What the gate and the native backend do with one parameter, by its property path. */
+export interface MethodParameterNote {
+  /** The parameter's property path: `.` between names, `[]` after a list, `{}` after a map. */
+  readonly parameter: string;
+  /** What the server does with it, or what it reaches on the target, one line each. */
+  readonly notes: readonly string[];
+}
 
 /**
- * How the native backend treats a runtime method that streams: as {@link RPC_BACKEND_HANDLING},
- * and it refuses a plain call, since a stream is reached only by subscribing, and a subscription
- * on the local target, whose socket answers single calls only (`NativeBackend` in
- * `src/backend/native/backend/native-backend.ts`).
+ * How the gate and the native backend treat one runtime method, from the rules in
+ * `src/catalog/_shared/rpc-backend-handling.ts`: the methods refused outright, the parameters and
+ * values refused, and the parameters the server sets. No method is `self`, so none is refused on
+ * a paired target for that.
+ *
+ * @param method - The method's catalog entry.
+ * @returns Its handling, in the words `orca_describe` shows.
  */
-export const RPC_STREAM_BACKEND_HANDLING: BackendHandling = {
-  ...RPC_BACKEND_HANDLING,
-  refusedArguments: [
-    ANOTHER_RUNTIME_REFUSAL,
-    "a plain call: it streams, so it is reached only by subscribing, and only on a paired target",
-  ],
-};
+export function describeMethodHandling(method: RpcMethodEntry): BackendHandling {
+  const refusedMethod = RPC_REFUSED_METHODS[method.name];
+  const whole = method.streaming ? [STREAMING_REFUSAL] : [];
+  if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, method.name)) {
+    whole.push(SUBSCRIPTION_REFUSAL);
+  }
+  if (refusedMethod !== undefined) {
+    whole.push(`every call: ${refusedMethod}`);
+  }
+  const refusedParameters = parameterNotesOf(method.name).flatMap((row) =>
+    row.notes
+      .filter((note) => note.startsWith(REFUSED))
+      .map((note) => `\`${row.parameter}\` ${note}`),
+  );
+  return {
+    alwaysRefused: whole.length > 0,
+    refusedOnPairedTargets: false,
+    refusedArguments: [
+      ...whole,
+      ...refusedParameters,
+      ...EVERY_METHOD_REFUSALS,
+      ...unclassifiedRefusalsOf(method.name),
+    ],
+    addedFlags: RPC_BACKEND_SET_PARAMETERS.filter((row) => row.method === method.name).map(
+      (row) => `\`${row.parameter}\` = ${JSON.stringify(row.value)}: ${row.reason}`,
+    ),
+  };
+}
+
+/** The refusals that apply while a method has no class, including the names listed for it. */
+function unclassifiedRefusalsOf(name: string): string[] {
+  if (getClassificationLookup().lookup({ surface: "rpc", name }) !== undefined) {
+    return [];
+  }
+  const listed = (RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? []).map(
+    (parameter) =>
+      `\`${parameter}\` at any depth, while the method has no class: its handler reads it as a caller or another runtime`,
+  );
+  return [UNCLASSIFIED_REFUSAL, ...listed];
+}
+
+/** The first word of a note on a parameter the server refuses. */
+const REFUSED = "refused";
+
+/**
+ * The notes on one method's parameters: what the server refuses or sets, then what each reaches on
+ * the target, one entry per property path, in path order.
+ *
+ * @param name - The method name, such as `git.diff`.
+ * @returns The parameters with notes; empty for a method none is recorded for.
+ */
+export function parameterNotesOf(name: string): MethodParameterNote[] {
+  const notes = new Map<string, string[]>();
+  const add = (parameter: string, note: string) =>
+    notes.set(parameter, [...(notes.get(parameter) ?? []), note]);
+  for (const rule of RPC_SELECTOR_VALUE_RULES.filter((row) => row.method === name)) {
+    add(rule.parameter, selectorNote(rule));
+  }
+  for (const row of RPC_REFUSED_PARAMETERS.filter((entry) => entry.method === name)) {
+    add(row.parameter, `${REFUSED}: ${row.reason}`);
+  }
+  for (const rule of RPC_REFUSED_VALUES.filter((row) => row.method === name)) {
+    add(rule.parameter, `${REFUSED} when ${refusedValuesWords(rule)}: ${rule.reason}`);
+  }
+  for (const row of RPC_BACKEND_SET_PARAMETERS.filter((entry) => entry.method === name)) {
+    add(
+      row.parameter,
+      row.refusedFromCaller ? `${REFUSED}: set by this server` : "set by this server",
+    );
+  }
+  for (const row of findParameterReach(name)) {
+    add(row.parameter, reachNote(row));
+  }
+  return [...notes.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([parameter, lines]) => ({ parameter, notes: lines }));
+}
+
+/** A selector's note: refused when it can name another runtime, allowed otherwise. */
+function selectorNote(rule: SelectorValueRule): string {
+  if (rule.values === "every-value") {
+    return `${REFUSED}: it ${rule.reason}`;
+  }
+  if (rule.values === "runtime-host-id") {
+    return `${REFUSED} when it is \`runtime:<id>\`: it ${rule.reason}`;
+  }
+  return `allowed: it ${rule.reason}`;
+}
+
+/** The values a rule refuses, in words. */
+function refusedValuesWords(rule: RefusedValueRule): string {
+  const values = rule.values.map((value) => (value === "" ? "empty" : `\`${value}\``)).join(", ");
+  return rule.match === "whole" ? `it is ${values}` : `it holds ${values} anywhere`;
+}
+
+/** One reach row's note: what the parameter reaches on the target. */
+function reachNote(row: RpcParameterReach): string {
+  switch (row.kind) {
+    case "caller":
+      return `${REFUSED}: it says who the caller is`;
+    case "secret":
+      return "a secret: removed from the answer and errors, never recorded";
+    case "path":
+      // `pathReach` gives every path row a scope.
+      return `a path on the target, ${row.access}: ${PATH_SCOPES[row.scope as PathScopeName].description}`;
+    case "switch":
+      return `raises the class to ${row.raisesTo}: ${row.detail}`;
+    default:
+      return `${row.kind}: ${row.detail}`;
+  }
+}
 
 /** A runtime method's description: an operation's, with the method's own entry and reach. */
 export interface MethodDescription extends OperationDescription {
@@ -52,6 +189,8 @@ export interface MethodDescription extends OperationDescription {
    * switches that raise its class. Empty for a method with none recorded.
    */
   readonly parameterReach: readonly RpcParameterReach[];
+  /** What the server does with each parameter, and what it reaches, in words. */
+  readonly parameterNotes: readonly MethodParameterNote[];
 }
 
 /**
@@ -86,10 +225,11 @@ export function describeMethod(
     curated: isCurated(sources, canonical),
     command: undefined,
     preParserEntryPoint: undefined,
-    backend: method.streaming ? RPC_STREAM_BACKEND_HANDLING : RPC_BACKEND_HANDLING,
+    backend: describeMethodHandling(method),
     localPathFlags: [],
     notes: [],
     method,
     parameterReach: findParameterReach(method.name),
+    parameterNotes: parameterNotesOf(method.name),
   };
 }

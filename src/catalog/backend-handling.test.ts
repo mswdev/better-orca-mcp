@@ -104,6 +104,11 @@ describe("describeBackendHandling", () => {
     expect(handlingOf("get").refusedArguments).toEqual([
       "--what cdp-url, which returns the address that controls the browser",
     ]);
+    expect(plan(LOCAL, "exec", { command: "get cdp-url" })).toBeUndefined();
+    expect(plan(LOCAL, "exec", { command: "get url" })).toBeDefined();
+    expect(handlingOf("exec").refusedArguments).toEqual([
+      "--command that holds cdp-url anywhere, which returns the address that controls the browser",
+    ]);
     expect(handlingOf("status").refusedArguments).toEqual([]);
   });
 

@@ -4,6 +4,8 @@ import { ToolError } from "../_shared/tool-error.js";
 import {
   confirmThroughClient,
   MAX_PROMPT_ARGUMENTS,
+  MAX_PROMPT_PARAMETERS_DEPTH,
+  MAX_PROMPT_PARAMETERS_LENGTH,
   MAX_PROMPT_VALUE_LENGTH,
 } from "./human-confirmation.js";
 import {
@@ -19,10 +21,10 @@ import {
 export const ORCA_RUN_WRITE_TOOL_NAME = "orca_run_write";
 
 /** Why a destructive call that needs a confirmation was not put to the person. */
-export const TOO_LONG_TO_SHOW = `This call needs a person's confirmation, and a prompt shows every argument in full: at most ${MAX_PROMPT_ARGUMENTS} arguments, each at most ${MAX_PROMPT_VALUE_LENGTH} characters. This call has more, so it was not asked and did not run.`;
+export const TOO_LONG_TO_SHOW = `This call needs a person's confirmation, and a prompt shows every argument in full: at most ${MAX_PROMPT_ARGUMENTS} arguments, each at most ${MAX_PROMPT_VALUE_LENGTH} characters, or parameters of at most ${MAX_PROMPT_PARAMETERS_LENGTH} characters of JSON nested at most ${MAX_PROMPT_PARAMETERS_DEPTH} levels, hiding no value except a secret parameter's own. This call cannot be shown that way, so it was not asked and did not run.`;
 
 const DESCRIPTION = [
-  "Run one Orca CLI command that may change something, on one target, and get Orca's JSON answer: send input to agents, create or remove worktrees, change settings, run commands.",
+  "Run one Orca CLI command, or runtime method (rpc:, with params), that may change something, on one target, and get Orca's JSON answer: send input to agents, create or remove worktrees, change settings, run commands.",
   "Orca is a desktop app that runs coding agents in git worktrees; a target is one machine running Orca (see orca_targets).",
   "Find the command with orca_search and its arguments with orca_describe first; use orca_run_read for a command that only reads.",
   "The server's policy gate classes every call by the command and the arguments given, and runs it only if this client's tier allows that class.",
@@ -59,8 +61,11 @@ async function runWrite(call: ToolCall<RunInput>): Promise<RunOutput | ClientInp
     {
       tool: ORCA_RUN_WRITE_TOOL_NAME,
       caller: dependencies.auth,
-      positionals: input.positionals,
-      flags: input.flags,
+      positionals: input.positionals ?? [],
+      flags: input.flags ?? {},
+      ...(input.params === undefined
+        ? {}
+        : { params: input.params as Readonly<Record<string, unknown>> }),
     },
     clientInput,
   );
@@ -74,7 +79,7 @@ async function runWrite(call: ToolCall<RunInput>): Promise<RunOutput | ClientInp
   if (isDenied && outcome.reason === "confirmation_pending" && pending !== undefined) {
     return pending;
   }
-  if (isDenied && confirmation.wasTooLongToShow()) {
+  if (isDenied && confirmation.couldNotShowInFull()) {
     throw new ToolError({ ...runRefusalError(outcome).details, message: TOO_LONG_TO_SHOW });
   }
   throw runRefusalError(outcome);

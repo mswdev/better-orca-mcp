@@ -17,7 +17,12 @@ import type { ConfirmationPrompt } from "../confirmation.js";
 import { createPolicyConfig } from "../engine/policy-config.js";
 import { AuditedPolicyGate } from "../engine/policy-gate.js";
 import type { Tier, TransportMode } from "../tier.js";
-import { type CatalogCallRequest, callCatalogOperation } from "./catalog-call.js";
+import {
+  type CatalogCallRequest,
+  CLI_TAKES_POSITIONALS_AND_FLAGS,
+  callCatalogOperation,
+  RPC_TAKES_PARAMS,
+} from "./catalog-call.js";
 import type { GatedCaller } from "./gated-call.js";
 
 /**
@@ -110,18 +115,58 @@ describe("callCatalogOperation", () => {
     });
   });
 
-  it("refuses an rpc: operation before the gate, naming the missing backend", async () => {
-    const { gate, backend, events } = buildHarness();
+  it("runs a runtime method with its parameters and names the backend that served it", async () => {
+    const { gate, backend } = buildHarness(() => ({ files: [] }));
     const operation = parseOperationAddress("rpc:git.diff");
+    const params = { worktree: "id:wt-1", filePath: "a.ts" };
 
-    const outcome = await callCatalogOperation(callerOf(gate), { target: LOCAL, operation });
+    const outcome = await callCatalogOperation(callerOf(gate, "observe", "http"), {
+      target: PAIRED,
+      operation,
+      params,
+    });
+
+    expect(outcome).toMatchObject({ status: "succeeded", backend: "native", data: { files: [] } });
+    expect(backend.requests[0]?.args).toEqual({ kind: "rpc", params });
+  });
+
+  it("names the CLI backend for a command", async () => {
+    const { gate } = buildHarness();
+
+    const outcome = await callCatalogOperation(callerOf(gate), requestFor("worktree list"));
+
+    expect(outcome).toMatchObject({ status: "succeeded", backend: "cli" });
+  });
+
+  it("sends a runtime method no parameters when it is given none", async () => {
+    const { gate, backend } = buildHarness();
+    const operation = parseOperationAddress("rpc:status.get");
+
+    await callCatalogOperation(callerOf(gate), { target: LOCAL, operation });
+
+    expect(backend.requests[0]?.args).toEqual({ kind: "rpc" });
+  });
+
+  it.each([
+    { name: "positionals on a method", operation: "rpc:git.diff", extra: { positionals: [] } },
+    { name: "flags on a method", operation: "rpc:git.diff", extra: { flags: {} } },
+    { name: "params on a command", operation: "cli:worktree list", extra: { params: {} } },
+  ])("refuses $name before the gate, with nothing audited", async ({ operation, extra }) => {
+    const { gate, backend, events } = buildHarness();
+
+    const outcome = await callCatalogOperation(callerOf(gate), {
+      target: LOCAL,
+      operation: parseOperationAddress(operation),
+      ...extra,
+    });
 
     expect(outcome).toMatchObject({
       status: "failed",
-      operation,
-      failure: { code: "not_supported", retryable: false },
+      failure: { code: "invalid_arguments", retryable: false },
     });
-    expect(outcome.status === "failed" && outcome.failure.message).toMatch(/native backend/);
+    expect(outcome.status === "failed" && outcome.failure.message).toMatch(
+      operation.startsWith("rpc:") ? RPC_TAKES_PARAMS : CLI_TAKES_POSITIONALS_AND_FLAGS,
+    );
     expect(backend.requests).toEqual([]);
     expect(events).toEqual([]);
   });

@@ -13,6 +13,7 @@ import {
 } from "./image.js";
 import { check, expectThat, printSection } from "./report.js";
 import type { SmokeRun } from "./resources.js";
+import { checkRuntimeMethodsLoad } from "./rpc/rpc-check.js";
 import { checkSandboxRunsScript } from "./sandbox/sandbox-check.js";
 
 /** The fixed numeric user and group the server runs as; operators chown bind mounts to it. */
@@ -70,6 +71,9 @@ export async function runPhaseOne(context: PhaseOneContext): Promise<void> {
   await check("doctor --json reports no targets without a token", () => checkDoctor(run));
   await check("health probe decides correctly", () => checkHealthProbe(run, details));
   await check("the sandbox runs a script in the image", () => checkSandboxRunsScript(run));
+  await check("runtime methods load from the bundle and reach the native backend", () =>
+    checkRuntimeMethodsLoad(run),
+  );
   await check("no secret in environment, labels or history", () =>
     checkNoSecretsInMetadata(run, details),
   );

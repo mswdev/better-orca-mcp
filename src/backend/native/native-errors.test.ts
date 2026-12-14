@@ -66,6 +66,8 @@ describe("mapOrcaFailure", () => {
     registerSecretValues([FAKE_SECRET]);
     const data = {
       launchToken: "lt-1",
+      attachmentId: "att-1",
+      connectionIncarnation: "inc-1",
       requestSent: false,
       note: FAKE_SECRET,
       nextSteps: ["orca x"],
@@ -73,8 +75,11 @@ describe("mapOrcaFailure", () => {
 
     const error = mapOrcaFailure({ code: "boom", message: "m", data }, CONTEXT);
 
+    // The content level keeps attachmentId and connectionIncarnation; Orca's own keys remove them.
     expect(error.orcaData).toEqual({
       launchToken: "[redacted]",
+      attachmentId: "[redacted]",
+      connectionIncarnation: "[redacted]",
       requestSent: false,
       note: REDACTED,
     });

@@ -37,10 +37,17 @@ export const POLICY_DENIAL_REASONS = [
    */
   "arguments_refused",
   /**
-   * The pinned catalog has no such command, so nothing shows that it does not act on this server's
-   * own machine; refused over HTTP in every tier.
+   * The pinned catalog has no such command or runtime method, so nothing shows that it does not act
+   * on this server's own machine; refused over HTTP in every tier.
    */
   "uncatalogued_over_http",
+  /** The runtime method streams its results (a subscription), and a call answers only once. */
+  "streaming_method",
+  /**
+   * The runtime method ends a subscription or a watch. This server manages its own subscriptions,
+   * and a client has none of its own to end, so it is refused in every tier.
+   */
+  "subscription_method",
   /**
    * The call makes the CLI open a path on the machine running this server (a local-path flag, or a
    * positional that fills one); refused over HTTP in every tier, because that machine holds the

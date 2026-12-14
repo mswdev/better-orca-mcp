@@ -29,10 +29,6 @@ export const FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = {
 export const UNKNOWN_TARGET_WORDS =
   "Unknown target. Call orca.targets() for the targets this script may use.";
 
-/** An `rpc:` operation: only the CLI backend is connected. */
-export const RPC_NOT_CONNECTED_WORDS =
-  "This server runs only cli: operations; rpc: operations are not connected.";
-
 /** An operation address that does not parse. */
 export const INVALID_OPERATION_WORDS =
   'The operation is not a valid address. Pass one as orca.search names it, such as "cli:worktree list".';
@@ -43,11 +39,11 @@ export const UNKNOWN_OPERATION_WORDS =
 
 /** `orca.run`'s third argument does not have the expected shape. */
 export const INVALID_RUN_ARGUMENTS_WORDS =
-  'orca.run takes { positionals: [strings], flags: { name: true | string | [strings] } } as its third argument; flag names are lowercase with no dashes in front, and no positional starts with "--".';
+  'orca.run takes { positionals: [strings], flags: { name: true | string | [strings] } } for a cli: command, or { params: { ... } } for an rpc: method, as its third argument; flag names are lowercase with no dashes in front, and no positional starts with "--".';
 
 /** `orca.search`'s options do not have the expected shape. */
 export const INVALID_SEARCH_OPTIONS_WORDS =
-  "orca.search takes { limit: 1 to 50, includeHidden: boolean, includeRefused: boolean } as its options.";
+  "orca.search takes { limit: 1 to 50, includeHidden: boolean, includeRefused: boolean, includeMethods: boolean } as its options.";
 
 /**
  * Orca's own error code, when it is a plain lower-case word joined by underscores (such as

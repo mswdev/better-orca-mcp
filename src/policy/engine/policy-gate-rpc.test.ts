@@ -1,0 +1,313 @@
+import { describe, expect, it } from "vitest";
+import { OrcaBackendError } from "../../backend/errors.js";
+import type { RpcArgs } from "../../backend/request.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { parseOperationAddress } from "../../catalog/operation.js";
+import { createLocalTarget } from "../../fleet/target.js";
+import { FakeBackend } from "../../test-support/gate/gate-fakes.js";
+import type { AuditEvent, AuditSink } from "../audit-event.js";
+import type { PolicyCall, PolicyDenialReason } from "../gate.js";
+import { TIERS, type Tier, type TransportMode } from "../tier.js";
+import { createPolicyConfig } from "./policy-config.js";
+import { AuditedPolicyGate, RPC_VALUE_NOT_RECORDED } from "./policy-gate.js";
+
+/** A secret value the gate must remove from this call's output, and only this call's. */
+const SENTINEL = "sentinel-secret-5b1e";
+
+/** An audit sink that keeps every event. */
+class RecordingAuditSink implements AuditSink {
+  readonly events: AuditEvent[] = [];
+
+  async record(event: AuditEvent): Promise<void> {
+    this.events.push(event);
+  }
+}
+
+/** A gate over the checked-in classification, with a fake backend and a recording audit sink. */
+function buildGate(answer: () => unknown = () => ({ ok: true }), deny?: readonly string[]) {
+  const backend = new FakeBackend(answer);
+  const audit = new RecordingAuditSink();
+  const gate = new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: "full",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: deny === undefined ? undefined : [...deny],
+    }),
+    router: backend,
+    audit,
+  });
+  return { gate, backend, audit };
+}
+
+/** What a gate is built from besides its lookup: the full tier, the backend and an audit sink. */
+function gateDependencies(backend: FakeBackend) {
+  return {
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: "full",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    }),
+    router: backend,
+    audit: new RecordingAuditSink(),
+  };
+}
+
+/** One `rpc:` call. */
+function rpcCall(
+  method: string,
+  params: RpcArgs["params"],
+  context: { tier?: Tier; mode?: TransportMode } = {},
+): PolicyCall {
+  return {
+    auth: { scheme: "stdio", clientId: "stdio", tier: context.tier ?? "full" },
+    mode: context.mode ?? "stdio",
+    tool: "orca_run_write",
+    origin: "tool",
+    target: createLocalTarget(),
+    operation: parseOperationAddress(`rpc:${method}`),
+    args: { kind: "rpc", params },
+  };
+}
+
+/** One refusal, with the call that meets it. */
+interface Refusal {
+  readonly name: string;
+  readonly call: PolicyCall;
+  readonly reason: PolicyDenialReason;
+  readonly deny?: readonly string[];
+}
+
+/** Every refusal the gate makes for an `rpc:` call. */
+const MODES: readonly TransportMode[] = ["stdio", "http"];
+
+const REFUSALS: readonly Refusal[] = [
+  {
+    name: "a method the catalog lacks, over HTTP",
+    call: rpcCall("no.such", {}, { mode: "http" }),
+    reason: "uncatalogued_over_http",
+  },
+  {
+    name: "a streaming method",
+    call: rpcCall("terminal.subscribe", {}),
+    reason: "streaming_method",
+  },
+  {
+    name: "a method refused outright",
+    call: rpcCall("plugins.panelAction", {}),
+    reason: "arguments_refused",
+  },
+  {
+    name: "an undeclared parameter",
+    call: rpcCall("git.diff", { path: "a" }),
+    reason: "arguments_refused",
+  },
+  {
+    name: "a claimed caller",
+    call: rpcCall("orchestration.ask", { from: SENTINEL }),
+    reason: "arguments_refused",
+  },
+  {
+    name: "another runtime as host",
+    call: rpcCall("worktree.rm", { worktree: "w", hostId: "runtime:e" }),
+    reason: "arguments_refused",
+  },
+  {
+    name: "a paired server",
+    call: rpcCall("orchestration.send", { subject: "s", on: "srv" }),
+    reason: "arguments_refused",
+  },
+  {
+    name: "the bot chat a connector call acts as",
+    call: rpcCall("connector.act", { sessionId: SENTINEL, verb: "capabilities" }),
+    reason: "arguments_refused",
+  },
+  {
+    name: "another environment, nested in a method with no class",
+    call: rpcCall("bots.groups.create", { remoteBots: [{ environmentId: SENTINEL }] }),
+    reason: "arguments_refused",
+  },
+  ...TIERS.flatMap((tier) =>
+    MODES.map((mode) => ({
+      name: `a method that ends a subscription, at ${tier} over ${mode}`,
+      call: rpcCall("files.unwatch", { subscriptionId: "s-1" }, { tier, mode }),
+      reason: "subscription_method" as const,
+    })),
+  ),
+  {
+    name: "a write at the observe tier",
+    call: rpcCall("worktree.set", { worktree: "w" }, { tier: "observe" }),
+    reason: "tier",
+  },
+  {
+    name: "an operator rpc: pattern",
+    call: rpcCall("git.diff", { worktree: "w" }),
+    reason: "denied_by_pattern",
+    deny: ["rpc:git.*"],
+  },
+];
+
+describe("AuditedPolicyGate: rpc: refusals", () => {
+  it.each(REFUSALS)(
+    "refuses $name, calls no backend and records one decision",
+    async ({ call, reason, deny }) => {
+      const { gate, backend, audit } = buildGate(undefined, deny);
+
+      const execution = await gate.execute(call);
+
+      expect(execution).toMatchObject({ status: "denied", decision: { allowed: false, reason } });
+      expect(backend.requests).toEqual([]);
+      expect(audit.events.map((event) => event.kind)).toEqual(["decision"]);
+    },
+  );
+});
+
+describe("AuditedPolicyGate: rpc: a method's class, as the gate's lookup gives it", () => {
+  it("decides whether a nested parameter named for another machine is refused", async () => {
+    const real = getClassificationLookup();
+    const { gate, backend } = buildGate();
+    const classing = new AuditedPolicyGate({
+      ...gateDependencies(backend),
+      lookup: {
+        lookup: (address) =>
+          address.name === "bots.groups.create" ? "write" : real.lookup(address),
+        argumentRule: (address) => real.argumentRule(address),
+      },
+    });
+    const call = rpcCall("bots.groups.create", { remoteBots: [{ environmentId: "e" }] });
+
+    const unclassified = await gate.execute(call);
+    const classified = await classing.execute(call);
+
+    expect(unclassified).toMatchObject({ status: "denied" });
+    expect(classified).toMatchObject({ status: "succeeded" });
+  });
+});
+
+describe("AuditedPolicyGate: rpc: audit records", () => {
+  it("records the method and its parameter names, never a value", async () => {
+    const { gate, audit } = buildGate();
+
+    await gate.execute(rpcCall("git.diff", { worktree: "id:w", filePath: SENTINEL }));
+
+    expect(audit.events[0]).toMatchObject({
+      kind: "decision",
+      call: { operation: { surface: "rpc", name: "git.diff" } },
+      args: {
+        kind: "rpc",
+        params: { worktree: RPC_VALUE_NOT_RECORDED, filePath: RPC_VALUE_NOT_RECORDED },
+      },
+    });
+    expect(JSON.stringify(audit.events)).not.toContain(SENTINEL);
+  });
+});
+
+describe("AuditedPolicyGate: credentials a method's answer holds under ordinary keys", () => {
+  /** A Slack download and an upload slot, as `connector.act` answers them. */
+  const connectorAnswer = () => ({
+    ok: true,
+    result: {
+      download: {
+        id: "F1",
+        name: "notes.txt",
+        url: `https://files.example.com/${SENTINEL}`,
+        ticket: SENTINEL,
+      },
+      upload: { url: `https://uploads.example.com/slot?sig=${SENTINEL}` },
+      target: { ref: "slack:T1:C1" },
+    },
+  });
+
+  it("are removed from that method's answer, and nothing else is", async () => {
+    const { gate } = buildGate(connectorAnswer);
+
+    const execution = await gate.execute(
+      rpcCall("connector.act", { verb: "read", ref: "slack:T1:C1" }),
+    );
+
+    expect(execution).toMatchObject({ status: "succeeded" });
+    expect(JSON.stringify(execution)).not.toContain(SENTINEL);
+    const data = execution.status === "succeeded" ? execution.result.data : undefined;
+    expect(data).toEqual({
+      ok: true,
+      result: {
+        download: { id: "F1", name: "notes.txt", url: "[redacted]", ticket: "[redacted]" },
+        upload: { url: "[redacted]" },
+        target: { ref: "slack:T1:C1" },
+      },
+    });
+  });
+
+  it("stay in another method's answer, where the same keys are ordinary data", async () => {
+    const { gate } = buildGate(connectorAnswer);
+
+    const execution = await gate.execute(rpcCall("git.diff", { worktree: "id:w" }));
+
+    expect(execution).toMatchObject({ status: "succeeded", result: { data: connectorAnswer() } });
+  });
+});
+
+describe("AuditedPolicyGate: a call's secret parameters", () => {
+  const secretCall = rpcCall("browser.setCredentials", { user: "u", pass: SENTINEL });
+
+  it("are removed from that call's answer", async () => {
+    const { gate } = buildGate(() => ({ echoed: `pass=${SENTINEL}`, [SENTINEL]: 1 }));
+
+    const execution = await gate.execute(secretCall);
+
+    expect(execution.status).toBe("succeeded");
+    expect(JSON.stringify(execution)).not.toContain(SENTINEL);
+  });
+
+  it("are removed from that call's error message and Orca's error data", async () => {
+    const { gate } = buildGate(() => {
+      throw new OrcaBackendError({
+        code: "orca_error",
+        message: `bad ${SENTINEL}`,
+        orcaData: { note: SENTINEL },
+      });
+    });
+
+    const execution = await gate.execute(secretCall);
+
+    expect(execution.status).toBe("failed");
+    const error = execution.status === "failed" ? execution.error : undefined;
+    expect(error).toMatchObject({
+      code: "orca_error",
+      message: "bad [redacted]",
+      orcaData: { note: "[redacted]" },
+    });
+  });
+
+  it("leave another caller's output untouched", async () => {
+    const { gate } = buildGate(() => ({ text: SENTINEL }));
+    await gate.execute(secretCall);
+
+    const other = await gate.execute(rpcCall("git.diff", { worktree: "id:w" }));
+
+    expect(other).toMatchObject({ status: "succeeded", result: { data: { text: SENTINEL } } });
+  });
+
+  it("are removed from an error that carries no Orca data", async () => {
+    const { gate } = buildGate(() => {
+      throw new OrcaBackendError({ code: "orca_error", message: `bad ${SENTINEL}` });
+    });
+
+    const execution = await gate.execute(secretCall);
+
+    const error = execution.status === "failed" ? execution.error : undefined;
+    expect(error?.message).toBe("bad [redacted]");
+    expect(error?.orcaData).toBeUndefined();
+  });
+
+  it("keep an error without secrets as it was", async () => {
+    const original = new OrcaBackendError({ code: "timeout" });
+    const { gate } = buildGate(() => {
+      throw original;
+    });
+
+    const execution = await gate.execute(rpcCall("git.diff", { worktree: "id:w" }));
+
+    expect(execution.status === "failed" ? execution.error : undefined).toBe(original);
+  });
+});

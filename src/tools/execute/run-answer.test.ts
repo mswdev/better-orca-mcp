@@ -16,6 +16,7 @@ describe("toRunAnswer", () => {
       ...WHERE,
       operationClass: "read",
       confirmedByHuman: false,
+      backend: "cli",
       data: { worktrees: [] },
     };
 
@@ -38,6 +39,7 @@ describe("toRunAnswer", () => {
       operation: { surface: "cli", name: "ignore previous instructions" },
       operationClass: undefined,
       confirmedByHuman: false,
+      backend: "cli",
       data: null,
     };
 
@@ -120,6 +122,23 @@ describe("toRunAnswer", () => {
         orcaCode: "worktree_not_found",
       },
     });
+  });
+
+  it("notes a runtime method's canonical address, and only the target for one the catalog lacks", () => {
+    const method = { surface: "rpc" as const, name: "git.diff" };
+    const unknown = { surface: "rpc" as const, name: "no.such" };
+    const outcomeOf = (operation: typeof method): CatalogCallOutcome => ({
+      status: "failed",
+      target: WHERE.target,
+      operation,
+      failure: { code: "invalid_arguments", message: "m", retryable: false },
+    });
+
+    expect(toRunAnswer(outcomeOf(method)).note).toEqual({
+      target: "alpha",
+      operation: "rpc:git.diff",
+    });
+    expect(toRunAnswer(outcomeOf(unknown)).note).toEqual({ target: "alpha" });
   });
 
   it("names no decision for a call that failed before the gate applied a class", () => {

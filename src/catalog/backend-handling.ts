@@ -1,3 +1,4 @@
+import { isRefusedValue, type RefusedValueRule } from "./_shared/rpc-backend-handling.js";
 import { findLocalPathFlags } from "./local-path-flags.js";
 import type { OperationClass } from "./operation.js";
 
@@ -42,6 +43,74 @@ export const COMMAND_OWNED_FLAG_NAMES: Readonly<Record<string, readonly string[]
   "orchestration send": ["from"],
 };
 
+/** A flag value one command refuses: the policy gate refuses it first, the backend again. */
+export interface CliRefusedFlagValue extends Pick<RefusedValueRule, "values" | "match"> {
+  /** The canonical command path. */
+  readonly command: string;
+  /** The flag, without dashes. */
+  readonly flag: string;
+  /** The refusal as `orca_describe` states it. */
+  readonly described: string;
+  /** Where Orca reads the value, at the pinned commit. */
+  readonly source: string;
+}
+
+/** What the browser's debugging address carries, said once for every rule that refuses it. */
+const DEBUGGING_ADDRESS_REASON = "which returns the address that controls the browser";
+
+/**
+ * Flag values the server refuses, compared as `comparableValue` reads them (lower case, letters
+ * and digits only), so no spelling, quoting or escaping gets past. Both return the address of the
+ * browser's debugging proxy, a loopback address whose path is the token that controls the browser:
+ * `get --what cdp-url`, and agent-browser's own `get cdp-url` anywhere in `exec --command`.
+ */
+export const CLI_REFUSED_FLAG_VALUES: readonly CliRefusedFlagValue[] = [
+  {
+    command: "get",
+    flag: "what",
+    values: ["cdpurl"],
+    match: "whole",
+    described: `--what cdp-url, ${DEBUGGING_ADDRESS_REASON}`,
+    source:
+      "src/cli/browser/browser-interact.ts:191; src/main/orcad/browser-providers/chromium/external-chromium-page-cdp.ts:44; src/main/browser/cdp/transport/cdp-ws-proxy.ts:29,183",
+  },
+  {
+    command: "exec",
+    flag: "command",
+    values: ["cdpurl"],
+    match: "anywhere",
+    described: `--command that holds cdp-url anywhere, ${DEBUGGING_ADDRESS_REASON}`,
+    source:
+      "src/cli/specs/browser-advanced.ts (exec); src/main/browser/agent-browser/agent-browser-bridge.ts:259; src/main/browser/agent-browser/protocol/agent-browser-passthrough-arguments.ts:157",
+  },
+];
+
+/**
+ * The refused flag values one call of a command sends.
+ *
+ * @param command - The canonical command path.
+ * @param flags - The call's flags by name; a flag's value is a string, a list or `true`.
+ * @returns The rules a value of this call matches.
+ */
+export function findRefusedFlagValues(
+  command: string,
+  flags: Readonly<Record<string, unknown>>,
+): CliRefusedFlagValue[] {
+  return CLI_REFUSED_FLAG_VALUES.filter(
+    (rule) =>
+      rule.command === command &&
+      stringValuesOf(flags[rule.flag]).some((value) => isRefusedValue(rule, value)),
+  );
+}
+
+/** The string values of one flag: none for a switch or an absent flag. */
+function stringValuesOf(value: unknown): string[] {
+  if (typeof value === "string") {
+    return [value];
+  }
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
 /**
  * Whether the backend sets a flag itself for a command and refuses it from a caller.
  *
@@ -81,8 +150,8 @@ function refusedArgumentsOf(command: string, hasPinnedFileFlag: boolean): string
   if (command === "worktree ps") {
     refusals.push("--since, which lists other targets too");
   }
-  if (command === "get") {
-    refusals.push("--what cdp-url, which returns the address that controls the browser");
+  for (const rule of CLI_REFUSED_FLAG_VALUES.filter((each) => each.command === command)) {
+    refusals.push(rule.described);
   }
   if (PARENT_PINNED_COMMANDS.includes(command)) {
     refusals.push("--parent-worktree that is empty, active or current");

@@ -4,7 +4,7 @@
  * the host accepts. Anything else is refused before the gate or the catalog is asked.
  */
 import { z } from "zod";
-import type { CliFlags } from "../../backend/request.js";
+import type { CliFlags, RpcArgs } from "../../backend/request.js";
 import {
   type CommandSearchOptions,
   MAX_SEARCH_LIMIT,
@@ -31,10 +31,19 @@ const PositionalSchema = z.string().refine((value) => !value.startsWith(FLAG_PRE
 /** A flag's value: `true` for a switch, a string, or strings for a flag given more than once. */
 const FlagValueSchema = z.union([z.literal(true), z.string(), z.array(z.string())]);
 
-/** `orca.run`'s third argument. */
+/**
+ * A runtime method's parameters: one JSON object, kept exactly as the script wrote it, so a key
+ * such as `__proto__` reaches the gate, which refuses any name the method does not declare.
+ */
+const ParamsSchema = z
+  .unknown()
+  .refine((value) => typeof value === "object" && value !== null && !Array.isArray(value));
+
+/** `orca.run`'s third argument: positionals and flags for a command, or params for a method. */
 const RunArgumentsSchema = z.strictObject({
   positionals: z.array(PositionalSchema).optional(),
   flags: z.record(z.string().regex(FLAG_NAME_PATTERN), FlagValueSchema).optional(),
+  params: ParamsSchema.optional(),
 });
 
 /** `orca.search`'s options, as `searchCommands` takes them. */
@@ -42,16 +51,22 @@ const SearchOptionsSchema = z.strictObject({
   limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).optional(),
   includeHidden: z.boolean().optional(),
   includeRefused: z.boolean().optional(),
+  includeMethods: z.boolean().optional(),
 });
 
-/** The arguments of one `orca.run` call, as the gate gets them. */
+/**
+ * The arguments of one `orca.run` call, as the gate gets them: each only when the script gave it,
+ * so that `callCatalogOperation` refuses a command's arguments on a method and the reverse.
+ */
 export interface RunArguments {
-  readonly positionals: readonly string[];
+  readonly positionals?: readonly string[];
   /**
    * Flags by name. A flag that chooses a target can be named here: the gate refuses the call for
    * it (`arguments_refused`), and the backend would refuse it again.
    */
-  readonly flags: CliFlags;
+  readonly flags?: CliFlags;
+  /** A runtime method's parameters. */
+  readonly params?: RpcArgs["params"];
 }
 
 /**
@@ -65,10 +80,15 @@ export function readRunArguments(args: JsonValue | undefined): RunArguments | un
   if (!parsed.success || hasDroppedFlag(args, parsed.data.flags)) {
     return undefined;
   }
-  // The type forbids target selection flags so code cannot name them by mistake; a script can,
-  // and the gate decides on them like on any other flag it does not know.
-  const flags = (parsed.data.flags ?? {}) as CliFlags;
-  return { positionals: parsed.data.positionals ?? [], flags };
+  const { positionals, flags, params } = parsed.data;
+  return {
+    ...(positionals === undefined ? {} : { positionals }),
+    // The type forbids target selection flags so code cannot name them by mistake; a script can,
+    // and the gate decides on them like on any other flag it does not know.
+    ...(flags === undefined ? {} : { flags: flags as CliFlags }),
+    // The schema let through only a JSON object.
+    ...(params === undefined ? {} : { params: params as RpcArgs["params"] }),
+  };
 }
 
 /**

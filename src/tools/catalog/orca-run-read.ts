@@ -16,7 +16,7 @@ export const RUN_READ_CLASS_HINT =
   "orca_run_read runs only calls the gate classes as read; call orca_run_write for this one.";
 
 const DESCRIPTION = [
-  "Run one Orca CLI command that only reads, on one target, and get Orca's JSON answer.",
+  "Run one Orca CLI command, or runtime method (rpc:, with params), that only reads, on one target, and get Orca's JSON answer.",
   "Orca is a desktop app that runs coding agents in git worktrees; a target is one machine running Orca (see orca_targets).",
   "Find the command with orca_search and its arguments with orca_describe first.",
   "The server's policy gate classes every call by the command and the arguments given: this tool runs a call only when that class is read, and refuses any other call without running it (use orca_run_write for those).",

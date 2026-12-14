@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RPC_SENDER_LABEL } from "../../../catalog/_shared/rpc-backend-handling.js";
 import { type LocalTarget, parseTargetName } from "../../../fleet/target.js";
 import type { BackendRequest } from "../../request.js";
 import { checkRequest, MAX_PARAMS_DEPTH } from "./request-checks.js";
@@ -106,5 +107,20 @@ describe("checkRequest", () => {
     expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH + 2)))).toThrow(
       expect.objectContaining({ code: "invalid_arguments" }),
     );
+  });
+});
+
+describe("checkRequest: the backend's second line", () => {
+  it("refuses a runtime host under a connection key and in any case, which the gate also refuses", () => {
+    expect(() => checkRequest(rpcRequest({ connectionId: "runtime:env" }))).toThrow(
+      /another runtime/,
+    );
+    expect(() => checkRequest(rpcRequest({ hostId: " RUNTIME:env" }))).toThrow(/another runtime/);
+  });
+
+  it("applies the backend's pins to the parameters it returns", () => {
+    const checked = checkRequest(rpcRequest({ subject: "s" }, "orchestration.send"));
+
+    expect(checked.params).toEqual({ subject: "s", from: RPC_SENDER_LABEL });
   });
 });

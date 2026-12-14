@@ -161,7 +161,10 @@ export function failed(
   return { status: "failed", decision: ALLOWED, error: new OrcaBackendError({ code, ...details }) };
 }
 
-/** A backend and router in one: every call goes to `answer`, and every request is kept. */
+/**
+ * A backend and router in one: every call goes to `answer`, and every request is kept. Its
+ * results name the backend that would have served the call: `native` for an `rpc:` call.
+ */
 export class FakeBackend implements OrcaBackend, BackendRouter {
   readonly kind = "cli";
   /** Every request received, in order. */
@@ -181,7 +184,7 @@ export class FakeBackend implements OrcaBackend, BackendRouter {
     const meta = {
       target: request.target.name,
       operation: request.operation,
-      backend: "cli" as const,
+      backend: request.args.kind === "rpc" ? ("native" as const) : ("cli" as const),
     };
     return { data: this.answer(request), meta: { ...meta, durationMs: 1, truncated: false } };
   }

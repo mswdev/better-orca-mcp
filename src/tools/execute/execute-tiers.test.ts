@@ -129,3 +129,50 @@ describe.each(CASES)("orca_execute over $mode at the $tier tier", ({ mode, tier 
     TEST_TIMEOUT_MS,
   );
 });
+
+describe("orca_execute with a runtime method", () => {
+  it(
+    "refuses a destructive method at full-confirm as sandbox_destructive, running nothing",
+    async () => {
+      const world = await connectExecuteWorld({ mode: "stdio", tier: "full-confirm" });
+      opened.push(world);
+      const script = `
+        try { await orca.run("alpha", "rpc:worktree.rm", { params: { worktree: "id:w" } }); return "ran"; }
+        catch (error) { return error.code; }`;
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.untrusted.result).toBe("policy_denied");
+      expect(output?.calls[0]).toMatchObject({
+        operation: "rpc:worktree.rm",
+        operationClass: "destructive",
+        reason: "sandbox_destructive",
+        untrusted: {
+          arguments: ["alpha", "rpc:worktree.rm", { params: { worktree: "(not recorded)" } }],
+        },
+      });
+      expect(world.backend.requests).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "runs a read method with its params, and refuses a command's arguments on a method",
+    async () => {
+      const world = await connectExecuteWorld({ mode: "http", tier: "observe" });
+      opened.push(world);
+      const script = `
+        await orca.run("alpha", "rpc:git.diff", { params: { worktree: "id:w", filePath: "a.ts" } });
+        try { await orca.run("alpha", "rpc:git.diff", { flags: { json: true } }); }
+        catch (error) { return error.code; }`;
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.untrusted.result).toBe("invalid_arguments");
+      expect(world.backend.requests.map((request) => request.args)).toEqual([
+        { kind: "rpc", params: { worktree: "id:w", filePath: "a.ts" } },
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

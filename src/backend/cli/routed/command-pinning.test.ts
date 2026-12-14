@@ -61,6 +61,20 @@ describe("applyCommandPinning", () => {
     },
   );
 
+  it.each([["get cdp-url"], ["GET  CDP_URL"], ["get 'cdp-url'"], [["get title", "get cdp-url"]]])(
+    "refuses exec --command %o, which asks agent-browser for the same address",
+    (command) => {
+      expect(outcome(input("exec", { command }, "local"))).toBe("not_supported");
+      expect(outcome(input("exec", { command }, "paired"))).toBe("not_supported");
+    },
+  );
+
+  it("keeps exec for every other agent-browser command", () => {
+    expect(outcome(input("exec", { command: "get title" }))).toEqual([]);
+    expect(outcome(input("exec", { command: "snapshot -i" }))).toEqual([]);
+    expect(outcome(input("exec"))).toEqual([]);
+  });
+
   it("keeps get for every other property, and a bare --what", () => {
     expect(outcome(input("get", { what: "url" }))).toEqual([]);
     expect(outcome(input("get", { what: "title", element: "@e1" }))).toEqual([]);

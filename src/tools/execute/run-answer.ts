@@ -4,8 +4,13 @@
  * A denial keeps the gate's own fixed sentence; a failure gets this tool's fixed words, never the
  * backend's message.
  */
+import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findCliCommand } from "../../catalog/cli-catalog.js";
-import { formatOperationAddress, type OperationClass } from "../../catalog/operation.js";
+import {
+  formatOperationAddress,
+  type OperationAddress,
+  type OperationClass,
+} from "../../catalog/operation.js";
 import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
 import type { HostAnswer, HostCallNote } from "../../sandbox/host.js";
 import { failed, refusal, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
@@ -16,12 +21,20 @@ import { failed, refusal, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
  * not have is named only by the script's own words, which the record keeps as untrusted arguments.
  */
 function baseNote(outcome: CatalogCallOutcome): HostCallNote {
-  const command = findCliCommand(outcome.operation);
-  if (command === undefined) {
+  const name = catalogedName(outcome.operation);
+  if (name === undefined) {
     return { target: outcome.target };
   }
-  const operation = formatOperationAddress({ surface: "cli", name: command.name });
+  const operation = formatOperationAddress({ surface: outcome.operation.surface, name });
   return { target: outcome.target, operation };
+}
+
+/** The operation's canonical name, when the catalog of its surface has it. */
+function catalogedName(operation: OperationAddress): string | undefined {
+  if (operation.surface === "rpc") {
+    return getRpcCatalog().findMethod(operation.name)?.name;
+  }
+  return findCliCommand(operation)?.name;
 }
 
 /** The class field, only when there is a class. */

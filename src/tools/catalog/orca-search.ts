@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OPERATION_CLASSES } from "../../catalog/operation.js";
+import { OPERATION_CLASSES, OPERATION_SURFACES } from "../../catalog/operation.js";
 import {
   DEFAULT_SEARCH_LIMIT,
   findCommands,
@@ -30,7 +30,7 @@ const InputSchema = z.strictObject({
     .min(1)
     .max(MAX_SEARCH_LIMIT)
     .default(DEFAULT_SEARCH_LIMIT)
-    .describe("The most commands to return."),
+    .describe("The most commands and methods to return."),
   cursor: z
     .string()
     .max(MAX_CURSOR_LENGTH)
@@ -44,12 +44,22 @@ const InputSchema = z.strictObject({
     .boolean()
     .default(false)
     .describe("Include commands this server always refuses."),
+  includeMethods: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Include Orca's runtime methods (rpc:), which reach what no CLI command does; a command still ranks above a method that matches as well.",
+    ),
+  surface: z
+    .enum(OPERATION_SURFACES)
+    .optional()
+    .describe('Only CLI commands ("cli") or only runtime methods ("rpc"); both by default.'),
 });
 
 /** One command found. */
 export const CommandMatchSchema = z.object({
   operation: z.string().describe("The address to pass to orca_describe and the run tools."),
-  summary: z.string().describe("Orca's one-line summary."),
+  summary: z.string().describe("Orca's one-line summary, or why a runtime method has its class."),
   operationClass: z
     .enum(OPERATION_CLASSES)
     .nullable()
@@ -57,7 +67,9 @@ export const CommandMatchSchema = z.object({
 });
 
 const OutputSchema = z.object({
-  commands: z.array(CommandMatchSchema).describe("Best match first."),
+  commands: z
+    .array(CommandMatchSchema)
+    .describe("Best match first; a command ranks above a method that matches as well."),
   nextCursor: z
     .string()
     .optional()
@@ -71,8 +83,8 @@ type Output = z.infer<typeof OutputSchema>;
 type CommandMatch = z.infer<typeof CommandMatchSchema>;
 
 const DESCRIPTION = [
-  "Find Orca CLI commands for a task described in plain words, from the catalog of the Orca release this server was built for.",
-  "Orca is a desktop app that runs coding agents in git worktrees; its CLI controls worktrees, terminals, agents, the browser, automations and more.",
+  "Find Orca CLI commands, and with includeMethods its runtime methods (rpc:), for a task described in plain words, from the catalog of the Orca release this server was built for.",
+  "Orca is a desktop app that runs coding agents in git worktrees; its CLI controls worktrees, terminals, agents, the browser, automations and more. Prefer a CLI command; use a runtime method for what no command does.",
   "Each result has the command's address, its summary and its class (read, message, write, exec, destructive, admin or self).",
   "Next, call orca_describe for its arguments, then orca_run_read or orca_run_write to run it. Results are paged: pass nextCursor back as cursor.",
 ].join(" ");
@@ -94,17 +106,26 @@ export const ORCA_SEARCH_TOOL = defineTool<Input, Output>({
   handle: search,
 });
 
-/** One page of the commands that match. */
+/** One page of the commands and methods that match. */
 async function search(call: ToolCall<Input>): Promise<Output> {
   const { input, dependencies } = call;
+  const options = {
+    includeHidden: input.includeHidden,
+    includeRefused: input.includeRefused,
+    // Asking for methods only includes them.
+    includeMethods: input.includeMethods || input.surface === "rpc",
+  };
+  // The cursor is bound to every option that changes the listing, the surface included.
   const query = {
     tool: ORCA_SEARCH_TOOL_NAME,
     query: input.query,
-    includeHidden: input.includeHidden,
-    includeRefused: input.includeRefused,
+    ...options,
+    surface: input.surface ?? "all",
   };
   const start = readPageStart(input.cursor, query);
-  const items: CommandMatch[] = findCommands(input.query, input).map(toCommandListing);
+  const items: CommandMatch[] = findCommands(input.query, options)
+    .filter((result) => input.surface === undefined || result.surface === input.surface)
+    .map(toCommandListing);
   const render = (page: FittedPage<CommandMatch>): Output => ({
     commands: [...page.items],
     ...pageFields(page, query),

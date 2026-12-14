@@ -45,6 +45,32 @@ describe("toExecuteCall", () => {
     });
   });
 
+  it("reports a runtime method's parameters by name only, as the audit log keeps them", () => {
+    const params = JSON.parse('{"user": "u", "pass": "fake-sentinel", "__proto__": 1}');
+    const recordOf = (args: HostCallRecord["arguments"], fn: HostCallRecord["function"] = "run") =>
+      ({
+        sequence: 1,
+        function: fn,
+        arguments: args,
+        status: "running",
+        startedAfterMs: 0,
+      }) as const;
+
+    const run = toExecuteCall(recordOf(["alpha", "rpc:browser.setCredentials", { params }]));
+    const plain = toExecuteCall(recordOf(["alpha", "rpc:status.get", { params: [1] }]));
+    const search = toExecuteCall(recordOf(["git", { params: { a: 1 } }], "search"));
+
+    expect(run.untrusted?.arguments[2]).toEqual(
+      JSON.parse(
+        '{"params": {"user": "(not recorded)", "pass": "(not recorded)", "__proto__": "(not recorded)"}}',
+      ),
+    );
+    expect(JSON.stringify(run)).not.toContain("fake-sentinel");
+    expect(plain.untrusted?.arguments[2]).toEqual({ params: [1] });
+    expect(toExecuteCall(recordOf(["alpha", "cli:x", "y"])).untrusted?.arguments[2]).toBe("y");
+    expect(search.untrusted?.arguments[1]).toEqual({ params: { a: 1 } });
+  });
+
   it("drops noted values it does not know, and fields that are not text", () => {
     const record: HostCallRecord = {
       sequence: 1,

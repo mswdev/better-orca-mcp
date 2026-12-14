@@ -58,9 +58,39 @@ const ENCODED_ORCA_LINK_PATTERN = /orca%3A%2F%2F[\w.~!*'()%-]*/gi;
  * Query and fragment parameters that carry a credential in URLs Orca or OAuth produce:
  * `code` (pairing code, OAuth authorization code), `t` (Orca link tokens), `pairing` (the web
  * client's pairing link). Credential-named parameters such as `token=` are caught by
- * {@link KEY_VALUE_PATTERN}.
+ * {@link KEY_VALUE_PATTERN}, and at the content level by {@link WEB_ADDRESS_PATTERN}.
  */
 const URL_PARAMETER_PATTERN = /([?&#;](?:code|t|pairing)=)([^\s&#"'<>[\]]+)/gi;
+
+/**
+ * A web address: `http`, `https`, `ws` or `wss`, up to whitespace, a quote, `<`, `>`, a backtick or
+ * a backslash. The content level removes credential values from its query and fragment only (from
+ * its first `?` or `#`), so prose, paths and addresses without a query are left alone. Linear-time:
+ * each match consumes its run, so no part of the text is scanned twice.
+ *
+ * It does not catch: a credential in an address without a scheme (`example.com/?token=…`), in a
+ * path segment (a webhook's key), or under a name {@link isCredentialKey} does not name (`?sig=…`,
+ * `?k=…`, and `?code=` or `?t=`, which observed content such as a diff's sample redirect holds
+ * harmlessly and the strict level removes); nor an address that a quote, a line break or a JSON
+ * escape cuts in two, nor one percent-encoded inside a value (`?next=https%3A%2F%2F…`).
+ */
+const WEB_ADDRESS_PATTERN = /\b(?:https?|wss?):\/\/[^\s"'<>`\\]*/gi;
+
+/** Where a web address's query or fragment starts. */
+const QUERY_START_PATTERN = /[?#]/;
+
+/**
+ * One segment of a query or fragment: its separator (`?`, `&`, `#` or `;`) and everything up to the
+ * next `&`, `#` or `;`. A `?` inside a segment starts a nested parameter
+ * (`?next=https://x/?token=…`, `?a=b?token=…`), so it splits the segment into pieces instead.
+ */
+const QUERY_SEGMENT_PATTERN = /[?&#;][^&#;]*/g;
+
+/** The `?` that splits a segment into pieces. */
+const NESTED_QUERY_START = "?";
+
+/** The `=` between a parameter's name and its value. */
+const NAME_VALUE_SEPARATOR = "=";
 
 /**
  * The web client's `pairing=` URL parameter, which carries a pairing link (`createWebClientUrl`
@@ -161,12 +191,19 @@ const CREDENTIAL_KEY_WORDS = [
 ];
 
 /**
- * Exact keys, compared the same way, that carry a credential without saying so: the pairing
- * offer's `publicKeyB64` and QR text, the web client link, a saved pairing, and the fields in
+ * Exact keys, compared the same way, that carry a credential without saying so: a saved session
+ * link and the proxy address, the pairing offer's `publicKeyB64` and QR text, the web client
+ * link, a saved pairing, and the fields in
  * Orca's own `SECRET_KEYS` (orchestration compatibility evidence; its `launchToken` is caught by
  * its word). Two of those fields are ordinary ids elsewhere: see {@link EVIDENCE_ONLY_KEYS}.
  */
 const CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
+  // Orca's saved search session link, `https://<search service>/search?token=<session token>`
+  // (`browserKagiSessionLink` in src/shared/orca-profiles/persisted-ui-state-types.ts:270-271,
+  // returned by ui.get), and the HTTP proxy address, which may carry a user and password
+  // (`httpProxyUrl` in src/shared/settings/global-settings-types.ts:184, returned by settings.get).
+  "browserkagisessionlink",
+  "httpproxyurl",
   "qr",
   "pairing",
   "publickeyb64",
@@ -227,6 +264,33 @@ export function redactLiteralValues(text: string, values: readonly string[]): st
     .reduce((current, value) => replaceOutsideMarkers(current, value), text);
 }
 
+/**
+ * Replaces each literal value in every string and key of a JSON-like value, at any depth. For
+ * secrets known only for one call, such as a secret parameter's value, which must not join the
+ * registered secrets that every later output is scrubbed of.
+ *
+ * @param value - A JSON-like value: no cycles, no class instances.
+ * @param values - Literal values to remove; empty strings are ignored.
+ * @returns A copy with every value replaced by {@link REDACTED}; the input is not modified.
+ */
+export function redactLiteralValuesIn(value: unknown, values: readonly string[]): unknown {
+  if (typeof value === "string") {
+    return redactLiteralValues(value, values);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactLiteralValuesIn(item, values));
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      redactLiteralValues(key, values),
+      redactLiteralValuesIn(entry, values),
+    ]),
+  );
+}
+
 /** Replaces one value everywhere except inside {@link REDACTED} markers. */
 function replaceOutsideMarkers(text: string, value: string): string {
   return text
@@ -268,7 +332,8 @@ export function redactText(text: string): string {
 
 /**
  * The content level. Removes only what can be recognised with certainty: registered literal
- * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, the
+ * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, the value
+ * of a credential-named parameter in a web address's query or fragment, the
  * token in a loopback browser debugging address, JWTs, and base64 JSON that holds a credential-named key or a value this level would remove (bare
  * pairing codes, whole or cut short, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
  * alone). It leaves code, configuration and prose alone, so `token = value`, `password: x` and an
@@ -284,8 +349,57 @@ export function redactContentText(text: string): string {
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
+    .replace(WEB_ADDRESS_PATTERN, redactAddressQuery)
     .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
     .replace(ENCODED_JSON_PATTERN, redactEncodedJsonRun);
+}
+
+/** One web address with the credential values in its query and fragment replaced. */
+function redactAddressQuery(address: string): string {
+  const start = address.search(QUERY_START_PATTERN);
+  if (start < 0) {
+    return address;
+  }
+  return address.slice(0, start) + redactQueryCredentials(address.slice(start));
+}
+
+/**
+ * Replaces the value of every credential parameter in one query or fragment, keeping its name and
+ * every parameter before it. A parameter is a credential when {@link isCredentialKey} names it, the
+ * same words that make an object key a credential at both levels: `token`, `access_token`,
+ * `client_secret`, `api_key`, and also `pageToken`. Linear-time: each segment is read once.
+ */
+function redactQueryCredentials(query: string): string {
+  return query.replace(QUERY_SEGMENT_PATTERN, redactQuerySegment);
+}
+
+/**
+ * One segment with everything from its first credential parameter's value to the segment's end
+ * replaced, so a value cannot hide part of itself behind a `?` (`?token=abc?def`, `?token=?x`).
+ * Parameters before it are kept; an empty value at the segment's end is kept.
+ */
+function redactQuerySegment(segment: string): string {
+  const pieces = segment.slice(1).split(NESTED_QUERY_START);
+  const index = pieces.findIndex((piece) => isCredentialKey(nameOfPiece(piece)));
+  const credential = pieces[index];
+  if (credential === undefined) {
+    return segment;
+  }
+  const name = nameOfPiece(credential);
+  const rest = [credential.slice(name.length + 1), ...pieces.slice(index + 1)].join(
+    NESTED_QUERY_START,
+  );
+  if (rest === "") {
+    return segment;
+  }
+  const kept = pieces.slice(0, index).map((piece) => piece + NESTED_QUERY_START);
+  return `${segment.charAt(0)}${kept.join("")}${name}${NAME_VALUE_SEPARATOR}${REDACTED}`;
+}
+
+/** The name of one `name=value` piece, or an empty string for a piece with no `=`. */
+function nameOfPiece(piece: string): string {
+  const end = piece.indexOf(NAME_VALUE_SEPARATOR);
+  return end < 0 ? "" : piece.slice(0, end);
 }
 
 /**

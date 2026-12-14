@@ -6,6 +6,7 @@ import {
   type RedactionLevel,
   redactContentText,
   redactLiteralValues,
+  redactLiteralValuesIn,
   redactText,
   redactValue,
   registerSecretValues,
@@ -425,6 +426,81 @@ function nestBase64Json(inner: string, layers: number): string {
 /** JSON nested this many objects deep, to prove the decoded-JSON walk needs no recursion. */
 const DEEP_NESTING = 16_000;
 
+describe("a credential in a web address's query", () => {
+  /** A saved search session link, as ui.get returns it, with a sentinel for its token. */
+  const SESSION_LINK = "https://search.example.com/search?token=session-sentinel-91c2&q=orca";
+  const SESSION_TOKEN = "session-sentinel-91c2";
+
+  it("is removed under its own key at any depth, at both levels", () => {
+    const answer = { persisted: { ui: { browserKagiSessionLink: SESSION_LINK } } };
+
+    for (const level of ["strict", "content"] as const) {
+      expect(JSON.stringify(redactValue(answer, level))).not.toContain(SESSION_TOKEN);
+    }
+  });
+
+  it("is removed from a bare link in a list and inside longer text, keeping the rest", () => {
+    const answer = { links: [SESSION_LINK], note: `Open ${SESSION_LINK} to search.` };
+
+    expect(redactValue(answer, "content")).toEqual({
+      links: ["https://search.example.com/search?token=[redacted]&q=orca"],
+      note: "Open https://search.example.com/search?token=[redacted]&q=orca to search.",
+    });
+  });
+
+  it.each([
+    [
+      "access_token in a fragment",
+      "https://e.example/cb#access_token=v1&state=s",
+      "#access_token=[redacted]&state=s",
+    ],
+    ["client_secret", "https://e.example/a?client_secret=v1", "?client_secret=[redacted]"],
+    ["api_key on a socket", "wss://e.example/s?api_key=v1", "?api_key=[redacted]"],
+    // pageToken names `token`, which the strict level treats as a credential word: removed too.
+    ["a page token", "https://e.example/list?pageToken=v1&page=2", "?pageToken=[redacted]&page=2"],
+    [
+      "a token in an address nested in a value",
+      "https://e.example/login?next=https://x.example/?token=v1",
+      "?next=https://x.example/?token=[redacted]",
+    ],
+    [
+      "a token after a stray second query",
+      "https://e.example/p?a=b?token=v1",
+      "?a=b?token=[redacted]",
+    ],
+    [
+      "a token with a question mark in it",
+      "https://e.example/p?token=v1?v1&x=1",
+      "?token=[redacted]&x=1",
+    ],
+    [
+      "a token that starts with a question mark",
+      "https://e.example/p?token=?v1#f",
+      "?token=[redacted]#f",
+    ],
+  ])("removes the value of %s, keeping its name", (_name, text, kept) => {
+    expect(redactContentText(text)).toContain(kept);
+    expect(redactContentText(text)).not.toContain("v1");
+  });
+
+  it.each([
+    ["prose", "set token=abc in the file"],
+    ["a path", "https://e.example/token/abc"],
+    ["other parameters", "https://e.example/search?q=token&page=2"],
+    ["an empty value", "https://e.example/p?token=&x=1"],
+    ["an address without a scheme, which this rule does not reach", "e.example/p?token=abc"],
+    ["a code parameter, which the strict level removes", "https://e.example/cb?code=abc"],
+  ])("leaves %s alone", (_name, text) => {
+    expect(redactContentText(text)).toBe(text);
+  });
+
+  it("is idempotent", () => {
+    const once = redactContentText(SESSION_LINK);
+
+    expect(redactContentText(once)).toBe(once);
+  });
+});
+
 describe("redactContentText on base64 JSON", () => {
   it.each(CURSORS)("keeps $name unchanged", ({ cursor }) => {
     expect(redactContentText(cursor)).toBe(cursor);
@@ -607,6 +683,16 @@ describe("redactLiteralValues", () => {
   });
 });
 
+describe("redactLiteralValuesIn", () => {
+  it("removes a value from every string and key at any depth, and keeps other values", () => {
+    const value = { "per-call-secret": ["a per-call-secret b", { n: 1, t: true, z: null }] };
+
+    expect(redactLiteralValuesIn(value, ["per-call-secret"])).toEqual({
+      [REDACTED]: [`a ${REDACTED} b`, { n: 1, t: true, z: null }],
+    });
+  });
+});
+
 describe("isCredentialKey", () => {
   it.each([
     "deviceToken",
@@ -624,6 +710,8 @@ describe("isCredentialKey", () => {
     "launchToken",
     "attachmentId",
     "connectionIncarnation",
+    "browserKagiSessionLink",
+    "httpProxyUrl",
   ])("treats %s as a credential", (key) => {
     expect(isCredentialKey(key)).toBe(true);
   });
@@ -801,6 +889,9 @@ describe("redaction time on large inputs", () => {
     ["a long key before a colon", `${"x".repeat(ONE_MEGABYTE)}token${" ".repeat(ONE_MEGABYTE)}`],
     ["repeated pairing flags", "--pairing-code ".repeat(ONE_MEGABYTE / 15)],
     ["repeated pairing parameters", "?pairing=".repeat(ONE_MEGABYTE / 9)],
+    ["repeated web address starts", "https://".repeat(ONE_MEGABYTE / 8)],
+    ["a long query with no value", `https://e.example/?${"a".repeat(FIVE_MEGABYTES)}`],
+    ["repeated query credentials", `https://e.example/?${"token=x&".repeat(ONE_MEGABYTE / 8)}`],
     ["repeated loopback addresses", "ws://127.0.0.1:1/a/".repeat(ONE_MEGABYTE / 19)],
     ["a loopback address before a long hex run", `ws://localhost/${"a".repeat(FIVE_MEGABYTES)}g`],
     ["many runs just under the decode bound", `eyJ${"a".repeat(130_000)} `.repeat(38)],

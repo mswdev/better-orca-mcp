@@ -4,8 +4,17 @@ import type { JsonObject, JsonValue } from "../../sandbox/json-data.js";
 import { readRunArguments, readSearchOptions } from "./call-arguments.js";
 
 describe("readRunArguments", () => {
-  it("reads no arguments as no positionals and no flags", () => {
-    expect(readRunArguments(undefined)).toEqual({ positionals: [], flags: {} });
+  it("reads no arguments as none, leaving the defaults to the call", () => {
+    expect(readRunArguments(undefined)).toEqual({});
+  });
+
+  it("reads a runtime method's parameters whole, keeping a __proto__ key for the gate", () => {
+    const params = JSON.parse('{"worktree": "id:w", "__proto__": {"x": 1}}');
+
+    const args = readRunArguments({ params });
+
+    expect(args?.params).toBe(params);
+    expect(Object.keys(args?.params ?? {})).toEqual(["worktree", "__proto__"]);
   });
 
   it("reads positionals and every kind of flag value", () => {
@@ -40,6 +49,9 @@ describe("readRunArguments", () => {
     ["a positional Orca would read as a flag", { positionals: ["--environment=x"] }],
     ["a flag named __proto__", JSON.parse('{"flags":{"__proto__":"x"}}')],
     ["an empty flag name", { flags: { "": true } }],
+    ["params that are a list", { params: [] }],
+    ["params that are a string", { params: "x" }],
+    ["params that are null", { params: null }],
   ])("refuses %s", (_case, args) => {
     expect(readRunArguments(args)).toBeUndefined();
   });
@@ -51,7 +63,12 @@ describe("readSearchOptions", () => {
   });
 
   it("reads every option", () => {
-    const options = { limit: MAX_SEARCH_LIMIT, includeHidden: true, includeRefused: false };
+    const options = {
+      limit: MAX_SEARCH_LIMIT,
+      includeHidden: true,
+      includeRefused: false,
+      includeMethods: true,
+    };
 
     expect(readSearchOptions(options)).toEqual(options);
   });

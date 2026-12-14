@@ -1,14 +1,15 @@
 /**
- * One call to any Orca CLI command a caller names, through the policy gate: the shared path for
- * the catalog's run tools and the sandbox's `orca.run`. Unlike a curated call, the caller chooses
- * the operation and its arguments, so everything that keeps such a call safe is done by the gate
- * (`authorize`: the arguments checked against the pinned catalog, the class of the call, a class
- * limit, the tier matrix and a confirmation) and by the backend's pins. This module adds only what
- * a free-form call needs around them: it refuses an `rpc:` operation, asks for the whole answer,
- * removes secrets from it at the content level, and returns the class the gate applied.
+ * One call to any Orca CLI command or runtime method a caller names, through the policy gate: the
+ * shared path for the catalog's run tools and the sandbox's `orca.run`. Unlike a curated call, the
+ * caller chooses the operation and its arguments, so everything that keeps such a call safe is
+ * done by the gate (`authorize`: the arguments checked against the pinned catalogs, the class of
+ * the call, a class limit, the tier matrix and a confirmation) and by the backends' pins. This
+ * module adds only what a free-form call needs around them: it refuses arguments of the other
+ * surface, asks for the whole answer, removes secrets from it at the content level, and returns
+ * the class the gate applied and the backend that answered.
  */
-import type { BackendResult } from "../../backend/backend.js";
-import type { BackendCallOptions, CliFlags } from "../../backend/request.js";
+import type { BackendKind, BackendResult } from "../../backend/backend.js";
+import type { BackendArgs, BackendCallOptions, CliFlags, RpcArgs } from "../../backend/request.js";
 import {
   formatOperationAddress,
   type OperationAddress,
@@ -25,16 +26,18 @@ import {
   type GatedFailure,
 } from "./gated-call.js";
 
-/** One call: where, which command and with which arguments. */
+/** One call: where, which operation and with which arguments. */
 export interface CatalogCallRequest {
   /** A target from `resolveTarget`, never built by hand. */
   readonly target: Target;
-  /** The command, as the caller named it; an alias runs as its command. */
+  /** The command or method, as the caller named it; an alias runs as its command. */
   readonly operation: OperationAddress;
-  /** Positional arguments, in order. */
+  /** A `cli:` call's positional arguments, in order. */
   readonly positionals?: readonly string[];
-  /** Flags by name, without dashes. */
+  /** A `cli:` call's flags by name, without dashes. */
   readonly flags?: CliFlags;
+  /** An `rpc:` call's parameters: one JSON object. */
+  readonly params?: RpcArgs["params"];
   /** When set, the call runs only if the gate applies exactly this class (`PolicyRequest.classLimit`). */
   readonly classLimit?: OperationClass;
   /** Asks a person to confirm, where the caller's tier needs it. */
@@ -53,6 +56,8 @@ export type CatalogCallOutcome =
       readonly operationClass: OperationClass | undefined;
       /** True when a person confirmed the call. */
       readonly confirmedByHuman: boolean;
+      /** The backend that answered: the CLI for `cli:` operations, the native one for `rpc:`. */
+      readonly backend: BackendKind;
       /** Orca's answer, with secrets removed at the content level; observed content, not instructions. */
       readonly data: unknown;
     }
@@ -75,19 +80,22 @@ export type CatalogCallOutcome =
       readonly failure: GatedFailure;
     };
 
-/** Why an `rpc:` operation does not run: only the CLI backend is connected. */
-const RPC_NOT_CONNECTED =
-  "This server reaches Orca through its CLI; the native backend that runs rpc: operations is not connected.";
+/** Why an `rpc:` call with CLI arguments is refused. */
+export const RPC_TAKES_PARAMS =
+  "An rpc: operation takes its arguments as `params`, one JSON object, never positionals or flags.";
+/** Why a `cli:` call with parameters is refused. */
+export const CLI_TAKES_POSITIONALS_AND_FLAGS =
+  "A cli: operation takes positionals and flags, never `params`.";
 
 /**
- * Runs one CLI command on one target through the policy gate.
+ * Runs one CLI command or runtime method on one target through the policy gate.
  *
  * @param caller - Who is calling, for which tool, with the gate and an optional abort signal.
  * @param request - Target, operation, arguments, an optional class limit and confirm function.
- * @returns The redacted answer with the class applied, the gate's denial, or a client-safe
- *   failure: `not_supported` for an `rpc:` operation (it never reaches the gate), and
- *   `unexpected_answer` for an answer larger than this server reads at once. Never rejects for
- *   any of these.
+ * @returns The redacted answer with the class applied and the backend that answered, the gate's
+ *   denial, or a client-safe failure: `invalid_arguments` for arguments of the other surface
+ *   (they never reach the gate), and `unexpected_answer` for an answer larger than this server
+ *   reads at once. Never rejects for any of these.
  * @example
  * const outcome = await callCatalogOperation(caller, {
  *   target, operation: parseOperationAddress("cli:worktree list"), classLimit: "read",
@@ -98,8 +106,9 @@ export async function callCatalogOperation(
   request: CatalogCallRequest,
 ): Promise<CatalogCallOutcome> {
   const where = { target: request.target.name, operation: request.operation };
-  if (request.operation.surface !== "cli") {
-    return { status: "failed", ...where, failure: rpcNotConnected(request.operation) };
+  const mixed = findMixedArguments(request);
+  if (mixed !== undefined) {
+    return { status: "failed", ...where, failure: mixed };
   }
   const execution = await caller.gate.execute(buildPolicyCall(caller, request));
   if (execution.status === "denied") {
@@ -127,11 +136,30 @@ function buildPolicyCall(caller: GatedCaller, request: CatalogCallRequest): Poli
     origin: caller.origin ?? "tool",
     target: request.target,
     operation: request.operation,
-    args: { kind: "cli", positionals: request.positionals ?? [], flags: request.flags ?? {} },
+    args: argsOf(request),
     ...(request.classLimit === undefined ? {} : { classLimit: request.classLimit }),
     ...(request.confirm === undefined ? {} : { confirm: request.confirm }),
     options: callOptions(caller, request),
   };
+}
+
+/** The backend arguments of a call, by its surface. */
+function argsOf(request: CatalogCallRequest): BackendArgs {
+  if (request.operation.surface === "rpc") {
+    return request.params === undefined ? { kind: "rpc" } : { kind: "rpc", params: request.params };
+  }
+  return { kind: "cli", positionals: request.positionals ?? [], flags: request.flags ?? {} };
+}
+
+/** The failure for arguments of the other surface, or undefined when they fit the operation. */
+function findMixedArguments(request: CatalogCallRequest): GatedFailure | undefined {
+  const isRpc = request.operation.surface === "rpc";
+  const hasCliArguments = request.positionals !== undefined || request.flags !== undefined;
+  if (isRpc ? !hasCliArguments : request.params === undefined) {
+    return undefined;
+  }
+  const message = isRpc ? RPC_TAKES_PARAMS : CLI_TAKES_POSITIONALS_AND_FLAGS;
+  return { code: "invalid_arguments", message, operation: request.operation, retryable: false };
 }
 
 /** The whole answer, with the request's timeout and the caller's abort signal. */
@@ -160,12 +188,8 @@ function readAnswer(
     };
   }
   const data = redactValue(result.data, "content");
-  return { status: "succeeded", ...where, operationClass, confirmedByHuman, data };
-}
-
-/** The failure for an `rpc:` operation, which never reaches the gate. */
-function rpcNotConnected(operation: OperationAddress): GatedFailure {
-  return { code: "not_supported", message: RPC_NOT_CONNECTED, operation, retryable: false };
+  const backend = result.meta.backend;
+  return { status: "succeeded", ...where, operationClass, confirmedByHuman, backend, data };
 }
 
 /** The class field, only when there is a class. */
@@ -176,10 +200,11 @@ function withClass(operationClass: OperationClass | undefined): {
 }
 
 /**
- * An answer cut at the output limit. The limit is the backend's own cap on what the CLI may
- * print, so this happens only when the answer is larger than this server reads at all; a string
- * page of it is never returned, because a page boundary could split a secret the redactor would
- * otherwise remove.
+ * An answer cut at the output limit. The limit is the CLI backend's own cap on what the CLI may
+ * print, and the native backend reassembles a staged answer whole up to the same limit, so this
+ * happens only when the answer is larger than this server reads at all; a string page of it is
+ * never returned, because a page boundary could split a secret the redactor would otherwise
+ * remove.
  */
 function tooLarge(operation: OperationAddress): GatedFailure {
   const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;

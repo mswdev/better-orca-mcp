@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
 import { type OAuthService, openOAuthService } from "./auth/oauth/web/provider/oauth-service.js";
 import { SurfaceBackendRouter } from "./backend/backend-router.js";
-import { createOrcaAccess } from "./backend/orca-access.js";
+import { createOrcaAccess, type OrcaAccess } from "./backend/orca-access.js";
 import { getClassificationLookup } from "./catalog/classification-lookup.js";
 import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.js";
 import { createOperatorDependencies } from "./cli/operator-wiring.js";
@@ -10,7 +10,7 @@ import { type DataLayout, ensureDataLayout } from "./config/data-layout.js";
 import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
 import { createLogger } from "./logging.js";
 import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
-import { createAuditLog } from "./policy/audit/audit-log.js";
+import { type AuditLog, createAuditLog } from "./policy/audit/audit-log.js";
 import { createPolicyConfig, isTargetAllowed } from "./policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
 import { redactText, registerSecretValues } from "./redaction.js";
@@ -95,9 +95,10 @@ async function serve(composition: Composition): Promise<void> {
 }
 
 /**
- * Builds what every server instance shares, once per process: the Orca access, the policy gate
- * with its audit log, the target registry tools see, the event bus and the per-caller server
- * factory. Building a server instance (once per HTTP request) only registers tools on it.
+ * Builds what every server instance shares, once per process: the Orca access (the CLI backend
+ * for `cli:` operations, the native backend for `rpc:` ones), the policy gate with its audit log,
+ * the target registry tools see, the event bus and the per-caller server factory. Building a server
+ * instance (once per HTTP request) only registers tools on it.
  */
 function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): Composed {
   const policyConfig = createPolicyConfig(env);
@@ -106,7 +107,7 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
   const gate = new AuditedPolicyGate({
     lookup: getClassificationLookup(),
     config: policyConfig,
-    router: new SurfaceBackendRouter({ cli: access.backend }),
+    router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
     audit,
   });
   // Tools, resources and prompts see only the targets the operator allows (ORCA_MCP_TARGETS).
@@ -126,8 +127,20 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
     logger,
     events,
     createServer: (caller) => buildServer(dependencies, caller),
-    close: () => audit.close(),
+    close: () => closeAccessThenAudit(access, audit),
   };
+}
+
+/**
+ * Ends the native backend's live subscriptions, then closes the audit log, even when ending them
+ * failed: nothing reaches Orca once the audit log has closed.
+ */
+async function closeAccessThenAudit(access: OrcaAccess, audit: AuditLog): Promise<void> {
+  try {
+    await access.native.closeAll();
+  } finally {
+    await audit.close();
+  }
 }
 
 /** The transport's handle, also closing what the composition opened once the transport is closed. */

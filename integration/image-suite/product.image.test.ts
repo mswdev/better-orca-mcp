@@ -44,9 +44,11 @@ const TOOLS = [
   "orca_run_write",
   "orca_execute",
 ];
-const RESOURCES = ["orca://targets", "orca://doctor", "orca://catalog/cli"];
+const RESOURCES = ["orca://targets", "orca://doctor", "orca://catalog/cli", "orca://catalog/rpc"];
 /** A read no curated tool calls. */
 const LIST_OPERATION = "cli:worktree list";
+/** A runtime method the suite runs once; the host checks its one decision and one outcome. */
+const METHOD_OPERATION = "rpc:status.get";
 const CHAT_PROMPT = "hello image suite";
 /** A token no other test's prompt holds, so session search finds this file's terminal alone. */
 const SEARCH_TOKEN = uniqueName("wombatquasar").replace("-", "");
@@ -160,6 +162,33 @@ describe("the product image at its default tier", () => {
     );
     expect(described).toMatchObject({ operationClass: "read", curated: false });
     expect(JSON.stringify(ran.untrusted).includes(stubs.terminal.worktreeId)).toBe(true);
+  });
+
+  it("lists, describes and runs a runtime method, served by the native backend", async () => {
+    const listed = (await session.readResource("orca://catalog/rpc")) as {
+      methodsByClass: Record<string, string[]>;
+    };
+    const found = await call<{ commands: { operation: string }[] }>(session, "orca_search", {
+      query: "status",
+      surface: "rpc",
+      limit: 50,
+    });
+    const described = await call(session, "orca_describe", { operation: METHOD_OPERATION });
+    const ran = await call<{ backend: string; operationClass: string; untrusted: unknown }>(
+      session,
+      "orca_run_read",
+      { target: HARNESS_ENVIRONMENT_NAME, operation: METHOD_OPERATION },
+    );
+
+    // Every name fits the default output limit, so the listing reaches this method.
+    expect(Object.values(listed.methodsByClass).flat()).toContain(
+      METHOD_OPERATION.slice("rpc:".length),
+    );
+    expect(found.commands.length).toBeGreaterThan(0);
+    expect(found.commands.every((command) => command.operation.startsWith("rpc:"))).toBe(true);
+    expect(described).toMatchObject({ operation: METHOD_OPERATION, operationClass: "read" });
+    expect(ran).toMatchObject({ backend: "native", operationClass: "read" });
+    expect(typeof ran.untrusted).toBe("object");
   });
 
   it("runs a script that lists the targets, searches, describes and runs that read on each one", async () => {

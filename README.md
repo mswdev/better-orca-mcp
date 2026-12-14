@@ -188,7 +188,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 | `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
 | `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, and `orca_run_write` and a script's calls for `message` |
 | `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond`, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
-| `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation; over stdio also `self` calls and commands the catalog does not have |
+| `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation, and every runtime method, including the 487 with no class yet; over stdio also `self` calls and commands the catalog does not have |
 
 `self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`; over HTTP, a command missing from the catalog is refused in every tier. Flags that make the Orca CLI open a path on the machine running this server (such as `--out` on a download) are refused over HTTP and on a paired target, and raise a call to at least `exec` over stdio on `local`.
 
@@ -197,7 +197,23 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
 - **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, through `orca_run_read`, whatever an Orca read command returns, such as files, mail and chat messages from accounts connected to Orca. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
 - **What a command does once its class fits.** `orca_run_write` runs any Orca CLI command whose class the tier allows: at `full-confirm` that includes running commands in terminals (`exec`) and changing Orca's settings and connected accounts (`admin`), with no prompt.
-- **Connected accounts.** At `observe`, a client can read through every account Orca is connected to on a target (mail, calendars, files, chat and issue trackers), because reading them is a `read`. To keep a service out, deny its commands by pattern: `ORCA_MCP_DENY=cli:gmail *` refuses every Gmail command. The other groups are `cli:calendar *`, `cli:drive *`, `cli:docs *`, `cli:sheets *`, `cli:contacts *`, `cli:slack *`, `cli:linear *` and `cli:jira *`.
+- **Connected accounts.** At `observe`, a client can read through every account Orca is connected to on a target (mail, calendars, files, chat, issue trackers and code hosts), because reading them is a `read`. To keep a service out, deny both its commands and its runtime methods by pattern, for example `ORCA_MCP_DENY=cli:gmail *,rpc:google.gmail.*` for Gmail:
+
+  | Service | Deny patterns |
+  |---------|---------------|
+  | Gmail | `cli:gmail *`, `rpc:google.gmail.*` |
+  | Google Calendar | `cli:calendar *`, `rpc:google.calendar.*` |
+  | Google Drive | `cli:drive *`, `rpc:google.drive.*` |
+  | Google Docs | `cli:docs *`, `rpc:google.docs.*` |
+  | Google Sheets | `cli:sheets *`, `rpc:google.sheets.*` |
+  | Google Contacts | `cli:contacts *`, `rpc:google.contacts.*` |
+  | Slack | `cli:slack *`, `rpc:*slack*` |
+  | Linear | `cli:linear *`, `rpc:linear.*`, `rpc:bots.linear.*` |
+  | Jira | `cli:jira *`, `rpc:jira.*`, `rpc:ui.*Jira*` |
+  | GitHub | `rpc:github.*`, `rpc:bots.github.*` |
+  | GitLab | `rpc:gitlab.*` |
+  | Bitbucket | `rpc:bitbucket.*` |
+  | Hosted reviews (pull and merge requests on any code host) | `rpc:hostedReview.*` |
 - **What a target fronts.** A target is an Orca runtime and everything it manages. A call can read or act on a workspace that lives on a machine the target manages, such as one of its SSH hosts or a server it is paired with, without that machine being a target here: `ORCA_MCP_TARGETS` limits the runtimes this server calls, not the machines behind them.
 - **Symbolic links.** Reading a file on a target follows symbolic links, so a link inside a worktree can expose a file outside it.
 - **How much one call can do.** `orca_execute` runs a script at the caller's tier: one tool call can make up to 100 Orca calls across every target the client may use, each decided and audited on its own. Set `ORCA_MCP_EXECUTE=false` to leave the tool out.
@@ -211,9 +227,27 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 
 An invalid entry in either variable stops the server at startup, before it accepts a client, with a message naming the entry's position.
 
+## Runtime methods (`rpc:`)
+
+Besides its CLI, Orca's runtime answers about 1,300 methods directly: the protocol the desktop app and the CLI themselves use. This server reaches them with Orca's own client, on `local` over the runtime's local socket and on a paired target with its saved pairing, which the server reads and never writes. An `rpc:` operation is found with `orca_search` (`includeMethods: true`, or `surface: "rpc"`), described with `orca_describe` (its parameters' JSON Schema, and what this server refuses, sets or lets each parameter reach), and run with `orca_run_read` or `orca_run_write`, passing `params` as one JSON object instead of `positionals` and `flags`. `orca://catalog/rpc` lists every method with its class. Prefer a `cli:` command when one does the job; a runtime method reaches what no command does, such as a git diff or a file read in one call.
+
+Every call passes the same policy gate, tiers, deny patterns and audit log as a CLI command. The gate also refuses, in every tier, before anything is sent: a method the catalog lacks (over HTTP; over stdio it needs `full`), a method that streams, a method that ends a subscription (this server manages its own), a method that hands out pairing material (a pairing offer, code or endpoint list, a device key or token, or a phone's sealed offer; pair a target with `better-orca-mcp pair add` instead) or a webhook's key, a parameter the method does not declare, a parameter that names a caller identity (such as the bot chat a connector call acts as) or another Orca runtime or server, on a method with no class yet any parameter at any depth named for another machine, environment, address or pairing or for a caller, and values the CLI path refuses too, such as a browser's debugging address or a parent worktree meaning "the caller's". The native backend refuses again the methods refused whole, the parameters this server sets, and the selector and value refusals. The audit log records a method's parameter names, never their values, and a parameter that carries a secret is removed from that call's answer and errors, as is a credential a method's answer holds under an ordinary key (a Slack download's ticket and link, an upload address).
+
+**487 of the 1,296 methods at the pinned release have no class yet.** An unclassified method needs the `full` tier, which is the default. **At `full`, every runtime method the gate does not refuse is callable**, including those that manage connected accounts, sign-ins, paired devices and servers, plugins, MCP servers, bots and settings, and those that run commands or delete things. Choose a lower tier, or deny what you do not need:
+
+| To refuse | Set in `ORCA_MCP_DENY` |
+|-----------|------------------------|
+| Every runtime method | `rpc:*` |
+| Accounts and sign-ins | `rpc:accounts.*`, `rpc:orcaAccount.*`, `rpc:google.*` |
+| Pairings and paired servers | `rpc:pairing.*`, `rpc:pairedServerAsks.*`, `rpc:mobileRelay.*` |
+| Plugins, MCP servers and bots | `rpc:plugins.*`, `rpc:mcpServers.*`, `rpc:bots.*`, `rpc:sharedBots.*`, `rpc:botShare.*` |
+| Settings and the host | `rpc:settings.*`, `rpc:host.*`, `rpc:updater.*` |
+
+On `local`, a method runs over the runtime's own socket, found from the Orca data directory (`ORCA_USER_DATA_PATH` when set, otherwise Orca's default for the platform); it needs an Orca running on the machine that runs this server, so it suits stdio. On a paired target each call opens its own encrypted connection with the saved pairing, and an answer over 4 MiB is read back in parts. Either way the answer is cut to `ORCA_MCP_OUTPUT_LIMIT_BYTES` like any other.
+
 ## Audit log
 
-With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
+With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records a command's arguments, bounded in size and with secrets redacted, and a runtime method's parameter names only, never their values; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
 
 ## Tools
 
@@ -261,28 +295,28 @@ Starts a coding agent (`agent`, on `surface` `chat` or `terminal`, with an optio
 
 ### `orca_search`
 
-Finds Orca CLI commands for a task described in plain words, best first, from the catalog of the Orca release this server was built for: each with its address (such as `cli:worktree list`), Orca's summary and its class. Commands Orca hides from its own help, and those this server always refuses, appear only with `includeHidden` or `includeRefused`. Paged with `limit` (at most 50) and `cursor`. It reaches no Orca.
+Finds Orca CLI commands for a task described in plain words, best first, from the catalog of the Orca release this server was built for: each with its address (such as `cli:worktree list`), Orca's summary and its class. Commands Orca hides from its own help, and those this server always refuses, appear only with `includeHidden` or `includeRefused`; runtime methods (such as `rpc:git.diff`) appear with `includeMethods`, after a command that matches as well, and `surface` keeps only `cli` or only `rpc`. Paged with `limit` (at most 50) and `cursor`. It reaches no Orca.
 
 ### `orca_describe`
 
-Describes one command by its address before it is run: usage, positional arguments, each flag and whether it takes a value or is repeatable, Orca's notes and examples, its class and why, the flags this server sets or refuses, the flags that open a path on this server's machine, and facts the class does not show. Each flag that makes a call stricter carries the class the call then has (`stricterClass`), so a client knows before it calls which run tool and tier the call needs. An alias resolves to its command. It reaches no Orca.
+Describes one command by its address before it is run: usage, positional arguments, each flag and whether it takes a value or is repeatable, Orca's notes and examples, its class and why, the flags this server sets or refuses, the flags that open a path on this server's machine, and facts the class does not show. Each flag that makes a call stricter carries the class the call then has (`stricterClass`), so a client knows before it calls which run tool and tier the call needs. An alias resolves to its command. For a runtime method it gives the class and why, the parameters' JSON Schema, and a note per parameter: refused (and why), set by this server, a path on the target, a secret, or what else it reaches. It reaches no Orca.
 
 ### `orca_run_read`
 
-Runs one command (`operation`, with `positionals` and `flags`) on one `target` and returns Orca's JSON answer under `untrusted`, with secrets removed and cut to `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`truncated: true` when it was). The policy gate classes the call by the command and the arguments given, and this tool runs it only when that class is `read`: a call whose arguments make it more, such as a download, is refused without running and pointed to `orca_run_write`. `operationClass` in the result is the class the gate applied. An `rpc:` operation is refused as `not_supported`, and a command the catalog does not have points to `orca_search`.
+Runs one command (`operation`, with `positionals` and `flags`) or runtime method (with `params`) on one `target` and returns Orca's JSON answer under `untrusted`, with secrets removed and cut to `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`truncated: true` when it was). The policy gate classes the call by the command and the arguments given, and this tool runs it only when that class is `read`: a call whose arguments make it more, such as a download, is refused without running and pointed to `orca_run_write`. `operationClass` in the result is the class the gate applied, and `backend` says whether the CLI (`cli`) or the runtime protocol (`native`) served it. Mixing `params` with `positionals` or `flags` is refused, and a command or method the catalog does not have points to `orca_search`.
 
 ### `orca_run_write`
 
-Runs one command the same way, whatever its class, when the caller's tier allows that class. At `full-confirm` a `destructive` call runs only after a person approves it: the client shows a prompt the server writes (the command, target, class and every argument, quoted), and only the person's answer counts, never a tool argument. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full. A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
+Runs one command the same way, whatever its class, when the caller's tier allows that class. At `full-confirm` a `destructive` call runs only after a person approves it: the client shows a prompt the server writes (the command, target, class and every argument, quoted; for a runtime method its parameters as JSON with keys sorted, secret values hidden), and only the person's answer counts, never a tool argument. The approval holds for that call alone: a retry with any argument or nested parameter changed is asked afresh. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full, a command argument that looks like a secret, or a runtime method's value that looks like one outside a secret parameter or a credential-named key, or that would hide where the call acts (for a runtime method, parameters longer than 4,096 characters of JSON or nested deeper than 8 levels). A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
 
 ### `orca_execute`
 
 Runs a JavaScript script (`script`, the body of an async function) that calls Orca, so that one tool call can loop over targets and commands instead of making dozens of calls, and returns only what the script returns. The script runs in [QuickJS](https://github.com/justjake/quickjs-emscripten) compiled to WebAssembly, in a worker thread of its own. It sees four functions and `console.log`, and nothing else: no network, files, environment, timers or modules.
 
 - `orca.targets()`: the targets this client may use, by `name` and `kind`.
-- `orca.search(query, { limit, includeHidden, includeRefused })`: the first page `orca_search` gives, each command with its address, summary and class.
-- `orca.describe(operation)`: one command in full, from the catalog `orca_describe` reads.
-- `orca.run(target, operation, { positionals, flags })`: one command on one target, as `orca_run_write` runs it, returning Orca's JSON answer.
+- `orca.search(query, { limit, includeHidden, includeRefused, includeMethods })`: the first page `orca_search` gives, each command or method with its address, summary and class.
+- `orca.describe(operation)`: one command or method in full, from the catalog `orca_describe` reads.
+- `orca.run(target, operation, { positionals, flags })`: one command on one target, as `orca_run_write` runs it, returning Orca's JSON answer; `orca.run(target, operation, { params })` runs a runtime method. The call record keeps a method's parameter names, never their values.
 
 Every `orca.run` call passes the policy gate on its own, exactly as a tool call would: the caller's tier decides each call by its class, and the audit log records each one under `orca_execute`. No call can be confirmed by a person, so at `full-confirm` a `destructive` call is refused (`sandbox_destructive`). A call that gives no value throws an `Error` with a `code` (such as `policy_denied`, `unknown_target`, `timeout` or `orca_error`) and fixed words, never a path, a host name or Orca's own message; the script can catch it and carry on. Values cross into and out of the script as JSON data only.
 
@@ -302,11 +336,12 @@ Each call to Orca also keeps to `ORCA_MCP_CALL_TIMEOUT_MS` and never runs past t
 
 ## Resources
 
-All three are JSON. The first two are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
+All four are JSON. The first two are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
 
 - **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out).
 - **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
 - **`orca://catalog/cli`**: every Orca CLI command this server knows, in name order, with its summary and class: the listing `orca_search` pages through, without hidden or refused commands, within `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`omittedCount` says how many were left out). It reaches no Orca.
+- **`orca://catalog/rpc`**: every Orca runtime method this server knows, by name, grouped by class (and `unclassified`), all within the default `ORCA_MCP_OUTPUT_LIMIT_BYTES`; a smaller limit keeps the first and counts the rest in `omittedCount`. `orca_search` with `surface: "rpc"` gives each method's summary and the reason for its class, and `orca_describe` its parameters. It reaches no Orca.
 
 ## Prompts
 
