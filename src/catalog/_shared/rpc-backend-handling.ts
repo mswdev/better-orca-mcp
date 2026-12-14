@@ -791,6 +791,16 @@ export const RPC_PAIRING_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
  */
 const RETURNS_WEBHOOK_KEY = "returns a webhook's key, which Orca hands only to its own UI";
 
+/**
+ * Why `orchestration.approvalAnswer` is refused: it answers a worker's permission prompt without
+ * showing it. This server lets an approval be allowed only through `orca_agent_respond`, which
+ * reads the approval first and checks it ({@link RPC_TOOL_ONLY_METHODS}). Orca's own fence would
+ * also refuse the method from here, since the request carries no orchestration contract version
+ * (`src/main/runtime/rpc/orchestration/compatibility/orchestration-contract-fence.ts:12-41`).
+ */
+const ANSWERS_APPROVAL_UNSHOWN =
+  "this server allows a chat's approval only through orca_agent_respond, which shows the approval and checks it; refusing a worker's prompt stays possible with `cli:orchestration deny`";
+
 /** Why a method that needs the caller's terminal handle is refused. */
 const NEEDS_CALLER_HANDLE =
   "it needs the caller's own terminal handle (`from`), and this server has no terminal";
@@ -805,8 +815,8 @@ const UNLISTED_PARAMETERS =
  * Methods this server refuses whatever their parameters: those whose top-level parameters the
  * pinned catalog cannot list, those that cannot work without a caller identity the server would
  * have to invent (each requires a parameter the reach table marks as a caller identity, other than
- * the connector chats {@link RPC_REFUSED_PARAMETERS} refuses by name), those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}), and
- * `webhooks.reveal`. Tests compute the first two lists from the data and compare.
+ * the connector chats {@link RPC_REFUSED_PARAMETERS} refuses by name), those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}),
+ * `webhooks.reveal`, and `orchestration.approvalAnswer`, which answers a worker's approval unshown. Tests compute the first two lists from the data and compare.
  */
 export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
@@ -823,6 +833,7 @@ export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
       "mcpServers.connect",
     ].map((method) => [method, NEEDS_CALLER_IDENTITY]),
   ),
+  "orchestration.approvalAnswer": ANSWERS_APPROVAL_UNSHOWN,
   "orchestration.runCreate": NEEDS_CALLER_HANDLE,
   "orchestration.runCurrent": NEEDS_CALLER_HANDLE,
   "orchestration.runUse": NEEDS_CALLER_HANDLE,

@@ -167,6 +167,13 @@ function isRequiredAt(schema: Record<string, unknown>, path: readonly string[]):
 }
 
 describe("RPC_REFUSED_METHODS", () => {
+  it("refuses a worker's approval answer whole, pointing at orca_agent_respond", () => {
+    const reason = RPC_REFUSED_METHODS["orchestration.approvalAnswer"];
+
+    expect(reason).toContain("only through orca_agent_respond");
+    expect(reason).toContain("`cli:orchestration deny`");
+  });
+
   it("refuses exactly the methods that cannot work without a caller identity the server does not set", () => {
     const setByServer = new Set(RPC_BACKEND_SET_PARAMETERS.map(keyOf));
     const refusedByName = new Set(RPC_REFUSED_PARAMETERS.map(keyOf));
