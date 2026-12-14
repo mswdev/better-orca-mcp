@@ -135,6 +135,14 @@ describe("planCliCall", () => {
 
     expect(refusal(call("worktree list", { flags }))).toBe("target_selection_rejected");
   });
+
+  it("refuses a selection flag on a command the catalog does not have", () => {
+    const flags = { environment: "other" } as unknown as CliFlags;
+
+    expect(refusal(call("not-a-command", { flags }, createLocalTarget()))).toBe(
+      "target_selection_rejected",
+    );
+  });
 });
 
 describe("planCliCall: what Orca's parser reads back", () => {

@@ -5,6 +5,7 @@ import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { AuthContext } from "../../policy/auth-context.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import type { TransportMode } from "../../policy/tier.js";
+import type { ClientEra } from "./client-input.js";
 
 /**
  * Everything a tool needs, built once per MCP server instance (one HTTP request, or one stdio
@@ -20,6 +21,8 @@ export interface ToolDependencies {
   readonly auth: AuthContext;
   /** How the caller reached this server. */
   readonly mode: TransportMode;
+  /** The protocol era of the request or connection, which decides how the client is asked. */
+  readonly era: ClientEra;
   /** The validated configuration. */
   readonly env: Env;
   /** The server's logger (stderr, redacted). */

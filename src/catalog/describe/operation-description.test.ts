@@ -12,7 +12,7 @@ describe("describeOperation", () => {
       requested: "cli:worktree list",
       operationClass: "read",
       classReason: "Lists worktrees.",
-      curated: true,
+      curated: false,
       backend: { alwaysRefused: false, refusedOnPairedTargets: false },
       localPathFlags: [],
     });

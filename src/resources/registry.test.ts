@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import { loadEnv } from "../config/env.js";
+import { ORCA_CATALOG_RESOURCE } from "./catalog/orca-catalog-resource.js";
 import { ORCA_DOCTOR_RESOURCE } from "./doctor/orca-doctor-resource.js";
 import {
   RESOURCE_REGISTRATIONS,
@@ -42,11 +43,15 @@ describe("registerResources", () => {
     expect(calls).toEqual(["first", "second"]);
   });
 
-  it("registers orca://targets and orca://doctor by default, calling nothing", () => {
+  it("registers orca://targets, orca://doctor and orca://catalog/cli by default, calling nothing", () => {
     const server = new McpServer({ name: "test", version: "0.0.0" });
 
     registerResources(server, createFakeResourceDependencies());
 
-    expect(RESOURCE_REGISTRATIONS).toEqual([ORCA_TARGETS_RESOURCE, ORCA_DOCTOR_RESOURCE]);
+    expect(RESOURCE_REGISTRATIONS).toEqual([
+      ORCA_TARGETS_RESOURCE,
+      ORCA_DOCTOR_RESOURCE,
+      ORCA_CATALOG_RESOURCE,
+    ]);
   });
 });

@@ -59,19 +59,22 @@ const FULL_TIER_CALLERS = [
   "orca_agent_wait",
   "orca_agent_respond",
   "orca_work_start",
+  "orca_run_read",
+  "orca_run_write",
   "orca-doctor",
 ];
 /**
  * What each product's audit must hold. A tool refused for the tier never has the operation it
  * would have run allowed or run; the gate records the refusal as a denial. So the observe product
- * never sends, and the message product never types into a terminal, creates a worktree or
- * launches an agent.
+ * never sends or changes a worktree, and the message product never types into a terminal, creates
+ * a worktree or launches an agent. (`orca_search` and `orca_describe` reach no Orca, so they write
+ * no audit records.)
  */
 const EXPECTED_AUDITS: Readonly<Record<ProductService, AuditExpectation>> = {
   product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [] },
   "product-observe": {
-    callers: ["orca_targets", "orca-doctor"],
-    forbiddenOperations: ["cli:agent send", "cli:orchestration send"],
+    callers: ["orca_targets", "orca_run_write", "orca-doctor"],
+    forbiddenOperations: ["cli:agent send", "cli:orchestration send", "cli:worktree set"],
   },
   "product-message": {
     callers: ["orca_agent_send"],
