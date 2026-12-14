@@ -49,9 +49,16 @@ export function pinRpcParams(request: PinnedRequest): RpcParams {
   return { ...params, ...Object.fromEntries(sets.map((row) => [row.parameter, row.value])) };
 }
 
-/** True when the backend sets a parameter on this call: none of its `unlessGiven` is present. */
+/**
+ * True when the backend sets a parameter on this call: none of its `unlessGiven` holds a string.
+ * A `null` or other non-string value names nothing, so it never stops the backend; a caller-relative
+ * string was refused before this point.
+ */
 function appliesTo(row: BackendSetParameter, params: RpcParams): boolean {
-  return !row.unlessGiven.some((name) => params !== undefined && Object.hasOwn(params, name));
+  return !row.unlessGiven.some(
+    (name) =>
+      params !== undefined && Object.hasOwn(params, name) && typeof params[name] === "string",
+  );
 }
 
 /** The first top-level parameter the backend refuses on this method, if any. */
@@ -69,13 +76,28 @@ function findPinnedRefusal(
   const refusedValue = RPC_REFUSED_VALUES.filter(
     (rule) =>
       rule.method === method &&
-      topLevelStrings(params[rule.parameter]).some((value) => isRefusedValue(rule, value)),
+      stringsAt(params, rule.parameter).some((value) => isRefusedValue(rule, value)),
   );
   return [...setByServer, ...everyValue, ...refusedValue][0]?.parameter;
 }
 
-/** A top-level value's strings: the value itself, or the strings of a list. */
-function topLevelStrings(value: unknown): string[] {
+/** An object's own value under a key, or undefined for anything else. */
+function ownValue(value: unknown, key: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/**
+ * The strings at a dotted path of own keys: the value itself, or the strings of a list there.
+ * The refused-value rules name plain paths, with no list or map segment.
+ */
+function stringsAt(params: Readonly<Record<string, unknown>>, path: string): string[] {
+  let value: unknown = params;
+  for (const key of path.split(".")) {
+    value = ownValue(value, key);
+  }
   const values = Array.isArray(value) ? value : [value];
   return values.filter((entry): entry is string => typeof entry === "string");
 }

@@ -57,6 +57,17 @@ describe("pinRpcParams", () => {
     expect(pin("browser.get", { what: "url" })).toEqual({ what: "url" });
   });
 
+  it("refuses the debugging address however a command line quotes it", () => {
+    expect(() => pin("browser.exec", { command: 'get "cdp"-url' })).toThrow(/`command`/);
+  });
+
+  it("refuses a caller-relative parent nested in an agent launch", () => {
+    const params = { target: { create: { parentWorktree: "active" } } };
+
+    expect(() => pin("agent.launch", params)).toThrow(/`target.create.parentWorktree`/);
+    expect(pin("agent.launch", { target: [] })).toEqual({ target: [] });
+  });
+
   it("keeps a new worktree unnested unless the caller names a parent", () => {
     expect(pin("worktree.create", { repo: "r" })).toEqual({ repo: "r", noParent: true });
     expect(pin("worktree.create", { repo: "r", parentWorktree: "id:p" })).toEqual({
@@ -67,6 +78,20 @@ describe("pinRpcParams", () => {
       repo: "r",
       noParent: true,
     });
+  });
+
+  it("treats a parent that is not a string as no parent named", () => {
+    expect(pin("worktree.create", { repo: "r", parentWorktree: null })).toEqual({
+      repo: "r",
+      parentWorktree: null,
+      noParent: true,
+    });
+  });
+
+  it("refuses a caller-relative parent workspace", () => {
+    expect(() => pin("worktree.create", { repo: "r", parentWorkspace: "current" })).toThrow(
+      /`parentWorkspace`/,
+    );
   });
 
   it("leaves other methods' parameters as they are", () => {

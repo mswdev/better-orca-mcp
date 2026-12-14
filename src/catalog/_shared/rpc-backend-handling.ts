@@ -150,8 +150,9 @@ export const RPC_SELECTOR_VALUE_RULES: readonly SelectorValueRule[] = SELECTOR_G
 );
 
 /**
- * Key names that, on a method with no other-machine row, may carry an execution host id: a
- * `runtime:` value under one is refused, the backstop for methods the reach table has no row for.
+ * Key names that may carry an execution host id: a `runtime:` value under one is refused at any
+ * depth of every method, the backstop behind the selector rules for keys the reach table has no
+ * row for.
  */
 export const RPC_HOST_KEY_PATTERN = /host|connection/i;
 
@@ -163,7 +164,7 @@ export interface BackendSetParameter {
   readonly parameter: string;
   /** The value the backend sets. */
   readonly value: string | boolean;
-  /** The parameters whose presence means the backend leaves this one unset. */
+  /** The parameters that, when the caller gives one as a string, leave this one unset. */
   readonly unlessGiven: readonly string[];
   /** True when the server refuses the parameter from a caller. */
   readonly refusedFromCaller: boolean;
@@ -200,8 +201,12 @@ export interface RefusedValueRule {
   readonly parameter: string;
   /** The refused values, lower case with only letters and digits. */
   readonly values: readonly string[];
-  /** `whole` compares the whole value; `any-word` compares each word of a command line. */
-  readonly match: "whole" | "any-word";
+  /**
+   * `whole` compares the whole value; `anywhere` refuses a value that holds a refused one anywhere
+   * once every character but letters and digits is removed, so no quoting or escaping of a command
+   * line can split it.
+   */
+  readonly match: "whole" | "anywhere";
   /** Why, in words a client can act on. */
   readonly reason: string;
   /** Where Orca reads the value, at the pinned commit. */
@@ -230,7 +235,7 @@ export const RPC_REFUSED_VALUES: readonly RefusedValueRule[] = [
     method: "browser.exec",
     parameter: "command",
     values: [DEBUGGING_ADDRESS],
-    match: "any-word",
+    match: "anywhere",
     reason: "agent-browser's `get cdp-url` returns the address that controls the browser",
     source:
       "src/main/browser/agent-browser/agent-browser-bridge.ts:259; src/main/browser/agent-browser/protocol/agent-browser-passthrough-arguments.ts:157",
@@ -242,6 +247,24 @@ export const RPC_REFUSED_VALUES: readonly RefusedValueRule[] = [
     match: "whole",
     reason: CALLER_RELATIVE_PARENT_REASON,
     source: "src/cli/workspaces/worktree-parent-fields.ts:27",
+  },
+  ...["agent.launch", "agent.launchReplay"].flatMap((method) =>
+    ["target.create.parentWorktree", "target.create.parentWorkspace"].map((parameter) => ({
+      method,
+      parameter,
+      values: CALLER_RELATIVE_PARENTS,
+      match: "whole" as const,
+      reason: CALLER_RELATIVE_PARENT_REASON,
+      source: "src/cli/workspaces/worktree-create-parent-selector.ts:55",
+    })),
+  ),
+  {
+    method: "worktree.create",
+    parameter: "parentWorkspace",
+    values: CALLER_RELATIVE_PARENTS,
+    match: "whole",
+    reason: CALLER_RELATIVE_PARENT_REASON,
+    source: "src/cli/workspaces/worktree-create-parent-selector.ts:55",
   },
   {
     method: "worktree.set",
@@ -255,8 +278,6 @@ export const RPC_REFUSED_VALUES: readonly RefusedValueRule[] = [
 
 /** Removes case and punctuation before a value is compared with a refused one. */
 const NOT_ALPHANUMERIC = /[^a-z0-9]/g;
-/** Splits a command line into words, dropping quotes. */
-const COMMAND_WORD_SEPARATORS = /[\s"'`]+/;
 
 /**
  * A value as the refused-value rules compare it: lower case, letters and digits only.
@@ -270,15 +291,17 @@ export function comparableValue(value: string): string {
 }
 
 /**
- * Whether a rule refuses one string value: the whole value, or any word of a command line.
+ * Whether a rule refuses one string value: the whole value, or a refused value anywhere in it.
  *
  * @param rule - The refused-value rule.
  * @param value - One string found at the rule's parameter.
  * @returns True when the value is refused.
  */
 export function isRefusedValue(rule: RefusedValueRule, value: string): boolean {
-  const words = rule.match === "whole" ? [value] : value.split(COMMAND_WORD_SEPARATORS);
-  return words.some((word) => rule.values.includes(comparableValue(word)));
+  const compared = comparableValue(value);
+  return rule.match === "whole"
+    ? rule.values.includes(compared)
+    : rule.values.some((refused) => compared.includes(refused));
 }
 
 /** A parameter this server refuses from a caller, whatever its value. */

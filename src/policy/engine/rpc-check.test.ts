@@ -207,6 +207,16 @@ describe("findRpcRefusals: where the call acts", () => {
       "`repoHostId` is refused: a `runtime:` host names another Orca runtime.",
     ]);
   });
+
+  it("applies the host-key backstop beside a method's selector rules, without saying it twice", () => {
+    const launch = { target: { create: { repoHostId: "runtime:env" } } };
+    const removal = { worktree: "w", hostId: "runtime:env" };
+
+    expect(refusals("agent.launch", launch)).toEqual([
+      "`repoHostId` is refused: a `runtime:` host names another Orca runtime.",
+    ]);
+    expect(refusals("worktree.rm", removal)).toHaveLength(1);
+  });
 });
 
 describe("findRpcRefusals: refused values", () => {
@@ -215,9 +225,17 @@ describe("findRpcRefusals: refused values", () => {
     expect(refusals("browser.get", { what: "url" })).toEqual([]);
   });
 
-  it("refuses the debugging address as a word of an exec command line, even in a batch", () => {
+  it("refuses the debugging address anywhere in an exec command line, however it is quoted", () => {
     expect(refusals("browser.exec", { command: 'batch "get cdp-url"' })).toHaveLength(1);
+    expect(refusals("browser.exec", { command: 'get "cdp"-url' })).toHaveLength(1);
+    expect(refusals("browser.exec", { command: "get c\\dp-u\\rl" })).toHaveLength(1);
     expect(refusals("browser.exec", { command: "get url" })).toEqual([]);
+  });
+
+  it("refuses a caller-relative parent of an agent launch", () => {
+    const params = { target: { create: { parentWorkspace: "current" } } };
+
+    expect(refusals("agent.launch", params).join(" ")).toMatch(/parentWorkspace` is refused/);
   });
 
   it("refuses a caller-relative parent and allows a named one", () => {

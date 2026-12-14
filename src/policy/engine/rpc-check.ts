@@ -22,6 +22,7 @@ import {
   keysIn,
   MAX_RPC_PARAMS_DEPTH,
   nestsDeeperThan,
+  pathSegments,
   stringsIn,
   valuesAtPath,
 } from "./rpc-parameter-walk.js";
@@ -206,37 +207,42 @@ function findIdentityKeys(params: Record<string, unknown>): string[] {
 
 /** Refusals by value: another runtime named, or a value refused for the method. */
 function findValueRefusals(name: string, params: Record<string, unknown>): string[] {
-  const selectors = RPC_SELECTOR_VALUE_RULES.filter((rule) => rule.method === name);
-  const selectorRefusals = selectors.flatMap((rule) => refusedSelector(rule, params));
-  const backstop = selectors.length === 0 ? findRuntimeUnderHostKeys(params) : [];
+  const selectors = RPC_SELECTOR_VALUE_RULES.filter(
+    (rule) => rule.method === name && namesAnotherRuntime(rule, params),
+  );
+  const refusedLeaves = new Set(selectors.map((rule) => pathSegments(rule.parameter).at(-1)));
+  const backstop = findRuntimeUnderHostKeys(params).filter((key) => !refusedLeaves.has(key));
   const valueRefusals = RPC_REFUSED_VALUES.filter((rule) => rule.method === name).flatMap((rule) =>
     refusedValue(rule, params),
   );
-  return [...selectorRefusals, ...backstop, ...valueRefusals];
+  return [
+    ...selectors.map((rule) => `\`${rule.parameter}\` is refused: it ${rule.reason}.`),
+    ...backstop.map(
+      (key) => `\`${key}\` is refused: a \`runtime:\` host names another Orca runtime.`,
+    ),
+    ...valueRefusals,
+  ];
 }
 
-/** The refusal of one selector, when its value names another runtime. */
-function refusedSelector(rule: SelectorValueRule, params: Record<string, unknown>): string[] {
+/** Whether a selector's value, in this call, names another runtime. */
+function namesAnotherRuntime(rule: SelectorValueRule, params: Record<string, unknown>): boolean {
   const values = valuesAtPath(params, rule.parameter);
-  const namesAnotherRuntime =
-    rule.values === "every-value"
-      ? values.length > 0
-      : rule.values === "runtime-host-id" &&
-        stringsIn(values).some((value) => RUNTIME_HOST_ID.test(value));
-  return namesAnotherRuntime ? [`\`${rule.parameter}\` is refused: it ${rule.reason}.`] : [];
+  if (rule.values === "every-value") {
+    return values.length > 0;
+  }
+  return (
+    rule.values === "runtime-host-id" &&
+    stringsIn(values).some((value) => RUNTIME_HOST_ID.test(value))
+  );
 }
 
-/** The backstop for methods with no other-machine row: a `runtime:` value under a host-like key. */
+/** The backstop: every host-like key, at any depth, whose value holds a `runtime:` host. */
 function findRuntimeUnderHostKeys(params: Record<string, unknown>): string[] {
-  const names = new Set(
-    keysIn(params)
-      .filter((key) => RPC_HOST_KEY_PATTERN.test(key.name))
-      .filter((key) => stringsIn(key.value).some((value) => RUNTIME_HOST_ID.test(value)))
-      .map((key) => key.name),
-  );
-  return [...names].map(
-    (key) => `\`${key}\` is refused: a \`runtime:\` host names another Orca runtime.`,
-  );
+  const names = keysIn(params)
+    .filter((key) => RPC_HOST_KEY_PATTERN.test(key.name))
+    .filter((key) => stringsIn(key.value).some((value) => RUNTIME_HOST_ID.test(value)))
+    .map((key) => key.name);
+  return [...new Set(names)];
 }
 
 /** The refusal of one value rule, when a value it refuses is present. */
