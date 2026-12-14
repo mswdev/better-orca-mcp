@@ -307,6 +307,13 @@ export const RPC_WORKSPACE_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     source: "src/main/runtime/rpc/methods/projects/repo.ts:122",
   }),
+  valueReach("repo.hooks", "createSource", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "refreshes the base as a create would: an ungated git fetch that force-moves the remote-tracking ref",
+    source: "src/main/workspace-hooks/create-source-setup-hooks.ts:39-129",
+  }),
   valueReach("repo.hooksCheck", "background", {
     kind: "switch",
     raisesTo: "write",

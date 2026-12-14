@@ -82,8 +82,9 @@ export const RPC_STATUS_ROWS: readonly ClassificationEntry[] = [
       "Streams every client event; subscribing can register the caller as a host for browser pages and card rendering, which changes the runtime.",
     source: rpcSource("client-events/client-events.ts:63"),
   }),
-  entry("rpc:runtime.clientEvents.unsubscribe", "read", {
-    reason: "Ends only the calling connection's own event subscription.",
+  entry("rpc:runtime.clientEvents.unsubscribe", "write", {
+    reason:
+      "Ends the calling connection's own event subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("client-events/client-events.ts:245"),
   }),
   entry("rpc:runtimeEnvironment.wakeRecipeVm", "exec", {

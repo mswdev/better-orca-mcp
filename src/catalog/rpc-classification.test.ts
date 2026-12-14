@@ -73,3 +73,50 @@ describe("runtime-method rows", () => {
     expect(unexplained).toEqual([]);
   });
 });
+
+/** The read rows the independent read audit changed, with the class each now has. */
+const READ_AUDIT_CLASSES: Readonly<Record<string, string>> = {
+  "rpc:files.unwatch": "write",
+  "rpc:terminal.unsubscribe": "write",
+  "rpc:repo.hooks": "write",
+  "rpc:github.prForBranch": "write",
+  "rpc:hostedReview.forBranch": "write",
+  "rpc:browser.siteDisplay": "exec",
+  "rpc:browser.grab.pickedPresent": "exec",
+  "rpc:orchestration.workerShow": "read",
+  "rpc:session.tabs.unsubscribe": "write",
+  "rpc:session.tabs.unsubscribeAll": "write",
+  "rpc:agentSession.unsubscribe": "write",
+  "rpc:nativeChat.unsubscribe": "write",
+  "rpc:orchestration.workerApprovalsUnsubscribe": "write",
+  "rpc:runtime.clientEvents.unsubscribe": "write",
+};
+
+/** The row for an operation; fails the test when there is none. */
+function rowOf(operation: string): ClassificationEntry {
+  const row = CLASSIFICATION_TABLE.find((entry) => entry.operation === operation);
+  if (row === undefined) {
+    throw new Error(`no row for ${operation}`);
+  }
+  return row;
+}
+
+describe("the rows the independent read audit changed", () => {
+  it("keep the class the audit's decision gave each", () => {
+    const operations = Object.keys(READ_AUDIT_CLASSES);
+
+    const classes = Object.fromEntries(
+      operations.map((operation) => [operation, rowOf(operation).operationClass]),
+    );
+
+    expect(classes).toEqual(READ_AUDIT_CLASSES);
+  });
+
+  it("give the worker-show method and command the same reason", () => {
+    const methodRow = rowOf("rpc:orchestration.workerShow");
+
+    const commandRow = rowOf("cli:orchestration worker-show");
+
+    expect(methodRow.reason).toBe(commandRow.reason);
+  });
+});

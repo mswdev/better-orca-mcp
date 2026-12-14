@@ -218,8 +218,9 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     reason: "Streams a party's pending worker approvals; subscribing changes nothing.",
     source: rpcSource("orchestration/crew-methods.ts:85"),
   }),
-  entry("rpc:orchestration.workerApprovalsUnsubscribe", "read", {
-    reason: "Ends only the caller's own approvals subscription.",
+  entry("rpc:orchestration.workerApprovalsUnsubscribe", "write", {
+    reason:
+      "Ends the calling connection's own approvals subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("orchestration/crew-methods.ts:99"),
   }),
   entry("rpc:orchestration.workerAutoClose", "read", {
@@ -277,8 +278,16 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/worker/worker-release.ts:148"),
   }),
   entry("rpc:orchestration.workerShow", "read", {
-    reason: "Shows a worker dispatch.",
-    source: rpcSource("orchestration/worker/worker-control.ts:38"),
+    reason:
+      "Shows one worker Dispatch (orchestration.workerShow reads). It also settles a start or stop that an earlier runtime left behind, as restart recovery does, and only that: the check compares the worker's stamped runtime id with this runtime's own random id, which a caller cannot choose, so a worker of the running runtime is never touched.",
+    source: rpcSource(
+      "orchestration/worker/worker-control.ts:38,64-75",
+      "src/main/runtime/orchestration/workers/turn-stops/awaiting-worker-start-report.ts:126-166",
+      "src/main/runtime/orchestration/db/worker-dispatch/restart-cut-worker-start.ts:28",
+      "src/main/runtime/construction/runtime-identity-state.ts:90",
+      "src/main/runtime/rpc/methods/orchestration/worker/start/local-worker-start-dispatch.ts:134",
+      "src/main/runtime/rpc/methods/orchestration/worker/stop/single-worker-stop.ts:51,135",
+    ),
   }),
   entry("rpc:orchestration.workerStart", "exec", {
     reason:

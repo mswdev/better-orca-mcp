@@ -346,8 +346,9 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
       "Returns the identity environment bound to a shared tool process token; local CLI only.",
     source: rpcSource("structured-sessions/identity/structured-agent-session-tool-caller.ts:8"),
   }),
-  entry("rpc:agentSession.unsubscribe", "read", {
-    reason: "Ends only the caller's own chat subscriptions.",
+  entry("rpc:agentSession.unsubscribe", "write", {
+    reason:
+      "Ends the calling connection's own chat subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("structured-sessions/structured-agent-session.ts:261"),
   }),
   entry("rpc:agentSessionAttachment.read", "read", {
@@ -400,8 +401,9 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
       "src/main/native-chat/transcript-filesystem/ssh-transcript-path.ts:30",
     ),
   }),
-  entry("rpc:nativeChat.unsubscribe", "read", {
-    reason: "Ends only the caller's own transcript subscriptions.",
+  entry("rpc:nativeChat.unsubscribe", "write", {
+    reason:
+      "Ends the calling connection's own transcript subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("native-chat/native-chat.ts:284"),
   }),
 ];

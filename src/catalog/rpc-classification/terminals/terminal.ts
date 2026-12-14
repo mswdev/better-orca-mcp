@@ -184,9 +184,14 @@ export const RPC_TERMINAL_ROWS: readonly ClassificationEntry[] = [
     reason: "Streams Claude agent views; subscribing changes nothing.",
     source: rpcSource("terminal/terminal-claude-agent-view-method.ts:18"),
   }),
-  entry("rpc:terminal.unsubscribe", "read", {
-    reason: "Ends only the caller's own terminal subscription.",
-    source: rpcSource("terminal/terminal-viewport-methods.ts:96"),
+  entry("rpc:terminal.unsubscribe", "write", {
+    reason:
+      "Ends a terminal subscription by id. Orca checks the owner only when the call has a connection id: the local socket has none, so any registration in the runtime's subscription registry can be ended, as with files.unwatch. On a paired target every client of this server shares one connection.",
+    source: rpcSource(
+      "terminal/terminal-viewport-methods.ts:95-124",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+      "src/main/runtime/client/runtime-subscription-registry.ts:90-107",
+    ),
   }),
   entry("rpc:terminal.updateViewport", "write", {
     reason: "Updates a terminal's viewport for a client.",

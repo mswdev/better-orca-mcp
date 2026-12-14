@@ -177,9 +177,13 @@ export const RPC_FILES_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports the metadata of a granted host file outside the worktree.",
     source: rpcSource("files/files-terminal-artifact-methods.ts:47"),
   }),
-  entry("rpc:files.unwatch", "read", {
-    reason: "Ends only the caller's own file watch.",
-    source: rpcSource("files/files.ts:266"),
+  entry("rpc:files.unwatch", "write", {
+    reason:
+      "Ends any registration in the runtime's subscription registry by id, with no owner check; ids are counters, so a caller can end another client's file watch, terminal stream, worker dock or port forward. Nothing ended is lost for good.",
+    source: rpcSource(
+      "files/files.ts:265-273",
+      "src/main/runtime/client/runtime-subscription-registry.ts:90-107,140",
+    ),
   }),
   entry("rpc:files.uploadBegin", "write", {
     reason: "Starts a staged upload of a new worktree file in the host's staging folder.",

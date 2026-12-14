@@ -68,12 +68,14 @@ export const RPC_SESSION_TABS_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists the shells a worktree's new terminal can use.",
     source: rpcSource("session-tabs/session-tab-shell-choice-methods.ts:7"),
   }),
-  entry("rpc:session.tabs.unsubscribe", "read", {
-    reason: "Ends only the caller's own tab-list subscription.",
+  entry("rpc:session.tabs.unsubscribe", "write", {
+    reason:
+      "Ends the calling connection's own tab-list subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("session-tabs/session-tabs-unsubscribe.ts:8"),
   }),
-  entry("rpc:session.tabs.unsubscribeAll", "read", {
-    reason: "Ends only the caller's own tab-list subscriptions.",
+  entry("rpc:session.tabs.unsubscribeAll", "write", {
+    reason:
+      "Ends the calling connection's own tab-list subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
     source: rpcSource("session-tabs/session-tabs-unsubscribe.ts:37"),
   }),
   entry("rpc:session.tabs.updatePaneLayout", "write", {
