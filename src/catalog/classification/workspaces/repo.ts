@@ -55,11 +55,22 @@ const REPO_SHOW_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
+/**
+ * What `project list`, `project setups` and `repo list` refresh on the way: Orca derives each
+ * repository's remote identity and icon from the repository itself, as its own listing does. No
+ * caller value chooses what is read or stored, so the rows stay read.
+ */
+const REMOTE_IDENTITY_REFRESH =
+  "Before answering, Orca starts its background refresh of each repository's remote identity and GitHub icon, read from the repository's own git remote and saved on the repository's row, as the desktop's own repository listing does; a stopped WSL distro is skipped, not started. No caller value chooses what is read or stored, so the row stays read.";
+/** Where Orca does that refresh, at the pinned commit. */
+const REMOTE_IDENTITY_SOURCE =
+  "src/main/workspaces/catalog/repo-git-remote-identity-enrichment.ts:119-143,145-197,274-300; src/main/ipc/repos/repo-catalog-handlers.ts:47";
+
 /** Classification of `orca repo` and `orca project`, one row per command path and alias. */
 export const REPO_ROWS: readonly ClassificationEntry[] = [
   entry("cli:project list", "read", {
-    reason: "Lists Orca's durable projects.",
-    source: "src/cli/specs/project.ts:6; src/cli/projects/project.ts",
+    reason: `Lists Orca's durable projects (project.list). ${REMOTE_IDENTITY_REFRESH}`,
+    source: `src/cli/specs/project.ts:6; src/cli/projects/project.ts:107-108; src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:20-25; ${REMOTE_IDENTITY_SOURCE}`,
     argumentRule: PROJECT_LIST_RULE,
   }),
   entry("cli:project setup-clone", "exec", {
@@ -85,8 +96,8 @@ export const REPO_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/project.ts:101; src/cli/projects/project.ts",
   }),
   entry("cli:project setups", "read", {
-    reason: "Lists project host setups.",
-    source: "src/cli/specs/project.ts:13; src/cli/projects/project.ts",
+    reason: `Lists project host setups (projectHostSetup.list). ${REMOTE_IDENTITY_REFRESH}`,
+    source: `src/cli/specs/project.ts:13; src/cli/projects/project.ts:111-116; src/main/runtime/rpc/methods/projects/project-runtime-rpc-methods.ts:42-47; ${REMOTE_IDENTITY_SOURCE}`,
     argumentRule: PROJECT_SETUPS_RULE,
   }),
   entry("cli:repo add", "write", {
@@ -98,8 +109,8 @@ export const REPO_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/repo.ts:45; src/cli/projects/repo.ts",
   }),
   entry("cli:repo list", "read", {
-    reason: "Lists the repositories registered in Orca.",
-    source: "src/cli/specs/repo.ts:6",
+    reason: `Lists the repositories registered in Orca (repo.list). ${REMOTE_IDENTITY_REFRESH}`,
+    source: `src/cli/specs/repo.ts:6; src/cli/projects/repo.ts:52-53; src/main/runtime/rpc/methods/projects/repo.ts:45-49; ${REMOTE_IDENTITY_SOURCE}`,
     argumentRule: REPO_LIST_RULE,
   }),
   entry("cli:repo search-refs", "read", {
