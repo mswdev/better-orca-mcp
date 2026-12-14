@@ -8,12 +8,15 @@ import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.j
 import { createOperatorDependencies } from "./cli/operator-wiring.js";
 import { type DataLayout, ensureDataLayout } from "./config/data-layout.js";
 import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
+import { EventJournal } from "./events/event-journal.js";
+import { journalSettingsFrom } from "./events/journal-types.js";
 import { createLogger } from "./logging.js";
 import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
 import { type AuditLog, createAuditLog } from "./policy/audit/audit-log.js";
 import { createPolicyConfig, isTargetAllowed } from "./policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
 import { redactText, registerSecretValues } from "./redaction.js";
+import { startLiveResourceUpdates } from "./resources/registry.js";
 import { buildServer, type CallerServerFactory, type ServerDependencies } from "./server.js";
 import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
 import { startHttpTransport } from "./transport/http/http-transport.js";
@@ -115,31 +118,51 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
     isTargetAllowed(policyConfig, name),
   );
   const events = createServerEvents(logger);
+  // One journal per process: nothing is watched until a read names a target.
+  const journal = new EventJournal({
+    gate,
+    mode: env.MCP_TRANSPORT,
+    settings: journalSettingsFrom(env),
+    logger,
+  });
+  const stopLiveUpdates = startLiveResourceUpdates({ journal, publisher: events.publisher });
   const dependencies: ServerDependencies = {
     env,
     logger,
     changes: events.publisher,
     gate,
     targets,
+    journal,
   };
   return {
     env,
     logger,
     events,
     createServer: (caller) => buildServer(dependencies, caller),
-    close: () => closeAccessThenAudit(access, audit),
+    close: () => closeInOrder({ stopLiveUpdates, journal, access, audit }),
   };
 }
 
+/** What the composition closes, in the order it closes them. */
+interface Closables {
+  readonly stopLiveUpdates: () => void;
+  readonly journal: EventJournal;
+  readonly access: OrcaAccess;
+  readonly audit: AuditLog;
+}
+
 /**
- * Ends the native backend's live subscriptions, then closes the audit log, even when ending them
- * failed: nothing reaches Orca once the audit log has closed.
+ * Ends the journal's subscriptions (each recording its end in the audit log), then the native
+ * backend's, then closes the audit log, even when an earlier step failed: nothing reaches Orca
+ * once the audit log has closed.
  */
-async function closeAccessThenAudit(access: OrcaAccess, audit: AuditLog): Promise<void> {
+async function closeInOrder(closables: Closables): Promise<void> {
+  closables.stopLiveUpdates();
   try {
-    await access.native.closeAll();
+    await closables.journal.close();
+    await closables.access.native.closeAll();
   } finally {
-    await audit.close();
+    await closables.audit.close();
   }
 }
 

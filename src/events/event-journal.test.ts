@@ -58,6 +58,11 @@ function read(journal: EventJournal, cursor?: string, targets: readonly Target[]
   });
 }
 
+/** What a cursor holds, as text. */
+function decodeCursor(cursor: string): string {
+  return Buffer.from(cursor, "base64url").toString("utf8");
+}
+
 /** Emits a data event on a target's stream. */
 function emit(
   built: ReturnType<typeof world>,
@@ -252,6 +257,37 @@ describe("EventJournal.read: limit and cursor", () => {
     expect(rest.more).toBe(false);
   });
 
+  it("returns the largest page whose answer fits, and skips an event too large alone", async () => {
+    const built = world();
+    const first = await read(built.journal);
+    const large = "x".repeat(400);
+    for (const body of [large, "one", "two", "three"]) {
+      emit(built, NOTIFICATIONS, { ...NOTIFICATION_TERMINAL_DONE, body });
+    }
+    const fits = (answer: { events: readonly unknown[] }) =>
+      answer.events.length <= 2 && !JSON.stringify(answer.events).includes(large);
+
+    const page = await built.journal.read({
+      caller: OBSERVER,
+      targets: [ALPHA],
+      cursor: first.cursor,
+      limit: LIMIT,
+      fits,
+    });
+    const rest = await read(built.journal, page.cursor);
+
+    expect(page.events.map((event) => (event.untrusted as { body: string }).body)).toEqual([
+      "one",
+      "two",
+    ]);
+    expect(page.omittedCount).toBe(1);
+    expect(page.more).toBe(true);
+    expect(rest.events.map((event) => (event.untrusted as { body: string }).body)).toEqual([
+      "three",
+    ]);
+    expect(rest.omittedCount).toBeUndefined();
+  });
+
   it("refuses a forged cursor", async () => {
     const built = world();
 
@@ -275,11 +311,27 @@ describe("EventJournal.read: limit and cursor", () => {
     const first = await read(built.journal, undefined, [ALPHA, BETA]);
     emit(built, { target: "beta", ...NOTIFICATIONS }, NOTIFICATION_TERMINAL_DONE);
 
-    const alphaOnly = await read(built.journal, first.cursor, [ALPHA]);
+    const alphaOnly = await built.journal.read({
+      caller: OBSERVER,
+      targets: [ALPHA],
+      visibleTargets: [ALPHA, BETA],
+      cursor: first.cursor,
+      limit: LIMIT,
+    });
     const both = await read(built.journal, alphaOnly.cursor, [ALPHA, BETA]);
 
     expect(alphaOnly.events).toEqual([]);
     expect(both.events.map((event) => event.target)).toEqual([BETA.name]);
+  });
+
+  it("carries no position for a target the caller may not name, so a cursor learns nothing", async () => {
+    const built = world({ epoch: "this-run" });
+    await read(built.journal, undefined, [ALPHA, BETA]);
+    const probe = createJournalCursor("this-run", new Map([[BETA.name, 0]]));
+
+    const result = await read(built.journal, probe, [ALPHA]);
+
+    expect(decodeCursor(result.cursor)).not.toContain("beta");
   });
 });
 

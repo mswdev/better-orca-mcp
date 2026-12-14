@@ -75,48 +75,119 @@ export interface TargetRead {
 export interface CollectedRecords {
   /** Events, oldest first, at most the limit. */
   readonly events: JournalEvent[];
-  /** Gaps up to the last event returned, each with where it happened. */
+  /** Gaps up to the new position, each with where it happened. */
   readonly gaps: (JournalGap & { readonly sequence?: number })[];
   /** True when more events remain after the last one returned. */
   readonly more: boolean;
-  /** Every target's new position: everything up to it was returned. */
+  /** Every target's new position: everything up to it was returned or skipped. */
   readonly through: number;
+  /** Events skipped because each alone is larger than the answer may be. */
+  readonly omittedCount: number;
   /** How many events each target and stream gave. */
   readonly counts: StreamReadCount[];
 }
 
+/** Everything a read may return, before it is cut to a page. */
+export interface RecordWindow {
+  readonly reads: readonly TargetRead[];
+  /** Events and gaps after each target's position, from its allowed streams, oldest first. */
+  readonly records: readonly JournalRecord[];
+  /** The events among them. */
+  readonly events: readonly JournalEvent[];
+  /** A gap for each target whose events after the reader's position were partly dropped. */
+  readonly evictionGaps: readonly JournalGap[];
+  /** The journal's newest sequence. */
+  readonly latest: number;
+}
+
 /**
- * Collects the events and gaps after each target's position, from its allowed streams only.
+ * Gathers the events and gaps after each target's position, from its allowed streams only.
  *
  * @param store - The journal's rings.
- * @param request - Each target's part, and the most events to return (at least 1).
- * @returns The events, the gaps, whether more remain, the new position and the counts.
+ * @param reads - Each target's part of the read.
+ * @returns Everything the read may return, oldest first.
  */
-export function collectRecords(
-  store: JournalStore,
-  request: { readonly reads: readonly TargetRead[]; readonly limit: number },
-): CollectedRecords {
-  const evictionGaps = request.reads.flatMap((read) => evictionGap(store, read));
-  const records = request.reads
+export function windowRecords(store: JournalStore, reads: readonly TargetRead[]): RecordWindow {
+  const records = reads
     .flatMap((read) => readableRecords(store, read))
     .sort((first, second) => first.sequence - second.sequence);
-  const events = records.flatMap((record) => (record.type === "event" ? [record.event] : []));
-  const returned = events.slice(0, request.limit);
-  const more = events.length > returned.length;
-  // More remain only past a returned event, since the limit is at least 1.
-  const through = more ? (returned.at(-1) as JournalEvent).sequence : store.latest;
-  const gaps = records.flatMap((record) =>
+  return {
+    reads,
+    records,
+    events: records.flatMap((record) => (record.type === "event" ? [record.event] : [])),
+    evictionGaps: reads.flatMap((read) => evictionGap(store, read)),
+    latest: store.latest,
+  };
+}
+
+/** A page of a window: the events skipped from its start, then the events returned. */
+export interface PageRange {
+  readonly skipped: number;
+  readonly count: number;
+}
+
+/**
+ * One page of a window: its events, the gaps up to the new position, and whether more remain.
+ * The new position is just before the first event not returned, so a gap recorded before that
+ * event is returned with this page.
+ *
+ * @param window - Everything the read may return.
+ * @param range - How many events to skip, then how many to return.
+ * @returns The page.
+ */
+export function pageOf(window: RecordWindow, range: PageRange): CollectedRecords {
+  const end = range.skipped + range.count;
+  const next = window.events[end];
+  const through = next === undefined ? window.latest : next.sequence - 1;
+  const events = window.events.slice(range.skipped, end);
+  const gaps = window.records.flatMap((record) =>
     record.type === "gap" && record.sequence <= through
       ? [{ ...record.gap, sequence: record.sequence }]
       : [],
   );
   return {
-    events: returned,
-    gaps: [...evictionGaps, ...gaps],
-    more,
+    events,
+    gaps: [...window.evictionGaps, ...gaps],
+    more: next !== undefined,
     through,
-    counts: countEvents(request.reads, returned),
+    omittedCount: range.skipped,
+    counts: countEvents(window.reads, events),
   };
+}
+
+/** How a page is chosen: at most so many events, and an answer that fits. */
+export interface PageFit {
+  /** The most events to return; at least 1. */
+  readonly limit: number;
+  /** Whether the answer for a candidate page fits; every page fits when absent. */
+  readonly fits?: (page: CollectedRecords) => boolean;
+}
+
+/**
+ * Chooses the largest page, up to the limit, whose answer fits. An event too large to fit even
+ * alone is skipped and counted, so reading always moves forward.
+ *
+ * @param window - Everything the read may return.
+ * @param fit - The limit, and whether a candidate answer fits.
+ * @returns The page.
+ */
+export function fitRecords(window: RecordWindow, fit: PageFit): CollectedRecords {
+  const fits = (range: PageRange) => fit.fits?.(pageOf(window, range)) ?? true;
+  let skipped = 0;
+  while (skipped < window.events.length && !fits({ skipped, count: 1 })) {
+    skipped += 1;
+  }
+  let low = skipped < window.events.length ? 1 : 0;
+  let high = Math.min(fit.limit, window.events.length - skipped);
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits({ skipped, count: middle })) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return pageOf(window, { skipped, count: low });
 }
 
 /** A gap for a target whose events after the reader's position were partly dropped. */

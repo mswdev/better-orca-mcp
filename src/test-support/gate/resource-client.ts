@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
+import type { EventJournal } from "../../events/event-journal.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
@@ -15,7 +16,7 @@ import type { PromptRegistration } from "../../prompts/registry.js";
 import type { ResourceRegistration } from "../../resources/registry.js";
 import { buildServer } from "../../server.js";
 import type { ToolRegistration } from "../../tools/registry.js";
-import { createServerEvents } from "../../transport/server-events.js";
+import { createServerEvents, type ServerEvents } from "../../transport/server-events.js";
 import { startStdioTransport } from "../../transport/stdio.js";
 
 /** What the server behind the client is built with. */
@@ -33,12 +34,18 @@ export interface ResourceServerSetup {
   readonly variables?: Readonly<Record<string, string>>;
   /** The server's logger; silent by default. */
   readonly logger?: Logger;
+  /** The live-event journal the server reads; none by default. */
+  readonly journal?: EventJournal;
+  /** The protocol revision the client pins, such as `2026-07-28`; the client's default otherwise. */
+  readonly pinnedVersion?: string;
 }
 
 /** A connected client and how to close it. */
 export interface ResourceClient {
   readonly client: Client;
   readonly env: Env;
+  /** The server's change bus and publisher, for tests that announce changes. */
+  readonly events: ServerEvents;
   close(): Promise<void>;
 }
 
@@ -58,6 +65,7 @@ export async function connectResourceClient(setup: ResourceServerSetup): Promise
     changes: events.publisher,
     gate: setup.gate,
     targets: setup.targets,
+    ...(setup.journal === undefined ? {} : { journal: setup.journal }),
   };
   const registrations = {
     resources: setup.resources,
@@ -72,13 +80,17 @@ export async function connectResourceClient(setup: ResourceServerSetup): Promise
     logger,
     connection: serverSide,
   });
-  const client = new Client({ name: "resource-test-client", version: "0.0.0" });
+  const options =
+    setup.pinnedVersion === undefined
+      ? undefined
+      : { versionNegotiation: { mode: { pin: setup.pinnedVersion } } };
+  const client = new Client({ name: "resource-test-client", version: "0.0.0" }, options);
   await client.connect(clientSide);
   const close = async () => {
     await client.close();
     await handle.close();
   };
-  return { client, env, close };
+  return { client, env, events, close };
 }
 
 /**

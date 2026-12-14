@@ -7,6 +7,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { Env } from "./config/env.js";
+import type { EventJournal } from "./events/event-journal.js";
 import type { TargetRegistry } from "./fleet/target-registry.js";
 import type { AuthContext } from "./policy/auth-context.js";
 import type { PolicyGate } from "./policy/gate.js";
@@ -38,6 +39,8 @@ export interface ServerDependencies {
   readonly gate?: PolicyGate;
   /** The targets callers may name. Without it (and `gate`) the server offers no tools, resources or prompts. */
   readonly targets?: TargetRegistry;
+  /** The live-event journal, one per process: `orca_events_since` and the live resources read it. */
+  readonly journal?: EventJournal;
 }
 
 /** Who one server instance serves: built by the transport for each request or connection. */

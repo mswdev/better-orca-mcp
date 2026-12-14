@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 import type { Env } from "../../config/env.js";
+import type { EventJournal } from "../../events/event-journal.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { AuthContext } from "../../policy/auth-context.js";
 import type { PolicyGate } from "../../policy/gate.js";
@@ -43,6 +44,8 @@ export interface ResourceDependencies {
   readonly logger: Logger;
   /** Announces resource changes to subscribed clients. */
   readonly changes: ResourceChangePublisher;
+  /** The live-event journal, one per process; absent where live events are not served. */
+  readonly journal?: EventJournal;
 }
 
 /** Registers one resource or resource template on a server. */

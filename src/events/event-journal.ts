@@ -15,10 +15,12 @@ import { type AgentStatusItem, AgentStatusView, type ViewUpdate } from "./agent-
 import { createJournalCursor, type JournalPositions, readJournalCursor } from "./journal-cursor.js";
 import {
   authorizeReads,
-  collectRecords,
+  type CollectedRecords,
   type DeniedStream,
+  fitRecords,
   type TargetAccess,
   type TargetRead,
+  windowRecords,
 } from "./journal-reads.js";
 import { JournalStore } from "./journal-store.js";
 import type {
@@ -89,8 +91,18 @@ export interface EventsReadRequest {
   readonly targets: readonly Target[];
   /** The cursor a previous read returned. */
   readonly cursor?: string;
-  /** The most events to return. */
+  /** The most events to return; at least 1. */
   readonly limit: number;
+  /**
+   * Every target the caller may name, when it named fewer: positions the cursor holds for these
+   * are kept in the next cursor. `targets` by default.
+   */
+  readonly visibleTargets?: readonly Target[];
+  /**
+   * Whether an answer fits what the caller can send; the read returns the largest page that
+   * does, skipping (and counting) an event too large to fit alone. Every answer fits by default.
+   */
+  readonly fits?: (answer: EventsReadResult) => boolean;
 }
 
 /** What a read of the journal's events found. */
@@ -99,6 +111,8 @@ export interface EventsReadResult {
   readonly gaps: readonly (JournalGap & { readonly sequence?: number })[];
   readonly cursor: string;
   readonly more: boolean;
+  /** Events skipped because each alone is larger than the answer may be. */
+  readonly omittedCount?: number;
   readonly targets: readonly TargetReport[];
 }
 
@@ -134,6 +148,15 @@ export interface EventJournalOptions {
   readonly clock?: () => number;
   /** This process's id in cursors; a fresh random one by default. */
   readonly epoch?: string;
+}
+
+/** What one page's answer is made from. */
+interface AnswerParts {
+  readonly request: EventsReadRequest;
+  readonly cursor: JournalPositions | undefined;
+  readonly prepared: PreparedRead;
+  readonly reads: readonly TargetRead[];
+  readonly page: CollectedRecords;
 }
 
 /** What a caller may read on the targets a read names, and the report of each. */
@@ -192,19 +215,32 @@ export class EventJournal {
     const cursor = readJournalCursor(request.cursor, this.store);
     const prepared = await this.prepare(request, SERVER_STREAM_NAMES);
     const reads = prepared.readable.map((access) => this.targetRead(access, cursor));
-    const collected = collectRecords(this.store, { reads, limit: request.limit });
-    await this.record(request.caller, collected.counts);
+    const window = windowRecords(this.store, reads);
+    const answer = (page: CollectedRecords) =>
+      this.answer({ request, cursor, prepared, reads, page });
+    const page = fitRecords(window, {
+      limit: request.limit,
+      fits: (candidate) => request.fits?.(answer(candidate)) ?? true,
+    });
+    await this.record(request.caller, page.counts);
+    return answer(page);
+  }
+
+  /** The answer for one page of a read: its events, gaps, cursor and target reports. */
+  private answer(parts: AnswerParts): EventsReadResult {
+    const { request, cursor, prepared, reads, page } = parts;
     const restartGaps =
       cursor?.isFromThisProcess === false ? reads.map((read) => restartGap(read.target)) : [];
     const advanced = reads.map(
-      (read) => [read.target, Math.max(read.position, collected.through)] as const,
+      (read) => [read.target, Math.max(read.position, page.through)] as const,
     );
-    const positions = new Map([...this.carriedPositions(cursor), ...advanced]);
+    const carried = this.carriedPositions(cursor, request.visibleTargets ?? request.targets);
     return {
-      events: collected.events,
-      gaps: [...restartGaps, ...collected.gaps],
-      cursor: createJournalCursor(this.store.epoch, positions),
-      more: collected.more,
+      events: page.events,
+      gaps: [...restartGaps, ...page.gaps],
+      cursor: createJournalCursor(this.store.epoch, new Map([...carried, ...advanced])),
+      more: page.more,
+      ...(page.omittedCount > 0 ? { omittedCount: page.omittedCount } : {}),
       targets: prepared.reports,
     };
   }
@@ -325,14 +361,18 @@ export class EventJournal {
   }
 
   /**
-   * The cursor's positions for watched targets, kept in the next cursor even when this read did
-   * not return them (it named fewer targets, or was refused one), so a later read of such a target
-   * resumes where it left off instead of at now. Only watched targets are kept, which bounds the
-   * cursor by the watched-target cap; each read is authorized again whatever the cursor holds.
+   * The cursor's positions for targets this read did not return, kept in the next cursor so a
+   * later read of such a target resumes where it left off instead of at now. Only targets the
+   * caller may name and the journal watches are kept: a forged cursor cannot learn which other
+   * names are watched, and the cursor stays within the watched-target cap.
    */
-  private carriedPositions(cursor: JournalPositions | undefined): [TargetName, number][] {
+  private carriedPositions(
+    cursor: JournalPositions | undefined,
+    visible: readonly Target[],
+  ): [TargetName, number][] {
+    const names = new Set(visible.map((target) => target.name));
     const entries = cursor?.isFromThisProcess === true ? [...cursor.positions] : [];
-    return entries.filter(([target]) => this.watched.isWatched(target));
+    return entries.filter(([target]) => names.has(target) && this.watched.isWatched(target));
   }
 
   /** A target's notifications still shown, at most the most recent few. */
