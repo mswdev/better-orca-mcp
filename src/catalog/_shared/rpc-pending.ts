@@ -10,16 +10,10 @@
 
 /** Unclassified runtime method names, sorted. */
 export const PENDING_RPC_METHODS: readonly string[] = [
-  "botShare.provisionPhone",
-  "botShare.revokePhone",
   "desktop.openWindowInBackground",
   "linkPreview.get",
   "markdown.readTab",
   "markdown.saveTab",
   "reference.find",
   "reference.list",
-  "sharedBots.phone.accept",
-  "sharedBots.phone.decline",
-  "sharedBots.phone.list",
-  "sharedBots.phone.provision",
 ];

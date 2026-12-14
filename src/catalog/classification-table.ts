@@ -42,6 +42,7 @@ import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.
 import { RPC_AUTOMATION_ROWS } from "./rpc-classification/bots/automations.js";
 import { RPC_BOT_ACCOUNT_ROWS } from "./rpc-classification/bots/bot-accounts.js";
 import { RPC_BOT_ITEM_ROWS } from "./rpc-classification/bots/bot-items.js";
+import { RPC_BOT_SHARE_PHONE_ROWS } from "./rpc-classification/bots/bot-share-phone.js";
 import { RPC_BOT_SHARING_ROWS } from "./rpc-classification/bots/bot-sharing.js";
 import { RPC_BOT_TOOL_ROWS } from "./rpc-classification/bots/bot-tools.js";
 import { RPC_BOTS_ROWS } from "./rpc-classification/bots/bots.js";
@@ -207,6 +208,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "bots/automations", rows: RPC_AUTOMATION_ROWS },
   { name: "bots/bot-accounts", rows: RPC_BOT_ACCOUNT_ROWS },
   { name: "bots/bot-items", rows: RPC_BOT_ITEM_ROWS },
+  { name: "bots/bot-share-phone", rows: RPC_BOT_SHARE_PHONE_ROWS },
   { name: "bots/bot-sharing", rows: RPC_BOT_SHARING_ROWS },
   { name: "bots/bot-tools", rows: RPC_BOT_TOOL_ROWS },
   { name: "bots/bots", rows: RPC_BOTS_ROWS },

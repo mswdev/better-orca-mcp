@@ -48,6 +48,8 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "botShare.revokePhone deviceId":
+    "names one of the calling computer's own phones on this host; Orca ends that phone and no other, and the call reaches no other machine (src/main/runtime/rpc/server/runtime-rpc-bot-share-devices.ts:27-33)",
   ...Object.fromEntries(
     ["clipboard.saveImageAsTempFile", "clipboard.startImageUpload"].map((method) => [
       `${method} connectionId`,
