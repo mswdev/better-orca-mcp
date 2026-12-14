@@ -62,3 +62,21 @@ describe("createOrcaAccess", () => {
     ]);
   });
 });
+
+describe("createOrcaAccess's native backend", () => {
+  it("reads the configured Orca data directory, never another, for the local target", async () => {
+    const dataDirectory = mkdtempSync(join(tmpdir(), "orca-access-data-"));
+    directories.push(dataDirectory);
+    const access = createOrcaAccess(loadOperatorEnv({ ORCA_USER_DATA_PATH: dataDirectory }));
+
+    const call = access.native.call({
+      target: { kind: "local", name: parseTargetName("local") },
+      operation: parseOperationAddress("rpc:status.get"),
+      args: { kind: "rpc" },
+    });
+
+    // The directory holds no runtime metadata, so no runtime is reached.
+    expect(access.native.kind).toBe("native");
+    await expect(call).rejects.toMatchObject({ code: "target_unreachable" });
+  });
+});

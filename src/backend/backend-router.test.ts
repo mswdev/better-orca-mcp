@@ -46,3 +46,17 @@ describe("SurfaceBackendRouter", () => {
     expect(backend).toBe(native);
   });
 });
+
+describe("SurfaceBackendRouter with both backends", () => {
+  it("sends each surface to its own backend", async () => {
+    const cli = fakeBackend("cli");
+    const native = fakeBackend("native");
+    const router = new SurfaceBackendRouter({ cli, rpc: native });
+
+    const forCli = await router.route(TARGET, { surface: "cli", name: "status" });
+    const forRpc = await router.route(TARGET, { surface: "rpc", name: "status.get" });
+
+    expect(forCli).toBe(cli);
+    expect(forRpc).toBe(native);
+  });
+});
