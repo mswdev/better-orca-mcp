@@ -186,8 +186,8 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 | Tier | Allows | Tools and resources it opens in this version |
 |------|--------|-------|
 | `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
-| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, and `orca_run_write` and a script's calls for `message` |
-| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond`, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
+| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, `orca_agent_respond` for a chat's question, and `orca_run_write` and a script's calls for `message` |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond` for a terminal agent and a chat's approval, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
 | `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation, and every runtime method, including the 487 with no class yet; over stdio also `self` calls and commands the catalog does not have |
 
 `self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`; over HTTP, a command missing from the catalog is refused in every tier. Flags that make the Orca CLI open a path on the machine running this server (such as `--out` on a download) are refused over HTTP and on a paired target, and raise a call to at least `exec` over stdio on `local`.
@@ -271,7 +271,7 @@ Lists coding agents on one target or every target, chats and terminal agents ali
 
 ### `orca_agent_read`
 
-Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen. A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`.
+Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen. A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`. For a chat waiting for a person, `pendingPrompts` shows up to 4 of the approvals and questions its agent waits on, each with the `prompt` reference and the option and question ids `orca_agent_respond` takes, its text under `untrusted`, redacted and bounded. An approval this server will not allow says why in `allowRefused`. When the prompts cannot be read, or do not fit the output limit, `pendingPromptsError` says so and the conversation is still shown.
 
 ### `orca_session_search`
 
@@ -287,7 +287,19 @@ Waits for one agent's turn, for at most `timeoutSeconds` (1 to 25, 15 by default
 
 ### `orca_agent_respond`
 
-Answers a terminal agent's question or permission prompt by typing into its terminal (class `exec`). Only a live agent that Orca reports waiting on a `question` or `permission` is answered: a permission prompt takes `choice`, one option key typed without Enter; a question takes `text`, one line of at most 2 KiB with no control characters, typed and then submitted with one Enter (sent only after a fresh read shows the agent is still there). The only control character this tool sends is that Enter. Chats, idle agents, shells and agents whose prompt Orca does not report are refused with nothing typed. The result says what was typed and the agent's state at one read afterwards; it does not claim the prompt took the answer. Mail held for the agent is released once it is idle.
+Answers a question or a permission prompt (an approval) that a coding agent waits on, in a terminal or in a chat. The result says what was sent and the agent's state at one read afterwards. Mail held for the agent is released once it is idle.
+
+**A terminal agent** is answered by typing into its terminal (class `exec`). Only a live agent that Orca reports waiting on a `question` or `permission` is answered: a permission prompt takes `choice`, one option key typed without Enter; a question takes `text`, one line of at most 2 KiB with no control characters, typed and then submitted with one Enter (sent only after a fresh read shows the agent is still there). The only control character this tool sends is that Enter. Idle agents, shells and agents whose prompt Orca does not report are refused with nothing typed. The result does not claim the prompt took the answer.
+
+**A chat** is answered through Orca's own answer methods. Read the pending prompt with `orca_agent_read`, then pass its `prompt` reference with `option` (an approval, or a prompt that asks one question) or `answers` (one entry per question answered: `question`, the option ids picked in `options`, and your own words in `text` where the question takes them). The answer goes only to that prompt as it was read: if it was answered or changed since, nothing is sent (`prompt_changed`). Every id sent is Orca's, from a fresh read in the same call; your text goes only into the answer.
+
+| Prompt | Class | Lowest tier |
+|--------|-------|-------------|
+| A chat's question, answered with options and text | `message` | `message` |
+| A chat's approval | `exec`: an option can let the agent run a command, or grant a standing permission | `full-confirm` |
+| A terminal agent's question or permission prompt | `exec` | `full-confirm` |
+
+This server never allows a chat's approval that it could not show whole (text cut or removed, a hidden character, an option or a field it does not show) or that the agent lets only a person allow; refusing it still works (`person_required`: allow it in Orca). Each chat answer gets a fresh operation id. If an answer times out it may still have landed (`effect: "unknown"`): read the chat before answering again. Orca records one answer per prompt, accepts the same answer again without a second effect, and refuses a different one. The answer's text never reaches the audit log or a log line.
 
 ### `orca_work_start`
 
