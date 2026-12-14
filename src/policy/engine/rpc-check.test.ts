@@ -461,6 +461,17 @@ describe("removeAnswerSecrets", () => {
       result: { download: [{ ticket: "[redacted]" }, { ticket: "[redacted]", name: "n" }] },
     });
   });
+
+  it.each(["terminal.create", "terminal.recoverPane"])(
+    "replaces the launch token %s answers and keeps the terminal's handle",
+    (method) => {
+      const answer = { terminal: { handle: "term_example", launchToken: "fake-launch-token" } };
+
+      const removed = removeAnswerSecrets(method, answer);
+
+      expect(removed).toEqual({ terminal: { handle: "term_example", launchToken: "[redacted]" } });
+    },
+  );
 });
 
 describe("findCallSecrets", () => {

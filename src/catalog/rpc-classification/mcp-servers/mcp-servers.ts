@@ -114,9 +114,10 @@ export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
       "Starts an OAuth sign-in to one server for the calling client; refused from a client that cannot sign in on this host.",
     source: rpcSource("mcp-servers-sign-in.ts:37"),
   }),
-  entry("rpc:mcpServers.signIn.wait", "read", {
-    reason: "Waits for the state of a sign-in the caller started.",
-    source: rpcSource("mcp-servers-sign-in.ts:70"),
+  entry("rpc:mcpServers.signIn.wait", "admin", {
+    reason:
+      "Waits for a server sign-in and answers its authorization address while it waits; whoever opens that address can finish the sign-in with an account of their own. Every client of this server is the same caller to Orca, so a sign-in keyed to the caller does not keep it from a client that did not start it.",
+    source: rpcSource("mcp-servers-sign-in.ts:70", "src/shared/bot-tool-sign-in.ts:57-72"),
   }),
   entry("rpc:mcpServers.signOut", "destructive", {
     reason: "Signs a server out and deletes its stored sign-in, which only a person can redo.",

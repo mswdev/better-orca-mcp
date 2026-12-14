@@ -472,6 +472,15 @@ const CONNECTOR_DOWNLOAD =
   "src/main/runtime/rpc/methods/connector-act.ts:302-304; src/cli/slack/slack.ts:98,146-149; src/cli/slack/slack-action-files.ts:169,205";
 /** Where the CLI writes an attached file's bytes to the address the answer names. */
 const CONNECTOR_UPLOAD = "src/cli/slack/slack.ts:98,116-122";
+/**
+ * Where `terminal.create` answers `{ terminal }` with the agent launch token Orca minted for the
+ * launch (`agentLaunchTokenFor`), copied in from the pane's record.
+ */
+const TERMINAL_CREATE_LAUNCH_TOKEN =
+  "src/main/runtime/rpc/methods/terminal/terminal-lifecycle-methods.ts:154-156; src/main/runtime/terminal/launch/terminal-create.ts:101,288-289; src/main/runtime/terminal/launch/terminal-launch-result.ts:108-117";
+/** Where `terminal.recoverPane` answers `{ terminal }` with the replacement's launch facts, its launch token among them. */
+const TERMINAL_RECOVER_LAUNCH_TOKEN =
+  "src/main/runtime/rpc/methods/terminal/terminal-query-methods.ts:115; src/main/runtime/terminal/recovery/recover-terminal-pane.ts:93-94; src/shared/agent-session/lifecycle/agent-session-resume.ts:329-339";
 
 /** A place in one method's answer that holds a credential under an ordinary-looking key. */
 export interface AnswerSecretPath {
@@ -484,16 +493,29 @@ export interface AnswerSecretPath {
 }
 
 /**
- * Credentials in a method's answer under keys that are ordinary words elsewhere (`ticket`, `url`),
- * so no global credential key can name them without blanking real data: the gate replaces each
- * with `[redacted]` in that method's answer only. `connector.act`'s Slack download answers the
+ * Credentials at known places in one method's answer: the gate replaces each with `[redacted]` in
+ * that method's answer only.
+ *
+ * Most sit under keys that are ordinary words elsewhere (`ticket`, `url`), so no global credential
+ * key can name them without blanking real data. `connector.act`'s Slack download answers the
  * file's `url` and a `ticket` Orca's CLI sends as `Authorization: Bearer` and never prints; an
  * attach answers `upload.url`, an address the caller writes the file to, which may be signed.
+ *
+ * Others are named here so their removal does not rest on the credential key-name rule alone:
+ * `terminal.create` and `terminal.recoverPane` answer the agent launch token Orca minted for the
+ * terminal, a caller identity Orca keeps from paired clients in its own status records
+ * (`src/shared/agent-status/contracts/agent-status-types.ts:189`).
  */
 export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
   { method: "connector.act", path: "result.download.ticket", source: CONNECTOR_DOWNLOAD },
   { method: "connector.act", path: "result.download.url", source: CONNECTOR_DOWNLOAD },
   { method: "connector.act", path: "result.upload.url", source: CONNECTOR_UPLOAD },
+  { method: "terminal.create", path: "terminal.launchToken", source: TERMINAL_CREATE_LAUNCH_TOKEN },
+  {
+    method: "terminal.recoverPane",
+    path: "terminal.launchToken",
+    source: TERMINAL_RECOVER_LAUNCH_TOKEN,
+  },
 ];
 
 /** Why a connector method's chat parameter is refused. */

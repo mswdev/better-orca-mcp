@@ -200,9 +200,10 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
     reason: "Starts an OAuth sign-in for a bot tool. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-tools-owned-sign-in.ts:52"),
   }),
-  entry("rpc:bots.tools.signIn.wait", "read", {
-    reason: "Waits for a tool sign-in to settle. `callerSessionId` can name any bot's chat.",
-    source: rpcSource("bots-tools-owned-sign-in.ts:76"),
+  entry("rpc:bots.tools.signIn.wait", "admin", {
+    reason:
+      "Waits for a tool sign-in and answers its authorization address while it waits; whoever opens that address can finish the sign-in with an account of their own. Every client of this server is the same caller to Orca, so a sign-in keyed to the caller does not keep it from a client that did not start it. `callerSessionId` can name any bot's chat.",
+    source: rpcSource("bots-tools-owned-sign-in.ts:76", "src/shared/bot-tool-sign-in.ts:57-72"),
   }),
   entry("rpc:bots.tools.signInStatus", "read", {
     reason: "Reads a tool's sign-in state. `callerSessionId` can name any bot's chat.",
