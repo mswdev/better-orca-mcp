@@ -42,15 +42,21 @@ export const UNSUPPORTED_STREAM_MESSAGE =
   "The target's Orca refused to start this stream for this server.";
 
 /**
- * Orca's refusal codes that retrying does not change: the runtime refuses this client, not this
- * moment. `structured_agent_session_unsupported` is thrown by `requireStructuredCapability`
- * (`src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-gate.ts:26-32`)
- * when the client did not declare the structured-session capability, and arrives as
- * `data.refusal.code` (`agentSessionRefusalError`,
+ * Orca's refusals that retrying does not change, as `code/reason`: the runtime refuses this
+ * client, not this moment. Sources are at the commit in `orca-pin.json`, in
+ * `src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-gate.ts`;
+ * each arrives as `data.refusal` (`agentSessionRefusalError`,
  * `src/shared/agent-session/failures/agent-session-wire-refusals.ts`).
+ *
+ * - `structured_agent_session_unsupported/clientCapabilityMissing` (`requireStructuredCapability`
+ *   and `requireStructuredAgentAudience`, lines 26-40): the client did not declare what it needs.
+ *
+ * The same code with reason `hostDisabled` (`requireHostOrRefusal`, lines 103-112) is not here:
+ * it says the runtime has not installed its chat host yet, which it does on first use, so the
+ * stream is retried.
  */
-export const LASTING_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  "structured_agent_session_unsupported",
+export const LASTING_REFUSALS: ReadonlySet<string> = new Set([
+  "structured_agent_session_unsupported/clientCapabilityMissing",
 ]);
 
 /** Why a stream that was never opened is not live. */
@@ -224,14 +230,14 @@ export class StreamWatch {
 
   /**
    * The state after a failure: unsupported when Orca refused this client for good (see
-   * {@link LASTING_REFUSAL_CODES}), otherwise ended and worth retrying later.
+   * {@link LASTING_REFUSALS}), otherwise ended and worth retrying later.
    */
   private failure(error: OrcaBackendError): StreamState {
-    const refusal = refusalCode(error);
-    if (refusal !== undefined && LASTING_REFUSAL_CODES.has(refusal)) {
+    const refusal = refusalOf(error);
+    if (refusal !== undefined && LASTING_REFUSALS.has(`${refusal.code}/${refusal.reason}`)) {
       return {
         state: "unsupported",
-        message: `${UNSUPPORTED_STREAM_MESSAGE} (${refusal})`,
+        message: `${UNSUPPORTED_STREAM_MESSAGE} (${refusal.code})`,
       };
     }
     return { state: "ended", reason: error.code, willRetry: isWorthRetrying(error) };
@@ -258,12 +264,21 @@ function isWorthRetrying(error: OrcaBackendError): boolean {
   return error.code !== "not_supported";
 }
 
-/** Orca's refusal code in an error's data (`data.refusal.code`), when it carries one. */
-function refusalCode(error: OrcaBackendError): string | undefined {
+/** An Orca refusal: its code, and the reason in its details when it gives one. */
+interface Refusal {
+  readonly code: string;
+  readonly reason: unknown;
+}
+
+/** Orca's refusal in an error's data (`data.refusal`), when it carries one with a code. */
+function refusalOf(error: OrcaBackendError): Refusal | undefined {
   const data = error.orcaData;
   const refusal = isRecord(data) ? data.refusal : undefined;
-  const code = isRecord(refusal) ? refusal.code : undefined;
-  return typeof code === "string" ? code : undefined;
+  if (!isRecord(refusal) || typeof refusal.code !== "string") {
+    return undefined;
+  }
+  const details = refusal.details;
+  return { code: refusal.code, reason: isRecord(details) ? details.reason : undefined };
 }
 
 /** Whether a value is a plain object. */

@@ -287,6 +287,19 @@ describe("StreamWatch: endings", () => {
     ["a refusal that is not an object", { refusal: "no" }],
     ["a refusal code that is not a string", { refusal: { code: 1 } }],
     ["another refusal code", { refusal: { code: "host_unavailable" } }],
+    [
+      "the same refusal before the chat host is installed",
+      {
+        refusal: {
+          code: "structured_agent_session_unsupported",
+          details: { reason: "hostDisabled" },
+        },
+      },
+    ],
+    [
+      "the same refusal with no details",
+      { refusal: { code: "structured_agent_session_unsupported" } },
+    ],
   ])("ends and retries an Orca error with %s", async (_name, orcaData) => {
     const { watch, backend } = buildWatch({ stream: "agentStatus" });
     await watch.open();

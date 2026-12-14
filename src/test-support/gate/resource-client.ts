@@ -4,7 +4,7 @@
  * real gate and target registry behind them. Resource and prompt tests read exactly as a client
  * would.
  */
-import { Client } from "@modelcontextprotocol/client";
+import { Client, type ClientOptions } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
@@ -18,6 +18,9 @@ import { buildServer } from "../../server.js";
 import type { ToolRegistration } from "../../tools/registry.js";
 import { createServerEvents, type ServerEvents } from "../../transport/server-events.js";
 import { startStdioTransport } from "../../transport/stdio.js";
+
+/** How the test client names itself. */
+const CLIENT_INFO = { name: "resource-test-client", version: "0.0.0" };
 
 /** What the server behind the client is built with. */
 export interface ResourceServerSetup {
@@ -67,30 +70,26 @@ export async function connectResourceClient(setup: ResourceServerSetup): Promise
     targets: setup.targets,
     ...(setup.journal === undefined ? {} : { journal: setup.journal }),
   };
-  const registrations = {
-    resources: setup.resources,
-    tools: setup.tools ?? [],
-    prompts: setup.prompts ?? [],
-  };
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const handle = startStdioTransport({
     serverTier: setup.tier ?? "full",
-    createServer: (caller) => buildServer(dependencies, caller, registrations),
+    createServer: (caller) => buildServer(dependencies, caller, registrationsOf(setup)),
     bus: events.bus,
     logger,
     connection: serverSide,
   });
-  const options =
-    setup.pinnedVersion === undefined
-      ? undefined
-      : { versionNegotiation: { mode: { pin: setup.pinnedVersion } } };
-  const client = new Client({ name: "resource-test-client", version: "0.0.0" }, options);
+  const client = new Client(CLIENT_INFO, clientOptions(setup.pinnedVersion));
   await client.connect(clientSide);
   const close = async () => {
     await client.close();
     await handle.close();
   };
   return { client, env, events, close };
+}
+
+/** The resources, tools and prompts the server offers. */
+function registrationsOf(setup: ResourceServerSetup) {
+  return { resources: setup.resources, tools: setup.tools ?? [], prompts: setup.prompts ?? [] };
 }
 
 /**
@@ -111,4 +110,11 @@ export async function readJsonResource(
     throw new Error(`expected one text content for ${uri}`);
   }
   return { body: JSON.parse(content.text), text: content.text };
+}
+
+/** The client's options: a pinned protocol revision when one is given, the defaults otherwise. */
+function clientOptions(pinnedVersion: string | undefined): ClientOptions | undefined {
+  return pinnedVersion === undefined
+    ? undefined
+    : { versionNegotiation: { mode: { pin: pinnedVersion } } };
 }

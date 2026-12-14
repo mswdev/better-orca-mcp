@@ -124,6 +124,9 @@ const SessionSummarySchema = z.looseObject({
   statusStartedAt: z.number().optional(),
   turnOutcome: z.unknown().optional(),
   awaitsAnswer: z.boolean().optional(),
+  // The approval a chat waits on (`AgentSessionAwaitedApproval`, line 270); only its presence is
+  // kept, as its input is the command the agent wants to run.
+  awaitsApproval: z.unknown().optional(),
   latestPrompt: z.string().optional(),
   lastAssistantMessage: z.string().optional(),
   conversationName: z.string().optional(),
@@ -154,6 +157,7 @@ export function reduceSessionSummary(value: unknown): Record<string, unknown> | 
       typeof summary.turnOutcome === "string" ? toKeyword(summary.turnOutcome) : undefined,
     ),
     ...present("awaitsAnswer", summary.awaitsAnswer),
+    ...present("awaitsApproval", summary.awaitsApproval === undefined ? undefined : true),
     untrusted: untrustedFields({
       latestPrompt: summary.latestPrompt,
       lastAssistantMessage: summary.lastAssistantMessage,

@@ -13,10 +13,15 @@ import { journalSettingsFrom } from "./events/journal-types.js";
 import { createLogger } from "./logging.js";
 import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
 import { type AuditLog, createAuditLog } from "./policy/audit/audit-log.js";
-import { createPolicyConfig, isTargetAllowed } from "./policy/engine/policy-config.js";
+import {
+  createPolicyConfig,
+  isTargetAllowed,
+  type PolicyConfig,
+} from "./policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
+import type { PolicyGate } from "./policy/gate.js";
 import { redactText, registerSecretValues } from "./redaction.js";
-import { startLiveResourceUpdates } from "./resources/registry.js";
+import { type ResourceChangePublisher, startLiveResourceUpdates } from "./resources/registry.js";
 import { buildServer, type CallerServerFactory, type ServerDependencies } from "./server.js";
 import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
 import { startHttpTransport } from "./transport/http/http-transport.js";
@@ -107,25 +112,14 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
   const policyConfig = createPolicyConfig(env);
   const access = createOrcaAccess(env);
   const audit = createAuditLog({ logger, ...(dataLayout === undefined ? {} : { dataLayout }) });
-  const gate = new AuditedPolicyGate({
-    lookup: getClassificationLookup(),
-    config: policyConfig,
-    router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
-    audit,
-  });
+  const gate = createGate(policyConfig, access, audit);
   // Tools, resources and prompts see only the targets the operator allows (ORCA_MCP_TARGETS).
   const targets = new AllowedTargetRegistry(access.registry, (name) =>
     isTargetAllowed(policyConfig, name),
   );
   const events = createServerEvents(logger);
-  // One journal per process: nothing is watched until a read names a target.
-  const journal = new EventJournal({
-    gate,
-    mode: env.MCP_TRANSPORT,
-    settings: journalSettingsFrom(env),
-    logger,
-  });
-  const stopLiveUpdates = startLiveResourceUpdates({ journal, publisher: events.publisher });
+  const live = startLiveEvents({ env, logger, gate, publisher: events.publisher });
+  const { journal } = live;
   const dependencies: ServerDependencies = {
     env,
     logger,
@@ -139,14 +133,55 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
     logger,
     events,
     createServer: (caller) => buildServer(dependencies, caller),
-    close: () => closeInOrder({ stopLiveUpdates, journal, access, audit }),
+    close: () => closeInOrder({ live, access, audit }),
   };
+}
+
+/**
+ * The one policy gate: it classifies by the catalog, decides by the operator's policy, routes
+ * `cli:` operations to the CLI backend and `rpc:` ones to the native backend, and audits each.
+ */
+function createGate(config: PolicyConfig, access: OrcaAccess, audit: AuditLog): AuditedPolicyGate {
+  return new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config,
+    router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
+    audit,
+  });
+}
+
+/** What the live-event journal is built from. */
+interface LiveEventParts {
+  readonly env: Env;
+  readonly logger: Logger;
+  readonly gate: PolicyGate;
+  readonly publisher: ResourceChangePublisher;
+}
+
+/** The process's live-event journal, and how to stop telling clients its resources changed. */
+interface LiveEvents {
+  readonly journal: EventJournal;
+  readonly stopUpdates: () => void;
+}
+
+/**
+ * Creates the process's one live-event journal, which watches nothing until a read names a
+ * target, and starts telling listening clients when its live resources change.
+ */
+function startLiveEvents(parts: LiveEventParts): LiveEvents {
+  const journal = new EventJournal({
+    gate: parts.gate,
+    mode: parts.env.MCP_TRANSPORT,
+    settings: journalSettingsFrom(parts.env),
+    logger: parts.logger,
+  });
+  const stopUpdates = startLiveResourceUpdates({ journal, publisher: parts.publisher });
+  return { journal, stopUpdates };
 }
 
 /** What the composition closes, in the order it closes them. */
 interface Closables {
-  readonly stopLiveUpdates: () => void;
-  readonly journal: EventJournal;
+  readonly live: LiveEvents;
   readonly access: OrcaAccess;
   readonly audit: AuditLog;
 }
@@ -157,9 +192,9 @@ interface Closables {
  * once the audit log has closed.
  */
 async function closeInOrder(closables: Closables): Promise<void> {
-  closables.stopLiveUpdates();
+  closables.live.stopUpdates();
   try {
-    await closables.journal.close();
+    await closables.live.journal.close();
     await closables.access.native.closeAll();
   } finally {
     await closables.audit.close();

@@ -2,9 +2,10 @@
  * Events of the live-event streams, as the containerised `orca-ide serve` sent them at the
  * pinned commit, sanitized: ids are fake, paths are placeholders, and long fields Orca sends that
  * the journal never reads (terminal themes, layout) are shortened. The agent-session status
- * events are built from Orca's source only (`agent-session-wire.ts:217-307`,
- * `structured-agent-session-status-feed.ts`); the harness never emitted one, because the stream
- * needs a capability this server did not declare when they were recorded.
+ * events follow Orca's source (`agent-session-wire.ts:217-307`,
+ * `structured-agent-session-status-feed.ts`) and the shapes the harness server sent once this
+ * server declared the structured-session capability: on opening, a naming-only snapshot, then
+ * `removed` for chats gone since, then the full snapshot; then `status` and `removed` updates.
  */
 
 /** A worktree's id: the repository's id and the worktree's path. */
@@ -145,7 +146,7 @@ export const DISMISS_CHAT_NOTIFICATION = {
   notificationSeq: 6,
 };
 
-/** One chat's status summary (source only). */
+/** One chat's status summary. */
 export const SESSION_SUMMARY = {
   sessionId: SESSION_ID,
   workspaceId: WORKTREE_ID,
@@ -159,23 +160,38 @@ export const SESSION_SUMMARY = {
   conversationName: "Diff summary",
 };
 
-/** The naming-only snapshot the status stream may send first (source only). */
+/** The naming-only snapshot the status stream sends first, and again when a chat's name changes. */
 export const STATUS_NAMING_SNAPSHOT = {
   type: "snapshot",
   sessions: [],
   namingActiveSessionIds: [SESSION_ID],
 };
 
-/** The status stream's opening snapshot (source only). */
+/** The status stream's opening snapshot. */
 export const STATUS_OPENING = { type: "snapshot", sessions: [SESSION_SUMMARY] };
 
-/** One chat's status changed (source only). */
+/** One chat's status changed. */
 export const STATUS_UPDATE = {
   type: "status",
   session: { ...SESSION_SUMMARY, status: "attention", awaitsAnswer: true },
 };
 
-/** Chats removed (source only). */
+/**
+ * A chat waiting on a tool approval, in the shape the harness server sent: `awaitsApproval` holds
+ * the tool and the input the agent wants to run.
+ */
+export const STATUS_APPROVAL = {
+  type: "status",
+  session: {
+    ...SESSION_SUMMARY,
+    status: "attention",
+    awaitsApproval: { tool: "Bash", input: "touch stub-agent-file" },
+    runtimePermission: { fence: 2, mode: "ask" },
+    permissionMode: "full-access",
+  },
+};
+
+/** Chats removed. */
 export const STATUS_REMOVED = { type: "removed", sessionIds: [SESSION_ID] };
 
 /** Orca's error data when it refuses the status stream to a client without the capability. */

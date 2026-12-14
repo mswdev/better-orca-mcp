@@ -9,6 +9,7 @@ import {
   OTHER_WORKTREE_ID,
   SESSION_ID,
   SESSION_SUMMARY,
+  STATUS_APPROVAL,
   STATUS_NAMING_SNAPSHOT,
   STATUS_OPENING,
   STATUS_REMOVED,
@@ -300,6 +301,13 @@ describe("reduceStreamData: agentSession.subscribeStatus", () => {
     expect(reduceStreamData("agentStatus", STATUS_REMOVED).events).toEqual([
       { kind: "removed", sessionIds: [SESSION_ID] },
     ]);
+  });
+
+  it("says a chat waits on an approval, without the command it would run", () => {
+    const event = reduceStreamData("agentStatus", STATUS_APPROVAL).events[0];
+
+    expect(event).toMatchObject({ kind: "status", status: "attention", awaitsApproval: true });
+    expect(JSON.stringify(event)).not.toContain(STATUS_APPROVAL.session.awaitsApproval.input);
   });
 
   it("keeps a removal without the promised shape as its kind alone", () => {
