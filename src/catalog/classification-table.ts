@@ -44,6 +44,7 @@ import { RPC_WEBHOOKS_ROWS } from "./rpc-classification/bots/webhooks.js";
 import { RPC_BROWSER_HOSTING_ROWS } from "./rpc-classification/browser/hosting.js";
 import { RPC_BROWSER_PAGE_ROWS } from "./rpc-classification/browser/pages.js";
 import { RPC_COMPUTER_ROWS } from "./rpc-classification/devices/computer.js";
+import { RPC_EMULATOR_ROWS } from "./rpc-classification/devices/emulator.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
 import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
@@ -182,6 +183,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "browser/hosting", rows: RPC_BROWSER_HOSTING_ROWS },
   { name: "browser/pages", rows: RPC_BROWSER_PAGE_ROWS },
   { name: "devices/computer", rows: RPC_COMPUTER_ROWS },
+  { name: "devices/emulator", rows: RPC_EMULATOR_ROWS },
   { name: "files/files", rows: RPC_FILES_ROWS },
   { name: "google/google", rows: RPC_GOOGLE_ROWS },
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
