@@ -266,7 +266,7 @@ function ruleOfRefusal(command: string, sentence: string): string {
     return "local path flags on a paired target";
   }
   const flag = sentence.split(/[ ,]/)[0];
-  return flag === "--what" ? `${command} --what cdp-url` : `${command} ${flag}`;
+  return sentence.includes("cdp-url") ? `${command} ${flag} cdp-url` : `${command} ${flag}`;
 }
 
 /** The rule one added flag states. */

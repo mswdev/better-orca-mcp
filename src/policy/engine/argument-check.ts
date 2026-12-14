@@ -2,6 +2,7 @@ import type { BackendArgs, CliArgs } from "../../backend/request.js";
 import type { ArgumentError } from "../../catalog/arguments/argument-error.js";
 import { validateCliArguments } from "../../catalog/arguments/argument-validation.js";
 import { findLocalPathUses } from "../../catalog/arguments/local-path-uses.js";
+import { findRefusedFlagValues } from "../../catalog/backend-handling.js";
 import type { CliCommandEntry } from "../../catalog/catalog-entry.js";
 import type { CliCatalog } from "../../catalog/cli-catalog.js";
 import type { OperationClass } from "../../catalog/operation.js";
@@ -111,12 +112,23 @@ function checkCliArguments(scope: CliScope): ArgumentCheck {
   });
   // A command the catalog lacks reaches this point only over stdio, where the matrix decides it.
   const errors = validation.ok ? [] : validation.errors.filter(isNotUnknownCommand);
-  if (errors.length > 0) {
-    const detail = joinRefusalSentences(errors.map((error) => error.message));
+  const sentences = [
+    ...errors.map((error) => error.message),
+    ...refusedFlagValueSentences(command?.name ?? request.operation.name, args),
+  ];
+  if (sentences.length > 0) {
+    const detail = joinRefusalSentences(sentences);
     const refusal = { reason: "arguments_refused", detail } as const;
     return { refusal, opensLocalPath: uses.length > 0 };
   }
   return { opensLocalPath: uses.length > 0 };
+}
+
+/** One sentence per flag value the server refuses for the command (`CLI_REFUSED_FLAG_VALUES`). */
+function refusedFlagValueSentences(command: string, args: CliArgs): string[] {
+  return findRefusedFlagValues(command, args.flags).map(
+    (rule) => `This value is refused: ${rule.described}.`,
+  );
 }
 
 /** True for every error except the catalog lacking the command. */

@@ -104,6 +104,40 @@ describe("the gate validates every CLI call's arguments", () => {
     }
   });
 
+  it.each<readonly [string, string, CliFlags]>([
+    ["get", "--what cdp-url", { what: "CDP-URL" }],
+    ["exec", "--command that holds cdp-url anywhere", { command: "get  'cdp_url'" }],
+  ])(
+    "refuses %s %s, the browser's debugging address, in every tier, mode and target kind",
+    async (command, described, flags) => {
+      const operation = parseOperationAddress(`cli:${command}`);
+      const shapes = [...everyTierAndMode(LOCAL), ...everyTierAndMode(PAIRED)];
+
+      const decisions = await Promise.all(
+        shapes.map(([tier, mode, target]) =>
+          authorize(buildCall({ tier, mode, target, operation, args: { flags } }), DEPENDENCIES),
+        ),
+      );
+
+      for (const decision of decisions) {
+        expect(decision).toMatchObject({ allowed: false, reason: "arguments_refused" });
+        expect(JSON.stringify(decision)).toContain(described);
+      }
+    },
+  );
+
+  it("lets exec run any other agent-browser command", async () => {
+    const operation = parseOperationAddress("cli:exec");
+    const args = { flags: { command: "get title" } };
+
+    const decision = await authorize(
+      buildCall({ tier: "full", mode: "stdio", target: LOCAL, operation, args }),
+      DEPENDENCIES,
+    );
+
+    expect(decision).toMatchObject({ allowed: true });
+  });
+
   it("names the refused flag in the message, and never its value", async () => {
     const args = { flags: { ...PLAIN_MAIL, "not-a-flag": SECRET_LOOKING_VALUE } };
 

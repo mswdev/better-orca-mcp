@@ -293,11 +293,14 @@ export function comparableValue(value: string): string {
 /**
  * Whether a rule refuses one string value: the whole value, or a refused value anywhere in it.
  *
- * @param rule - The refused-value rule.
+ * @param rule - The refused values and how they match; a runtime method's rule or a CLI flag's.
  * @param value - One string found at the rule's parameter.
  * @returns True when the value is refused.
  */
-export function isRefusedValue(rule: RefusedValueRule, value: string): boolean {
+export function isRefusedValue(
+  rule: Pick<RefusedValueRule, "values" | "match">,
+  value: string,
+): boolean {
   const compared = comparableValue(value);
   return rule.match === "whole"
     ? rule.values.includes(compared)
@@ -557,8 +560,14 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
   },
   {
     cliRule: "get --what cdp-url",
-    twin: "value browser.get what, and browser.exec command",
-    reason: "both return the browser's debugging address",
+    twin: "value browser.get what",
+    reason: "it returns the browser's debugging address",
+  },
+  {
+    cliRule: "exec --command cdp-url",
+    twin: "value browser.exec command, matched anywhere",
+    reason:
+      "agent-browser's `get cdp-url`, anywhere in the command, returns the browser's debugging address",
   },
   {
     cliRule: "worktree create --parent-worktree",

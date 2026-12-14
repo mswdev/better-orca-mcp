@@ -1,9 +1,14 @@
 import { findLocalPathUses } from "../../../catalog/arguments/local-path-uses.js";
+import {
+  CLI_REFUSED_FLAG_VALUES,
+  type CliRefusedFlagValue,
+  findRefusedFlagValues,
+} from "../../../catalog/backend-handling.js";
 import { getCliCatalog } from "../../../catalog/cli-catalog.js";
 import type { TargetKind } from "../../../fleet/target.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
-import type { CliFlags, CliFlagValue } from "../../request.js";
+import type { CliFlags } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
 
 /**
@@ -116,31 +121,14 @@ function isFileFlag(name: string): boolean {
 /** Separates the words of a command path. */
 const WORD_SEPARATOR = " ";
 
-/** The `get --what` value that returns the browser debugging address, with punctuation removed. */
-const DEBUGGING_ADDRESS_PROPERTY = "cdpurl";
-
-/** The string values a flag was given: none for a bare switch or an absent flag. */
-function stringValuesOf(value: CliFlagValue | undefined): readonly string[] {
-  if (value === undefined || value === true) {
-    return [];
-  }
-  return typeof value === "string" ? [value] : value;
-}
-
-/** A `--what` value with case and punctuation removed, so `CDP-URL` and `cdp_url` match too. */
-function normalizedProperty(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
 /**
- * Refuses `get --what cdp-url`, which returns the address of the browser's debugging proxy: a
- * loopback address whose path is the token that controls the browser. A repeated `--what` is
- * refused if any of its values asks for it.
+ * Refuses a flag value the catalog's `CLI_REFUSED_FLAG_VALUES` names for the row's command: today
+ * the browser's debugging address, asked for by `get --what cdp-url` or by `get cdp-url` anywhere
+ * in `exec --command`. The policy gate refuses the same values first; this keeps the backend safe
+ * for any caller. A repeated flag is refused if any of its values matches.
  */
-function refuseDebuggingAddress(input: PinningInput): PinningEffect {
-  return stringValuesOf(input.flags.what).some(
-    (value) => normalizedProperty(value) === DEBUGGING_ADDRESS_PROPERTY,
-  )
+function refuseFlagValue(rule: CliRefusedFlagValue, input: PinningInput): PinningEffect {
+  return findRefusedFlagValues(rule.command, input.flags).includes(rule)
     ? refuse(
         "not_supported",
         "This server does not hand out browser-control addresses; drive the browser through Orca's browser commands.",
@@ -187,13 +175,12 @@ const PINNING_ROWS: readonly PinningRow[] = [
     // These run before Orca's parser: no --json envelope and no --environment routing.
     pin: () => refuse("not_supported", "This command bypasses Orca's command parser."),
   })),
-  {
-    command: "get",
-    source:
-      "src/cli/browser/browser-interact.ts:191; src/main/orcad/browser-providers/chromium/external-chromium-page-cdp.ts:44; src/main/browser/cdp/transport/cdp-ws-proxy.ts:29,183",
-    // The debugging address carries the token that controls the browser.
-    pin: refuseDebuggingAddress,
-  },
+  // The debugging address carries the token that controls the browser.
+  ...CLI_REFUSED_FLAG_VALUES.map((rule) => ({
+    command: rule.command,
+    source: rule.source,
+    pin: (input: PinningInput) => refuseFlagValue(rule, input),
+  })),
   {
     command: "worktree ps",
     source: "src/cli/workspaces/worktree-ps.ts:24-35; src/cli/workspaces/worktree-ps-fleet.ts:1-3",
