@@ -52,6 +52,7 @@ import { RPC_DESKTOP_BROWSER_BRIDGE_ROWS } from "./rpc-classification/browser/de
 import { RPC_BROWSER_HOSTING_ROWS } from "./rpc-classification/browser/hosting.js";
 import { RPC_BROWSER_PAGE_ROWS } from "./rpc-classification/browser/pages.js";
 import { RPC_COMPUTER_ROWS } from "./rpc-classification/devices/computer.js";
+import { RPC_DESKTOP_WINDOW_ROWS } from "./rpc-classification/devices/desktop-window.js";
 import { RPC_EMULATOR_ROWS } from "./rpc-classification/devices/emulator.js";
 import { RPC_CLIPBOARD_ROWS } from "./rpc-classification/files/clipboard.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
@@ -220,6 +221,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "browser/hosting", rows: RPC_BROWSER_HOSTING_ROWS },
   { name: "browser/pages", rows: RPC_BROWSER_PAGE_ROWS },
   { name: "devices/computer", rows: RPC_COMPUTER_ROWS },
+  { name: "devices/desktop-window", rows: RPC_DESKTOP_WINDOW_ROWS },
   { name: "devices/emulator", rows: RPC_EMULATOR_ROWS },
   { name: "files/clipboard", rows: RPC_CLIPBOARD_ROWS },
   { name: "files/files", rows: RPC_FILES_ROWS },

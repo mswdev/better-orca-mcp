@@ -9,7 +9,4 @@
  */
 
 /** Unclassified runtime method names, sorted. */
-export const PENDING_RPC_METHODS: readonly string[] = [
-  "desktop.openWindowInBackground",
-  "linkPreview.get",
-];
+export const PENDING_RPC_METHODS: readonly string[] = ["linkPreview.get"];
