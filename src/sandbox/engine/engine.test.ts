@@ -26,6 +26,7 @@ import {
 import { SandboxEngine } from "./engine.js";
 import { failure } from "./run-result.js";
 import { ScriptSlots } from "./script-slots.js";
+import { createWorkerLauncher } from "./worker-launcher.js";
 
 /** A short deadline for the tests that wait for one. */
 const SHORT_WALL_TIME_MS = 1_000;
@@ -95,9 +96,21 @@ describe("SandboxEngine: before a worker starts", () => {
   });
 
   it(
-    "fails cleanly when the built worker file is missing, as in the source tree",
+    "starts the worker from source through tsx when the server itself runs from source",
     async () => {
       const result = await new SandboxEngine().run("return 1", new FakeSandboxHost());
+
+      expect(result.outcome).toEqual({ status: "completed", result: 1 });
+    },
+    WORKER_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "fails cleanly when the worker file is missing",
+    async () => {
+      const launcher = createWorkerLauncher(new URL("./no-such-worker.js", import.meta.url));
+
+      const result = await new SandboxEngine({ launcher }).run("return 1", new FakeSandboxHost());
 
       expect(result.outcome).toEqual(failure("sandbox_failed"));
     },

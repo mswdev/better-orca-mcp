@@ -21,11 +21,33 @@ export interface SandboxWorkerHandle {
 /** Starts a worker for one script. */
 export type WorkerLauncher = (data: SandboxWorkerData) => SandboxWorkerHandle;
 
+/** Where a worker starts from, and the Node options it needs to load that file. */
+export interface WorkerEntry {
+  readonly url: URL;
+  readonly execArgv: readonly string[];
+}
+
+/** Node options that load a TypeScript entry point, for a server run from source. */
+const SOURCE_EXEC_ARGV = ["--import", "tsx"];
+
 /**
- * The built worker entry point (`sandbox-worker.js`), which the build writes beside the server's
- * own entry point. Code bundled into `index.js` resolves it next to that file.
+ * The worker's entry point for the module that starts it. Built, the engine is bundled into
+ * `index.js` and the build writes `sandbox-worker.js` beside it. Run from source (development and
+ * the integration harness, through tsx), the module is `worker-launcher.ts` and the worker's
+ * TypeScript entry point is loaded through tsx the same way.
+ *
+ * @param moduleUrl - The URL of the module that starts workers.
+ * @returns The entry point and the Node options for the thread.
  */
-export const SANDBOX_WORKER_URL = new URL("./sandbox-worker.js", import.meta.url);
+export function workerEntryFor(moduleUrl: string): WorkerEntry {
+  if (moduleUrl.endsWith(".ts")) {
+    return { url: new URL("../worker/entry.ts", moduleUrl), execArgv: SOURCE_EXEC_ARGV };
+  }
+  return { url: new URL("./sandbox-worker.js", moduleUrl), execArgv: [] };
+}
+
+/** The worker's entry point for this server, built or from source. */
+export const SANDBOX_WORKER_ENTRY = workerEntryFor(import.meta.url);
 
 /**
  * A launcher for workers from one entry point.
