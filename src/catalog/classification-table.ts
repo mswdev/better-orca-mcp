@@ -65,6 +65,7 @@ import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_UI_ROWS } from "./rpc-classification/host/ui.js";
 import { RPC_UPDATER_ROWS } from "./rpc-classification/host/updater.js";
 import { RPC_MCP_SERVER_ROWS } from "./rpc-classification/mcp-servers/mcp-servers.js";
+import { RPC_MOBILE_WEB_ROWS } from "./rpc-classification/mobile/mobile-web.js";
 import { RPC_NOTIFICATION_ROWS } from "./rpc-classification/mobile/notifications.js";
 import { RPC_PLUGIN_ROWS } from "./rpc-classification/plugins/plugins.js";
 import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
@@ -227,6 +228,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "host/ui", rows: RPC_UI_ROWS },
   { name: "host/updater", rows: RPC_UPDATER_ROWS },
   { name: "mcp-servers/mcp-servers", rows: RPC_MCP_SERVER_ROWS },
+  { name: "mobile/mobile-web", rows: RPC_MOBILE_WEB_ROWS },
   { name: "mobile/notifications", rows: RPC_NOTIFICATION_ROWS },
   { name: "plugins/plugins", rows: RPC_PLUGIN_ROWS },
   { name: "projects/project", rows: RPC_PROJECT_ROWS },

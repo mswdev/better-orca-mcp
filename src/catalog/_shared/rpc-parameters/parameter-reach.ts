@@ -13,11 +13,11 @@
  * Every row's `source` is relative to the Orca repository.
  *
  * This file is the composition root of the reach table: a family whose rows no longer fit beside
- * it lives in a child directory (`accounts/`, `artifacts/`, `automations/`, `bots/`, `clipboard/`, `connectors/`, `desktop-browser-bridge/`, `host-capabilities/`, `layout/`, `managed-servers/`, `mcp-servers/`,
- * `notifications/`,
- * `orca-account/`,
- * `orcad/`, `pairing/`, `plugins/`, `skills/`, `ui/`, `workspace-ports/`), and this is the one file here that imports from those children. A family file never
- * imports another family's, and nothing else imports a family file;
+ * it lives in a child directory (`accounts/`, `artifacts/`, `automations/`, `bots/`, `clipboard/`,
+ * `connectors/`, `desktop-browser-bridge/`, `host-capabilities/`, `layout/`, `managed-servers/`,
+ * `mcp-servers/`, `mobile/`, `notifications/`, `orca-account/`, `orcad/`, `pairing/`, `plugins/`,
+ * `skills/`, `ui/`, `workspace-ports/`), and this is the one file here that imports from those
+ * children. A family file never imports another family's, and nothing else imports a family file;
  * `classification-structure.test.ts` pins both, as it does for `classification-table.ts`.
  */
 
@@ -32,6 +32,7 @@ import { RPC_HOST_CAPABILITY_PARAMETER_REACH } from "./host-capabilities/reach-h
 import { RPC_LAYOUT_PARAMETER_REACH } from "./layout/reach-layout.js";
 import { RPC_MANAGED_SERVER_PARAMETER_REACH } from "./managed-servers/reach-managed-servers.js";
 import { RPC_MCP_SERVER_PARAMETER_REACH } from "./mcp-servers/reach-mcp-servers.js";
+import { RPC_MOBILE_PARAMETER_REACH } from "./mobile/reach-mobile.js";
 import { RPC_NOTIFICATION_PARAMETER_REACH } from "./notifications/reach-notifications.js";
 import { RPC_ORCA_ACCOUNT_PARAMETER_REACH } from "./orca-account/reach-orca-account.js";
 import { RPC_ORCAD_PARAMETER_REACH } from "./orcad/reach-orcad.js";
@@ -91,6 +92,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_UI_PARAMETER_REACH,
   ...RPC_ORCA_ACCOUNT_PARAMETER_REACH,
   ...RPC_ORCAD_PARAMETER_REACH,
+  ...RPC_MOBILE_PARAMETER_REACH,
   ...RPC_NOTIFICATION_PARAMETER_REACH,
   ...RPC_DESKTOP_BROWSER_BRIDGE_PARAMETER_REACH,
   ...RPC_HOST_CAPABILITY_PARAMETER_REACH,
