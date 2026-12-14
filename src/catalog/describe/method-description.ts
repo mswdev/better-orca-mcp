@@ -21,6 +21,7 @@ import {
 import type { BackendHandling } from "../backend-handling.js";
 import type { RpcMethodEntry } from "../catalog-entry.js";
 import { formatOperationAddress } from "../operation.js";
+import { fencedOrchestrationNotesOf } from "./fenced-orchestration-methods.js";
 import {
   CHECKED_IN_SOURCES,
   type DescriptionSources,
@@ -269,7 +270,7 @@ export function describeMethod(
     preParserEntryPoint: undefined,
     backend: describeMethodHandling(method, row !== undefined),
     localPathFlags: [],
-    notes: toolOnlyNotesOf(method.name),
+    notes: [...toolOnlyNotesOf(method.name), ...fencedOrchestrationNotesOf(method.name)],
     method,
     parameterReach: findParameterReach(method.name),
     parameterNotes: parameterNotesOf(method.name),
