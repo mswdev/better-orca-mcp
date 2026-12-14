@@ -12,11 +12,6 @@
 export const PENDING_RPC_METHODS: readonly string[] = [
   "botShare.provisionPhone",
   "botShare.revokePhone",
-  "clipboard.abortImageUpload",
-  "clipboard.appendImageUploadChunk",
-  "clipboard.commitImageUpload",
-  "clipboard.saveImageAsTempFile",
-  "clipboard.startImageUpload",
   "desktop.openWindowInBackground",
   "linkPreview.get",
   "markdown.readTab",

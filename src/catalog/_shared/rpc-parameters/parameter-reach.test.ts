@@ -48,6 +48,12 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    ["clipboard.saveImageAsTempFile", "clipboard.startImageUpload"].map((method) => [
+      `${method} connectionId`,
+      "any value makes Orca refuse to save the image: SSH hosts are not served here (src/main/window/clipboard/clipboard-image-temp-file.ts:44-46)",
+    ]),
+  ),
   "desktopBrowserBridge.result error.code":
     "the error code of a failed browser command, passed to the agent that sent it (src/main/runtime/desktop-browser-bridge/desktop-browser-bridge-registry.ts:240-242)",
   "layout.apply command":
