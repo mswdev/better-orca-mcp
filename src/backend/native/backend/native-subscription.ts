@@ -3,7 +3,7 @@ import { redactValue } from "../../../redaction.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { BackendSubscription, BackendSubscriptionEvent } from "../../backend.js";
 import type { OrcaBackendError } from "../../errors.js";
-import { NATIVE_CLIENT_CAPABILITIES } from "../client-capabilities.js";
+import { clientCapabilitiesFor } from "../client-capabilities.js";
 import { mapOrcaFailure, mapThrown } from "../native-errors.js";
 import {
   isEndResult,
@@ -165,7 +165,10 @@ export class NativeSubscription implements BackendSubscription {
         this.params,
         this.request.startTimeoutMs,
         callbacks,
-        { signal: this.stop.signal, clientCapabilities: NATIVE_CLIENT_CAPABILITIES },
+        {
+          signal: this.stop.signal,
+          clientCapabilities: clientCapabilitiesFor(this.request.method),
+        },
       );
     const transport = await this.dependencies.withDialSlot(openSocket, this.stop.signal);
     this.adopt(transport, socket.closed);
