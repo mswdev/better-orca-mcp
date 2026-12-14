@@ -82,6 +82,11 @@ import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
  *   includes any command that removes a stored sign-in, credential, token or saved data, whatever
  *   else it does: only a person can sign in again, and lost data cannot be brought back.
  * - `admin`: accounts, credentials, pairings, settings, skills and host administration.
+ * - Code the caller writes (JavaScript in a page, text typed into a terminal, a shell command) is
+ *   `exec`, which already means "can do anything that surface can", deleting included. A
+ *   structured command or parameter with a named removal among its values takes the class of the
+ *   strictest thing it can dispatch, so it is `destructive` when one value removes or expires a
+ *   stored sign-in or saved data.
  * - `self`: a command that acts on the machine running this server whatever target is named:
  *   every command Orca's `ignoresRemoteSelection` lists, the entry points Orca runs before its
  *   argument parser, commands whose handler refuses a remote runtime, and commands that read or
