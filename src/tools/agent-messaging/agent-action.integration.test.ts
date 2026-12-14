@@ -233,7 +233,7 @@ describe.each(TRANSPORTS)("the agent action tools over %s at the full tier", (tr
       });
     });
 
-    it("reports a turn blocked on a permission, and refuses to answer a chat", async () => {
+    it("reports a turn blocked on a permission, and refuses a chat's answer in the terminal form", async () => {
       const chat = await launchChatStub({ name: "act-c-perm", prompt: "hello" });
       const agent = referenceOf(chat.sessionId);
       const asked = await send(agent, `please ${STUB_DIRECTIVES.permission}`);
@@ -246,7 +246,8 @@ describe.each(TRANSPORTS)("the agent action tools over %s at the full tier", (tr
       const answered = await respond({ agent, choice: "1" });
 
       expect(blocked.output).toMatchObject({ status: "blocked", blockedOn: "permission" });
-      expect(answered.error).toMatchObject({ code: "not_supported", effect: "none" });
+      expect(answered.error).toMatchObject({ code: "invalid_arguments", effect: "none" });
+      expect(answered.error.message).toMatch(/`prompt` with `option` or `answers`/);
       const row = await waitForAgentRow(chat.sessionId);
       expect(row.state).toBe("blocked");
     });
