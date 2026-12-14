@@ -5,7 +5,7 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 export const RPC_UPDATER_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:updater.check", "admin", {
     reason:
-      "Orca requires host administration and refuses a check the managed update policy rules out. Asks Orca's release feed for a newer build of this host. On a desktop app a required update starts downloading, and `includePrerelease` makes this run's later background checks include prereleases. A headless server needs `targetTag`, the version a desktop holding the team update policy chose, and clears its update notice first.",
+      "Orca requires host administration and refuses a check the managed update policy rules out. Asks Orca's release feed for a newer build of this host. On a desktop app, `targetTag` pins the check to that release, `ignoreUpdateDelay` skips the team policy's delay once, `includePerfPrerelease` checks performance prereleases once, and `includePrerelease` makes this run's later background checks include prereleases. A required team update it finds starts downloading and, once downloaded, restarts the app at the team policy's deadline, as the same update found by a background check would. A headless server needs `targetTag`, the version a desktop holding the team update policy chose, and clears its update notice first.",
     source: rpcSource(
       "updater/updater.ts:23",
       "src/main/runtime/rpc/methods/updater/updater.ts:23-29",
@@ -14,6 +14,7 @@ export const RPC_UPDATER_ROWS: readonly ClassificationEntry[] = [
       "src/main/updater/lifecycle/updater-menu-checks.ts:16-80",
       "src/main/updater/lifecycle/updater-scheduling.ts:190-197",
       "src/main/updater/lifecycle/updater-download-install.ts:84-100",
+      "src/main/updater/lifecycle/updater-required-restart.ts:1-40",
       "src/main/orcad/updates/orcad-remote-updater.ts:131-160",
       "src/main/orcad/updates/orcad-remote-updater.ts:256-262",
     ),
@@ -47,13 +48,17 @@ export const RPC_UPDATER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:updater.install", "destructive", {
     reason:
-      "Orca requires host administration and refuses an install the managed update policy rules out. Restarts this host onto the downloaded build; `expectedVersion` refuses a different staged build. The restart ends the chats quit stops, the terminals the host runs in its own process and its plain SSH terminals, which updater.restartImpact names.",
+      "Orca requires host administration and refuses an install the managed update policy rules out. Restarts this host onto the downloaded build; `expectedVersion` refuses a different staged build. A desktop app restarts whatever is running, unlike an automatic install, which waits: the restart ends the chats quit stops, the terminals the app runs in its own process and its plain SSH terminals, which updater.restartImpact names. A headless server refuses while the restart would end a terminal.",
     source: rpcSource(
       "updater/updater.ts:37",
       "src/main/runtime/rpc/methods/updater/updater.ts:37-43",
       "src/main/runtime/hosts/management/remote-server-updater.ts:129-137",
       "src/main/updater/lifecycle/updater-remote-status.ts:91-116",
       "src/main/orcad/updates/orcad-remote-updater.ts:276-300",
+      "src/main/orcad/updates/orcad-remote-updater.ts:205-240",
+      "src/main/orcad/updates/orcad-terminal-restart-safety.ts:84-130",
+      "src/main/updater/lifecycle/updater-download-install.ts:23-66",
+      "src/main/updater/lifecycle/updater-install-support.ts:150-175",
       "src/main/runtime/hosts/management/update-restart-impact.ts:7-19",
     ),
   }),

@@ -27,12 +27,15 @@ export const RPC_MANAGED_RUNTIME_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:managedRuntime.remove", "destructive", {
     reason:
-      "Orca requires host administration. First stops every running chat of that agent on this host, ending any turn in progress; the chats stay and restart on their next message. Then it deletes Orca's copies of the agent's program, which a later install downloads again.",
+      "Orca requires host administration. A named removal: it stops every running chat of that agent on this host, cancelling any turn in progress (the chats stay and restart on their next message), then deletes Orca's copies of the agent's program and their update record. A later install downloads the release Orca pins, or the latest one for an agent that follows its latest release, so a removed older version may not come back. The agent's own sign-in and settings live elsewhere and stay.",
     source: rpcSource(
       "host-management/managed-runtime-install.ts:311",
       "src/main/runtime/rpc/methods/host-management/managed-runtime-install.ts:310-325",
       "src/main/node-runtime/managed-runtime-installation.ts:312-324",
       "src/main/runtime/agent-session/lifecycle/structured-agent-chat-stop.ts:3-17",
+      "src/main/node-runtime/managed-runtime-auto-update.ts:146-152",
+      "src/main/node-runtime/managed-runtime-latest-release.ts:53-59",
+      "src/main/claude/managed-runtime/claude-managed-runtime.ts:122",
     ),
   }),
   entry("rpc:managedRuntime.subscribe", "write", {
@@ -43,7 +46,7 @@ export const RPC_MANAGED_RUNTIME_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/rpc/methods/host-management/managed-runtime-install.ts:273-285",
       "src/main/runtime/rpc/methods/host-management/managed-runtime-install-stream.ts:21-34",
       "src/main/runtime/rpc/dispatch/dispatcher-stream-options.ts:50-57",
-      "src/main/runtime/client/runtime-subscription-registry.ts:36-54",
+      "src/main/runtime/client/runtime-subscription-registry.ts:36-76",
     ),
   }),
 ];

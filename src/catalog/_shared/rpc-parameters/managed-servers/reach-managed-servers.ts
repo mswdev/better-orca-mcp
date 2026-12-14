@@ -40,6 +40,14 @@ export const RPC_MANAGED_SERVER_PARAMETER_REACH: readonly RpcParameterReach[] = 
     source:
       "src/main/managed-server/activation/orcad-incumbent-recovery.ts:31-33; src/main/managed-server/activation/orcad-incumbent-recovery.ts:148-155",
   }),
+  valueReach("managedServer.update", "pastLiveTerminals.uncounted", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail:
+      "a phone's Update anyway past a terminal count the server could not take; Orca treats it as `force` with `endInProcessTerminals`, so the restart ends the terminals the server runs inside its own process",
+    source:
+      "src/shared/rpc-contract/host-management/managed-server-params.ts:26-41; src/main/managed-server/lifecycle/orcad-managed-update-decision.ts:69-83; src/main/managed-server/activation/orcad-update-plan.ts:115-135",
+  }),
   valueReach("managedServer.update", "endInProcessTerminals", {
     kind: "switch",
     raisesTo: "destructive",

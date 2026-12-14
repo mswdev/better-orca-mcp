@@ -15,7 +15,7 @@ export const RPC_MANAGED_SERVER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:managedServer.forget", "destructive", {
     reason:
-      "Orca requires host administration, and only a desktop app registers these actions; a headless server answers that it has none. Removes a managed server's saved pairing, a stored credential, and its local state from this host without stopping the server; a later connect may link it again. A WSL host's server is forgotten the same way. It refuses the server that is the default host for new projects.",
+      "Orca requires host administration, and only a desktop app registers these actions; a headless server answers that it has none. Removes a managed server's saved pairing, a stored credential, and its local state from this host without stopping the server; a later connect may link it again. For a WSL host's server it disconnects and releases Orca's hold on the distro, which then stops once nothing started in it runs; it does not contact the server. It refuses the server that is the default host for new projects.",
     source: rpcSource(
       "host-management/managed-server.ts:86",
       "src/main/runtime/rpc/methods/host-management/managed-server.ts:84-91",
@@ -23,7 +23,9 @@ export const RPC_MANAGED_SERVER_ROWS: readonly ClassificationEntry[] = [
       "src/main/managed-server/lifecycle/orcad-runtime-decommission.ts:78-86",
       "src/main/managed-server/lifecycle/orcad-runtime-decommission.ts:107-129",
       "src/main/managed-server/lifecycle/orcad-runtime-decommission.ts:194-212",
-      "src/main/ipc/wsl/wsl-host-forget.ts:9-34",
+      "src/main/ipc/wsl/wsl-host-forget.ts:1-34",
+      "src/main/wsl/host-lifecycle/wsl-host-service.ts:141-168",
+      "src/main/wsl/host-lifecycle/wsl-host-removal.ts:30-70",
     ),
   }),
   entry("rpc:managedServer.recover", "destructive", {
@@ -78,7 +80,7 @@ export const RPC_MANAGED_SERVER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:managedServer.update", "destructive", {
     reason:
-      "Orca requires host administration, and only a desktop app registers these actions; a headless server answers that it has none. Installs this desktop's bundled server build on the server's host over SSH and restarts the server onto it; it defers while terminals run. `force` restarts over live terminals the new build can still reach, never over a terminal the server runs inside its own process. With `endInProcessTerminals` as well, it restarts when the server cannot count those terminals, and the restart ends them. A phone may use neither. `pastLiveTerminals` updates past the terminals the server had on its current version and keeps the version checks.",
+      "Orca requires host administration, and only a desktop app registers these actions; a headless server answers that it has none. Installs this desktop's bundled server build on the server's host over SSH and restarts the server onto it; it defers while terminals run. `force` restarts over live terminals the new build can still reach, never over a terminal the server runs inside its own process. With `endInProcessTerminals` as well, it restarts when the server cannot count those terminals, and the restart ends them. A phone may use neither. A phone sends `pastLiveTerminals` instead: it updates past the terminals the server had on its current version and keeps the version checks, and with `uncounted` it restarts past a count the server could not take, as `force` with `endInProcessTerminals` does, ending those terminals.",
     source: rpcSource(
       "host-management/managed-server.ts:32",
       "src/main/runtime/rpc/methods/host-management/managed-server.ts:31-54",
