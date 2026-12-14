@@ -93,12 +93,13 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
       "src/shared/skills/packages/skill-bundle-manifest.ts:37,86",
     ),
   }),
-  entry("rpc:skills.listManagedInstalls", "write", {
+  entry("rpc:skills.listManagedInstalls", "read", {
     reason:
-      "Lists the skill installs Orca manages, from its own receipts. It is not a read: for each install inside a WSL distro, Orca runs a fixed file check in that distro, which starts it if stopped.",
+      "Lists the skill installs Orca manages, from its own install receipts, and checks each install's files to report whether it was changed; it waits for Orca's startup recovery of interrupted installs and writes nothing. For an install inside a WSL distro the check runs in that distro, which starts it if it is stopped; it starts no distro but those holding the installs it reads.",
     source: rpcSource(
       "skills/skills.ts:211",
       "src/main/runtime/integrations/skill/runtime-skill-install-queries.ts:63-80",
+      "src/main/skills/transaction-state/skill-install-provenance.ts:90-115",
       "src/main/skills/filesystem/skill-wsl-install-filesystem.ts:123-138,266-280",
     ),
   }),

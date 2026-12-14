@@ -113,6 +113,9 @@ import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
  *   that uses one to at least `exec` on the `local` target. `self`
  *   outranks `destructive`: a destructive `self` command stays `self`, because `self` is refused
  *   wherever `destructive` is (and over HTTP in every tier as well).
+ * - A read that starts a stopped WSL distro only because what it reads lives there stays `read`,
+ *   as a read through a saved SSH target connects to it; a parameter whose purpose is to wake the
+ *   distro (`wakeWslDistro`) makes the method `write`.
  * - A command that is retired, deprecated or a no-op at the pin keeps the class of the action its
  *   name, usage and flags describe. Over stdio the server runs whatever Orca CLI is installed,
  *   which can be older than the pin and still do that action.

@@ -31,14 +31,16 @@ export const RPC_WORKSPACE_CLEANUP_ROWS: readonly ClassificationEntry[] = [
       "src/main/workspaces/cleanup/chat-history/orca-chat-history-disk-usage.ts:34-43",
     ),
   }),
-  entry("rpc:workspaceCleanup.preview", "write", {
+  entry("rpc:workspaceCleanup.preview", "read", {
     reason:
-      "Shows what a cleanup run would remove now, removing nothing; `rules` and `repoOverride` are evaluated in place of the saved rules and are not saved. To decide, it runs the cleanup scan's Git reads on every project. On Windows a project inside WSL is listed by running Git in its distro, and that Git run is not one of the background runs Orca first checks the distro for, so a stopped distro starts.",
+      "Shows what a cleanup run would remove now, removing nothing; `rules` and `repoOverride` are evaluated in place of the saved rules and are not saved. It runs the cleanup scan's Git reads on every project and reads Orca's bot and automation stores; the Git listing may refresh Orca's in-memory worktree listing, without pruning. On first use it starts the host's cleanup runner earlier than Orca would at launch. On Windows a project inside WSL is listed by running Git in its distro, which starts it if it is stopped; it starts no distro but those holding the projects it reads.",
     source: rpcSource(
       "workspaces/workspace-cleanup-runner-methods.ts:61",
       "src/main/workspaces/cleanup/workspace-cleanup-runner.ts:129-153",
       "src/main/workspaces/cleanup/workspace-cleanup-enabled-rules.ts:73-112,246-265",
       "src/main/workspaces/cleanup/workspace-cleanup-run-evidence.ts:93",
+      "src/main/workspaces/cleanup/workspace-cleanup-runner-registry.ts:39-54",
+      "src/main/ipc/worktrees/listing/detected-worktree-scan-cache.ts:163-200",
       "src/main/ipc/workspace-cleanup/workspace-cleanup-worktree-listing.ts:46-104",
       "src/main/git/command-runner/host-routing/local-git-runtime-route.ts:88-115",
     ),
@@ -83,13 +85,14 @@ export const RPC_WORKSPACE_CLEANUP_ROWS: readonly ClassificationEntry[] = [
       "src/main/workspaces/cleanup/chat-history/chat-history-sweep-schedule.ts:94-125",
     ),
   }),
-  entry("rpc:workspaceCleanup.scan", "write", {
+  entry("rpc:workspaceCleanup.scan", "read", {
     reason:
-      "Scans workspaces for cleanup candidates: Git reads on every project, or on the workspaces `worktreeIds` names, plus Orca's bot and automation stores. On Windows a project inside WSL is listed by running Git in its distro, and that Git run is not one of the background runs Orca first checks the distro for, so a stopped distro starts. On a headless host it first refreshes the saved pull-request cache from GitHub for linked pull requests. `skipGitWorktreeIds`, `includeAllWorkspaces` and `refreshActivity` only narrow, widen or refresh what is read.",
+      "Scans workspaces for cleanup candidates: Git reads on every project, or on the workspaces `worktreeIds` names, plus Orca's bot and automation stores; `skipGitWorktreeIds`, `includeAllWorkspaces` and `refreshActivity` only narrow, widen or refresh what is read. It saves no scan (workspaceCleanup.scanStream does). The Git listing may refresh Orca's in-memory worktree listing, without pruning, and on a headless host it first refreshes the saved pull-request cache with GitHub's answers for linked pull requests. On Windows a project inside WSL is listed by running Git in its distro, which starts it if it is stopped; it starts no distro but those holding the projects it reads.",
     source: rpcSource(
       "workspaces/workspace-cleanup-scan-method.ts:14",
       "src/main/runtime/rpc/methods/workspaces/workspace-cleanup-scan-method.ts:14-29",
       "src/main/ipc/workspace-cleanup/workspace-cleanup-scan.ts:57-162,240-285",
+      "src/main/ipc/worktrees/listing/detected-worktree-scan-cache.ts:163-200",
       "src/main/ipc/workspace-cleanup/workspace-cleanup-worktree-listing.ts:46-104",
       "src/main/git/command-runner/host-routing/local-git-runtime-route.ts:88-115",
       "src/main/github/pull-requests/refresh/host-pr-cache-backfill.ts:251-282",
