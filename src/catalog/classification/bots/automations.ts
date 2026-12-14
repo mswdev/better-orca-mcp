@@ -92,13 +92,6 @@ const WEBHOOKS_LIST_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `webhooks show` calls only read: which webhook. */
-const WEBHOOKS_SHOW_RULE: ArgumentRule = {
-  plainFlags: [{ name: "hook", reason: HOOK_REASON }],
-  otherFlags: [],
-  otherwise: "write",
-};
-
 /**
  * Which `automations edit` calls stay `exec`: every flag but `--on`. `--on` replaces the automation's
  * event triggers, and a list without its current webhook drops that webhook's address for good, as
@@ -351,9 +344,10 @@ export const AUTOMATIONS_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/webhooks.ts:11; src/cli/webhooks/webhooks.ts",
     argumentRule: WEBHOOKS_LIST_RULE,
   }),
-  entry("cli:webhooks show", "read", {
-    reason: "Hidden: shows a webhook and its last call (webhooks.card).",
-    source: "src/cli/specs/webhooks.ts:19; src/cli/webhooks/webhooks.ts",
-    argumentRule: WEBHOOKS_SHOW_RULE,
+  entry("cli:webhooks show", "write", {
+    reason:
+      "Hidden: shows a webhook and its last call (webhooks.card), and saves the cloud's view of the hook (its state, epoch, automation and bot) into this host's webhook ledger whenever it is news; the ledger's state decides whether a pausing hook stays in the host's next hello to the cloud.",
+    source:
+      "src/cli/specs/webhooks.ts:19; src/cli/webhooks/webhooks.ts:135-138; src/main/runtime/rpc/methods/webhooks.ts:40-46; src/main/webhooks/webhook-host-service.ts:164-168,262-267; src/main/webhooks/webhook-hooks.ts:168-177; src/main/webhooks/webhook-host-ledger.ts:137-160",
   }),
 ];

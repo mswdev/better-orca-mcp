@@ -68,13 +68,6 @@ const BOT_ITEM_SHOW_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `bot work list` calls only read: which bot. */
-const BOT_WORK_LIST_RULE: ArgumentRule = {
-  plainFlags: [{ name: "bot", reason: BOT_SELECTOR_REASON }],
-  otherFlags: [],
-  otherwise: "write",
-};
-
 /** Classification of `orca bot`, one row per command path and alias. */
 export const BOT_ROWS: readonly ClassificationEntry[] = [
   entry("cli:bot chats", "read", {
@@ -126,10 +119,11 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
       "Records setup answers such as the account kind and project id (bots.googleSetup.write).",
     source: "src/cli/specs/bot-google-setup.ts:59; src/cli/bots/bot-google-setup.ts",
   }),
-  entry("cli:bot google-setup show", "read", {
-    reason: "Shows the bot's Google setup progress (bots.googleSetup.read).",
-    source: "src/cli/specs/bot-google-setup.ts:11; src/cli/bots/bot-google-setup.ts",
-    argumentRule: BOT_NO_FLAGS_RULE,
+  entry("cli:bot google-setup show", "write", {
+    reason:
+      "Shows the bot's Google setup progress (bots.googleSetup.read), and first records on the setup run the steps the user finished outside Orca; when nothing else is left it marks the run done and writes the setup cards into the bot's chat.",
+    source:
+      "src/cli/specs/bot-google-setup.ts:11; src/cli/bots/bot-google-setup.ts:123-125; src/main/runtime/rpc/methods/bots-google-setup.ts:216-223,139-142; src/main/google/google-setup-finished-outside.ts:68-77,81-100",
   }),
   entry("cli:bot google-setup start", "write", {
     reason: "Starts or resumes the bot's Google setup record (bots.googleSetup.write).",
@@ -250,11 +244,10 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
       "Hidden: forgets a conversation's work so the next request starts a new worker (bots.work.forget).",
     source: "src/cli/specs/bot.ts:241; src/cli/bots/bot-work.ts",
   }),
-  entry("cli:bot work list", "read", {
+  entry("cli:bot work list", "write", {
     reason:
-      "Hidden: lists the workers a bot started (bots.work.list). Listing marks closed the rows whose worker or workspace is proven gone, as every bot turn's own check does; no caller value chooses them.",
+      "Hidden: lists the workers a bot started (bots.work.list), and closes in the bot's work store every row whose worker or workspace it finds gone, as every bot turn's own check does; no caller value chooses them.",
     source:
-      "src/cli/specs/bot.ts:233; src/cli/bots/bot-work.ts; src/main/bots/bot-work-record.ts:101-113,137-211; src/main/bots/bot-work-row-read.ts:25-41,221-252; src/main/bots/bot-work-store.ts:198-220",
-    argumentRule: BOT_WORK_LIST_RULE,
+      "src/cli/specs/bot.ts:233; src/cli/bots/bot-work.ts:36; src/main/runtime/rpc/methods/bots-work.ts:33-41; src/main/bots/bot-work-record.ts:88-97,137-150; src/main/bots/bot-work-row-read.ts:221-252; src/main/bots/bot-work-store.ts:198-220",
   }),
 ];
