@@ -55,6 +55,7 @@ import { RPC_COMPUTER_ROWS } from "./rpc-classification/devices/computer.js";
 import { RPC_EMULATOR_ROWS } from "./rpc-classification/devices/emulator.js";
 import { RPC_CLIPBOARD_ROWS } from "./rpc-classification/files/clipboard.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
+import { RPC_MARKDOWN_TAB_ROWS } from "./rpc-classification/files/markdown-tabs.js";
 import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_HOST_ROWS } from "./rpc-classification/host/host-capabilities.js";
 import { RPC_MANAGED_SERVER_ROWS } from "./rpc-classification/host/managed-server.js";
@@ -221,6 +222,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "devices/emulator", rows: RPC_EMULATOR_ROWS },
   { name: "files/clipboard", rows: RPC_CLIPBOARD_ROWS },
   { name: "files/files", rows: RPC_FILES_ROWS },
+  { name: "files/markdown-tabs", rows: RPC_MARKDOWN_TAB_ROWS },
   { name: "google/google", rows: RPC_GOOGLE_ROWS },
   { name: "host/host-capabilities", rows: RPC_HOST_ROWS },
   { name: "host/managed-server", rows: RPC_MANAGED_SERVER_ROWS },

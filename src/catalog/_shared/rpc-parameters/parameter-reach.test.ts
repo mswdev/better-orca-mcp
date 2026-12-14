@@ -570,6 +570,7 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "linear.listProjectIssues": ["force"],
   "linear.listProjects": ["force"],
   "linear.mcpListIssues": ["orderBy", "includeArchived"],
+  "markdown.readTab": ["notifyClients", "navigation", "intent"],
   "notifications.getMissedSince": ["includeDesktopSuppressed"],
   "notifications.subscribe": ["includeDesktopSuppressed"],
   "orchestration.dispatchShow": ["preamble", "devMode"],
