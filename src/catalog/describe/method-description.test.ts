@@ -5,7 +5,6 @@ import type { BackendRequest } from "../../backend/request.js";
 import { parseTargetName } from "../../fleet/target.js";
 import { RPC_REFUSED_METHODS } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
-import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
 import {
   describeMethod,
   describeUnclassifiedRefusals,
@@ -42,12 +41,12 @@ describe("describeMethod", () => {
     expect(describeMethod("git.diff")?.curated).toBe(false);
   });
 
-  it("reports a pending runtime method as unclassified", () => {
-    const pending = PENDING_RPC_METHODS[0] ?? "";
+  it("reports a method the table does not classify as unclassified", () => {
+    const sources = { ...CHECKED_IN_SOURCES, table: [] };
 
-    const description = describeMethod(pending);
+    const description = describeMethod("git.diff", sources);
 
-    expect(description?.method?.name).toBe(pending);
+    expect(description?.method?.name).toBe("git.diff");
     expect(description?.operationClass).toBeUndefined();
   });
 
@@ -94,7 +93,9 @@ describe("a runtime method's handling", () => {
   });
 
   it("says what is refused while a method has no class", () => {
-    const pending = describeMethod(PENDING_RPC_METHODS[0] ?? "")?.backend.refusedArguments.join(
+    const unclassifiedSources = { ...CHECKED_IN_SOURCES, table: [] };
+
+    const pending = describeMethod("git.diff", unclassifiedSources)?.backend.refusedArguments.join(
       " ",
     );
     const classified = describeMethod("git.diff")?.backend.refusedArguments.join(" ");

@@ -8,6 +8,7 @@ import {
   readJsonResource,
 } from "../../test-support/gate/resource-client.js";
 import {
+  methodGroup,
   ORCA_RPC_CATALOG_RESOURCE,
   ORCA_RPC_CATALOG_RESOURCE_URI,
 } from "./orca-rpc-catalog-resource.js";
@@ -52,7 +53,7 @@ describe("orca://catalog/rpc", () => {
         .sort(),
     );
     expect(groups.read).toContain("git.diff");
-    expect(groups.unclassified).toHaveLength(PENDING_RPC_METHODS.length);
+    expect(groups.unclassified ?? []).toHaveLength(PENDING_RPC_METHODS.length);
     expect(Object.keys(groups)).toEqual(
       ["read", "message", "write", "exec", "destructive", "admin", "self", "unclassified"].filter(
         (group) => groups[group] !== undefined,
@@ -67,5 +68,12 @@ describe("orca://catalog/rpc", () => {
 
     expect(body.omittedCount).toBeGreaterThan(0);
     expect(namesIn(body).length + Number(body.omittedCount)).toBe(getRpcCatalog().methods.length);
+  });
+});
+
+describe("methodGroup", () => {
+  it("lists a method under its class, or as unclassified when it has none", () => {
+    expect(methodGroup("read")).toBe("read");
+    expect(methodGroup(null)).toBe("unclassified");
   });
 });

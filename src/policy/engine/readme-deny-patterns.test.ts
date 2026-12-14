@@ -73,13 +73,15 @@ describe("the README's deny patterns", () => {
     expect(idle).toEqual([]);
   });
 
-  it("state the number of methods with no class, and of all methods, at the pin", () => {
-    const pending = PENDING_RPC_METHODS.length;
+  it("state that every runtime method at the pin has a class, and what a later release's get", () => {
     const total = getRpcCatalog().methods.length.toLocaleString("en-US");
 
+    expect(PENDING_RPC_METHODS).toEqual([]);
     expect(README).toContain(
-      `**${pending} of the ${total} methods at the pinned release have no class yet.**`,
+      `**Every one of the ${total} runtime methods at the pinned release has a class.**`,
     );
-    expect(README).toContain(`including the ${pending} with no class yet`);
+    expect(README).toContain(
+      "A method a later Orca release adds has none until this server gives it one, so it runs only at the `full` tier over stdio and not at all over HTTP.",
+    );
   });
 });

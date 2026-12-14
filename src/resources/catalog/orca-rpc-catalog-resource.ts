@@ -6,7 +6,7 @@
  * Orca: the catalog is built into the server.
  */
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
-import { OPERATION_CLASSES } from "../../catalog/operation.js";
+import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
 import { findCommands, toCommandListing } from "../../catalog/search/command-search.js";
 import { defineResource, type ResourceRead } from "../_shared/define-resource.js";
 import { fitItems } from "../_shared/fit-items.js";
@@ -50,6 +50,18 @@ export const ORCA_RPC_CATALOG_RESOURCE = defineResource({
   read: readMethods,
 });
 
+/**
+ * The group a method is listed under: its class, or `unclassified` when it has none. Every method
+ * has a class at the pinned release, so the group appears only while a newer pin's methods wait for
+ * theirs.
+ *
+ * @param operationClass - The method's class, or null when it has none.
+ * @returns The group's name.
+ */
+export function methodGroup(operationClass: OperationClass | null): string {
+  return operationClass ?? UNCLASSIFIED;
+}
+
 /** Lists the catalog's runtime method names by class, as many as fit. */
 async function readMethods({ dependencies }: ResourceRead): Promise<Record<string, unknown>> {
   const items = findCommands(undefined, { includeMethods: true })
@@ -57,7 +69,7 @@ async function readMethods({ dependencies }: ResourceRead): Promise<Record<strin
     .map(toCommandListing)
     .map((listing) => ({
       name: listing.operation.slice(RPC_PREFIX.length),
-      group: listing.operationClass ?? UNCLASSIFIED,
+      group: methodGroup(listing.operationClass),
     }))
     .sort((left, right) => GROUP_ORDER.indexOf(left.group) - GROUP_ORDER.indexOf(right.group));
   // Both catalogs are generated from the one pinned release.

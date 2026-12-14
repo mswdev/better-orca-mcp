@@ -50,6 +50,7 @@ import { RPC_CONNECTOR_ROWS } from "./rpc-classification/bots/connector.js";
 import { RPC_WEBHOOKS_ROWS } from "./rpc-classification/bots/webhooks.js";
 import { RPC_DESKTOP_BROWSER_BRIDGE_ROWS } from "./rpc-classification/browser/desktop-browser-bridge.js";
 import { RPC_BROWSER_HOSTING_ROWS } from "./rpc-classification/browser/hosting.js";
+import { RPC_LINK_PREVIEW_ROWS } from "./rpc-classification/browser/link-preview.js";
 import { RPC_BROWSER_PAGE_ROWS } from "./rpc-classification/browser/pages.js";
 import { RPC_COMPUTER_ROWS } from "./rpc-classification/devices/computer.js";
 import { RPC_DESKTOP_WINDOW_ROWS } from "./rpc-classification/devices/desktop-window.js";
@@ -219,6 +220,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "bots/webhooks", rows: RPC_WEBHOOKS_ROWS },
   { name: "browser/desktop-browser-bridge", rows: RPC_DESKTOP_BROWSER_BRIDGE_ROWS },
   { name: "browser/hosting", rows: RPC_BROWSER_HOSTING_ROWS },
+  { name: "browser/link-preview", rows: RPC_LINK_PREVIEW_ROWS },
   { name: "browser/pages", rows: RPC_BROWSER_PAGE_ROWS },
   { name: "devices/computer", rows: RPC_COMPUTER_ROWS },
   { name: "devices/desktop-window", rows: RPC_DESKTOP_WINDOW_ROWS },

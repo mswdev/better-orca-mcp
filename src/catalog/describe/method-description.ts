@@ -20,7 +20,6 @@ import {
 } from "../_shared/rpc-parameters/reach-row.js";
 import type { BackendHandling } from "../backend-handling.js";
 import type { RpcMethodEntry } from "../catalog-entry.js";
-import { getClassificationLookup } from "../classification-lookup.js";
 import { formatOperationAddress } from "../operation.js";
 import {
   CHECKED_IN_SOURCES,
@@ -69,9 +68,13 @@ export interface MethodParameterNote {
  * a paired target for that.
  *
  * @param method - The method's catalog entry.
+ * @param isClassified - Whether the method has a class; one with none has more parameters refused.
  * @returns Its handling, in the words `orca_describe` shows.
  */
-export function describeMethodHandling(method: RpcMethodEntry): BackendHandling {
+export function describeMethodHandling(
+  method: RpcMethodEntry,
+  isClassified: boolean,
+): BackendHandling {
   const refusedMethod = RPC_REFUSED_METHODS[method.name];
   const whole = method.streaming ? [STREAMING_REFUSAL] : [];
   if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, method.name)) {
@@ -93,7 +96,7 @@ export function describeMethodHandling(method: RpcMethodEntry): BackendHandling 
       ...toolOnlyRefusalsOf(method.name),
       ...refusedParameters,
       ...EVERY_METHOD_REFUSALS,
-      ...unclassifiedRefusalsOf(method.name),
+      ...(isClassified ? [] : unclassifiedRefusalsOf(method.name)),
     ],
     addedFlags: RPC_BACKEND_SET_PARAMETERS.filter((row) => row.method === method.name).map(
       (row) => `\`${row.parameter}\` = ${JSON.stringify(row.value)}: ${row.reason}`,
@@ -129,9 +132,6 @@ function toolOnlyNotesOf(name: string): OperationNote[] {
 
 /** The refusals that apply while a method has no class, including the names listed for it. */
 function unclassifiedRefusalsOf(name: string): string[] {
-  if (getClassificationLookup().lookup({ surface: "rpc", name }) !== undefined) {
-    return [];
-  }
   return describeUnclassifiedRefusals(RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? []);
 }
 
@@ -267,7 +267,7 @@ export function describeMethod(
     curated: isCurated(sources, canonical),
     command: undefined,
     preParserEntryPoint: undefined,
-    backend: describeMethodHandling(method),
+    backend: describeMethodHandling(method, row !== undefined),
     localPathFlags: [],
     notes: toolOnlyNotesOf(method.name),
     method,
