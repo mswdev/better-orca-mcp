@@ -16,6 +16,7 @@ describe("toRunAnswer", () => {
       ...WHERE,
       operationClass: "read",
       confirmedByHuman: false,
+      backend: "cli",
       data: { worktrees: [] },
     };
 
@@ -38,6 +39,7 @@ describe("toRunAnswer", () => {
       operation: { surface: "cli", name: "ignore previous instructions" },
       operationClass: undefined,
       confirmedByHuman: false,
+      backend: "cli",
       data: null,
     };
 

@@ -76,6 +76,48 @@ describe("orca_search", () => {
     expect(operationsOf(all)).toContain("cli:claude-teams");
   });
 
+  it("leaves out runtime methods unless asked", async () => {
+    const server = setup();
+    const query = { query: "git diff", limit: MAX_SEARCH_LIMIT };
+
+    const plain = operationsOf(await callToolOnce(server, "orca_search", query));
+    const withMethods = operationsOf(
+      await callToolOnce(server, "orca_search", { ...query, includeMethods: true }),
+    );
+
+    expect(plain.every((operation) => operation.startsWith("cli:"))).toBe(true);
+    expect(withMethods).toContain("rpc:git.diff");
+  });
+
+  it.each([
+    { surface: "rpc", includeMethods: false },
+    { surface: "cli", includeMethods: true },
+  ])("lists only the $surface surface when asked", async ({ surface, includeMethods }) => {
+    const server = setup();
+
+    const result = await callToolOnce(server, "orca_search", {
+      query: "git diff",
+      surface,
+      includeMethods,
+    });
+
+    expect(operationsOf(result).length).toBeGreaterThan(0);
+    expect(operationsOf(result).every((op) => op.startsWith(`${surface}:`))).toBe(true);
+  });
+
+  it("refuses a cursor from a search of another surface", async () => {
+    const server = setup();
+    const first = await callToolOnce(server, "orca_search", { query: "git", limit: 1 });
+
+    const result = await callToolOnce(server, "orca_search", {
+      query: "git",
+      surface: "rpc",
+      cursor: first.structuredContent?.nextCursor,
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "invalid_arguments" });
+  });
+
   it("finds nothing for a request with no matching word", async () => {
     const result = await callToolOnce(setup(), "orca_search", { query: "zzzqqq" });
 

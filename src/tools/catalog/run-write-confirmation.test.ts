@@ -14,7 +14,7 @@ import {
   type ReceivedToolResult,
   type ToolClient,
 } from "../../test-support/gate/tool-client.js";
-import { MAX_PROMPT_VALUE_LENGTH } from "./human-confirmation.js";
+import { MAX_PROMPT_PARAMETERS_LENGTH, MAX_PROMPT_VALUE_LENGTH } from "./human-confirmation.js";
 import { ORCA_RUN_WRITE_TOOL, TOO_LONG_TO_SHOW } from "./orca-run-write.js";
 
 /**
@@ -166,6 +166,36 @@ describe.each(ERAS)("orca_run_write confirmation, %s client", (era) => {
 
     expect(errorOf(result)).toMatchObject({
       code: "policy_denied",
+      reason: "confirmation_unavailable",
+      message: TOO_LONG_TO_SHOW,
+    });
+    expect(world.prompts).toEqual([]);
+    expect(world.backend.requests).toEqual([]);
+  });
+
+  it("asks about a runtime method's call with its canonical parameters, and runs it as approved", async () => {
+    const world = await connect(era, ACCEPT);
+    const params = { worktree: "id:wt-1", force: true };
+
+    const result = await runWrite(world, { target: "local", operation: "rpc:worktree.rm", params });
+
+    expect(world.prompts).toHaveLength(1);
+    expect(world.prompts[0]).toContain('Parameters: {"force":true,"worktree":"id:wt-1"}');
+    expect(result.structuredContent).toMatchObject({ confirmedByHuman: true, backend: "native" });
+    expect(world.backend.requests[0]?.args).toEqual({ kind: "rpc", params });
+  });
+
+  it("never asks about parameters a prompt cannot show in full, and does not run them", async () => {
+    const world = await connect(era, ACCEPT);
+    const worktree = "w".repeat(MAX_PROMPT_PARAMETERS_LENGTH);
+
+    const result = await runWrite(world, {
+      target: "local",
+      operation: "rpc:worktree.rm",
+      params: { worktree },
+    });
+
+    expect(errorOf(result)).toMatchObject({
       reason: "confirmation_unavailable",
       message: TOO_LONG_TO_SHOW,
     });

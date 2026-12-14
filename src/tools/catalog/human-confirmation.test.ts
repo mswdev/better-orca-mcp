@@ -1,11 +1,17 @@
+import type { ServerContext } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
 import type { ConfirmationPrompt } from "../../policy/confirmation.js";
+import { ConfirmationTickets } from "./confirmation-tickets.js";
 import {
   type ConfirmationCall,
+  canonicalJson,
   confirmationSubject,
+  confirmThroughClient,
   MAX_PROMPT_ARGUMENTS,
+  MAX_PROMPT_PARAMETERS_DEPTH,
+  MAX_PROMPT_PARAMETERS_LENGTH,
   MAX_PROMPT_VALUE_LENGTH,
   promptMessage,
 } from "./human-confirmation.js";
@@ -16,6 +22,17 @@ const PROMPT: ConfirmationPrompt = {
   operationClass: "destructive",
   summary: "Run the destructive operation cli:worktree rm on target local",
 };
+
+const RPC_PROMPT: ConfirmationPrompt = {
+  target: parseTargetName("local"),
+  operation: parseOperationAddress("rpc:worktree.rm"),
+  operationClass: "destructive",
+  summary: "Run the destructive operation rpc:worktree.rm on target local",
+};
+/** The ticket codec reads no context. */
+const CONTEXT = {} as ServerContext;
+/** A person's accepted confirmation form. */
+const ACCEPTED = { confirm: { action: "accept", content: { confirm: true } } };
 
 /** A call with the arguments given. */
 function callWith(rest: Partial<ConfirmationCall> = {}): ConfirmationCall {
@@ -155,3 +172,110 @@ describe("confirmationSubject", () => {
     );
   });
 });
+
+describe("canonicalJson", () => {
+  it("sorts keys at every depth and keeps lists in order", () => {
+    const value = { b: [{ d: 1, c: null }, "x"], a: { z: true, y: "é\n" } };
+
+    expect(canonicalJson(value)).toBe('{"a":{"y":"é\\n","z":true},"b":[{"c":null,"d":1},"x"]}');
+  });
+
+  it("keeps a __proto__ key as a key, and leaves out undefined as JSON does", () => {
+    const value = JSON.parse('{"__proto__": {"x": 1}}') as Record<string, unknown>;
+
+    expect(canonicalJson({ ...value, gone: undefined })).toBe('{"__proto__":{"x":1}}');
+    expect(canonicalJson([undefined])).toBe("[null]");
+    expect(canonicalJson(undefined)).toBe("null");
+  });
+});
+
+describe("the prompt for a runtime method", () => {
+  it("shows the parameters as canonical JSON, escaped like arguments", () => {
+    const call = callWith({ params: { worktree: "id:w\u202e", force: true } });
+
+    const lines = promptMessage(call, RPC_PROMPT)?.split("\n");
+
+    expect(lines).toEqual([
+      "An MCP client asks to run a destructive Orca runtime method. Allow it?",
+      "Command: rpc:worktree.rm",
+      "Target: local",
+      "Class: destructive",
+      'Parameters: {"force":true,"worktree":"id:w\\u202e"}',
+    ]);
+  });
+
+  it("hides a secret parameter's value and says so", () => {
+    const prompt = {
+      ...RPC_PROMPT,
+      operation: parseOperationAddress("rpc:browser.setCredentials"),
+    };
+    const call = callWith({ params: { user: "u", pass: "fake-sentinel-pass" } });
+
+    const message = promptMessage(call, prompt);
+
+    expect(message).not.toContain("fake-sentinel-pass");
+    expect(message?.split("\n").at(-1)).toBe(
+      "Some values that look like secrets are hidden above.",
+    );
+  });
+
+  it("shows parameters at the length and depth bounds, and refuses to ask past them", () => {
+    const longest = { a: "x".repeat(MAX_PROMPT_PARAMETERS_LENGTH - '{"a":""}'.length) };
+    const deepest = nested(MAX_PROMPT_PARAMETERS_DEPTH);
+
+    expect(promptMessage(callWith({ params: longest }), RPC_PROMPT)).toBeDefined();
+    expect(promptMessage(callWith({ params: { a: `${longest.a}x` } }), RPC_PROMPT)).toBeUndefined();
+    expect(promptMessage(callWith({ params: deepest }), RPC_PROMPT)).toBeDefined();
+    expect(
+      promptMessage(callWith({ params: nested(MAX_PROMPT_PARAMETERS_DEPTH + 1) }), RPC_PROMPT),
+    ).toBeUndefined();
+  });
+});
+
+describe("a confirmation of a runtime method's call", () => {
+  it("is the same whatever order the keys were given in, at any depth", () => {
+    const first = callWith({ params: { a: { c: 1, d: 2 }, b: 1 } });
+    const second = callWith({ params: { b: 1, a: { d: 2, c: 1 } } });
+
+    expect(confirmationSubject(first, RPC_PROMPT)).toBe(confirmationSubject(second, RPC_PROMPT));
+  });
+
+  it("answers a fresh prompt, never the approval, when a nested value changed", async () => {
+    const tickets = new ConfirmationTickets();
+    const approved = callWith({ params: { worktree: "w", options: { force: false } } });
+    const changed = callWith({ params: { worktree: "w", options: { force: true } } });
+    const asked = confirmThroughClient(approved, inputOf(), tickets);
+    await asked.confirm(RPC_PROMPT);
+    const requestState = asked.pendingRequest()?.result.requestState;
+
+    const same = await confirmThroughClient(approved, inputOf(requestState), tickets).confirm(
+      RPC_PROMPT,
+    );
+    const retried = confirmThroughClient(changed, inputOf(requestState), tickets);
+    const answer = await retried.confirm(RPC_PROMPT);
+
+    expect(requestState).toEqual(expect.any(String));
+    expect(same).toBe("confirmed");
+    expect(answer).toBe("pending");
+    expect(retried.pendingRequest()).toBeDefined();
+  });
+});
+
+/** What a prompting client sent: an accepted answer under a ticket, or nothing yet. */
+function inputOf(requestState?: string) {
+  return {
+    canElicit: true,
+    responses: requestState === undefined ? undefined : ACCEPTED,
+    requestState,
+    context: CONTEXT,
+  };
+}
+
+/** Parameters whose deepest value, a string, lies `depth` levels inside them. */
+function nested(depth: number): Record<string, unknown> {
+  let value: unknown = "x";
+  for (let level = 0; level < depth; level += 1) {
+    value = { a: value };
+  }
+  return value as Record<string, unknown>;
+}

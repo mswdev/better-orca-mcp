@@ -147,8 +147,47 @@ describe("orca_run_read", () => {
       operation: "cli:agent list",
       operationClass: "read",
       confirmedByHuman: false,
+      backend: "cli",
       untrusted: { agents: [] },
     });
+  });
+
+  it("runs a runtime method with its parameters at observe over HTTP, served by native", async () => {
+    const world = buildWorld(() => ({ files: [] }));
+
+    const result = await callToolOnce(setupFor(world, "observe", "http"), "orca_run_read", {
+      target: "paired",
+      operation: "rpc:git.diff",
+      params: { worktree: "id:wt-1", filePath: "a.ts", staged: false },
+    });
+
+    expect(result.structuredContent).toEqual({
+      target: "paired",
+      operation: "rpc:git.diff",
+      operationClass: "read",
+      confirmedByHuman: false,
+      backend: "native",
+      untrusted: { files: [] },
+    });
+    expect(world.backend.requests[0]?.args).toEqual({
+      kind: "rpc",
+      params: { worktree: "id:wt-1", filePath: "a.ts", staged: false },
+    });
+  });
+
+  it("keeps a __proto__ parameter as the key it is, so the gate refuses it as undeclared", async () => {
+    const world = buildWorld();
+    const params = JSON.parse('{"worktree": "id:wt-1", "__proto__": {"x": 1}}');
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "rpc:git.status",
+      params,
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "policy_denied", reason: "arguments_refused" });
+    expect(String(errorOf(result).message)).toContain("__proto__");
+    expect(world.backend.requests).toEqual([]);
   });
 
   it("refuses a read command whose arguments raise its class, and points to orca_run_write", async () => {
@@ -249,16 +288,36 @@ describe("the run tools' refusals", () => {
     expect(String(errorOf(result).message)).not.toContain("orca_search");
   });
 
-  it("refuses an rpc: operation as not supported, without the gate", async () => {
+  it.each([
+    { name: "params on a cli: command", operation: "cli:agent list", extra: { params: {} } },
+    { name: "flags on an rpc: method", operation: "rpc:git.diff", extra: { flags: { a: "b" } } },
+  ])("refuses $name before the gate", async ({ operation, extra }) => {
     const world = buildWorld();
 
     const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
       target: "local",
-      operation: "rpc:git.diff",
+      operation,
+      ...extra,
     });
 
-    expect(errorOf(result)).toMatchObject({ code: "not_supported" });
-    expect(String(errorOf(result).message)).toContain("native backend");
+    expect(errorOf(result)).toMatchObject({ code: "invalid_arguments" });
+    expect(world.events).toEqual([]);
+  });
+
+  it.each([
+    { name: "a list", params: [] },
+    { name: "a string", params: "x" },
+    { name: "a name too long", params: { ["n".repeat(129)]: 1 } },
+  ])("refuses params that are $name", async ({ params }) => {
+    const world = buildWorld();
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "rpc:git.diff",
+      params,
+    });
+
+    expect(result.isError).toBe(true);
     expect(world.events).toEqual([]);
   });
 

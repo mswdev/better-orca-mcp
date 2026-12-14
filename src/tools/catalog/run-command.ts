@@ -1,11 +1,12 @@
 /**
  * What `orca_run_read` and `orca_run_write` share: their arguments, their output, and one call to
- * any catalogued CLI command through the policy gate (`callCatalogOperation`). Everything that
- * keeps such a call safe is decided by the gate and the backend; this module shapes the call,
- * bounds the answer and words the errors.
+ * any catalogued CLI command or runtime method through the policy gate (`callCatalogOperation`).
+ * Everything that keeps such a call safe is decided by the gate and the backends; this module
+ * shapes the call, bounds the answer and words the errors.
  */
 import { z } from "zod";
-import type { CliFlags } from "../../backend/request.js";
+import type { CliFlags, RpcArgs } from "../../backend/request.js";
+import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { isBackendOwnedFlag, TARGET_SELECTION_FLAG_NAMES } from "../../catalog/backend-handling.js";
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
@@ -39,6 +40,8 @@ const MAX_FLAG_NAME_LENGTH = 64;
 const SURFACE_PREFIX_LENGTH = "cli:".length;
 /** The longest operation address accepted. */
 const MAX_OPERATION_ADDRESS_LENGTH = SURFACE_PREFIX_LENGTH + MAX_OPERATION_NAME_LENGTH;
+/** The longest top-level parameter name accepted; the longest at the pinned release is far shorter. */
+const MAX_PARAMETER_NAME_LENGTH = 128;
 /** A flag name as the CLI backend accepts it: lowercase letters, digits and `-`. */
 const FLAG_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 /** What the CLI would read as a flag rather than a positional. */
@@ -64,6 +67,24 @@ export function isCallerFlagName(command: string, flag: string): boolean {
 /** One argument value. */
 const ArgumentValueSchema = z.string().max(MAX_ARGUMENT_LENGTH);
 
+/**
+ * A runtime method's parameters: one JSON object, kept exactly as the client sent it. A record
+ * schema would copy it and drop a key such as `__proto__` without a word; kept whole, every key
+ * reaches the gate, which refuses any the method does not declare.
+ */
+const ParamsSchema = z
+  .unknown()
+  .refine(isParamsObject, { message: "params must be one JSON object." })
+  .meta({ type: "object" });
+
+/** True for a JSON object whose top-level names are not too long. */
+function isParamsObject(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return Object.keys(value).every((name) => name.length <= MAX_PARAMETER_NAME_LENGTH);
+}
+
 /** The arguments both run tools take. */
 export const RunInputSchema = z.strictObject({
   target: z
@@ -75,7 +96,9 @@ export const RunInputSchema = z.strictObject({
     .string()
     .min(1)
     .max(MAX_OPERATION_ADDRESS_LENGTH)
-    .describe('The command, as orca_search names it, for example "cli:worktree list".'),
+    .describe(
+      'The command or runtime method, as orca_search names it, for example "cli:worktree list" or "rpc:git.diff".',
+    ),
   positionals: z
     .array(
       ArgumentValueSchema.refine((value) => !value.startsWith(FLAG_PREFIX), {
@@ -83,8 +106,8 @@ export const RunInputSchema = z.strictObject({
       }),
     )
     .max(MAX_POSITIONALS)
-    .default([])
-    .describe("Positional arguments, in order, as orca_describe lists them."),
+    .optional()
+    .describe("A cli: command's positional arguments, in order, as orca_describe lists them."),
   flags: z
     .record(
       z.string().max(MAX_FLAG_NAME_LENGTH).regex(FLAG_NAME_PATTERN),
@@ -97,10 +120,13 @@ export const RunInputSchema = z.strictObject({
     .refine((flags) => Object.keys(flags).length <= MAX_FLAGS, {
       message: `At most ${MAX_FLAGS} flags.`,
     })
-    .default({})
+    .optional()
     .describe(
-      'Flags by name without dashes: true for a switch, a string for a value, an array for a repeated flag. Example: { "limit": "10" }.',
+      'A cli: command\'s flags by name without dashes: true for a switch, a string for a value, an array for a repeated flag. Example: { "limit": "10" }.',
     ),
+  params: ParamsSchema.optional().describe(
+    'An rpc: method\'s parameters, one JSON object, as orca_describe lists them. Example: { "worktree": "id:..." }. Never with positionals or flags.',
+  ),
 });
 
 /** The arguments both run tools take. */
@@ -115,6 +141,11 @@ export const RunOutputSchema = z.object({
     .nullable()
     .describe("The class the policy gate applied to this call; null for an unclassified command."),
   confirmedByHuman: z.boolean().describe("True when a person confirmed the call in the client."),
+  backend: z
+    .enum(["cli", "native"])
+    .describe(
+      "How the server reached Orca: its CLI (cli: commands) or its runtime protocol (rpc: methods).",
+    ),
   untrusted: z
     .unknown()
     .describe(
@@ -163,8 +194,7 @@ export async function runCommand(call: ToolCall<RunInput>, policy: RunPolicy): P
   const outcome = await callCatalogOperation(call.caller, {
     target,
     operation,
-    positionals: input.positionals,
-    flags: input.flags as CliFlags,
+    ...argumentsOf(input),
     ...policy,
   });
   if (outcome.status !== "succeeded") {
@@ -175,11 +205,26 @@ export async function runCommand(call: ToolCall<RunInput>, policy: RunPolicy): P
     operation: formatOperationAddress(outcome.operation),
     operationClass: outcome.operationClass ?? null,
     confirmedByHuman: outcome.confirmedByHuman,
+    backend: outcome.backend,
     untrusted: outcome.data,
   };
   return {
     status: "succeeded",
     output: boundOutput(output, dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES),
+  };
+}
+
+/** The arguments the client gave, each only when given, so a mix of surfaces is refused. */
+function argumentsOf(input: RunInput): {
+  positionals?: readonly string[];
+  flags?: CliFlags;
+  params?: RpcArgs["params"];
+} {
+  return {
+    ...(input.positionals === undefined ? {} : { positionals: input.positionals }),
+    ...(input.flags === undefined ? {} : { flags: input.flags as CliFlags }),
+    // The schema let through only a JSON object.
+    ...(input.params === undefined ? {} : { params: input.params as RpcArgs["params"] }),
   };
 }
 
@@ -196,7 +241,8 @@ export function parseOperationInput(value: string): OperationAddress {
   } catch {
     throw new ToolError({
       code: "invalid_arguments",
-      message: 'Invalid operation: expected "cli:<command words>", as orca_search names it.',
+      message:
+        'Invalid operation: expected "cli:<command words>" or "rpc:<method>", as orca_search names it.',
       retryable: false,
     });
   }
@@ -246,7 +292,7 @@ export interface RefusalHints {
   readonly classLimit?: string;
 }
 
-/** Added when the command is not in the catalog at the pinned release. */
+/** Added when the command or method is not in the catalog at the pinned release. */
 const SEARCH_HINT = "Call orca_search to find the command, and orca_describe for its arguments.";
 
 /**
@@ -272,10 +318,10 @@ export function runRefusalError(
   return new ToolError({ ...error.details, message: [error.details.message, ...extra].join(" ") });
 }
 
-/** True for a CLI command the catalog has neither as a command nor as an alias. */
+/** True for a CLI command the catalog has neither as a command nor as an alias, or a method it lacks. */
 function isUncatalogued(operation: OperationAddress): boolean {
-  if (operation.surface !== "cli") {
-    return false;
+  if (operation.surface === "rpc") {
+    return getRpcCatalog().findMethod(operation.name) === undefined;
   }
   const catalog = getCliCatalog();
   return (

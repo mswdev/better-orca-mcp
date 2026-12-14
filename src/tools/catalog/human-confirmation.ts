@@ -20,7 +20,9 @@ import type {
   ConfirmationPrompt,
   ConfirmFn,
 } from "../../policy/confirmation.js";
-import { redactText } from "../../redaction.js";
+import { findCallSecrets } from "../../policy/engine/rpc-check.js";
+import { nestsDeeperThan } from "../../policy/engine/rpc-parameter-walk.js";
+import { redactLiteralValues, redactText } from "../../redaction.js";
 import { type ClientInput, ClientInputRequest } from "../_shared/client-input.js";
 import { ConfirmationTickets } from "./confirmation-tickets.js";
 
@@ -30,6 +32,13 @@ export const CONFIRMATION_INPUT_KEY = "confirm";
 export const MAX_PROMPT_ARGUMENTS = 24;
 /** The longest argument value a prompt shows; a call with a longer one is never put to the person. */
 export const MAX_PROMPT_VALUE_LENGTH = 512;
+/**
+ * The longest canonical JSON of a runtime method's parameters a prompt shows; a call with longer
+ * parameters is never put to the person.
+ */
+export const MAX_PROMPT_PARAMETERS_LENGTH = 4096;
+/** The deepest parameters a prompt shows; deeper ones are never put to the person. */
+export const MAX_PROMPT_PARAMETERS_DEPTH = 8;
 /**
  * Characters a person cannot see, or that change how what they see reads: controls, format
  * characters (bidirectional marks, embeddings, overrides and isolates, zero-width characters, the
@@ -65,6 +74,8 @@ export interface ConfirmationCall {
   readonly positionals: readonly string[];
   /** Flags by name. */
   readonly flags: CliFlags;
+  /** A runtime method's parameters, when the call is an `rpc:` one. */
+  readonly params?: Readonly<Record<string, unknown>>;
 }
 
 /** A confirm function for the gate, and the prompt it left for the tool to return. */
@@ -135,8 +146,9 @@ async function readAnswer(
 }
 
 /**
- * The digest a ticket names: tool, caller, target, operation, class and every argument. A ticket
- * for one call answers no other, and the ticket holds the digest, never the arguments.
+ * The digest a ticket names: tool, caller, target, operation, class and every argument, a runtime
+ * method's parameters as canonical JSON (keys sorted at every depth). A ticket for one call answers
+ * no other, and the ticket holds the digest, never the arguments.
  *
  * @param call - The call as it will run.
  * @param prompt - What the gate asks to confirm.
@@ -151,6 +163,7 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
     operationClass: prompt.operationClass,
     positionals: call.positionals,
     flags: Object.entries(call.flags).sort(([left], [right]) => left.localeCompare(right)),
+    params: call.params === undefined ? null : canonicalJson(call.params),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -172,19 +185,39 @@ export function promptMessage(
   call: ConfirmationCall,
   prompt: ConfirmationPrompt,
 ): string | undefined {
-  const argumentLines = argumentLinesOf(call);
+  const argumentLines =
+    call.params === undefined ? argumentLinesOf(call) : parameterLinesOf(call.params);
   if (argumentLines === undefined) {
     return undefined;
   }
+  const kind = prompt.operation.surface === "rpc" ? "runtime method" : "command";
   const text = [
-    `An MCP client asks to run a ${prompt.operationClass} Orca command. Allow it?`,
+    `An MCP client asks to run a ${prompt.operationClass} Orca ${kind}. Allow it?`,
     `Command: ${formatOperationAddress(prompt.operation)}`,
     `Target: ${prompt.target}`,
     `Class: ${prompt.operationClass}`,
     ...argumentLines,
   ].join("\n");
-  const redacted = redactText(text);
+  const redacted = redactText(redactLiteralValues(text, secretsShownIn(call, prompt)));
   return redacted === text ? text : `${redacted}\n${HIDDEN_VALUES_LINE}`;
+}
+
+/**
+ * A runtime method's secret parameter values as the prompt writes them: inside canonical JSON,
+ * with invisible characters escaped. A command's arguments have none; the strict redactor alone
+ * reads them.
+ */
+function secretsShownIn(call: ConfirmationCall, prompt: ConfirmationPrompt): string[] {
+  if (call.params === undefined) {
+    return [];
+  }
+  const secrets = findCallSecrets(prompt.operation.name, { kind: "rpc", params: call.params });
+  return secrets.map((secret) => escapeInvisible(JSON.stringify(secret).slice(1, -1)));
+}
+
+/** Text with every invisible character written as its escape. */
+function escapeInvisible(text: string): string {
+  return text.replace(INVISIBLE_CHARACTERS, escapedCodePoint);
 }
 
 /** The argument lines, or undefined when a prompt cannot show every argument in full. */
@@ -200,6 +233,44 @@ function argumentLinesOf(call: ConfirmationCall): string[] | undefined {
   return words.length === 0
     ? ["Arguments: none"]
     : ["Arguments:", ...words.map((word) => `  ${word}`)];
+}
+
+/**
+ * The parameter line: the whole object as canonical JSON, escaped as argument values are.
+ * Undefined when it is longer or deeper than a prompt shows.
+ */
+function parameterLinesOf(params: Readonly<Record<string, unknown>>): string[] | undefined {
+  const text = canonicalJson(params);
+  if (
+    text.length > MAX_PROMPT_PARAMETERS_LENGTH ||
+    nestsDeeperThan(params, MAX_PROMPT_PARAMETERS_DEPTH)
+  ) {
+    return undefined;
+  }
+  return [`Parameters: ${escapeInvisible(text)}`];
+}
+
+/**
+ * A JSON value as canonical JSON: object keys sorted at every depth, no spaces. Built as text, so
+ * keys such as `__proto__` are kept as the keys they are. An `undefined` value in an object is left
+ * out and one in a list is written `null`, as `JSON.stringify` does.
+ *
+ * @param value - A JSON value.
+ * @returns Its canonical text.
+ * @example canonicalJson({ b: 1, a: [true] }) // '{"a":[true],"b":1}'
+ */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
+  }
+  if (typeof value !== "object" || value === null) {
+    return JSON.stringify(value) ?? "null";
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
 }
 
 /** Every flag as the CLI receives it, switches first, each group in name order. */
