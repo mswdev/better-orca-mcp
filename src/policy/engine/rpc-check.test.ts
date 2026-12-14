@@ -472,6 +472,44 @@ describe("removeAnswerSecrets", () => {
       expect(removed).toEqual({ terminal: { handle: "term_example", launchToken: "[redacted]" } });
     },
   );
+
+  it("replaces a host sign-in's address and device code that its cancel answers", () => {
+    const answer = {
+      flowId: "flow-1",
+      phase: "waiting",
+      prompt: {
+        url: "https://sign-in.example.com/device",
+        userCode: "FAKE-CODE",
+        needsCode: false,
+      },
+    };
+
+    const removed = removeAnswerSecrets("accounts.hostSignInCancel", answer);
+
+    expect(removed).toEqual({
+      flowId: "flow-1",
+      phase: "waiting",
+      prompt: { url: "[redacted]", userCode: "[redacted]", needsCode: false },
+    });
+  });
+
+  it("replaces an Orca account approval page and its code that its cancel answers", () => {
+    const answer = {
+      flowId: "flow-1",
+      prompt: {
+        kind: "approve-in-browser",
+        verificationUrl: "https://orca.example.com/approve",
+        userCode: "FAKE-CODE",
+      },
+    };
+
+    const removed = removeAnswerSecrets("orcaAccount.signIn.cancel", answer);
+
+    expect(removed).toEqual({
+      flowId: "flow-1",
+      prompt: { kind: "approve-in-browser", verificationUrl: "[redacted]", userCode: "[redacted]" },
+    });
+  });
 });
 
 describe("findCallSecrets", () => {

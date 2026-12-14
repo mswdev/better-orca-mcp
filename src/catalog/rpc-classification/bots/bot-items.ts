@@ -50,9 +50,15 @@ export const RPC_BOT_ITEM_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads a group thread's turn rows.",
     source: rpcSource("bot-groups.ts:97"),
   }),
-  entry("rpc:bots.groups.update", "write", {
-    reason: "Changes a bot group.",
-    source: rpcSource("bot-groups.ts:60"),
+  entry("rpc:bots.groups.update", "destructive", {
+    reason:
+      "Changes a bot group. A `botIds` that leaves a current member out retires that member's place in the room for good, even mid-turn: its chat is closed, its turns in the room are revoked and their pending sends dropped, and a bot added back starts a fresh session. The history stays readable.",
+    source: rpcSource(
+      "bot-groups.ts:60",
+      "src/main/bots/bot-group-runtime.ts:254",
+      "src/main/bots/bot-group-membership.ts:74-120",
+      "src/main/bots/bot-group-membership.ts:204-266",
+    ),
   }),
   entry("rpc:bots.items.add", "write", {
     reason:

@@ -482,6 +482,16 @@ const TERMINAL_CREATE_LAUNCH_TOKEN =
 const TERMINAL_RECOVER_LAUNCH_TOKEN =
   "src/main/runtime/rpc/methods/terminal/terminal-query-methods.ts:115; src/main/runtime/terminal/recovery/recover-terminal-pane.ts:93-94; src/shared/agent-session/lifecycle/agent-session-resume.ts:329-339";
 
+/**
+ * Where `accounts.hostSignInCancel` answers the flow's state, `{ ...status, ...result }`, after
+ * waiting at most ten seconds for the login to end: a login still running keeps its `prompt`.
+ */
+const HOST_SIGN_IN_CANCEL_PROMPT =
+  "src/main/runtime/rpc/methods/accounts/accounts.ts:284; src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260; src/main/runtime/caller-owned-sign-in-contract.ts:67-72; src/shared/agent-accounts/host-account-sign-in-types.ts:15-23,34-46";
+/** Where `orcaAccount.signIn.cancel` answers the same flow state, whose prompt can be an approval page and its code. */
+const ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT =
+  "src/main/runtime/rpc/methods/orca-account.ts:68-73; src/main/orca-profiles/orca-server-sign-in.ts:98-100; src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260; src/shared/orca-account-server-sign-in.ts:52-59,73,81-89";
+
 /** A place in one method's answer that holds a credential under an ordinary-looking key. */
 export interface AnswerSecretPath {
   /** The method. */
@@ -504,7 +514,9 @@ export interface AnswerSecretPath {
  * Others are named here so their removal does not rest on the credential key-name rule alone:
  * `terminal.create` and `terminal.recoverPane` answer the agent launch token Orca minted for the
  * terminal, a caller identity Orca keeps from paired clients in its own status records
- * (`src/shared/agent-status/contracts/agent-status-types.ts:189`).
+ * (`src/shared/agent-status/contracts/agent-status-types.ts:189`). The two sign-in cancels answer
+ * a sign-in's prompt, its address and one-time code, when the sign-in has not ended within Orca's
+ * wait.
  */
 export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
   { method: "connector.act", path: "result.download.ticket", source: CONNECTOR_DOWNLOAD },
@@ -515,6 +527,22 @@ export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
     method: "terminal.recoverPane",
     path: "terminal.launchToken",
     source: TERMINAL_RECOVER_LAUNCH_TOKEN,
+  },
+  { method: "accounts.hostSignInCancel", path: "prompt.url", source: HOST_SIGN_IN_CANCEL_PROMPT },
+  {
+    method: "accounts.hostSignInCancel",
+    path: "prompt.userCode",
+    source: HOST_SIGN_IN_CANCEL_PROMPT,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.verificationUrl",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.userCode",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT,
   },
 ];
 

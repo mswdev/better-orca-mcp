@@ -12,15 +12,17 @@ export const RPC_ORCA_ACCOUNT_ROWS: readonly ClassificationEntry[] = [
       "src/main/orca-profiles/orca-server-sign-in.ts:102-112",
     ),
   }),
-  entry("rpc:orcaAccount.signIn.cancel", "write", {
+  entry("rpc:orcaAccount.signIn.cancel", "admin", {
     reason:
-      "Answered by a headless Orca server and by the desktop app, which a paired client may sign in too. Cancels a sign-in. Orca refuses a sign-in started under another owner key; every local command-line caller shares one key and each paired device has its own, so any local caller reaches a sign-in another local caller started. Its answer can hold the sign-in's prompt, but this call ends that sign-in, so the prompt no longer completes one.",
+      "Answered by a headless Orca server and by the desktop app, which a paired client may sign in too. Cancels a sign-in and answers its state. Orca waits at most ten seconds for the sign-in to end; when it has not ended by then, the answer still holds the sign-in's prompt, which can be the approval page's address and the code shown on it, so the method is `admin` like the wait. The gate also removes both from the answer. Orca refuses a sign-in started under another owner key; every local command-line caller shares one key and each paired device has its own, so any local caller reaches a sign-in another local caller started.",
     source: rpcSource(
       "orca-account.ts:68",
       "src/main/runtime/rpc/methods/orca-account.ts:68-73",
-      "src/main/runtime/caller-owned-sign-in-flows.ts:247-262",
+      "src/main/runtime/caller-owned-sign-in-flows.ts:19,247-262",
       "src/main/runtime/caller-owned-sign-in-flows.ts:263-270",
       "src/main/runtime/rpc/callers/rpc-caller-identity.ts:48-57",
+      "src/main/orca-profiles/orca-server-sign-in.ts:98-100",
+      "src/shared/orca-account-server-sign-in.ts:52-59,73,81-89",
     ),
   }),
   entry("rpc:orcaAccount.signIn.complete", "destructive", {

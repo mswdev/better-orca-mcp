@@ -48,9 +48,13 @@ export const RPC_AUTOMATION_ROWS: readonly ClassificationEntry[] = [
       "src/main/persistence/scheduling-automations/automation-owner-projection.ts:247-265",
     ),
   }),
-  entry("rpc:automation.update", "exec", {
+  entry("rpc:automation.update", "destructive", {
     reason:
-      "Changes what an automation runs: its prompt, commands, agent and schedule. `callerSessionId` can name any chat on the host, which then shows the saved automation.",
-    source: rpcSource("automations/automations.ts:141"),
+      "Changes what an automation runs: its prompt, commands, agent and schedule. An `updates.on` without the automation's current webhook trigger drops that webhook, and its address is gone for good: Orca refuses an update that names the old hook again, and leaving the id out makes a new address. `callerSessionId` can name any chat on the host, which then shows the saved automation.",
+    source: rpcSource(
+      "automations/automations.ts:141",
+      "src/main/webhooks/automation-webhook-saves.ts:44-51",
+      "src/main/webhooks/webhook-hooks.ts:114-131",
+    ),
   }),
 ];

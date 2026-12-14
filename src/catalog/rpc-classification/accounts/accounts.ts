@@ -37,9 +37,15 @@ export const RPC_ACCOUNT_ROWS: readonly ClassificationEntry[] = [
       "Finishes a Claude sign-in for a managed account; refused from any client but the host runtime's own.",
     source: rpcSource("accounts/accounts.ts:121"),
   }),
-  entry("rpc:accounts.hostSignInCancel", "write", {
-    reason: "Cancels one of the caller's host sign-ins.",
-    source: rpcSource("accounts/accounts.ts:284"),
+  entry("rpc:accounts.hostSignInCancel", "admin", {
+    reason:
+      "Cancels one of the caller's host sign-ins and answers its state. Orca waits at most ten seconds for the login to end; when it has not ended by then, the answer still holds the sign-in's prompt, its address and Codex's one-time device code, so the method is `admin` like the wait. The gate also removes both from the answer.",
+    source: rpcSource(
+      "accounts/accounts.ts:284",
+      "src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260",
+      "src/main/runtime/caller-owned-sign-in-contract.ts:67-72",
+      "src/shared/agent-accounts/host-account-sign-in-types.ts:15-46",
+    ),
   }),
   entry("rpc:accounts.hostSignInStart", "admin", {
     reason: "Starts signing a provider account in on the host for the caller.",

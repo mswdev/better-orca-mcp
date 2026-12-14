@@ -3,10 +3,15 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of the device emulator (`emulator`): iOS simulators and Android emulators or devices that the runtime's own machine sees. Every method needs only Orca's `workspace` permission. Input sent to a device can do whatever its apps do, so it is `exec`, as the CLI rows are. */
 export const RPC_EMULATOR_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:emulator.attach", "exec", {
+  entry("rpc:emulator.attach", "destructive", {
     reason:
-      "Starts a device helper on the host and attaches a simulator or emulator to the worktree, which can boot it.",
-    source: rpcSource("emulator/emulator.ts:49"),
+      "Starts a device helper on the host and attaches a simulator or emulator to the worktree, which can boot it. Switching a worktree to another device shuts its previous device down when it is not an Android device and no other worktree holds it, as `emulator.shutdown` does; its apps lose what they had not saved.",
+    source: rpcSource(
+      "emulator/emulator.ts:49",
+      "src/main/runtime/emulator/runtime-emulator-attach.ts:192-205",
+      "src/main/emulator/emulator-bridge.ts:79-83,121-154",
+      "src/main/emulator/emulator-start-lease-registry.ts:53-96",
+    ),
   }),
   entry("rpc:emulator.availability", "read", {
     reason: "Reports whether the host can run simulators or emulators; it starts nothing.",

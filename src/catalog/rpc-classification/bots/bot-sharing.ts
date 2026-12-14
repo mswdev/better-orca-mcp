@@ -25,9 +25,14 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
       "Posts a card proposing a new bot for the owner to accept; `on` names a saved paired server, which it asks whether the name is free. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-create-offer.ts:205", "bots-create-offer.ts:67"),
   }),
-  entry("rpc:bots.offer.abandon", "write", {
-    reason: "Abandons an offer reservation.",
-    source: rpcSource("bots-remote-offers.ts:140"),
+  entry("rpc:bots.offer.abandon", "destructive", {
+    reason:
+      "Abandons an offer reservation. While the bot it made here is still pending, that bot is deleted with its home folder, its automations and its group places; owner only. A new reservation can make the bot again, but not what its folder held.",
+    source: rpcSource(
+      "bots-remote-offers.ts:140",
+      "src/main/bots/bot-remote-offer-creation.ts:47-60",
+      "src/main/bots/bot-controller.ts:166,322-334",
+    ),
   }),
   entry("rpc:bots.offer.answer", "write", {
     reason:
