@@ -204,6 +204,23 @@ export declare const MIN_COMPATIBLE_RUNTIME_SERVER_VERSION: number;
 /** Removes orchestration compatibility secrets from a value. */
 export declare function redactOrchestrationCompatibilitySecrets(value: unknown): unknown;
 
+/**
+ * The digest a chat mutation's envelope declares: SHA-256, in lowercase hex, of the method,
+ * session id and fields with keys sorted and `undefined` dropped. The host computes the same
+ * digest from the request and refuses a mismatch.
+ */
+export declare function structuredAgentSessionPayloadFingerprint(input: {
+  method: string;
+  sessionId: string;
+  fields: Record<string, unknown>;
+}): string;
+
+/** A fresh chat mutation id: the time in milliseconds, a dash and 32 lowercase hex characters. */
+export declare function createStructuredAgentSessionOperationId(
+  randomUuid: () => string,
+  now?: number,
+): string;
+
 /** Sends one request over the local runtime socket. No envelope or selection can be passed. */
 export declare function sendRequest<TResult>(
   metadata: RuntimeMetadata,

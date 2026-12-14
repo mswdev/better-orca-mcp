@@ -117,6 +117,13 @@
       "exports": {
         "RuntimeClientError": "69e3c4542614f033c4112d7b5b4f2a14de355bd38df07714bacf3d33278db11b"
       }
+    },
+    {
+      "module": "src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation.ts",
+      "exports": {
+        "createStructuredAgentSessionOperationId": "50966556af1543df1c5eadb959e50513392ae28eb31056cda4c3dfa484dc5dcc",
+        "structuredAgentSessionPayloadFingerprint": "2cceef048cc2a6643f027417601b384d7bb700fcc30f0db11641cec94883e940"
+      }
     }
   ],
   "typesOnly": [
