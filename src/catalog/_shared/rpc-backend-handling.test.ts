@@ -22,6 +22,9 @@ import {
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SENDER_LABEL,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_SUBSCRIPTION_NAME_EXCEPTIONS,
+  RPC_SUBSCRIPTION_NAME_PATTERN,
 } from "./rpc-backend-handling.js";
 import { getRpcCatalog } from "./rpc-catalog.js";
 import { RPC_PARAMETER_REACH } from "./rpc-parameters/parameter-reach.js";
@@ -175,6 +178,41 @@ describe("RPC_REFUSED_METHODS", () => {
     );
 
     expect(unlisted.map((method) => method.name)).toEqual(refusedForIt.map(([method]) => method));
+  });
+});
+
+describe("RPC_SUBSCRIPTION_ENDING_METHODS", () => {
+  const catalog = getRpcCatalog();
+
+  it("lists, or excepts with a reason, every method whose name ends a subscription (tripwire)", () => {
+    const named = catalog.methods
+      .map((method) => method.name)
+      .filter((name) => RPC_SUBSCRIPTION_NAME_PATTERN.test(name));
+
+    const unlisted = named.filter(
+      (name) =>
+        !Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, name) &&
+        !Object.hasOwn(RPC_SUBSCRIPTION_NAME_EXCEPTIONS, name),
+    );
+
+    expect(unlisted).toEqual([]);
+    expect(Object.values(RPC_SUBSCRIPTION_NAME_EXCEPTIONS).every((why) => why.length > 0)).toBe(
+      true,
+    );
+  });
+
+  it("lists catalogued methods that answer once, each with its handler's source", () => {
+    const entries = Object.entries(RPC_SUBSCRIPTION_ENDING_METHODS);
+
+    const wrong = entries.filter(
+      ([name, source]) =>
+        catalog.findMethod(name)?.streaming !== false || !/^src\/main\/.+\.ts:\d+$/.test(source),
+    );
+
+    expect(wrong).toEqual([]);
+    expect(
+      entries.filter(([name]) => Object.hasOwn(RPC_SUBSCRIPTION_NAME_EXCEPTIONS, name)),
+    ).toEqual([]);
   });
 });
 

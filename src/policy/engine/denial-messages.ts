@@ -48,6 +48,8 @@ const DENIAL_MESSAGES: Readonly<Record<PolicyDenialReason, (context: DenialConte
     "This server's catalog of Orca commands and runtime methods has no such operation, so nothing shows that it does not act on the machine running this server; over HTTP it is never allowed.",
   streaming_method: () =>
     "This runtime method streams its results as a subscription, and a call here answers only once, so it did not run.",
+  subscription_method: () =>
+    "This runtime method ends a subscription. This server manages its own subscriptions to Orca's runtime, and a client has none of its own to end, so it did not run.",
   class_limit: (context) =>
     `This call is classed "${context.column}", and it was asked for by something that runs only "${context.classLimit}" calls, so it did not run.`,
   local_path_over_http: () =>

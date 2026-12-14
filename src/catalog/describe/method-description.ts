@@ -5,6 +5,7 @@ import {
   RPC_REFUSED_PARAMETERS,
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
   type SelectorValueRule,
 } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
@@ -37,6 +38,10 @@ const EVERY_METHOD_REFUSALS: readonly string[] = [
 /** Why a streaming method is refused: the gate and the backend serve single answers only. */
 const STREAMING_REFUSAL = "every call: it streams, and this server answers single calls only";
 
+/** Why a method that ends a subscription is refused. */
+const SUBSCRIPTION_REFUSAL =
+  "every call: it ends a subscription, and this server manages its own subscriptions";
+
 /** What the gate and the native backend do with one parameter, by its property path. */
 export interface MethodParameterNote {
   /** The parameter's property path: `.` between names, `[]` after a list, `{}` after a map. */
@@ -57,6 +62,9 @@ export interface MethodParameterNote {
 export function describeMethodHandling(method: RpcMethodEntry): BackendHandling {
   const refusedMethod = RPC_REFUSED_METHODS[method.name];
   const whole = method.streaming ? [STREAMING_REFUSAL] : [];
+  if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, method.name)) {
+    whole.push(SUBSCRIPTION_REFUSAL);
+  }
   if (refusedMethod !== undefined) {
     whole.push(`every call: ${refusedMethod}`);
   }

@@ -415,6 +415,46 @@ export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
   "ui.recordFeatureInteraction": UNLISTED_PARAMETERS,
 };
 
+/** Where Orca's runtime-method handlers live at the pinned commit. */
+const RPC_METHODS_DIRECTORY = "src/main/runtime/rpc/methods";
+
+/**
+ * Methods that end a subscription or a watch in Orca's runtime, each with the handler line that
+ * ends it, at the pinned commit. Refused from every caller in every tier: a client of this server
+ * cannot subscribe (streaming methods are refused), so it has no subscription of its own to end,
+ * and several of these end a subscription by its id alone, whoever opened it (`cleanup` in
+ * `src/main/runtime/client/runtime-subscription-registry.ts:109` checks no owner). This server ends
+ * its own subscriptions by closing their sockets, never with one of these: Orca then cleans up
+ * everything that socket opened (`cleanupSubscriptionsForConnection` in
+ * `src/main/runtime/rpc/server/runtime-rpc-lifecycle.ts:314`).
+ */
+export const RPC_SUBSCRIPTION_ENDING_METHODS: Readonly<Record<string, string>> = {
+  "accounts.antigravityLoginUnsubscribe": `${RPC_METHODS_DIRECTORY}/accounts/antigravity-login-methods.ts:71`,
+  "accounts.unsubscribe": `${RPC_METHODS_DIRECTORY}/accounts/accounts.ts:296`,
+  "agentSession.unsubscribe": `${RPC_METHODS_DIRECTORY}/structured-sessions/structured-agent-session.ts:269`,
+  "browser.screencast.unsubscribe": `${RPC_METHODS_DIRECTORY}/browser/browser-screencast.ts:175`,
+  "files.unwatch": `${RPC_METHODS_DIRECTORY}/files/files.ts:270`,
+  "layout.unsubscribe": `${RPC_METHODS_DIRECTORY}/workspace-layout/workspace-layout.ts:96`,
+  "mobileRelay.hosts.unwatchRows": `${RPC_METHODS_DIRECTORY}/pairing/mobile-relay-hosts.ts:86`,
+  "nativeChat.unsubscribe": `${RPC_METHODS_DIRECTORY}/native-chat/native-chat.ts:291`,
+  "notifications.unsubscribe": `${RPC_METHODS_DIRECTORY}/notifications/notifications.ts:91`,
+  "orcaAccount.unsubscribe": `${RPC_METHODS_DIRECTORY}/orca-account.ts:117`,
+  "orchestration.workerApprovalsUnsubscribe": `${RPC_METHODS_DIRECTORY}/orchestration/crew-methods.ts:105`,
+  "runtime.clientEvents.unsubscribe": `${RPC_METHODS_DIRECTORY}/client-events/client-events.ts:254`,
+  "session.tabs.unsubscribe": `${RPC_METHODS_DIRECTORY}/session-tabs/session-tabs-unsubscribe.ts:26`,
+  "session.tabs.unsubscribeAll": `${RPC_METHODS_DIRECTORY}/session-tabs/session-tabs-unsubscribe.ts:44`,
+  "terminal.unsubscribe": `${RPC_METHODS_DIRECTORY}/terminal/terminal-viewport-methods.ts:103`,
+};
+
+/** Method names that sound like ending a subscription; each must be listed above or below. */
+export const RPC_SUBSCRIPTION_NAME_PATTERN = /unsubscribe|unwatch/i;
+
+/**
+ * Methods whose names match {@link RPC_SUBSCRIPTION_NAME_PATTERN} but end no subscription, with
+ * why. None at the pinned commit.
+ */
+export const RPC_SUBSCRIPTION_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {};
+
 /** One CLI backend rule and its twin for runtime methods, or why it has none. */
 export interface CliRuleTwin {
   /** The CLI rule, as `backend-handling.ts` names it. */

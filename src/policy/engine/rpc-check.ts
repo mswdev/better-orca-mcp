@@ -10,6 +10,7 @@ import {
   RPC_REFUSED_PARAMETERS,
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
   type SelectorValueRule,
 } from "../../catalog/_shared/rpc-backend-handling.js";
 import { getRpcCatalog, type RpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
@@ -57,6 +58,9 @@ export function checkRpcCall(
   const method = catalog.findMethod(request.operation.name);
   if (method === undefined && request.mode === "http") {
     return { refusal: { reason: "uncatalogued_over_http" }, opensLocalPath: false };
+  }
+  if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, request.operation.name)) {
+    return { refusal: { reason: "subscription_method" }, opensLocalPath: false };
   }
   if (method?.streaming === true) {
     return { refusal: { reason: "streaming_method" }, opensLocalPath: false };

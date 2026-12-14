@@ -4,6 +4,7 @@ import {
   RPC_BACKEND_SET_PARAMETERS,
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
 } from "../../../catalog/_shared/rpc-backend-handling.js";
 import { callError } from "../../_shared/error-shaping.js";
 import type { RpcParams, TargetContext } from "./request-checks.js";
@@ -23,15 +24,25 @@ export interface PinnedRequest {
 }
 
 /**
- * Refuses what only the backend sets, every top-level selector whose every value names another
- * runtime, and refused values; then sets what the backend sets.
+ * Refuses a method that ends a subscription, what only the backend sets, every top-level selector
+ * whose every value names another runtime, and refused values; then sets what the backend sets.
+ * The backend's own subscriptions end when their sockets close (`NativeSubscription.close`), never
+ * through a call, so this refusal never stands in their way.
  *
  * @param request - The method, the caller's parameters and the call's context.
  * @returns The parameters to send.
- * @throws OrcaBackendError `invalid_arguments` naming the parameter, never its value.
+ * @throws OrcaBackendError `not_supported` for a method that ends a subscription;
+ *   `invalid_arguments` naming the parameter, never its value.
  */
 export function pinRpcParams(request: PinnedRequest): RpcParams {
   const { method, params, context } = request;
+  if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, method)) {
+    throw callError(
+      context,
+      "not_supported",
+      `${method} ends a subscription; this server manages its own.`,
+    );
+  }
   const refused = findPinnedRefusal(method, params ?? {});
   if (refused !== undefined) {
     throw callError(

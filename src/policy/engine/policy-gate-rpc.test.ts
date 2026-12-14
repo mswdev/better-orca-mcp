@@ -7,7 +7,7 @@ import { createLocalTarget } from "../../fleet/target.js";
 import { FakeBackend } from "../../test-support/gate/gate-fakes.js";
 import type { AuditEvent, AuditSink } from "../audit-event.js";
 import type { PolicyCall, PolicyDenialReason } from "../gate.js";
-import type { Tier, TransportMode } from "../tier.js";
+import { TIERS, type Tier, type TransportMode } from "../tier.js";
 import { createPolicyConfig } from "./policy-config.js";
 import { AuditedPolicyGate, RPC_VALUE_NOT_RECORDED } from "./policy-gate.js";
 
@@ -66,6 +66,8 @@ interface Refusal {
 }
 
 /** Every refusal the gate makes for an `rpc:` call. */
+const MODES: readonly TransportMode[] = ["stdio", "http"];
+
 const REFUSALS: readonly Refusal[] = [
   {
     name: "a method the catalog lacks, over HTTP",
@@ -102,6 +104,13 @@ const REFUSALS: readonly Refusal[] = [
     call: rpcCall("orchestration.send", { subject: "s", on: "srv" }),
     reason: "arguments_refused",
   },
+  ...TIERS.flatMap((tier) =>
+    MODES.map((mode) => ({
+      name: `a method that ends a subscription, at ${tier} over ${mode}`,
+      call: rpcCall("files.unwatch", { subscriptionId: "s-1" }, { tier, mode }),
+      reason: "subscription_method" as const,
+    })),
+  ),
   {
     name: "a write at the observe tier",
     call: rpcCall("worktree.set", { worktree: "w" }, { tier: "observe" }),

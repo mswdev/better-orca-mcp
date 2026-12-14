@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   RPC_SELECTOR_VALUE_RULES,
   RPC_SENDER_LABEL,
+  RPC_SUBSCRIPTION_ENDING_METHODS,
 } from "../../../catalog/_shared/rpc-backend-handling.js";
 import { parseTargetName } from "../../../fleet/target.js";
 import type { RpcParams, TargetContext } from "./request-checks.js";
@@ -56,6 +57,13 @@ describe("pinRpcParams", () => {
     expect(() => pin("browser.exec", { command: ["get cdp-url"] })).toThrow(/`command`/);
     expect(pin("browser.get", { what: "url" })).toEqual({ what: "url" });
   });
+
+  it.each(Object.keys(RPC_SUBSCRIPTION_ENDING_METHODS))(
+    "refuses %s, which ends a subscription, as a second line",
+    (method) => {
+      expect(() => pin(method, { subscriptionId: "s-1" })).toThrow(/ends a subscription/);
+    },
+  );
 
   it("refuses the debugging address however a command line quotes it", () => {
     expect(() => pin("browser.exec", { command: 'get "cdp"-url' })).toThrow(/`command`/);

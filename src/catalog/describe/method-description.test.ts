@@ -75,6 +75,13 @@ describe("a runtime method's handling", () => {
     expect(stream?.backend.refusedArguments[0]).toMatch(/streams/);
   });
 
+  it("refuses a method that ends a subscription outright, saying the server manages its own", () => {
+    const handling = describeMethod("files.unwatch")?.backend;
+
+    expect(handling?.alwaysRefused).toBe(true);
+    expect(handling?.refusedArguments[0]).toMatch(/manages its own subscriptions/);
+  });
+
   it.each(Object.keys(RPC_REFUSED_METHODS))("refuses %s outright, with the reason", (name) => {
     const handling = describeMethod(name)?.backend;
 
