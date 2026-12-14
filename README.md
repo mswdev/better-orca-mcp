@@ -5,7 +5,7 @@ better-orca-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) s
 > [!WARNING]
 > **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which lets a client do anything this server can do on every target. With this version's tools, a client at `full` or `full-confirm` can start coding agents that run without asking permission, type into their terminals, answer their permission prompts and run any Orca CLI command its tier allows, shell commands in terminals included. At `message` it can send messages to agents, which can then act on them. At `observe` it can only read, but reading shows agent conversations, terminal screens and past sessions. Set `ORCA_MCP_TIER=observe` unless you need more: the tier you set is also the ceiling for every tool added later. See [Tiers](#tiers).
 
-It offers fourteen [tools](#tools), three [resources](#resources) and four [prompts](#prompts).
+It offers fifteen [tools](#tools), three [resources](#resources) and four [prompts](#prompts).
 
 ## Requirements
 
@@ -185,10 +185,10 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 
 | Tier | Allows | Tools and resources it opens in this version |
 |------|--------|-------|
-| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource |
-| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, and `orca_run_write` for `message` calls |
-| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond`, `orca_work_start`, and `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves |
-| `full` (default) | Everything, including operations no class covers yet | `orca_run_write` for every call, without confirmation; over stdio also `self` calls and commands the catalog does not have |
+| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
+| `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, and `orca_run_write` and a script's calls for `message` |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond`, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
+| `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation; over stdio also `self` calls and commands the catalog does not have |
 
 `self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`; over HTTP, a command missing from the catalog is refused in every tier. Flags that make the Orca CLI open a path on the machine running this server (such as `--out` on a download) are refused over HTTP and on a paired target, and raise a call to at least `exec` over stdio on `local`.
 
@@ -200,6 +200,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **Connected accounts.** At `observe`, a client can read through every account Orca is connected to on a target (mail, calendars, files, chat and issue trackers), because reading them is a `read`. To keep a service out, deny its commands by pattern: `ORCA_MCP_DENY=cli:gmail *` refuses every Gmail command. The other groups are `cli:calendar *`, `cli:drive *`, `cli:docs *`, `cli:sheets *`, `cli:contacts *`, `cli:slack *`, `cli:linear *` and `cli:jira *`.
 - **What a target fronts.** A target is an Orca runtime and everything it manages. A call can read or act on a workspace that lives on a machine the target manages, such as one of its SSH hosts or a server it is paired with, without that machine being a target here: `ORCA_MCP_TARGETS` limits the runtimes this server calls, not the machines behind them.
 - **Symbolic links.** Reading a file on a target follows symbolic links, so a link inside a worktree can expose a file outside it.
+- **How much one call can do.** `orca_execute` runs a script at the caller's tier: one tool call can make up to 100 Orca calls across every target the client may use, each decided and audited on its own. Set `ORCA_MCP_EXECUTE=false` to leave the tool out.
 - **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -212,11 +213,11 @@ An invalid entry in either variable stops the server at startup, before it accep
 
 ## Audit log
 
-With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
+With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records the arguments, bounded in size and with secrets redacted; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
 
 ## Tools
 
-The tools that only read are read-only, non-destructive and idempotent; the four that act declare their worst case (not read-only, destructive, not idempotent). `orca_run_read` and `orca_run_write` also declare an open world: they run any command the tier allows, some of which reach services outside Orca. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
+The tools that only read are read-only, non-destructive and idempotent; the five that act declare their worst case (not read-only, destructive, not idempotent). `orca_run_read`, `orca_run_write` and `orca_execute` also declare an open world: they run any command the tier allows, some of which reach services outside Orca. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
 
 ### `orca_targets`
 
@@ -273,6 +274,31 @@ Runs one command (`operation`, with `positionals` and `flags`) on one `target` a
 ### `orca_run_write`
 
 Runs one command the same way, whatever its class, when the caller's tier allows that class. At `full-confirm` a `destructive` call runs only after a person approves it: the client shows a prompt the server writes (the command, target, class and every argument, quoted), and only the person's answer counts, never a tool argument. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full. A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
+
+### `orca_execute`
+
+Runs a JavaScript script (`script`, the body of an async function) that calls Orca, so that one tool call can loop over targets and commands instead of making dozens of calls, and returns only what the script returns. The script runs in [QuickJS](https://github.com/justjake/quickjs-emscripten) compiled to WebAssembly, in a worker thread of its own. It sees four functions and `console.log`, and nothing else: no network, files, environment, timers or modules.
+
+- `orca.targets()`: the targets this client may use, by `name` and `kind`.
+- `orca.search(query, { limit, includeHidden, includeRefused })`: the first page `orca_search` gives, each command with its address, summary and class.
+- `orca.describe(operation)`: one command in full, from the catalog `orca_describe` reads.
+- `orca.run(target, operation, { positionals, flags })`: one command on one target, as `orca_run_write` runs it, returning Orca's JSON answer.
+
+Every `orca.run` call passes the policy gate on its own, exactly as a tool call would: the caller's tier decides each call by its class, and the audit log records each one under `orca_execute`. No call can be confirmed by a person, so at `full-confirm` a `destructive` call is refused (`sandbox_destructive`). A call that gives no value throws an `Error` with a `code` (such as `policy_denied`, `unknown_target`, `timeout` or `orca_error`) and fixed words, never a path, a host name or Orca's own message; the script can catch it and carry on. Values cross into and out of the script as JSON data only.
+
+The result is a result even when the script fails: `status` is `completed` or `failed` with an `error` (`script_error`, `deadline`, `host_call_limit`, `memory_limit` and so on), and `calls` lists every call the script asked for, in order, with its target, command, the class the gate applied, the gate's decision and reason, how it ended (`succeeded`, `failed`, `refused`, or `running` when the script was stopped before Orca answered: such a call may have taken effect) and how long it took. What the script returned, what it logged, what it threw and the arguments it passed are under `untrusted`, with secrets removed. The result keeps within `ORCA_MCP_OUTPUT_LIMIT_BYTES`: when it would not, console output, then the calls' arguments, then the result are left out, each marked, and last calls from the end (`omittedCallCount`); `callCounts` always counts every call.
+
+| Limit | Value |
+|-------|-------|
+| Script size | 64 KiB |
+| Time for the whole script, waits for Orca included | 50 seconds |
+| Calls to the four functions | 100 per script, 8 at a time; the rest wait their turn |
+| Memory | 64 MiB per script |
+| Result | a quarter of `ORCA_MCP_OUTPUT_LIMIT_BYTES`, at most 1 MiB |
+| Console output | an eighth of `ORCA_MCP_OUTPUT_LIMIT_BYTES`, at most 64 KiB |
+| Scripts running at once | 4 per server; another is refused as `busy` |
+
+Each call to Orca also keeps to `ORCA_MCP_CALL_TIMEOUT_MS` and never runs past the script's deadline. The tool is on by default; `ORCA_MCP_EXECUTE=false` leaves it out of the tool list.
 
 ## Resources
 
