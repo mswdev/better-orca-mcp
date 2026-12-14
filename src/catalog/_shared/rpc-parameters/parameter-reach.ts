@@ -13,7 +13,8 @@
  * Every row's `source` is relative to the Orca repository.
  *
  * This file is the composition root of the reach table: a family whose rows no longer fit beside
- * it lives in a child directory (`accounts/`, `automations/`, `bots/`, `mcp-servers/`, `orca-account/`,
+ * it lives in a child directory (`accounts/`, `automations/`, `bots/`, `mcp-servers/`, `notifications/`,
+ * `orca-account/`,
  * `orcad/`, `pairing/`, `plugins/`, `skills/`, `ui/`), and this is the one file here that imports from those children. A family file never
  * imports another family's, and nothing else imports a family file;
  * `classification-structure.test.ts` pins both, as it does for `classification-table.ts`.
@@ -23,6 +24,7 @@ import { RPC_ACCOUNT_PARAMETER_REACH } from "./accounts/reach-accounts.js";
 import { RPC_AUTOMATION_PARAMETER_REACH } from "./automations/reach-automations.js";
 import { RPC_BOT_PARAMETER_REACH } from "./bots/reach-bots.js";
 import { RPC_MCP_SERVER_PARAMETER_REACH } from "./mcp-servers/reach-mcp-servers.js";
+import { RPC_NOTIFICATION_PARAMETER_REACH } from "./notifications/reach-notifications.js";
 import { RPC_ORCA_ACCOUNT_PARAMETER_REACH } from "./orca-account/reach-orca-account.js";
 import { RPC_ORCAD_PARAMETER_REACH } from "./orcad/reach-orcad.js";
 import { RPC_PAIRING_PARAMETER_REACH } from "./pairing/reach-pairing.js";
@@ -77,6 +79,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_UI_PARAMETER_REACH,
   ...RPC_ORCA_ACCOUNT_PARAMETER_REACH,
   ...RPC_ORCAD_PARAMETER_REACH,
+  ...RPC_NOTIFICATION_PARAMETER_REACH,
   ...RPC_CALLER_PARAMETER_REACH,
   ...RPC_WORKSPACE_PARAMETER_REACH,
 ].sort(compareReach);

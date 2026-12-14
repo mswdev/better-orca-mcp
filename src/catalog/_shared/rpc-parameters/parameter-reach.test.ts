@@ -507,6 +507,8 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "linear.listProjectIssues": ["force"],
   "linear.listProjects": ["force"],
   "linear.mcpListIssues": ["orderBy", "includeArchived"],
+  "notifications.getMissedSince": ["includeDesktopSuppressed"],
+  "notifications.subscribe": ["includeDesktopSuppressed"],
   "orchestration.dispatchShow": ["preamble", "devMode"],
   "orchestration.federationFleetSnapshot": ["includeModelWait"],
   "orchestration.federationPull": ["replayUnacknowledged"],
