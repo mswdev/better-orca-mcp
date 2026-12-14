@@ -248,6 +248,15 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "browser.upload expectUrl":
     "the URL the page must be at before the command acts; it is compared, never loaded",
   "browser.wait url": "a URL pattern the page must reach; nothing is fetched",
+  "connector.act args":
+    "the bot verb's structured arguments, which Orca Cloud checks and carries out; no command runs and the host opens no file named in them",
+  "connector.act args.files":
+    "ids of files the caller staged with earlier uploads; the host opens no file",
+  "connector.reply pagesAsFiles":
+    "only asks Orca to refuse a reply holding a whole HTML page, so the caller resends it as a file; it reaches no file",
+  "connector.reply review.comments[].path":
+    "a file inside the pull request an inline note is on; the host opens nothing",
+  "connector.slackMirror.set on": "turns the chat's Slack mirror on or off; it names no target",
   "computer.hotkey key": "the key or key combination to press, not a secret",
   "computer.pressKey key": "the key or key combination to press, not a secret",
   "files.listAll excludePaths": "a glob that filters names out of the listing",
