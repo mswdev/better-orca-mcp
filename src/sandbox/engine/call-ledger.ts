@@ -55,9 +55,22 @@ export interface CallEnd {
   readonly note?: HostCallNote;
 }
 
+/**
+ * A call as the ledger holds it while the run lasts: it may also be `waiting` for its turn, when
+ * as many calls as the run allows at once are already running.
+ */
+interface LedgerEntry extends Omit<HostCallRecord, "status"> {
+  readonly status: HostCallStatus | "waiting";
+}
+
+/** Whether an entry has left the waiting line, so it reads as a record. */
+function isRecord(entry: LedgerEntry): entry is HostCallRecord {
+  return entry.status !== "waiting";
+}
+
 /** The calls of one run, in the order they were asked for. */
 export class CallLedger {
-  private readonly entries = new Map<number, HostCallRecord>();
+  private readonly entries = new Map<number, LedgerEntry>();
 
   /**
    * @param clock - Milliseconds since the run started.
@@ -80,6 +93,32 @@ export class CallLedger {
       status: "running",
       startedAfterMs: this.clock(),
     });
+  }
+
+  /**
+   * Records a call that waits for its turn, before anything is asked of the host.
+   *
+   * @param request - The call.
+   */
+  queue(request: CallRequestEntry): void {
+    this.entries.set(request.sequence, {
+      ...request,
+      status: "waiting",
+      startedAfterMs: this.clock(),
+    });
+  }
+
+  /**
+   * Records that a waiting call's turn came: it runs from now. Any other call is left as it is.
+   *
+   * @param sequence - The call.
+   */
+  start(sequence: number): void {
+    const entry = this.entries.get(sequence);
+    if (entry?.status !== "waiting") {
+      return;
+    }
+    this.entries.set(sequence, { ...entry, status: "running", startedAfterMs: this.clock() });
   }
 
   /**
@@ -109,11 +148,19 @@ export class CallLedger {
   }
 
   /**
-   * The record as it stands, in the order the calls were asked for.
+   * The record as it stands, in the order the calls were asked for. A call still waiting for its
+   * turn never reached the host, so it is reported as refused, with how long it waited.
    *
+   * @param waitingRefusal - Why a call still waiting did not run.
    * @returns A copy that later calls do not change.
    */
-  records(): readonly HostCallRecord[] {
-    return [...this.entries.values()];
+  records(waitingRefusal: HostCallError): readonly HostCallRecord[] {
+    return [...this.entries.values()].map((entry) => {
+      if (isRecord(entry)) {
+        return entry;
+      }
+      const durationMs = this.clock() - entry.startedAfterMs;
+      return { ...entry, status: "refused", error: waitingRefusal, durationMs };
+    });
   }
 }

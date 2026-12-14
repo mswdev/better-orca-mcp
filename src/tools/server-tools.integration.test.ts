@@ -46,6 +46,7 @@ const TOOL_NAMES = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_execute",
 ];
 /** The tools that act; each declares its worst case. */
 const ACTING_TOOL_NAMES = new Set([
@@ -53,9 +54,10 @@ const ACTING_TOOL_NAMES = new Set([
   "orca_agent_respond",
   "orca_work_start",
   "orca_run_write",
+  "orca_execute",
 ]);
 /** The tools that run any catalogued command, some of which reach services outside Orca. */
-const OPEN_WORLD_TOOL_NAMES = new Set(["orca_run_read", "orca_run_write"]);
+const OPEN_WORLD_TOOL_NAMES = new Set(["orca_run_read", "orca_run_write", "orca_execute"]);
 const ACTING_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,

@@ -135,6 +135,7 @@ const PRODUCT_TOOL_NAMES = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_execute",
 ];
 
 /** A test-only tool that registers with the config given. */
@@ -239,11 +240,12 @@ describe("registerTools", () => {
     expect(tool?.config.annotations).toEqual({ ...COMPLETE_ANNOTATIONS, openWorldHint: true });
   });
 
-  it("declares orca_run_write at its worst case, open-world: it runs any command the tier allows", () => {
-    const tool = recordToolConfigs(TOOL_REGISTRATIONS).find(
-      (each) => each.name === "orca_run_write",
-    );
+  it.each(["orca_run_write", "orca_execute"])(
+    "declares %s at its worst case, open-world: it runs any command the tier allows",
+    (name) => {
+      const tool = recordToolConfigs(TOOL_REGISTRATIONS).find((each) => each.name === name);
 
-    expect(tool?.config.annotations).toEqual({ ...ACTING_ANNOTATIONS, openWorldHint: true });
-  });
+      expect(tool?.config.annotations).toEqual({ ...ACTING_ANNOTATIONS, openWorldHint: true });
+    },
+  );
 });

@@ -117,7 +117,7 @@ export function readAuditLog(compose: HarnessCompose, service: ProductService): 
 
 /**
  * Every gated call has one decision line and at most one outcome line, made by a bearer-token
- * client from a tool or resource, and every expected tool or resource made calls.
+ * client from a tool, a resource or a script, and every expected tool or resource made calls.
  *
  * @param text - The audit log.
  * @param expected - The callers that must appear and the operations that must not.
@@ -139,8 +139,8 @@ export function checkAuditLog(text: string, expected: AuditExpectation): string 
     `${malformed.length} calls without one decision and at most one outcome`,
   );
   expectThat(
-    records.every(isBearerToolOrResource),
-    "a record not made by a bearer client's tool or resource",
+    records.every(isBearerClientRecord),
+    "a record not made by a bearer client's tool, resource or script",
   );
   const callers = new Set(records.map((record) => record.tool));
   const missing = expected.callers.filter((caller) => !callers.has(caller));
@@ -171,10 +171,16 @@ function isDecisionThenOutcome(events: readonly string[]): boolean {
   return events[0] === "decision" && events.length <= 2 && (events[1] ?? "outcome") === "outcome";
 }
 
-/** Made by a bearer-token client, from a tool or a resource. */
-function isBearerToolOrResource(record: AuditLine): boolean {
+/**
+ * Made by a bearer-token client, from a tool, a resource, or a script `orca_execute` ran (the
+ * sandbox is the origin of a script's calls, and only that tool runs scripts).
+ */
+function isBearerClientRecord(record: AuditLine): boolean {
   const fromToolOrResource = record.origin === "tool" || record.origin === "resource";
+  const fromScript = record.origin === "sandbox" && record.tool === "orca_execute";
   return (
-    record.client?.scheme === "bearer" && fromToolOrResource && typeof record.tool === "string"
+    record.client?.scheme === "bearer" &&
+    (fromToolOrResource || fromScript) &&
+    typeof record.tool === "string"
   );
 }

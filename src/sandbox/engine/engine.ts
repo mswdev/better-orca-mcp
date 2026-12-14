@@ -15,7 +15,7 @@ import { type ScriptSlots, SERVER_SCRIPT_SLOTS } from "./script-slots.js";
 import { loadQuickJSModule, type WasmModuleLoader } from "./wasm-module.js";
 import {
   createWorkerLauncher,
-  SANDBOX_WORKER_URL,
+  SANDBOX_WORKER_ENTRY,
   type WorkerLauncher,
 } from "./worker-launcher.js";
 
@@ -45,7 +45,9 @@ export class SandboxEngine {
    */
   constructor(options: SandboxEngineOptions = {}) {
     this.limits = resolveSandboxLimits(options.limits);
-    this.launcher = options.launcher ?? createWorkerLauncher(SANDBOX_WORKER_URL);
+    this.launcher =
+      options.launcher ??
+      createWorkerLauncher(SANDBOX_WORKER_ENTRY.url, SANDBOX_WORKER_ENTRY.execArgv);
     this.slots = options.slots ?? SERVER_SCRIPT_SLOTS;
     this.loadWasmModule = options.loadWasmModule ?? loadQuickJSModule;
   }

@@ -42,6 +42,7 @@ const TOOLS = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_execute",
 ];
 const RESOURCES = ["orca://targets", "orca://doctor", "orca://catalog/cli"];
 /** A read no curated tool calls. */
@@ -159,6 +160,38 @@ describe("the product image at its default tier", () => {
     );
     expect(described).toMatchObject({ operationClass: "read", curated: false });
     expect(JSON.stringify(ran.untrusted).includes(stubs.terminal.worktreeId)).toBe(true);
+  });
+
+  it("runs a script that lists the targets, searches, describes and runs that read on each one", async () => {
+    const script = `
+      const targets = await orca.targets();
+      const [found] = await orca.search("list worktrees", { limit: 1 });
+      const described = await orca.describe(found.operation);
+      const answers = await Promise.all(targets.map(async (target) => {
+        const answer = await orca.run(target.name, described.address);
+        return { target: target.name, worktrees: answer.worktrees.map((worktree) => worktree.id) };
+      }));
+      return { operation: described.address, operationClass: described.operationClass, answers };`;
+
+    const ran = await call<{
+      status: string;
+      untrusted: { result: { answers: { target: string; worktrees: string[] }[] } };
+      calls: { function: string; status: string; decision?: string }[];
+    }>(session, "orca_execute", { script });
+
+    expect(ran.status).toBe("completed");
+    expect(ran.untrusted.result).toMatchObject({
+      operation: LIST_OPERATION,
+      operationClass: "read",
+      answers: [{ target: HARNESS_ENVIRONMENT_NAME }],
+    });
+    expect(ran.untrusted.result.answers[0]?.worktrees).toContain(stubs.terminal.worktreeId);
+    expect(ran.calls.map((each) => [each.function, each.status, each.decision])).toEqual([
+      ["targets", "succeeded", undefined],
+      ["search", "succeeded", undefined],
+      ["describe", "succeeded", undefined],
+      ["run", "succeeded", "allowed"],
+    ]);
   });
 
   it("changes a worktree's comment with orca_run_write, and orca_run_read shows it", async () => {

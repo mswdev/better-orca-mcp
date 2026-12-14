@@ -68,6 +68,13 @@ export const SCRIPT_WALL_TIME_MS = 50_000;
  */
 export const MAX_HOST_CALLS = 100;
 
+/**
+ * The most host calls of one script that run at once. A script that fans out over many targets
+ * with `Promise.all` gets this many at a time; the rest wait their turn, in the order asked, and
+ * the wall-time limit covers the waiting. One script cannot occupy every Orca connection.
+ */
+export const MAX_HOST_CALLS_IN_FLIGHT = 8;
+
 /** The largest arguments of one host call, as JSON, in bytes. Operation arguments are short. */
 export const MAX_ARGUMENT_BYTES = 64 * BYTES_PER_KIBIBYTE;
 
@@ -123,6 +130,8 @@ export interface SandboxLimits {
   readonly wallTimeMs: number;
   /** Most host calls. */
   readonly hostCalls: number;
+  /** Most host calls running at once; the rest wait their turn. */
+  readonly hostCallsInFlight: number;
   /** Largest arguments of one host call, in bytes of JSON. */
   readonly argumentBytes: number;
   /** Largest value one host call hands to the script, in bytes of JSON. */
@@ -142,6 +151,7 @@ export const SANDBOX_LIMITS: SandboxLimits = {
   stackBytes: MAX_STACK_BYTES,
   wallTimeMs: SCRIPT_WALL_TIME_MS,
   hostCalls: MAX_HOST_CALLS,
+  hostCallsInFlight: MAX_HOST_CALLS_IN_FLIGHT,
   argumentBytes: MAX_ARGUMENT_BYTES,
   hostValueBytes: MAX_HOST_VALUE_BYTES,
   valueDepth: MAX_VALUE_DEPTH,
