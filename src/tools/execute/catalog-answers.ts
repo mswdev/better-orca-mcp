@@ -3,6 +3,7 @@
  * catalog's tools and resources use (`catalog/search`, `catalog/describe`). Neither reaches Orca
  * or the policy gate: they read checked-in data, the same for every caller.
  */
+import { describeMethod } from "../../catalog/describe/method-description.js";
 import { describeOperation } from "../../catalog/describe/operation-description.js";
 import { type OperationAddress, parseOperationAddress } from "../../catalog/operation.js";
 import { searchCommands, toCommandListing } from "../../catalog/search/command-search.js";
@@ -11,7 +12,6 @@ import { readSearchOptions } from "./call-arguments.js";
 import {
   INVALID_OPERATION_WORDS,
   INVALID_SEARCH_OPTIONS_WORDS,
-  RPC_NOT_CONNECTED_WORDS,
   refusal,
   UNKNOWN_OPERATION_WORDS,
 } from "./failure-words.js";
@@ -34,21 +34,20 @@ export function answerSearch(request: SearchRequest): HostAnswer {
 
 /**
  * Describes one operation in full: its class and why, which flags keep that class, its usage,
- * flags, positionals, notes and examples, and how this server treats it.
+ * flags, positionals, notes and examples, and how this server treats it; for a runtime method, its
+ * parameters and what the server does with each.
  *
  * @param request - The operation as the script named it; an alias resolves to its command.
- * @returns The description, or a refusal of an address that does not parse, an `rpc:` address
- *   or a name the catalog does not have.
+ * @returns The description, or a refusal of an address that does not parse or a name the catalog
+ *   does not have.
  */
 export function answerDescribe(request: DescribeRequest): HostAnswer {
   const address = tryParseOperation(request.operation);
   if (address === undefined) {
     return refusal("invalid_operation", INVALID_OPERATION_WORDS);
   }
-  if (address.surface !== "cli") {
-    return refusal("not_supported", RPC_NOT_CONNECTED_WORDS);
-  }
-  const description = describeOperation(address);
+  const description =
+    address.surface === "rpc" ? describeMethod(address.name) : describeOperation(address);
   if (description === undefined) {
     return refusal("unknown_operation", UNKNOWN_OPERATION_WORDS);
   }

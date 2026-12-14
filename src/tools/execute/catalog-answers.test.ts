@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { describeMethod } from "../../catalog/describe/method-description.js";
 import { describeOperation } from "../../catalog/describe/operation-description.js";
 import { answerDescribe, answerSearch, tryParseOperation } from "./catalog-answers.js";
 import {
   INVALID_OPERATION_WORDS,
   INVALID_SEARCH_OPTIONS_WORDS,
-  RPC_NOT_CONNECTED_WORDS,
   UNKNOWN_OPERATION_WORDS,
 } from "./failure-words.js";
 
@@ -54,6 +54,16 @@ describe("answerDescribe", () => {
     });
   });
 
+  it("describes a runtime method as orca_describe does, with what the server does to each parameter", () => {
+    const answer = answerDescribe({ operation: "rpc:git.diff" });
+
+    expect(answer).toEqual({
+      status: "succeeded",
+      value: describeMethod("git.diff"),
+      note: { operation: "rpc:git.diff" },
+    });
+  });
+
   it.each([
     [
       "an address that does not parse",
@@ -61,7 +71,12 @@ describe("answerDescribe", () => {
       "invalid_operation",
       INVALID_OPERATION_WORDS,
     ],
-    ["an rpc: address", "rpc:status.get", "not_supported", RPC_NOT_CONNECTED_WORDS],
+    [
+      "a method the catalog does not have",
+      "rpc:no.such",
+      "unknown_operation",
+      UNKNOWN_OPERATION_WORDS,
+    ],
     [
       "a command the catalog does not have",
       "cli:no such thing",
