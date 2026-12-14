@@ -318,6 +318,10 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "orchestration.check compatibilityCliCommand": "only text in the hints the reply shows",
   "orchestration.federationAck settlements[].lifecycle.code":
     "a lifecycle status code the remote runtime reports",
+  "plugins.invokeCommand args":
+    "the arguments of the plugin command `commandId` names; only the plugin's own code reads them, and running it is already exec",
+  "plugins.shot acts[].key": "a key the act presses in the hidden plugin view",
+  "plugins.shotEditor acts[].key": "a key the act presses in the hidden plugin view",
   "project.setSecretBinding profile": "a secret provider profile name",
   "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
     "an AWS profile name",

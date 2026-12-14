@@ -49,6 +49,7 @@ import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
 import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
+import { RPC_PLUGIN_ROWS } from "./rpc-classification/plugins/plugins.js";
 import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
 import { RPC_BITBUCKET_ROWS } from "./rpc-classification/source-control/bitbucket.js";
@@ -185,6 +186,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
   { name: "host/ssh", rows: RPC_SSH_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
+  { name: "plugins/plugins", rows: RPC_PLUGIN_ROWS },
   { name: "projects/project", rows: RPC_PROJECT_ROWS },
   { name: "projects/repo", rows: RPC_REPO_ROWS },
   { name: "source-control/bitbucket", rows: RPC_BITBUCKET_ROWS },
