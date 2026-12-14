@@ -6,8 +6,10 @@ import {
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_TOOL_ONLY_METHODS,
   RPC_UNCLASSIFIED_REFUSED_NAMES,
   type SelectorValueRule,
+  type ToolOnlyMethod,
 } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { findParameterReach } from "../_shared/rpc-parameters/parameter-reach.js";
@@ -26,6 +28,7 @@ import {
   isCurated,
   type OperationDescription,
 } from "./operation-description.js";
+import type { OperationNote } from "./operation-notes.js";
 
 /**
  * What the gate refuses on every runtime method's call, in words (`findRpcRefusals` in
@@ -87,6 +90,7 @@ export function describeMethodHandling(method: RpcMethodEntry): BackendHandling 
     refusedOnPairedTargets: false,
     refusedArguments: [
       ...whole,
+      ...toolOnlyRefusalsOf(method.name),
       ...refusedParameters,
       ...EVERY_METHOD_REFUSALS,
       ...unclassifiedRefusalsOf(method.name),
@@ -95,6 +99,32 @@ export function describeMethodHandling(method: RpcMethodEntry): BackendHandling 
       (row) => `\`${row.parameter}\` = ${JSON.stringify(row.value)}: ${row.reason}`,
     ),
   };
+}
+
+/** The tool that alone may call a method, when one does ({@link RPC_TOOL_ONLY_METHODS}). */
+function toolOnlyMethodOf(name: string): ToolOnlyMethod | undefined {
+  return Object.hasOwn(RPC_TOOL_ONLY_METHODS, name) ? RPC_TOOL_ONLY_METHODS[name] : undefined;
+}
+
+/** The refusal of a method one tool alone may call, to every other tool. */
+function toolOnlyRefusalsOf(name: string): string[] {
+  const only = toolOnlyMethodOf(name);
+  return only === undefined ? [] : [`every call from a tool other than ${only.tool}`];
+}
+
+/**
+ * The note that tells a client which tool to call instead, on a method one tool alone may call.
+ *
+ * @param name - The method name.
+ * @returns The note, or none.
+ */
+function toolOnlyNotesOf(name: string): OperationNote[] {
+  const only = toolOnlyMethodOf(name);
+  if (only === undefined) {
+    return [];
+  }
+  const text = `Only ${only.tool} may call this method: ${only.reason}. The policy gate refuses it to every other tool, orca_run_write and orca_execute included, in every tier. Call ${only.tool} instead.`;
+  return [{ text, source: only.source }];
 }
 
 /** The refusals that apply while a method has no class, including the names listed for it. */
@@ -227,7 +257,7 @@ export function describeMethod(
     preParserEntryPoint: undefined,
     backend: describeMethodHandling(method),
     localPathFlags: [],
-    notes: [],
+    notes: toolOnlyNotesOf(method.name),
     method,
     parameterReach: findParameterReach(method.name),
     parameterNotes: parameterNotesOf(method.name),
