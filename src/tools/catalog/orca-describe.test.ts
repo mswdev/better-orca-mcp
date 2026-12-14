@@ -109,9 +109,10 @@ describe("orca_describe", () => {
       server: { alwaysRefused: false, refusedFlags: [] },
       method: { streaming: false, params: { kind: "schema", jsonSchema: { type: "object" } } },
     });
-    const notes = (result.structuredContent?.method as { parameterNotes: { parameter: string }[] })
-      .parameterNotes;
-    expect(notes.map((row) => row.parameter)).toContain("filePath");
+    const method = result.structuredContent?.method as
+      | { parameterNotes: { parameter: string }[] }
+      | undefined;
+    expect(method?.parameterNotes.map((row) => row.parameter)).toContain("filePath");
   });
 
   it("describes a method whose parameters cannot be listed as refused, with the reason", async () => {
