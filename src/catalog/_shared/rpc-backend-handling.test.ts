@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { ORCHESTRATION_SENDER_LABEL } from "../../backend/cli/routed/command-pinning.js";
 import { loadEnv } from "../../config/env.js";
 import { declaredParameterNames } from "../../policy/engine/rpc-check.js";
-import { valuesAtPath } from "../../policy/engine/rpc-parameter-walk.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import { registerTools, type ToolDependencies } from "../../tools/registry.js";
 import {
@@ -38,6 +37,7 @@ import {
   RPC_TOOL_ONLY_METHODS,
 } from "./rpc-backend-handling.js";
 import { getRpcCatalog } from "./rpc-catalog.js";
+import { valuesAtPath } from "./rpc-parameter-walk.js";
 import { RPC_PARAMETER_REACH } from "./rpc-parameters/parameter-reach.js";
 import type { RpcParameterReach } from "./rpc-parameters/reach-row.js";
 

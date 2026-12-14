@@ -103,7 +103,9 @@ describe("checkRequest", () => {
   });
 
   it("refuses parameters nested deeper than it checks", () => {
-    expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH)))).not.toThrow();
+    // The pins refuse one level sooner, at the policy gate's bound (MAX_RPC_PARAMS_DEPTH counts the
+    // value under the deepest object as a level too).
+    expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH - 1)))).not.toThrow();
     expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH + 2)))).toThrow(
       expect.objectContaining({ code: "invalid_arguments" }),
     );

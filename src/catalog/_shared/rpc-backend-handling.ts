@@ -232,6 +232,13 @@ export const RPC_SELECTOR_VALUE_RULES: readonly SelectorValueRule[] = SELECTOR_G
 );
 
 /**
+ * How Orca spells an execution host that is another runtime, `runtime:<environment id>`, which it
+ * trims before parsing (`src/shared/execution-host/execution-host.ts:127`); any case is matched,
+ * which is stricter than Orca.
+ */
+export const RPC_RUNTIME_HOST_ID_PATTERN = /^\s*runtime:/i;
+
+/**
  * Key names that may carry an execution host id: a `runtime:` value under one is refused at any
  * depth of every method, the backstop behind the selector rules for keys the reach table has no
  * row for.
@@ -796,9 +803,9 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
   },
   {
     cliRule: "flag --environment",
-    twin: "selector runtimeEnvironment.wakeRecipeVm environment: every value",
+    twin: "selectors with every value refused: a recipe environment, a managed server, a paired server",
     reason:
-      "the native backend dials the target's own runtime; the one parameter naming an environment is refused",
+      "the native backend dials the target's own runtime; every parameter naming another environment or Orca server is refused",
   },
   {
     cliRule: "flag --pairing-code",
