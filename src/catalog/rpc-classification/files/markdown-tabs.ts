@@ -14,10 +14,10 @@ const TAB_FILE =
 /** Classification of markdown tabs (`markdown`): the markdown file a tab shows, read and saved for a phone. */
 export const RPC_MARKDOWN_TAB_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:markdown.readTab", "read", {
-    reason: `Returns the text of ${TAB_FILE}. The tab-activation parameters it accepts are not used.`,
+    reason: `Returns the text of ${TAB_FILE}. It accepts the tab-activation parameters (\`leafId\`, \`notifyClients\`, \`navigation\`, \`intent\`) but uses none: only \`worktree\` and \`person\` choose the tab list, and \`tabId\` the tab.`,
     source: rpcSource(
       `${MARKDOWN_METHODS}:9-18`,
-      "src/main/runtime/rpc/methods/session-tabs/session-tab-target.ts",
+      "src/main/runtime/rpc/methods/session-tabs/session-tab-target.ts:32-73",
       "src/main/runtime/files/paths/runtime-markdown-tab-operations.ts:23-38",
       DISK_HOST,
     ),

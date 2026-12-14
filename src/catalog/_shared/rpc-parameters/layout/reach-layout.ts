@@ -131,6 +131,10 @@ const SLEEP_RECORD_ROWS: readonly RpcParameterReach[] = [
   }),
 ];
 
+/** Where `layout.reopenHeldPanes` finds each held pane it starts. */
+const REOPEN_HELD =
+  "src/main/runtime/rpc/methods/workspace-layout/workspace-layout.ts:151-158; src/main/runtime/session-lifecycle/projection/restored-pane-materialize.ts:193-203";
+
 /** What the parameters of the runtime's workspace layout methods reach. */
 export const RPC_LAYOUT_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...LAYOUT_EDITOR_FILE_PATHS.flatMap(editorFileRows),
@@ -152,6 +156,16 @@ export const RPC_LAYOUT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     selector: "record",
     detail: "panes of the command's own tab to put to sleep or wake",
     source: "src/shared/rpc-contract/workspace-layout/workspace-layout-sleep-wake-params.ts:9-44",
+  }),
+  selectorReach("layout.reopenHeldPanes", "panes[].tabId", {
+    selector: "record",
+    detail: "a tab of the workspace `panes[].worktreeId` names, whose held pane to start",
+    source: REOPEN_HELD,
+  }),
+  selectorReach("layout.reopenHeldPanes", "panes[].leafId", {
+    selector: "record",
+    detail: "the held pane, in that tab, to start",
+    source: REOPEN_HELD,
   }),
   selectorReach(APPLY, "command.sessionId", {
     selector: "record",
