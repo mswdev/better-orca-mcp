@@ -200,6 +200,25 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a device paired with this runtime, which loses its access",
     source: "src/main/runtime/rpc/server/runtime-rpc-mobile-pairing.ts:28",
   }),
+  valueReach("ui.set", "trustedOrcaHooks", {
+    kind: "switch",
+    raisesTo: "admin",
+    detail:
+      "approves a project's orca.yaml hooks, repo-wide or by content hash, so worktree creates that cannot ask run them unasked",
+    source: "src/main/workspace-hooks/effective-hook-config.ts:100-131",
+  }),
+  valueReach("ui.set", "releaseChannelOverride", {
+    kind: "switch",
+    raisesTo: "admin",
+    detail: "picks the release channel this desktop and its servers update from",
+    source: "src/main/updater/releases/remote-server-release-policy.ts:84-94",
+  }),
+  valueReach("ui.set", "browserKagiSessionLink", {
+    kind: "secret",
+    detail:
+      "a Kagi private-session link, whose address carries the account's session token; ui.get returns it to any caller",
+    source: "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
+  }),
   selectorReach("runtimeEnvironment.wakeRecipeVm", "environment", {
     selector: "other-machine",
     detail:

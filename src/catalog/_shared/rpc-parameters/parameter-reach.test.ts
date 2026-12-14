@@ -409,6 +409,15 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "a filter on the senders whose mail starts a run; it names no host or path",
   "automation.update updates.on[].where[].path":
     "a path into a webhook call's JSON payload, not a file",
+  "ui.set automationHostFilter.hostKey":
+    "a field each pairing keeps for itself: ui.set drops it before saving (src/shared/remote-runtime/pairing/pairing-local-ui-fields.ts:3-62)",
+  "ui.set browserDefaultUrl":
+    "the page a new tab of the desktop's browser opens; the runtime does not fetch it",
+  "ui.set manualRepoOrder[].hostId":
+    "a field each pairing keeps for itself: ui.set drops it before saving (src/shared/remote-runtime/pairing/pairing-local-ui-fields.ts:3-62)",
+  "ui.set workspaceCleanup.dismissals{}.executionHostId":
+    "saved with a cleanup suggestion the desktop dismissed; the runtime does not act on it",
+  "ui.setCollapsed key": "a sidebar group's key, saved in the collapsed-group list",
 };
 
 /**
