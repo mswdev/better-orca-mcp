@@ -5,10 +5,13 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:plugins.catalogAdd", "admin", {
     reason:
-      "Adds a plugin catalog: Orca clones a git repository the caller names, which lists plugins that can be installed. Nothing in it runs until a plugin is installed and approved. The approval fingerprint is in the refusal Orca returns, so a caller can add a catalog without a person.",
+      "Adds a plugin catalog: Orca runs git clone on a repository at an address the caller chooses. It accepts only an https or ssh address (owner/repo becomes a GitHub https address), refuses a user or host starting with `-`, passes the address after `--`, and limits git to the https and ssh transports. The repository lists plugins; nothing in it runs until one is installed and approved.",
     source: rpcSource(
       "plugins/plugin-install-methods.ts:159",
-      "src/main/plugins/cli/plugin-cli-catalogs.ts:79-82",
+      "src/shared/plugins/installation/plugin-git-install-input.ts:46",
+      "src/shared/plugins/installation/plugin-install-lockfile.ts:90",
+      "src/shared/plugins/installation/plugin-git-arguments.ts:47",
+      "src/main/plugins/installation/plugin-git-repository.ts:42",
     ),
   }),
   entry("rpc:plugins.catalogList", "admin", {
