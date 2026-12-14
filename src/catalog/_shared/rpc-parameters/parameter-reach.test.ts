@@ -99,7 +99,6 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "pins the new tab to the runtime's own host shell instead of the project's WSL runtime on the same machine; it names no other machine",
   "agentSession.conversationCommand command":
     "an agent conversation command name, such as compact, not a host command",
-  "agentSession.setOption key": "the name of the chat option to set",
   "browser.back expectUrl":
     "the URL the page must be at before the command acts; it is compared, never loaded",
   "browser.check expectUrl":

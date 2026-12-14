@@ -245,6 +245,14 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a WSL distro on the runtime's machine, which the call can start",
     source: "src/main/runtime/rpc/methods/structured-sessions/structured-agent-session.ts:133",
   }),
+  valueReach("agentSession.setOption", "key", {
+    kind: "switch",
+    raisesTo: "admin",
+    detail:
+      "`permissionMode` sets the chat's approval mode and hands it to the running agent; `full-access` lets the agent act without asking",
+    source:
+      "src/main/native-chat/agent-session-wire/operations/structured-agent-session-host-mutations.ts:259",
+  }),
   valueReach("agentSession.mcp", "operation.callbackUrl", {
     kind: "secret",
     detail: "an MCP server's OAuth callback URL, which carries the authorization code",

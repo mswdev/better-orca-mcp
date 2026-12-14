@@ -99,9 +99,9 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads earlier operations of a chat's journal.",
     source: rpcSource("structured-sessions/history/structured-agent-session-send-recorded.ts:43"),
   }),
-  entry("rpc:agentSession.ensure", "write", {
+  entry("rpc:agentSession.ensure", "exec", {
     reason:
-      "Attaches a chat record at a caller-supplied location, provider, account home and handle.",
+      "Attaches a chat record at a caller-supplied location, provider, account home and handle; the next send starts the agent in that home, whose settings can name the commands the agent runs, as `create` does.",
     source: rpcSource("structured-sessions/structured-agent-session.ts:133"),
   }),
   entry("rpc:agentSession.find", "read", {
@@ -286,10 +286,13 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports whether a sent message was recorded.",
     source: rpcSource("structured-sessions/history/structured-agent-session-send-recorded.ts:31"),
   }),
-  entry("rpc:agentSession.setOption", "write", {
-    reason: "Changes one option of a chat, such as its model or mode.",
+  entry("rpc:agentSession.setOption", "admin", {
+    reason:
+      "Changes one option of a chat, such as its model or mode; the `permissionMode` option hands a new approval mode to the running agent, and `full-access` lets it act without asking.",
     source: rpcSource(
       "structured-sessions/conversation/structured-agent-session-prompt-response.ts:41",
+      "src/main/native-chat/agent-session-wire/operations/structured-agent-session-host-mutations.ts:259",
+      "src/shared/agent-launch/permissions/agent-chat-permission-mode.ts:15",
     ),
   }),
   entry("rpc:agentSession.signInEnv", "read", {
