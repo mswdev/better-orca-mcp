@@ -59,9 +59,10 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
       "Publishes the prepared bot to the Orca cloud as a link anyone holding it can open; what was sent cannot be recalled.",
     source: rpcSource("bots-share.ts:57"),
   }),
-  entry("rpc:bots.share.review", "read", {
-    reason: "Reads a received bot share from the Orca cloud for review.",
-    source: rpcSource("bots-share-receive.ts:9"),
+  entry("rpc:bots.share.review", "write", {
+    reason:
+      "Downloads a received bot share from the Orca cloud, unpacks it into a temporary folder on the host to build a review, and keeps the review for Create.",
+    source: rpcSource("bots-share-receive.ts:9", "src/main/bots/sharing/bot-share-service.ts:114"),
   }),
   entry("rpc:bots.share.status", "read", {
     reason: "Reads a bot's share state.",
@@ -80,8 +81,12 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bots-team-shares.ts:57"),
   }),
   entry("rpc:bots.teamShares.remove", "admin", {
-    reason: "Takes a person's access to a bot away.",
-    source: rpcSource("bots-team-shares.ts:112"),
+    reason:
+      "Takes a person's access to a bot away, pauses their automations, and ends the terminals of teammate workspaces that lost access on this host.",
+    source: rpcSource(
+      "bots-team-shares.ts:112",
+      "src/main/runtime/session-tabs/person/teammate-workspace-frame.ts:180",
+    ),
   }),
   entry("rpc:bots.teamShares.resend", "write", {
     reason: "Emails a team share's invite again.",

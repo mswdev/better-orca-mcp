@@ -59,9 +59,14 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads the Composio key's state and its last four characters, never the key.",
     source: rpcSource("bots-composio.ts:177", "src/main/composio/composio-key-access.ts:37"),
   }),
-  entry("rpc:bots.composio.remove", "write", {
-    reason: "Takes the Composio tool off a bot; its sign-ins stay at Composio.",
-    source: rpcSource("bots-composio.ts:272", "src/main/composio/composio-bots.ts:247"),
+  entry("rpc:bots.composio.remove", "destructive", {
+    reason:
+      "Removes the Composio tool from a bot as tools.remove does: its saved values go, and the agent CLI's sign-in for it is signed out.",
+    source: rpcSource(
+      "bots-composio.ts:272",
+      "src/main/composio/composio-bots.ts:247",
+      "src/main/bots/bot-tools-removal.ts:55",
+    ),
   }),
   entry("rpc:bots.composio.removeKey", "destructive", {
     reason:
@@ -203,9 +208,9 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads a tool's sign-in state. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-tools.ts:307"),
   }),
-  entry("rpc:bots.tools.update", "exec", {
+  entry("rpc:bots.tools.update", "destructive", {
     reason:
-      "Changes a tool's command or address and forgets its sign-ins. `callerSessionId` can name any bot's chat.",
-    source: rpcSource("bots-tools.ts:251"),
+      "Changes a tool's command, address or saved values; a new address drops the tool's stored sign-in, which only a person can redo, and new header or environment values replace the saved ones. `callerSessionId` can name any bot's chat.",
+    source: rpcSource("bots-tools.ts:251", "src/main/bots/bot-tools-file.ts:93"),
   }),
 ];

@@ -116,10 +116,10 @@ export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
     reason: "Adds or changes a fact in a bot's memory file.",
     source: rpcSource("bots-memory.ts:67"),
   }),
-  entry("rpc:bots.memory.forget", "write", {
+  entry("rpc:bots.memory.forget", "destructive", {
     reason:
-      "Removes a fact from a bot's memory file, with history kept for undo. `callerSessionId` can name any bot's chat.",
-    source: rpcSource("bots-memory.ts:49"),
+      "Removes a fact from a bot's memory file. The memory history can put it back only while it keeps the row, at most 1,000 a bot, and a line that looks secret is kept redacted and cannot be undone. `callerSessionId` can name any bot's chat.",
+    source: rpcSource("bots-memory.ts:49", "src/main/bots/bot-memory-history.ts:26,113"),
   }),
   entry("rpc:bots.memory.history", "read", {
     reason: "Lists a bot's memory changes.",

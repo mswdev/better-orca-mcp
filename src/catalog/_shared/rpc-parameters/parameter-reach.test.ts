@@ -50,19 +50,19 @@ const CANDIDATE_NAMES = [
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "agentSession.find range.from": "the start of the transcript range searched; it names no caller",
   "bots.items.add callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.cancel callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.comment callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.done callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.link callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.reassign callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.set callerSessionId":
-    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
   "bots.items.show callerSessionId":
     "accepted and unused: the handler shows the item by number or id (src/main/runtime/rpc/methods/bots-items.ts:97)",
   "bots.composio.startSetup from":
