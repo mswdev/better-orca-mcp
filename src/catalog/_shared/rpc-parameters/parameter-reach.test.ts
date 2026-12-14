@@ -343,6 +343,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "project.setSecretBinding profile": "a secret provider profile name",
   "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
     "an AWS profile name",
+  "orcaAccount.signIn.complete redirectUri":
+    "sent to Orca Cloud with the code, which honours it only if the code was issued for it; the host does not contact it (src/main/orca-profiles/orca-server-sign-in-run.ts:121-130)",
   "pairing.createOffer address":
     "the address written into the offer for the new device to dial; the runtime does not contact it (src/main/runtime/rpc/server/pairing/pairing-offer-requests.ts:81-88)",
   "session.tabs.createTerminal resumeProviderSession.key":

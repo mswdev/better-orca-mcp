@@ -189,6 +189,19 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a saved SSH target",
     source: "src/main/runtime/rpc/methods/ssh/ssh.ts:169",
   }),
+  valueReach("orcaAccount.signIn.complete", "code", {
+    kind: "secret",
+    detail:
+      "the one-time code of the caller's own sign-in; the host exchanges it with Orca Cloud together with the verifier only it holds",
+    source: "src/main/orca-profiles/orca-server-sign-in-run.ts:105-130",
+  }),
+  valueReach("orcaAccount.signIn.start", "switchAccount", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail:
+      "replaces the signed-in account; committing the switch revokes the replaced session with Orca Cloud",
+    source: "src/main/orca-profiles/cloud-session/profile-cloud-session-commit.ts:116-139",
+  }),
   valueReach("pairing.exchangeTicket", "deviceToken", {
     kind: "secret",
     detail:
