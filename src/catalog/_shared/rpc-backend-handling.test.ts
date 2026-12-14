@@ -1,7 +1,12 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import { ORCHESTRATION_SENDER_LABEL } from "../../backend/cli/routed/command-pinning.js";
+import { loadEnv } from "../../config/env.js";
 import { declaredParameterNames } from "../../policy/engine/rpc-check.js";
 import { valuesAtPath } from "../../policy/engine/rpc-parameter-walk.js";
+import type { PolicyGate } from "../../policy/gate.js";
+import { registerTools, type ToolDependencies } from "../../tools/registry.js";
 import {
   BACKEND_OWNED_FLAG_NAMES,
   BACKEND_REFUSED_COMMANDS,
@@ -30,6 +35,7 @@ import {
   RPC_SUBSCRIPTION_ENDING_METHODS,
   RPC_SUBSCRIPTION_NAME_EXCEPTIONS,
   RPC_SUBSCRIPTION_NAME_PATTERN,
+  RPC_TOOL_ONLY_METHODS,
 } from "./rpc-backend-handling.js";
 import { getRpcCatalog } from "./rpc-catalog.js";
 import { RPC_PARAMETER_REACH } from "./rpc-parameters/parameter-reach.js";
@@ -344,5 +350,54 @@ describe("RPC_CLI_RULE_TWINS", () => {
 
     expect(new Set(names).size).toBe(names.length);
     expect(RPC_CLI_RULE_TWINS.every((twin) => twin.reason.length > 0)).toBe(true);
+  });
+});
+
+/** A gate that fails if anything reaches it: registering a tool calls no Orca. */
+const UNUSED_GATE: PolicyGate = {
+  authorize: async () => {
+    throw new Error("registration must not authorize");
+  },
+  execute: async () => {
+    throw new Error("registration must not execute");
+  },
+};
+
+/** The name of every tool the server registers, with every optional tool turned on. */
+function registeredToolNames(): string[] {
+  const names: string[] = [];
+  const recorder = { registerTool: (name: string) => void names.push(name) };
+  const dependencies: ToolDependencies = {
+    gate: UNUSED_GATE,
+    targets: { list: async () => [], get: async () => undefined },
+    auth: { scheme: "stdio", clientId: "stdio", tier: "full" },
+    mode: "stdio",
+    era: "legacy",
+    env: loadEnv({ variables: { ORCA_MCP_EXECUTE: "true" } }),
+    logger: pino({ level: "silent" }),
+  };
+  registerTools(recorder as unknown as McpServer, dependencies);
+  return names;
+}
+
+describe("RPC_TOOL_ONLY_METHODS", () => {
+  it("names, for each catalogued method, a tool the server registers, with a reason", () => {
+    const tools = new Set(registeredToolNames());
+
+    const rows = Object.entries(RPC_TOOL_ONLY_METHODS);
+
+    expect(rows.length).toBeGreaterThan(0);
+    for (const [method, only] of rows) {
+      expect(rpc.findMethod(method), method).toBeDefined();
+      expect(tools.has(only.tool), `${method} names ${only.tool}`).toBe(true);
+      expect(only.reason.length, method).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps a chat's approval to orca_agent_respond, and leaves its question to every tool", () => {
+    expect(RPC_TOOL_ONLY_METHODS["agentSession.respondToApproval"]?.tool).toBe(
+      "orca_agent_respond",
+    );
+    expect(Object.hasOwn(RPC_TOOL_ONLY_METHODS, "agentSession.respondToQuestion")).toBe(false);
   });
 });

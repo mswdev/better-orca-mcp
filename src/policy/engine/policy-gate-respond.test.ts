@@ -140,7 +140,7 @@ describe("answering a chat's prompt through the gate", () => {
     expect(decisions.map((event) => event.decision.allowed)).toEqual([expected === "A"]);
   });
 
-  it("decides the same through orca_run_write and orca_execute as through the tool", async () => {
+  it("decides a question the same through every tool, and an approval only through the tool", async () => {
     const tools = ["orca_agent_respond", "orca_run_write", "orca_execute"];
     const names = Object.keys(CALLS) as CallName[];
 
@@ -150,16 +150,18 @@ describe("answering a chat's prompt through the gate", () => {
           const execution = await buildGate().gate.execute(
             callOf(name, { tier: "message", mode: "http", tool }),
           );
-          return `${tool} ${name} ${execution.decision?.allowed} ${execution.decision?.operationClass}`;
+          const decision = execution.decision;
+          const reason = decision?.allowed === false ? decision.reason : "allowed";
+          return `${tool} ${name} ${reason} ${decision?.operationClass}`;
         }),
       ),
     );
 
     expect(decisions).toEqual(
       tools.flatMap((tool) => [
-        `${tool} plainQuestion true message`,
-        `${tool} questionWithFile false write`,
-        `${tool} approval false exec`,
+        `${tool} plainQuestion allowed message`,
+        `${tool} questionWithFile tier write`,
+        `${tool} approval ${tool === "orca_agent_respond" ? "tier" : "tool_only_method"} exec`,
       ]),
     );
   });
@@ -175,5 +177,69 @@ describe("answering a chat's prompt through the gate", () => {
     expect(recorded).not.toContain("words");
     expect(recorded).not.toContain("option-1");
     expect(recorded).not.toContain("q1");
+  });
+});
+
+/** Every caller but the tool that may answer an approval, at the tiers that run `exec`. */
+const OTHER_CALLERS = (["stdio", "http"] as const).flatMap((mode) =>
+  (["full", "full-confirm"] as const).flatMap((tier) =>
+    (["orca_run_write", "orca_execute"] as const).map((tool) => ({ mode, tier, tool })),
+  ),
+);
+
+describe("an approval's answer, from any tool but orca_agent_respond", () => {
+  it.each(OTHER_CALLERS)(
+    "is refused to $tool over $mode at $tier, audited, with nothing run",
+    async (caller) => {
+      const { gate, backend, audit } = buildGate();
+      const asked: unknown[] = [];
+      const call = {
+        ...callOf("approval", caller),
+        confirm: async (prompt: unknown) => {
+          asked.push(prompt);
+          return "confirmed" as const;
+        },
+      };
+
+      const execution = await gate.execute(call);
+
+      expect(execution.decision).toMatchObject({ allowed: false, reason: "tool_only_method" });
+      expect(execution.decision?.allowed === false && execution.decision.message).toContain(
+        "Only orca_agent_respond may call agentSession.respondToApproval",
+      );
+      expect(backend.requests).toEqual([]);
+      expect(asked).toEqual([]);
+      const decisions = audit.events.filter((event) => event.kind === "decision");
+      expect(decisions.map((event) => event.decision)).toEqual([execution.decision]);
+    },
+  );
+
+  it("is refused by authorize as by execute, and allowed to orca_agent_respond by both", async () => {
+    const { gate, backend } = buildGate();
+    const context = { tier: "full", mode: "http" } as const;
+
+    const other = await gate.authorize(callOf("approval", { ...context, tool: "orca_run_write" }));
+    const tool = await gate.authorize(
+      callOf("approval", { ...context, tool: "orca_agent_respond" }),
+    );
+    const run = await gate.execute(callOf("approval", { ...context, tool: "orca_agent_respond" }));
+
+    expect(other).toMatchObject({ allowed: false, reason: "tool_only_method" });
+    expect(tool).toMatchObject({ allowed: true, operationClass: "exec" });
+    expect(run.decision).toMatchObject({ allowed: true, operationClass: "exec" });
+    expect(backend.requests).toHaveLength(1);
+  });
+
+  it("is refused even when the call carries no parameters", async () => {
+    const { gate } = buildGate();
+    const { args: _args, ...bare } = callOf("approval", {
+      tier: "full",
+      mode: "stdio",
+      tool: "orca_run_write",
+    });
+
+    const decision = await gate.authorize(bare);
+
+    expect(decision).toMatchObject({ allowed: false, reason: "tool_only_method" });
   });
 });

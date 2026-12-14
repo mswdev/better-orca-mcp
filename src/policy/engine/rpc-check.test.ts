@@ -17,6 +17,7 @@ import {
   declaredParameterNames,
   findCallSecrets,
   findRpcRefusals,
+  findToolOnlyRefusal,
   findUnclassifiedNames,
   MIN_CALL_SECRET_LENGTH,
   maskCallSecrets,
@@ -34,6 +35,7 @@ function check(method: string, params?: Record<string, unknown>, mode: Transport
       mode,
       target: createLocalTarget(),
       operation: parseOperationAddress(`rpc:${method}`),
+      tool: "orca_run_write",
       ...(params === undefined ? {} : { args: { kind: "rpc", params } as const }),
     },
     joinRefusalSentences,
@@ -298,6 +300,7 @@ describe("findUnclassifiedNames", () => {
       mode: "stdio" as const,
       target: createLocalTarget(),
       operation: parseOperationAddress("rpc:bots.groups.create"),
+      tool: "orca_run_write",
       args: { kind: "rpc" as const, params },
     };
 
@@ -469,5 +472,49 @@ describe("findCallSecrets", () => {
   it("finds none for a CLI call or a call without parameters", () => {
     expect(findCallSecrets("git.diff", { kind: "cli", positionals: [], flags: {} })).toEqual([]);
     expect(findCallSecrets("git.diff", { kind: "rpc" })).toEqual([]);
+  });
+});
+
+describe("findToolOnlyRefusal", () => {
+  const approval = parseOperationAddress("rpc:agentSession.respondToApproval");
+
+  it.each(["orca_run_write", "orca_execute", "orca_run_read", "orca_agent_send"])(
+    "refuses the approval method to %s, naming the tool to use",
+    (tool) => {
+      const refusal = findToolOnlyRefusal({ tool, operation: approval });
+
+      expect(refusal).toEqual({
+        reason: "tool_only_method",
+        detail: expect.stringMatching(
+          /^Only orca_agent_respond may call agentSession\.respondToApproval: .+\. Call orca_agent_respond instead\.$/,
+        ),
+      });
+    },
+  );
+
+  it("lets the one tool call it, and leaves every other method alone", () => {
+    const question = parseOperationAddress("rpc:agentSession.respondToQuestion");
+    const inherited = { surface: "rpc", name: "constructor" } as const;
+
+    expect(
+      findToolOnlyRefusal({ tool: "orca_agent_respond", operation: approval }),
+    ).toBeUndefined();
+    expect(findToolOnlyRefusal({ tool: "orca_run_write", operation: question })).toBeUndefined();
+    expect(findToolOnlyRefusal({ tool: "orca_run_write", operation: inherited })).toBeUndefined();
+  });
+
+  it("is applied by checkRpcCall, with or without parameters, before any parameter check", () => {
+    const request = { mode: "http" as const, target: createLocalTarget(), operation: approval };
+
+    const bare = checkRpcCall({ ...request, tool: "orca_execute" }, joinRefusalSentences);
+    const odd = checkRpcCall(
+      { ...request, tool: "orca_run_write", args: { kind: "rpc", params: { notAParameter: 1 } } },
+      joinRefusalSentences,
+    );
+    const allowed = checkRpcCall({ ...request, tool: "orca_agent_respond" }, joinRefusalSentences);
+
+    expect(bare.refusal?.reason).toBe("tool_only_method");
+    expect(odd.refusal?.reason).toBe("tool_only_method");
+    expect(allowed).toEqual({ opensLocalPath: false });
   });
 });

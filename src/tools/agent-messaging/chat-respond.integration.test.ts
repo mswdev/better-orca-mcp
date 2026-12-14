@@ -5,7 +5,10 @@
  * stdio. Every worktree a test starts is removed after the file.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildQuestionParams } from "../../policy/access/operations/chats/chat-answers.js";
+import {
+  buildApprovalParams,
+  buildQuestionParams,
+} from "../../policy/access/operations/chats/chat-answers.js";
 import { parsePromptReference } from "../../policy/access/operations/chats/prompt-view.js";
 import { waitFor } from "../../test-support/_shared/wait-for.js";
 import { onHarness, requireResult } from "../../test-support/agents/harness-client.js";
@@ -297,6 +300,33 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
 
     expect(fence).not.toBeNull();
     expect(JSON.stringify(written)).toContain("promptGone");
+    expect(answerCount(await chatText(sessionId))).toBe(0);
+    expect((await pendingPrompt(full, agent)).prompt).toBe(prompt.prompt);
+  });
+
+  it("refuses an approval's answer through orca_run_write at full, naming the tool, and the stub waits on", async () => {
+    const { sessionId, agent } = await askingChat(
+      "cr-direct",
+      STUB_DIRECTIVES.permission,
+      "blocked",
+    );
+    const prompt = await pendingPrompt(full, agent);
+    const named = parsePromptReference(prompt.prompt);
+    const params = buildApprovalParams(
+      { sessionId, itemId: named?.itemId ?? "", revision: named?.revision ?? 0, fence: 1 },
+      optionId(prompt, "allow_once"),
+    );
+
+    const written = await callTool(full.client, "orca_run_write", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      operation: APPROVE_OPERATION,
+      params,
+    });
+    await settle();
+
+    expect(written.error).toMatchObject({ code: "policy_denied", reason: "tool_only_method" });
+    expect(String(written.error.message)).toContain("Call orca_agent_respond instead.");
+    expect(refusedOperations(full.dataPath)).toContain(APPROVE_OPERATION);
     expect(answerCount(await chatText(sessionId))).toBe(0);
     expect((await pendingPrompt(full, agent)).prompt).toBe(prompt.prompt);
   });

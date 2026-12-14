@@ -14,7 +14,8 @@ export interface DenialContext {
   readonly column: MatrixColumn;
   /**
    * Which arguments were refused, in sentences that name a flag or a positional's index and never
-   * repeat a value the client sent. Only `arguments_refused` reads it.
+   * repeat a value the client sent; for `tool_only_method`, which tool may call the method. Only
+   * those two reasons read it.
    */
   readonly detail?: string;
   /** The class the request was limited to. Only `class_limit` reads it. */
@@ -50,6 +51,8 @@ const DENIAL_MESSAGES: Readonly<Record<PolicyDenialReason, (context: DenialConte
     "This runtime method streams its results as a subscription, and a call here answers only once, so it did not run.",
   subscription_method: () =>
     "This runtime method ends a subscription. This server manages its own subscriptions to Orca's runtime, and a client has none of its own to end, so it did not run.",
+  tool_only_method: (context) =>
+    `This runtime method is reachable through one tool only, and not through this one. ${context.detail ?? ""}`.trim(),
   class_limit: (context) =>
     `This call is classed "${context.column}", and it was asked for by something that runs only "${context.classLimit}" calls, so it did not run.`,
   local_path_over_http: () =>
