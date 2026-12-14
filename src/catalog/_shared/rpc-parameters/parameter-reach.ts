@@ -15,7 +15,7 @@
  * This file is the composition root of the reach table: a family whose rows no longer fit beside
  * it lives in a child directory (`accounts/`, `artifacts/`, `automations/`, `bots/`, `clipboard/`,
  * `connectors/`, `desktop-browser-bridge/`, `host-capabilities/`, `layout/`, `managed-servers/`,
- * `mcp-servers/`, `mobile/`, `notifications/`, `orca-account/`, `orcad/`, `pairing/`, `plugins/`,
+ * `mcp-servers/`, `mobile/`, `notifications/`, `orca-account/`, `orcad/`, `paired-server-asks/`, `pairing/`, `plugins/`,
  * `skills/`, `ui/`, `workspace-ports/`), and this is the one file here that imports from those
  * children. A family file never imports another family's, and nothing else imports a family file;
  * `classification-structure.test.ts` pins both, as it does for `classification-table.ts`.
@@ -36,6 +36,7 @@ import { RPC_MOBILE_PARAMETER_REACH } from "./mobile/reach-mobile.js";
 import { RPC_NOTIFICATION_PARAMETER_REACH } from "./notifications/reach-notifications.js";
 import { RPC_ORCA_ACCOUNT_PARAMETER_REACH } from "./orca-account/reach-orca-account.js";
 import { RPC_ORCAD_PARAMETER_REACH } from "./orcad/reach-orcad.js";
+import { RPC_PAIRED_SERVER_ASK_PARAMETER_REACH } from "./paired-server-asks/reach-paired-server-asks.js";
 import { RPC_PAIRING_PARAMETER_REACH } from "./pairing/reach-pairing.js";
 import { RPC_PLUGIN_PARAMETER_REACH } from "./plugins/reach-plugins.js";
 import { RPC_AGENT_PARAMETER_REACH } from "./reach-agents.js";
@@ -82,6 +83,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_BOT_PARAMETER_REACH,
   ...RPC_ACCOUNT_PARAMETER_REACH,
   ...RPC_ARTIFACT_PARAMETER_REACH,
+  ...RPC_PAIRED_SERVER_ASK_PARAMETER_REACH,
   ...RPC_PLUGIN_PARAMETER_REACH,
   ...RPC_MCP_SERVER_PARAMETER_REACH,
   ...RPC_LAYOUT_PARAMETER_REACH,

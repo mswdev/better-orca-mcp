@@ -88,6 +88,14 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
   {
     values: "every-value",
     reason:
+      "names a paired server whose agents' access to agents here changes, and which the call then reaches",
+    source:
+      "src/main/runtime/orchestration/federation/paired-server-asks/paired-server-ask-decisions.ts:70-94",
+    rows: [["pairedServerAsks.setServerAccess", "environmentId"]],
+  },
+  {
+    values: "every-value",
+    reason:
       "names a paired server whose workspace rows the desktop fetches; any value that reaches anything is one",
     source: "src/main/runtime/mobile-desktop-relay/mobile-relay-host-catalog.ts:267-304",
     rows: [["mobileRelay.hosts.worktrees", "hostId"]],
