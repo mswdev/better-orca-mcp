@@ -299,7 +299,7 @@ Answers a question or a permission prompt (an approval) that a coding agent wait
 | A chat's approval | `exec`: an option can let the agent run a command, or grant a standing permission | `full-confirm` |
 | A terminal agent's question or permission prompt | `exec` | `full-confirm` |
 
-This server never allows a chat's approval that it could not show whole (text cut or removed, a hidden character, an option or a field it does not show) or that the agent lets only a person allow; refusing it still works (`person_required`: allow it in Orca). Each chat answer gets a fresh operation id. If an answer times out it may still have landed (`effect: "unknown"`): read the chat before answering again. Orca records one answer per prompt, accepts the same answer again without a second effect, and refuses a different one. The answer's text never reaches the audit log or a log line.
+This server never allows a chat's approval that it could not show whole (text cut or removed, a hidden character, an option or a field it does not show) or that the agent lets only a person allow; refusing it still works (`person_required`: allow it in Orca). Each chat answer gets a fresh operation id. If an answer times out it may still have landed (`effect: "unknown"`): read the chat before answering again. Once Orca has recorded an answer the prompt is no longer pending, and this tool refuses another answer to it without sending anything. Should two answers still reach Orca, it applies one: the same choice again has no second effect, and a different one is refused. The answer's text never reaches the audit log or a log line.
 
 ### `orca_work_start`
 

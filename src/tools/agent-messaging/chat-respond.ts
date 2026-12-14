@@ -61,13 +61,14 @@ const NOT_ANSWERED = "Nothing was answered.";
 const STRUCTURED_SESSION_UNSUPPORTED = "structured_agent_session_unsupported";
 
 /**
- * What to do after an answer whose outcome is unknown. Orca records an answer once: a retry with
- * a new operation id and the same choice is accepted without a second effect, and a different
- * choice is refused, once the first has landed (`resolvedWithSameChoice`,
+ * What to do after an answer whose outcome is unknown. Once Orca has recorded an answer the prompt
+ * is no longer pending, so this tool refuses another answer to it before sending anything. Should
+ * two answers still reach Orca, it applies one: a retry with a new operation id and the same
+ * choice has no second effect, and a different choice is refused (`resolvedWithSameChoice`,
  * `structured-agent-session-turns-prompt.ts`).
  */
 export const UNKNOWN_ANSWER_SENTENCE =
-  "Read the chat with orca_agent_read before answering again: once Orca has recorded an answer the prompt is no longer pending, the same answer again is accepted without a second effect, and a different one is refused.";
+  "Read the chat with orca_agent_read before answering again: once Orca has recorded an answer the prompt is no longer pending and this tool refuses another answer to it, and Orca never applies two answers to one prompt.";
 
 /** Orca's refusal codes that mean the prompt moved on: answered, withdrawn or changed. */
 const PROMPT_MOVED_CODES: ReadonlySet<string> = new Set([
