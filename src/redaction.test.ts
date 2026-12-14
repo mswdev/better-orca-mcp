@@ -458,6 +458,16 @@ describe("a credential in a web address's query", () => {
     ["api_key on a socket", "wss://e.example/s?api_key=v1", "?api_key=[redacted]"],
     // pageToken names `token`, which the strict level treats as a credential word: removed too.
     ["a page token", "https://e.example/list?pageToken=v1&page=2", "?pageToken=[redacted]&page=2"],
+    [
+      "a token in an address nested in a value",
+      "https://e.example/login?next=https://x.example/?token=v1",
+      "?next=https://x.example/?token=[redacted]",
+    ],
+    [
+      "a token after a stray second query",
+      "https://e.example/p?a=b?token=v1",
+      "?a=b?token=[redacted]",
+    ],
   ])("removes the value of %s, keeping its name", (_name, text, kept) => {
     expect(redactContentText(text)).toContain(kept);
     expect(redactContentText(text)).not.toContain("v1");

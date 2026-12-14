@@ -72,15 +72,19 @@ const URL_PARAMETER_PATTERN = /([?&#;](?:code|t|pairing)=)([^\s&#"'<>[\]]+)/gi;
  * path segment (a webhook's key), or under a name {@link isCredentialKey} does not name (`?sig=…`,
  * `?k=…`, and `?code=` or `?t=`, which observed content such as a diff's sample redirect holds
  * harmlessly and the strict level removes); nor an address that a quote, a line break or a JSON
- * escape cuts in two.
+ * escape cuts in two, nor one percent-encoded inside a value (`?next=https%3A%2F%2F…`).
  */
 const WEB_ADDRESS_PATTERN = /\b(?:https?|wss?):\/\/[^\s"'<>`\\]*/gi;
 
 /** Where a web address's query or fragment starts. */
 const QUERY_START_PATTERN = /[?#]/;
 
-/** One `name=value` parameter in a query or fragment, with the character before it. */
-const QUERY_PARAMETER_PATTERN = /([?&#;])([^=&#;?]+)=([^&#;]*)/g;
+/**
+ * One `name=value` parameter in a query or fragment, with the character before it. A value ends at
+ * `?` as well as `&`, `#` and `;`, so an address nested in a value (`?next=https://x/?token=…`) or a
+ * stray second query (`?a=b?token=…`) is read as parameters of its own, not hidden inside one.
+ */
+const QUERY_PARAMETER_PATTERN = /([?&#;])([^=&#;?]+)=([^&#;?]*)/g;
 
 /**
  * The web client's `pairing=` URL parameter, which carries a pairing link (`createWebClientUrl`
