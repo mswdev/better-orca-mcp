@@ -195,6 +195,12 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
       "the one-time code of the caller's own sign-in; the host exchanges it with Orca Cloud together with the verifier only it holds",
     source: "src/main/orca-profiles/orca-server-sign-in-run.ts:105-130",
   }),
+  valueReach("orcad.terminalCensus", "releaseFinishedAutomationTerminals", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "closes the unused terminals of finished automation runs, ending their processes",
+    source: "src/main/runtime/rpc/methods/orcad/orcad-terminal-census.ts:60-66",
+  }),
   valueReach("orcaAccount.signIn.start", "switchAccount", {
     kind: "switch",
     raisesTo: "destructive",

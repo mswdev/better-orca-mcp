@@ -343,6 +343,10 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "project.setSecretBinding profile": "a secret provider profile name",
   "project.update updates.config.secretConnectors.awsSecretsManager.localProfile":
     "an AWS profile name",
+  "orcad.migration.commitCatalog expectedBlobs[].key":
+    "a blob's key, checked against its kind's pattern and compared with the staged set; it names no path (src/main/persistence/migrating-orcad-catalog/blob-transfer/orcad-migration-blob-staging.ts:320-330)",
+  "orcad.migration.stageBlobChunk blob.key":
+    "a blob's key, checked against its kind's pattern; with the digest it names the staged file inside Orca's own staging folder (src/main/persistence/migrating-orcad-catalog/blob-transfer/orcad-migration-blob-staging.ts:320-330)",
   "orcaAccount.signIn.complete redirectUri":
     "sent to Orca Cloud with the code, which honours it only if the code was issued for it; the host does not contact it (src/main/orca-profiles/orca-server-sign-in-run.ts:121-130)",
   "pairing.createOffer address":
