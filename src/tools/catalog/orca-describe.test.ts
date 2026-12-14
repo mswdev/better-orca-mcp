@@ -99,10 +99,40 @@ describe("orca_describe", () => {
     expect(String(error.message)).toContain("orca_search");
   });
 
-  it("says there is no catalog of rpc: operations", async () => {
-    const error = errorOf(await describeOperation("rpc:git.diff"));
+  it("describes a runtime method with its schema and what the server does with each parameter", async () => {
+    const result = await describeOperation("rpc:git.diff");
 
-    expect(String(error.message)).toContain("rpc:");
+    expect(result.structuredContent).toMatchObject({
+      operation: "rpc:git.diff",
+      operationClass: "read",
+      flags: [],
+      server: { alwaysRefused: false, refusedFlags: [] },
+      method: { streaming: false, params: { kind: "schema", jsonSchema: { type: "object" } } },
+    });
+    const notes = (result.structuredContent?.method as { parameterNotes: { parameter: string }[] })
+      .parameterNotes;
+    expect(notes.map((row) => row.parameter)).toContain("filePath");
+  });
+
+  it("describes a method whose parameters cannot be listed as refused, with the reason", async () => {
+    const result = await describeOperation("rpc:plugins.panelAction");
+
+    expect(result.structuredContent).toMatchObject({
+      server: { alwaysRefused: true },
+      method: { params: { kind: "schema" } },
+    });
+  });
+
+  it("describes a method that takes no parameters", async () => {
+    const none = await describeOperation("rpc:accounts.antigravityChatApiKeyStatus");
+
+    expect(none.structuredContent).toMatchObject({ method: { params: { kind: "none" } } });
+  });
+
+  it("knows no unknown runtime method", async () => {
+    const error = errorOf(await describeOperation("rpc:no.such.method"));
+
+    expect(String(error.message)).toContain("No such runtime method");
   });
 
   it("refuses a malformed operation", async () => {

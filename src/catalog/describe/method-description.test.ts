@@ -3,13 +3,10 @@ import { checkRequest } from "../../backend/native/backend/request-checks.js";
 import { isStreamingMethod } from "../../backend/native/streaming-methods.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { parseTargetName } from "../../fleet/target.js";
+import { RPC_REFUSED_METHODS } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
-import {
-  describeMethod,
-  RPC_BACKEND_HANDLING,
-  RPC_STREAM_BACKEND_HANDLING,
-} from "./method-description.js";
+import { describeMethod, parameterNotesOf } from "./method-description.js";
 import { CHECKED_IN_SOURCES } from "./operation-description.js";
 
 describe("describeMethod", () => {
@@ -23,7 +20,7 @@ describe("describeMethod", () => {
       argumentRule: undefined,
       command: undefined,
       preParserEntryPoint: undefined,
-      backend: RPC_BACKEND_HANDLING,
+      backend: { alwaysRefused: false, refusedOnPairedTargets: false, addedFlags: [] },
       localPathFlags: [],
     });
     expect(description?.method?.params.kind).toBe("schema");
@@ -55,23 +52,88 @@ describe("describeMethod", () => {
   });
 });
 
-describe("RPC_BACKEND_HANDLING", () => {
-  it("matches the native backend, which refuses another runtime as the execution host", () => {
+describe("a runtime method's handling", () => {
+  it("names the parameters refused on every method, matching the native backend's second line", () => {
     const request = (hostId: string): BackendRequest => ({
       target: { kind: "local", name: parseTargetName("local") },
       operation: { surface: "rpc", name: "git.diff" },
       args: { kind: "rpc", params: { hostId } },
     });
 
+    expect(describeMethod("git.diff")?.backend.refusedArguments.join(" ")).toMatch(
+      /`runtime:<id>` value under any key named like a host/,
+    );
     expect(() => checkRequest(request("runtime:env-1"))).toThrow(/another runtime/);
     expect(() => checkRequest(request("ssh:build-box"))).not.toThrow();
   });
 
-  it("gives a streaming method the stream handling, as the native backend streams it", () => {
+  it("refuses a streaming method outright, saying it streams", () => {
     const stream = describeMethod("terminal.subscribe");
 
     expect(stream?.method?.streaming).toBe(true);
-    expect(stream?.backend).toBe(RPC_STREAM_BACKEND_HANDLING);
+    expect(stream?.backend.alwaysRefused).toBe(true);
+    expect(stream?.backend.refusedArguments[0]).toMatch(/streams/);
+  });
+
+  it.each(Object.keys(RPC_REFUSED_METHODS))("refuses %s outright, with the reason", (name) => {
+    const handling = describeMethod(name)?.backend;
+
+    expect(handling?.alwaysRefused).toBe(true);
+    expect(handling?.refusedArguments[0]).toBe(`every call: ${RPC_REFUSED_METHODS[name]}`);
+  });
+
+  it("names the refused and server-set parameters of one method", () => {
+    const handling = describeMethod("orchestration.send")?.backend;
+
+    expect(handling?.refusedArguments).toContain("`from` refused: set by this server");
+    expect(handling?.refusedArguments.join(" ")).toMatch(/`on` refused: it names a paired server/);
+    expect(handling?.addedFlags).toEqual([
+      '`from` = "better-orca-mcp": the server sends mail as itself, never as a terminal it names',
+    ]);
+  });
+});
+
+describe("parameterNotesOf", () => {
+  it("says what each parameter reaches and what the server does with it", () => {
+    const notes = new Map(
+      parameterNotesOf("worktree.create").map((row) => [row.parameter, row.notes]),
+    );
+
+    expect(notes.get("noParent")).toEqual(["set by this server"]);
+    expect(notes.get("parentWorktree")).toContainEqual(
+      expect.stringMatching(/^refused when it is empty, `active`, `current`/),
+    );
+    expect(notes.get("cwdParentWorktree")).toContainEqual(
+      expect.stringMatching(/^refused: Orca's CLI fills it/),
+    );
+  });
+
+  it.each([
+    ["git.diff", "filePath", /^a path on the target, read: relative to the worktree/],
+    [
+      "browser.setCredentials",
+      "pass",
+      /^a secret: removed from the answer and errors, never recorded$/,
+    ],
+    ["browser.exec", "command", /^refused when it holds `cdpurl` anywhere/],
+    ["folderWorkspace.create", "connectionId", /^refused when it is `runtime:<id>`/],
+    ["ssh.connect", "targetId", /^allowed: it names one of the target's saved SSH hosts/],
+  ])("notes %s %s", (method, parameter, pattern) => {
+    const row = parameterNotesOf(method).find((entry) => entry.parameter === parameter);
+
+    expect(row?.notes).toContainEqual(expect.stringMatching(pattern));
+  });
+
+  it("notes a claimed caller, a switch and another reach in words", () => {
+    const kinds = parameterNotesOf("orchestration.reply").flatMap((row) => row.notes);
+    const all = getRpcCatalog().methods.flatMap((method) =>
+      parameterNotesOf(method.name).flatMap((row) => row.notes),
+    );
+
+    expect(all).toContainEqual(expect.stringMatching(/^refused: it says who the caller is$/));
+    expect(all).toContainEqual(expect.stringMatching(/^raises the class to \w+: /));
+    expect(all).toContainEqual(expect.stringMatching(/^(selector|command): /));
+    expect(kinds.length).toBeGreaterThan(0);
   });
 
   it("agrees with the native backend on which methods stream", () => {

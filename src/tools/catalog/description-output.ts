@@ -9,6 +9,7 @@ import {
 } from "../../catalog/backend-handling.js";
 import type { CliCommandEntry, CliFlag } from "../../catalog/catalog-entry.js";
 import type { ArgumentRule, RuleFlag } from "../../catalog/classification-row.js";
+import type { MethodDescription } from "../../catalog/describe/method-description.js";
 import type { OperationDescription } from "../../catalog/describe/operation-description.js";
 import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
 import { classWithLocalPathFloor } from "../../policy/engine/argument-check.js";
@@ -93,6 +94,29 @@ export const DescriptionOutputSchema = z.object({
   serverNotes: z
     .array(z.object({ text: z.string(), source: z.string() }))
     .describe("Facts the class and the flags do not show, with the Orca source checked."),
+  method: z
+    .object({
+      streaming: z
+        .boolean()
+        .describe("True when it streams: this server refuses every call of it."),
+      params: z
+        .object({
+          kind: z.enum(["none", "schema", "unconverted"]),
+          jsonSchema: z
+            .unknown()
+            .optional()
+            .describe("The parameters' JSON Schema at the pinned release."),
+          reason: z.string().optional().describe("Why the schema could not be listed."),
+        })
+        .describe("What to pass as `params`: nothing, an object of this schema, or not listable."),
+      parameterNotes: z
+        .array(z.object({ parameter: z.string(), notes: z.array(z.string()) }))
+        .describe(
+          "What this server refuses or sets, and what each parameter reaches on the target, by property path.",
+        ),
+    })
+    .optional()
+    .describe("Present for an rpc: method; positionals, flags and usage are then empty."),
 });
 
 /** The output of `orca_describe`. */
@@ -132,6 +156,28 @@ export function toDescriptionOutput(description: OperationDescription): Descript
     },
     localPathFlags: description.localPathFlags.map(({ flag, direction }) => ({ flag, direction })),
     serverNotes: description.notes.map(({ text, source }) => ({ text, source })),
+  };
+}
+
+/**
+ * Shapes a runtime method's description for the tool: an operation's fields, the method's
+ * parameters and the notes on them. No CLI flag applies to it, so `refusedFlags` is empty.
+ *
+ * @param description - The catalog's description of a runtime method.
+ * @returns The tool's output.
+ */
+export function toMethodDescriptionOutput(description: MethodDescription): DescriptionOutput {
+  const output = toDescriptionOutput(description);
+  const { params, streaming } = description.method;
+  return {
+    ...output,
+    server: { ...output.server, refusedFlags: [] },
+    method: {
+      streaming,
+      params:
+        params.kind === "schema" ? { kind: params.kind, jsonSchema: params.jsonSchema } : params,
+      parameterNotes: description.parameterNotes.map((row) => ({ ...row, notes: [...row.notes] })),
+    },
   };
 }
 
