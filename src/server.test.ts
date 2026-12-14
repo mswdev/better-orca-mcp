@@ -69,7 +69,18 @@ describe("buildServer", () => {
   });
 
   it.each([
-    ["a gate", { gate: { authorize: unused, execute: unused } }],
+    [
+      "a gate",
+      {
+        gate: {
+          authorize: unused,
+          execute: unused,
+          openServerSubscription: unused,
+          authorizeStreamRead: unused,
+          recordStreamRead: unused,
+        },
+      },
+    ],
     ["a target registry", { targets: { list: unused, get: unused } }],
   ])("offers nothing with only %s", (_label, partial) => {
     const calls: string[] = [];
@@ -82,7 +93,13 @@ describe("buildServer", () => {
   });
 
   it("passes the dependencies and the caller to every registry", () => {
-    const gate = { authorize: unused, execute: unused };
+    const gate = {
+      authorize: unused,
+      execute: unused,
+      openServerSubscription: unused,
+      authorizeStreamRead: unused,
+      recordStreamRead: unused,
+    };
     const targets = { list: unused, get: unused };
     const dependencies = { ...dependenciesWithoutOrca(), gate, targets };
     const received: Record<string, unknown>[] = [];

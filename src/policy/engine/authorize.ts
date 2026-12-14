@@ -16,11 +16,13 @@ import {
   type ArgumentRefusal,
   checkCallArguments,
   classWithLocalPathFloor,
+  joinRefusalSentences,
 } from "./argument-check.js";
 import { listCommandPaths, withEverySpelling } from "./command-paths.js";
 import { type DenialContext, describeDenial } from "./denial-messages.js";
 import { matchesDenyPattern } from "./deny-patterns.js";
 import { isTargetAllowed, type PolicyConfig } from "./policy-config.js";
+import { checkRpcStream } from "./rpc-check.js";
 import { CONFIRMED_CLASS, type MatrixRule, TIER_MATRIX } from "./tier-matrix.js";
 
 /** What `authorize` decides from, besides the request. */
@@ -43,6 +45,14 @@ export interface AuthorizeDependencies {
  * them, such an operation is decided by its stricter class.
  */
 export type AuthorizeRequest = PolicyRequest & { readonly args?: BackendArgs };
+
+/**
+ * How the operation is reached. A `call` answers once, so a streaming method is refused. A
+ * `stream` is one of the server's own fixed streams (`SERVER_STREAMS` in `../gate.ts`): opened
+ * by the server, or read from its journal by a caller. Only the policy gate passes `stream`, and
+ * only for a stream of that table; nothing in a request can choose it.
+ */
+export type OperationAccess = "call" | "stream";
 
 /** Everything one decision needs once the class and the effective tier are known. */
 interface DecisionContext extends DenialContext {
@@ -98,20 +108,22 @@ const UNCONFIRMED_REASONS: Readonly<
  * check them, to match deny patterns against the command paths they could turn the operation into
  * (see `listCommandPaths`) and to find the class of the call.
  *
+ * A `stream` access (see {@link OperationAccess}) is decided the same way, except that the
+ * method's streaming is not refused.
+ *
  * @param request - Caller, transport, origin, target and operation, and the arguments if known.
  * @param dependencies - The classification lookup and the policy settings.
+ * @param access - `call` unless the gate is deciding on one of the server's own streams.
  * @returns The decision. Never rejects for a refusal, and a confirm function that throws or answers
  *   something unknown counts as `unavailable`.
  */
 export async function authorize(
   request: AuthorizeRequest,
   dependencies: AuthorizeDependencies,
+  access: OperationAccess = "call",
 ): Promise<PolicyDecision> {
   const catalog = dependencies.catalog ?? getCliCatalog();
-  const check = checkCallArguments(
-    { ...request, isClassified: isClassifiedMethod(request.operation, dependencies.lookup) },
-    catalog,
-  );
+  const check = checkArguments(request, { lookup: dependencies.lookup, catalog }, access);
   const operationClass = classOfCall(request, { ...dependencies, catalog }, check);
   const context: DecisionContext = {
     tier: capTier(request.auth.tier, dependencies.config.serverTier),
@@ -130,6 +142,21 @@ export async function authorize(
     return confirmWithHuman(request, context);
   }
   return decideByRule(rule, context);
+}
+
+/** The arguments' and transport's check: a call's, or a server stream's. */
+function checkArguments(
+  request: AuthorizeRequest,
+  sources: { readonly lookup: ClassificationLookup; readonly catalog: CliCatalog },
+  access: OperationAccess,
+): ArgumentCheck {
+  const checked = {
+    ...request,
+    isClassified: isClassifiedMethod(request.operation, sources.lookup),
+  };
+  return access === "stream"
+    ? checkRpcStream(checked, joinRefusalSentences)
+    : checkCallArguments(checked, sources.catalog);
 }
 
 /**

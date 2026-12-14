@@ -5,7 +5,7 @@ import { loadOrcaPin } from "../../config/orca-pin.js";
 import { LOCAL_TARGET_NAME, type LocalTarget, parseTargetName } from "../../fleet/target.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import { AllowedTargetRegistry } from "../../policy/access/allowed-target-registry.js";
-import type { AuditEvent } from "../../policy/audit-event.js";
+import { type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig, isTargetAllowed } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
 import type { PolicyGate } from "../../policy/gate.js";
@@ -221,7 +221,9 @@ describe("orca://targets through the real policy gate", () => {
     expect(body.targets).toEqual([expect.objectContaining({ name: "alpha", kind: "paired" })]);
     expect(JSON.stringify(body)).not.toContain("hidden-prod");
     expect(backend.requests.map((request) => request.target.name)).toEqual(["alpha"]);
-    expect(events.map((event) => [event.kind, event.call.tool, event.call.origin])).toEqual([
+    expect(
+      events.filter(isCallEvent).map((event) => [event.kind, event.call.tool, event.call.origin]),
+    ).toEqual([
       ["decision", "orca-targets", "resource"],
       ["outcome", "orca-targets", "resource"],
     ]);

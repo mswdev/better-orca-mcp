@@ -9,7 +9,7 @@ import {
   parseOperationAddress,
 } from "../../catalog/operation.js";
 import { createLocalTarget, type Target } from "../../fleet/target.js";
-import type { AuditEvent, AuditSink } from "../audit-event.js";
+import { type AuditEvent, type AuditSink, isCallEvent } from "../audit-event.js";
 import type { ConfirmationOutcome } from "../confirmation.js";
 import type { PolicyCall } from "../gate.js";
 import type { Tier } from "../tier.js";
@@ -255,7 +255,7 @@ describe("AuditedPolicyGate.execute: an allowed call", () => {
     await gate.execute(buildCall());
     await gate.execute(buildCall());
 
-    const [first, , second] = audit.events;
+    const [first, , second] = audit.events.filter(isCallEvent);
     expect(first?.time).toBeGreaterThanOrEqual(before);
     expect(first?.call.callId).toMatch(/^[0-9a-f-]{36}$/);
     expect(first?.call.callId).not.toBe(second?.call.callId);

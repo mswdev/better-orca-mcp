@@ -66,6 +66,8 @@ const EXPECTED_BY_ORIGIN: Readonly<Record<RequestOrigin, Readonly<Record<Transpo
   tool: FOR_TOOLS_AND_RESOURCES,
   resource: FOR_TOOLS_AND_RESOURCES,
   sandbox: FOR_SANDBOX_SCRIPTS,
+  // The server's own subscriptions always ask at `observe`; the matrix is the tools' one.
+  server: FOR_TOOLS_AND_RESOURCES,
 };
 
 const DENIAL_REASON_BY_CELL = {

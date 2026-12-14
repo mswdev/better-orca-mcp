@@ -1,14 +1,21 @@
-import type { BackendResult } from "../backend/backend.js";
+import type {
+  BackendResult,
+  BackendSubscription,
+  BackendSubscriptionEvent,
+} from "../backend/backend.js";
 import type { OrcaBackendError } from "../backend/errors.js";
 import type { BackendArgs, BackendCallOptions } from "../backend/request.js";
 import type { OperationAddress, OperationClass } from "../catalog/operation.js";
-import type { Target } from "../fleet/target.js";
+import type { Target, TargetName } from "../fleet/target.js";
 import type { AuthContext } from "./auth-context.js";
 import type { ConfirmFn } from "./confirmation.js";
 import type { TransportMode } from "./tier.js";
 
-/** Which part of the server is asking. */
-export type RequestOrigin = "tool" | "sandbox" | "resource";
+/**
+ * Which part of the server is asking. `server` is the server itself, opening one of its own
+ * live-event subscriptions (`PolicyGate.openServerSubscription`) for no client in particular.
+ */
+export type RequestOrigin = "tool" | "sandbox" | "resource" | "server";
 
 /** Why the gate refused. Closed: add a reason here before using it. */
 export const POLICY_DENIAL_REASONS = [
@@ -135,6 +142,95 @@ export interface PolicyCall extends PolicyRequest {
   readonly options?: BackendCallOptions;
 }
 
+/**
+ * One stream the server itself subscribes to, to keep its live-event journal. Every one is
+ * host-wide at the pinned release: one subscription covers the whole runtime, with no per-session
+ * or per-worktree parameter. Nothing a client sends chooses a stream or its parameters.
+ */
+export interface ServerStream {
+  /** The runtime method that streams. */
+  readonly operation: OperationAddress;
+  /** The exact parameters sent; `undefined` for none. */
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+/** The names of {@link SERVER_STREAMS}, in the order a target's streams are opened. */
+export const SERVER_STREAM_NAMES = ["agentStatus", "sessionTabs", "notifications"] as const;
+
+/** One of {@link SERVER_STREAM_NAMES}. */
+export type ServerStreamName = (typeof SERVER_STREAM_NAMES)[number];
+
+/**
+ * The fixed table of streams the server may open, and the only one: the gate opens nothing else.
+ * Each must be catalogued, classified `read`, and host-wide; one that is not classified `read` is
+ * refused when opened (default deny), so a stream whose class arrives later starts working with no
+ * code change. Sources are at the commit in `orca-pin.json`:
+ *
+ * - `agentStatus`: `src/main/runtime/rpc/methods/structured-sessions/subscriptions/structured-agent-session-status-stream.ts:50-127`,
+ *   params `null`. A snapshot of every chat session, then `status` and `removed` updates.
+ * - `sessionTabs`: `src/main/runtime/rpc/methods/session-tabs/session-tabs.ts:272-277`, no
+ *   params (`scope` left out, so terminal tabs are included). A `snapshots` frame per worktree,
+ *   then a whole `updated` frame per worktree change.
+ * - `notifications`: `src/main/runtime/rpc/methods/notifications/notifications.ts:53-84`, no
+ *   params (`includeDesktopSuppressed` left out, so Orca's default filter applies). A `ready`
+ *   event, then `notification` and `dismiss` events.
+ */
+export const SERVER_STREAMS: Readonly<Record<ServerStreamName, ServerStream>> = {
+  agentStatus: { operation: { surface: "rpc", name: "agentSession.subscribeStatus" } },
+  sessionTabs: { operation: { surface: "rpc", name: "session.tabs.subscribeAll" } },
+  notifications: { operation: { surface: "rpc", name: "notifications.subscribe" } },
+};
+
+/**
+ * The client id the server's own subscriptions are authorized and audited under. The principal
+ * is at the `observe` tier, whatever its clients' tiers, so only a `read` stream opens.
+ */
+export const SERVER_PRINCIPAL_ID = "better-orca-mcp";
+
+/** A request to open one stream of {@link SERVER_STREAMS} on one target. */
+export interface ServerSubscriptionRequest {
+  /** Which stream: a name from the fixed table, never an address. */
+  readonly stream: ServerStreamName;
+  /** A paired target from the allow-list-filtered registry. */
+  readonly target: Target;
+  /** The transport this process serves; the tier matrix is read for it. */
+  readonly mode: TransportMode;
+  /**
+   * Receives each event. A `data` event's payload is content-redacted; `error` and `end` are
+   * final. Never called after the subscription's `close()` resolves.
+   */
+  readonly onEvent: (event: BackendSubscriptionEvent) => void;
+}
+
+/** What opening a server subscription came to. */
+export type ServerSubscriptionOpening =
+  | { readonly status: "opened"; readonly subscription: BackendSubscription }
+  | { readonly status: "refused"; readonly decision: PolicyDenied }
+  | { readonly status: "failed"; readonly error: OrcaBackendError };
+
+/** A caller's read of the journal's events from one stream on one target. */
+export interface StreamReadQuery
+  extends Omit<PolicyRequest, "operation" | "confirm" | "classLimit"> {
+  /** Which stream's events the caller would receive. */
+  readonly stream: ServerStreamName;
+}
+
+/** How many events one caller received from one stream on one target. */
+export interface StreamReadCount {
+  readonly target: TargetName;
+  readonly stream: ServerStreamName;
+  readonly eventCount: number;
+}
+
+/** One allowed read of the journal, for the audit log. Never holds an event's content. */
+export interface StreamReadRecord {
+  readonly auth: AuthContext;
+  readonly tool: string;
+  readonly origin: RequestOrigin;
+  /** Every target and stream read, with how many events each gave. */
+  readonly reads: readonly StreamReadCount[];
+}
+
 /** What happened to a call that went through the gate. */
 export type PolicyExecution =
   | { readonly status: "denied"; readonly decision: PolicyDenied }
@@ -179,4 +275,36 @@ export interface PolicyGate {
    * @returns What happened.
    */
   execute(call: PolicyCall): Promise<PolicyExecution>;
+
+  /**
+   * Opens one stream of {@link SERVER_STREAMS} on a target, for the server's own live-event
+   * journal, and the only way any part of the server opens a backend subscription. Authorizes it
+   * as the server's principal at the `observe` tier (the operator's target allow-list and deny
+   * patterns apply, and so do the parameter rules), records the decision before dialling, routes
+   * it and subscribes. When the subscription ends (Orca ended it, it failed, or it was closed), one
+   * more record says why. Never records an event's content. Never rejects.
+   *
+   * @param request - The stream's name, the target, the transport and the event sink.
+   * @returns `opened` with the handle, `refused` with the decision, or `failed` with the error.
+   */
+  openServerSubscription(request: ServerSubscriptionRequest): Promise<ServerSubscriptionOpening>;
+
+  /**
+   * Decides whether a caller may receive the events of one stream of {@link SERVER_STREAMS} on one
+   * target, from the journal, as `authorize` decides a call: target allow-list, deny patterns,
+   * parameter rules and the tier matrix, for the stream's address. The stream's streaming nature is
+   * not held against it here, because the caller never calls it. Calls no backend; records a denial.
+   *
+   * @param query - Caller, transport, origin, target and stream.
+   * @returns The decision.
+   */
+  authorizeStreamRead(query: StreamReadQuery): Promise<PolicyDecision>;
+
+  /**
+   * Records one allowed read of the journal: who, which targets and streams, and how many events.
+   * A record that cannot be written is logged by the sink and does not fail the read.
+   *
+   * @param record - The read.
+   */
+  recordStreamRead(record: StreamReadRecord): Promise<void>;
 }

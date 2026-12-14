@@ -3,7 +3,7 @@ import type { BackendArgs } from "../backend/request.js";
 import type { OperationAddress, OperationClass } from "../catalog/operation.js";
 import type { TargetName } from "../fleet/target.js";
 import type { AuthContext } from "./auth-context.js";
-import type { PolicyDecision, RequestOrigin } from "./gate.js";
+import type { PolicyDecision, RequestOrigin, StreamReadCount } from "./gate.js";
 
 /**
  * What the policy gate tells the audit log. The gate reports events as they happen; the audit
@@ -58,8 +58,74 @@ export interface AuditOutcomeEvent {
   readonly errorCode?: OrcaBackendErrorCode;
 }
 
-/** One event for the audit log. */
-export type AuditEvent = AuditDecisionEvent | AuditOutcomeEvent;
+/**
+ * Where one of the server's own subscriptions is in its life:
+ * - `opening`: the gate allowed it and is about to dial (the decision is recorded first);
+ * - `refused`: the gate refused it, and nothing was dialled;
+ * - `failed`: it could not be opened;
+ * - `ended`: it had opened and now ended, for the reason in `endedBy`.
+ */
+export type SubscriptionPhase = "opening" | "refused" | "failed" | "ended";
+
+/** Why an opened subscription ended: closed by this server, ended by Orca, or failed. */
+export type SubscriptionEnding = "closed" | "orca_ended" | "failed";
+
+/** A step in the life of one of the server's own subscriptions. Never holds an event's content. */
+export interface AuditSubscriptionEvent {
+  readonly kind: "subscription";
+  /** When it happened, in milliseconds since the epoch. */
+  readonly time: number;
+  /** Ties the records of one subscription together. */
+  readonly subscriptionId: string;
+  /** Where the stream runs. */
+  readonly target: TargetName;
+  /** The streaming method. */
+  readonly operation: OperationAddress;
+  readonly phase: SubscriptionPhase;
+  /** The gate's decision, for `opening` and `refused`. */
+  readonly decision?: PolicyDecision;
+  /** For `ended`: why. */
+  readonly endedBy?: SubscriptionEnding;
+  /** For `failed`, or an `ended` by a failure: the error's code. */
+  readonly errorCode?: OrcaBackendErrorCode;
+}
+
+/** A caller read events from the server's journal. Holds counts, never an event's content. */
+export interface AuditStreamReadEvent {
+  readonly kind: "stream_read";
+  /** When the read was answered, in milliseconds since the epoch. */
+  readonly time: number;
+  /** Identifies this read. */
+  readonly readId: string;
+  /** The caller, as the transport established it. */
+  readonly auth: AuthContext;
+  /** The MCP tool or resource the read was made for. */
+  readonly tool: string;
+  /** Which part of the server asked. */
+  readonly origin: RequestOrigin;
+  /** Every target and stream read, with how many events each gave. */
+  readonly reads: readonly StreamReadCount[];
+}
+
+/** One event for the audit log: a call's, a server subscription's, or a read of the journal. */
+export type AuditEvent =
+  | AuditDecisionEvent
+  | AuditOutcomeEvent
+  | AuditSubscriptionEvent
+  | AuditStreamReadEvent;
+
+/** One event of a call made for a client: its decision, or its outcome. */
+export type AuditCallEvent = AuditDecisionEvent | AuditOutcomeEvent;
+
+/**
+ * True for the event of a call made for a client, which names the call it belongs to.
+ *
+ * @param event - Any audit event.
+ * @returns Whether it is a decision or an outcome.
+ */
+export function isCallEvent(event: AuditEvent): event is AuditCallEvent {
+  return event.kind === "decision" || event.kind === "outcome";
+}
 
 /** Where the gate sends audit events. */
 export interface AuditSink {

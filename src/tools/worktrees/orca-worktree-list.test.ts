@@ -3,7 +3,7 @@ import { ORCA_BACKEND_ERROR_CODES } from "../../backend/errors.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import { AllowedTargetRegistry } from "../../policy/access/allowed-target-registry.js";
-import type { AuditEvent } from "../../policy/audit-event.js";
+import { type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig, isTargetAllowed } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
@@ -474,7 +474,7 @@ describe("orca_worktree_list through the real policy gate at observe", () => {
     expect(backend.requests.map((request) => [request.operation.name, request.args])).toEqual([
       ["worktree ps", { kind: "cli", positionals: [], flags: { limit: "1000" } }],
     ]);
-    expect(events.map((event) => [event.kind, event.call.tool])).toEqual([
+    expect(events.filter(isCallEvent).map((event) => [event.kind, event.call.tool])).toEqual([
       ["decision", ORCA_WORKTREE_LIST_TOOL_NAME],
       ["outcome", ORCA_WORKTREE_LIST_TOOL_NAME],
     ]);

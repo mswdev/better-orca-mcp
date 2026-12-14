@@ -19,7 +19,13 @@ function createFakeResourceDependencies(): ResourceDependencies {
     throw new Error("registration must not call this");
   };
   return {
-    gate: { authorize: unused, execute: unused },
+    gate: {
+      authorize: unused,
+      execute: unused,
+      openServerSubscription: unused,
+      authorizeStreamRead: unused,
+      recordStreamRead: unused,
+    },
     targets: { list: unused, get: unused },
     auth: { scheme: "stdio", clientId: "stdio", tier: "full" },
     mode: "stdio",

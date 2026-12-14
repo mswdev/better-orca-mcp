@@ -41,6 +41,15 @@ const UNUSED_GATE: PolicyGate = {
   execute: async () => {
     throw new Error("registration must not execute");
   },
+  openServerSubscription: async () => {
+    throw new Error("registration must not subscribe");
+  },
+  authorizeStreamRead: async () => {
+    throw new Error("registration must not authorize a read");
+  },
+  recordStreamRead: async () => {
+    throw new Error("registration must not record a read");
+  },
 };
 
 /** A target registry with no targets. */
