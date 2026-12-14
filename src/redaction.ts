@@ -80,11 +80,17 @@ const WEB_ADDRESS_PATTERN = /\b(?:https?|wss?):\/\/[^\s"'<>`\\]*/gi;
 const QUERY_START_PATTERN = /[?#]/;
 
 /**
- * One `name=value` parameter in a query or fragment, with the character before it. A value ends at
- * `?` as well as `&`, `#` and `;`, so an address nested in a value (`?next=https://x/?token=…`) or a
- * stray second query (`?a=b?token=…`) is read as parameters of its own, not hidden inside one.
+ * One segment of a query or fragment: its separator (`?`, `&`, `#` or `;`) and everything up to the
+ * next `&`, `#` or `;`. A `?` inside a segment starts a nested parameter
+ * (`?next=https://x/?token=…`, `?a=b?token=…`), so it splits the segment into pieces instead.
  */
-const QUERY_PARAMETER_PATTERN = /([?&#;])([^=&#;?]+)=([^&#;?]*)/g;
+const QUERY_SEGMENT_PATTERN = /[?&#;][^&#;]*/g;
+
+/** The `?` that splits a segment into pieces. */
+const NESTED_QUERY_START = "?";
+
+/** The `=` between a parameter's name and its value. */
+const NAME_VALUE_SEPARATOR = "=";
 
 /**
  * The web client's `pairing=` URL parameter, which carries a pairing link (`createWebClientUrl`
@@ -359,16 +365,41 @@ function redactAddressQuery(address: string): string {
 
 /**
  * Replaces the value of every credential parameter in one query or fragment, keeping its name and
- * every other parameter. A parameter is a credential when {@link isCredentialKey} names it, the
+ * every parameter before it. A parameter is a credential when {@link isCredentialKey} names it, the
  * same words that make an object key a credential at both levels: `token`, `access_token`,
- * `client_secret`, `api_key`, and also `pageToken`. An empty value is kept.
+ * `client_secret`, `api_key`, and also `pageToken`. Linear-time: each segment is read once.
  */
 function redactQueryCredentials(query: string): string {
-  return query.replace(
-    QUERY_PARAMETER_PATTERN,
-    (match, separator: string, name: string, value: string) =>
-      value !== "" && isCredentialKey(name) ? `${separator}${name}=${REDACTED}` : match,
+  return query.replace(QUERY_SEGMENT_PATTERN, redactQuerySegment);
+}
+
+/**
+ * One segment with everything from its first credential parameter's value to the segment's end
+ * replaced, so a value cannot hide part of itself behind a `?` (`?token=abc?def`, `?token=?x`).
+ * Parameters before it are kept; an empty value at the segment's end is kept.
+ */
+function redactQuerySegment(segment: string): string {
+  const pieces = segment.slice(1).split(NESTED_QUERY_START);
+  const index = pieces.findIndex((piece) => isCredentialKey(nameOfPiece(piece)));
+  const credential = pieces[index];
+  if (credential === undefined) {
+    return segment;
+  }
+  const name = nameOfPiece(credential);
+  const rest = [credential.slice(name.length + 1), ...pieces.slice(index + 1)].join(
+    NESTED_QUERY_START,
   );
+  if (rest === "") {
+    return segment;
+  }
+  const kept = pieces.slice(0, index).map((piece) => piece + NESTED_QUERY_START);
+  return `${segment.charAt(0)}${kept.join("")}${name}${NAME_VALUE_SEPARATOR}${REDACTED}`;
+}
+
+/** The name of one `name=value` piece, or an empty string for a piece with no `=`. */
+function nameOfPiece(piece: string): string {
+  const end = piece.indexOf(NAME_VALUE_SEPARATOR);
+  return end < 0 ? "" : piece.slice(0, end);
 }
 
 /**

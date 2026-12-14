@@ -468,6 +468,16 @@ describe("a credential in a web address's query", () => {
       "https://e.example/p?a=b?token=v1",
       "?a=b?token=[redacted]",
     ],
+    [
+      "a token with a question mark in it",
+      "https://e.example/p?token=v1?v1&x=1",
+      "?token=[redacted]&x=1",
+    ],
+    [
+      "a token that starts with a question mark",
+      "https://e.example/p?token=?v1#f",
+      "?token=[redacted]#f",
+    ],
   ])("removes the value of %s, keeping its name", (_name, text, kept) => {
     expect(redactContentText(text)).toContain(kept);
     expect(redactContentText(text)).not.toContain("v1");
