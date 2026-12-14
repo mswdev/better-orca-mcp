@@ -82,6 +82,16 @@ const FAILURE_MESSAGES: Readonly<Record<SandboxFailureCode, string>> = {
   cancelled: "The run was cancelled.",
 };
 
+/**
+ * The engine's fixed words for a failure code, without anything the script wrote.
+ *
+ * @param code - Why the run failed.
+ * @returns One sentence.
+ */
+export function failureWords(code: SandboxFailureCode): string {
+  return FAILURE_MESSAGES[code];
+}
+
 /** A run that did not reach the engine: no calls, no output. */
 const NO_OUTPUT: SandboxOutput = { lines: [], truncated: false };
 

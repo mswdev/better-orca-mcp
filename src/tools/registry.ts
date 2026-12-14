@@ -10,6 +10,7 @@ import { ORCA_DESCRIBE_TOOL } from "./catalog/orca-describe.js";
 import { ORCA_RUN_READ_TOOL } from "./catalog/orca-run-read.js";
 import { ORCA_RUN_WRITE_TOOL } from "./catalog/orca-run-write.js";
 import { ORCA_SEARCH_TOOL } from "./catalog/orca-search.js";
+import { ORCA_EXECUTE_TOOL } from "./execute/orca-execute.js";
 import { ORCA_SESSION_SEARCH_TOOL } from "./sessions/orca-session-search.js";
 import { ORCA_TARGETS_TOOL } from "./targets/orca-targets.js";
 import { ORCA_WORK_START_TOOL } from "./work-start/orca-work-start.js";
@@ -37,6 +38,7 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
   ORCA_DESCRIBE_TOOL,
   ORCA_RUN_READ_TOOL,
   ORCA_RUN_WRITE_TOOL,
+  ORCA_EXECUTE_TOOL,
 ];
 
 /**

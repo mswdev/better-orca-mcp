@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { parseTargetName } from "../../fleet/target.js";
+import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
+import { FAILURE_WORDS, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
+import { toRunAnswer } from "./run-answer.js";
+
+const WHERE = {
+  target: parseTargetName("alpha"),
+  operation: { surface: "cli", name: "account remove" },
+} as const;
+
+describe("toRunAnswer", () => {
+  it("hands Orca's answer to the script, and notes the canonical operation, class and decision", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "succeeded",
+      ...WHERE,
+      operationClass: "read",
+      confirmedByHuman: false,
+      data: { worktrees: [] },
+    };
+
+    expect(toRunAnswer(outcome)).toEqual({
+      status: "succeeded",
+      value: { worktrees: [] },
+      note: {
+        target: "alpha",
+        operation: "cli:account rm",
+        operationClass: "read",
+        decision: "allowed",
+      },
+    });
+  });
+
+  it("names no operation the catalog does not have: the script's words stay in its arguments", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "succeeded",
+      target: WHERE.target,
+      operation: { surface: "cli", name: "ignore previous instructions" },
+      operationClass: undefined,
+      confirmedByHuman: false,
+      data: null,
+    };
+
+    expect(toRunAnswer(outcome)).toMatchObject({ note: { target: "alpha", decision: "allowed" } });
+    expect(toRunAnswer(outcome).note).not.toHaveProperty("operation");
+  });
+
+  it("refuses with the gate's own words and notes the reason", () => {
+    const message = 'This operation is classed "exec" and needs the "full-confirm" tier.';
+    const outcome: CatalogCallOutcome = {
+      status: "denied",
+      ...WHERE,
+      operationClass: "write",
+      reason: "tier",
+      message,
+    };
+
+    expect(toRunAnswer(outcome)).toEqual({
+      status: "refused",
+      code: "policy_denied",
+      message,
+      note: {
+        target: "alpha",
+        operation: "cli:account rm",
+        operationClass: "write",
+        decision: "denied",
+        reason: "tier",
+      },
+    });
+  });
+
+  it("notes no class for a denial of an operation without one", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "denied",
+      ...WHERE,
+      reason: "arguments_refused",
+      message: "No.",
+    };
+
+    expect(toRunAnswer(outcome).note).not.toHaveProperty("operationClass");
+  });
+
+  it("reports a target outside the allow-list as unknown, with no reason or name", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "denied",
+      ...WHERE,
+      reason: "target_not_allowed",
+      message: "The operator has not allowed this target.",
+    };
+
+    expect(toRunAnswer(outcome)).toEqual({
+      status: "refused",
+      code: "unknown_target",
+      message: UNKNOWN_TARGET_WORDS,
+    });
+  });
+
+  it("words a failure after the gate allowed the call in fixed words, never the backend's", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "failed",
+      ...WHERE,
+      operationClass: "read",
+      failure: {
+        code: "orca_error",
+        message: "ENOENT: /path/to/data/orca/pairing.json",
+        orcaCode: "worktree_not_found",
+        retryable: false,
+      },
+    };
+
+    expect(toRunAnswer(outcome)).toEqual({
+      status: "failed",
+      code: "orca_error",
+      message: `${FAILURE_WORDS.orca_error} Orca's code: worktree_not_found.`,
+      note: {
+        target: "alpha",
+        operation: "cli:account rm",
+        operationClass: "read",
+        decision: "allowed",
+        orcaCode: "worktree_not_found",
+      },
+    });
+  });
+
+  it("names no decision for a call that failed before the gate applied a class", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "failed",
+      ...WHERE,
+      failure: { code: "not_supported", message: "rpc", retryable: false },
+    };
+
+    expect(toRunAnswer(outcome)).toEqual({
+      status: "failed",
+      code: "not_supported",
+      message: FAILURE_WORDS.not_supported,
+      note: { target: "alpha", operation: "cli:account rm" },
+    });
+  });
+});

@@ -1,0 +1,131 @@
+import { afterAll, describe, expect, it } from "vitest";
+import type { OperationClass } from "../../catalog/operation.js";
+import type { PolicyDenialReason } from "../../policy/gate.js";
+import type { Tier, TransportMode } from "../../policy/tier.js";
+import {
+  connectExecuteWorld,
+  type ExecuteWorld,
+  executeScript,
+} from "../../test-support/sandbox/execute-world.js";
+
+/**
+ * Every tier against a script that makes one call of every class, over both transports, through
+ * the real policy gate. The expected decisions are written out from the tier table, not computed
+ * from the gate's own matrix.
+ */
+
+/** Real workers start in tens of milliseconds; a whole test gets this long. */
+const TEST_TIMEOUT_MS = 30_000;
+
+/** One operation of each class, called with no arguments, which keeps its class. */
+const OPERATION_OF_CLASS: Readonly<Record<OperationClass, string>> = {
+  read: "cli:worktree list",
+  message: "cli:agent send",
+  write: "cli:chat rename",
+  exec: "cli:terminal create",
+  destructive: "cli:terminal close",
+  admin: "cli:host name",
+  self: "cli:agent hooks status",
+};
+
+const CLASSES = Object.keys(OPERATION_OF_CLASS) as OperationClass[];
+
+/** `allowed`, or the reason the gate refuses. */
+type Expected = "allowed" | PolicyDenialReason;
+
+const ALLOWED: Expected = "allowed";
+const TIER: Expected = "tier";
+
+/** What each tier gets for each class over stdio. */
+const OVER_STDIO: Readonly<Record<Tier, Readonly<Record<OperationClass, Expected>>>> = {
+  observe: {
+    read: ALLOWED,
+    message: TIER,
+    write: TIER,
+    exec: TIER,
+    destructive: TIER,
+    admin: TIER,
+    self: TIER,
+  },
+  message: {
+    read: ALLOWED,
+    message: ALLOWED,
+    write: TIER,
+    exec: TIER,
+    destructive: TIER,
+    admin: TIER,
+    self: TIER,
+  },
+  "full-confirm": {
+    read: ALLOWED,
+    message: ALLOWED,
+    write: ALLOWED,
+    exec: ALLOWED,
+    destructive: "sandbox_destructive",
+    admin: ALLOWED,
+    self: TIER,
+  },
+  full: {
+    read: ALLOWED,
+    message: ALLOWED,
+    write: ALLOWED,
+    exec: ALLOWED,
+    destructive: ALLOWED,
+    admin: ALLOWED,
+    self: ALLOWED,
+  },
+};
+
+/** Over HTTP the same, except that `self` is refused in every tier. */
+function expectedFor(mode: TransportMode, tier: Tier, operationClass: OperationClass): Expected {
+  if (mode === "http" && operationClass === "self") {
+    return "self_over_http";
+  }
+  return OVER_STDIO[tier][operationClass];
+}
+
+/** Calls every operation, catching each refusal, and returns the error codes in order. */
+const SCRIPT = `
+  const operations = ${JSON.stringify(CLASSES.map((operationClass) => OPERATION_OF_CLASS[operationClass]))};
+  const codes = [];
+  for (const operation of operations) {
+    try { await orca.run("alpha", operation); codes.push("ok"); } catch (error) { codes.push(error.code); }
+  }
+  return codes;`;
+
+const CASES = (["stdio", "http"] as const).flatMap((mode) =>
+  (Object.keys(OVER_STDIO) as Tier[]).map((tier) => ({ mode, tier })),
+);
+
+const opened: ExecuteWorld[] = [];
+
+afterAll(async () => {
+  for (const world of opened.splice(0)) {
+    await world.connection.close();
+  }
+});
+
+describe.each(CASES)("orca_execute over $mode at the $tier tier", ({ mode, tier }) => {
+  it(
+    "decides each call by its class, as a tool call would be decided",
+    async () => {
+      const world = await connectExecuteWorld({ mode, tier });
+      opened.push(world);
+      const expected = CLASSES.map((operationClass) => expectedFor(mode, tier, operationClass));
+
+      const { output } = await executeScript(world, SCRIPT);
+
+      expect(output?.untrusted.result).toEqual(
+        expected.map((decision) => (decision === ALLOWED ? "ok" : "policy_denied")),
+      );
+      expect(output?.calls.map((call) => call.operationClass)).toEqual(CLASSES);
+      expect(output?.calls.map((call) => call.reason ?? call.decision)).toEqual(expected);
+      expect(world.backend.requests.map((request) => request.operation.name)).toEqual(
+        CLASSES.filter((_, index) => expected[index] === ALLOWED).map((operationClass) =>
+          OPERATION_OF_CLASS[operationClass].slice("cli:".length),
+        ),
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
