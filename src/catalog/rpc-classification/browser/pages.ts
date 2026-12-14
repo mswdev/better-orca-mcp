@@ -70,9 +70,13 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Returns the tab's cookies, session cookies included, which are site credentials.",
     source: rpcSource("browser/browser-extras.ts:39"),
   }),
-  entry("rpc:browser.cookie.set", "exec", {
-    reason: "Sets a cookie the page sends.",
-    source: rpcSource("browser/browser-extras.ts:46"),
+  entry("rpc:browser.cookie.set", "destructive", {
+    reason:
+      "Sets a cookie of the tab's profile; an expiry in the past deletes it, as cookie.delete does, which can sign the profile out of a site.",
+    source: rpcSource(
+      "browser/browser-extras.ts:46",
+      "src/main/browser/agent-browser/protocol/agent-browser-cookie-set-arguments.ts:11",
+    ),
   }),
   entry("rpc:browser.dblclick", "exec", {
     reason: "Double-clicks a page element; drives the page.",
@@ -98,16 +102,18 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Drops files from the host onto the page at a point, which can send them anywhere.",
     source: rpcSource("browser/browser-extras.ts:116"),
   }),
-  entry("rpc:browser.eval", "exec", {
-    reason: "Runs caller JavaScript in the page.",
+  entry("rpc:browser.eval", "destructive", {
+    reason:
+      "Runs caller JavaScript in the page and returns its value, which can read the page's stored tokens and readable cookies, as storage.local.get does, and clear them, as storage.local.clear does.",
     source: rpcSource("browser/browser-core.ts:95"),
   }),
-  entry("rpc:browser.exec", "exec", {
+  entry("rpc:browser.exec", "destructive", {
     reason:
-      "Runs any agent-browser command line against the tab, its file arguments resolved from a caller-chosen folder.",
+      "Runs any agent-browser command line against the tab, its file arguments resolved from a caller-chosen folder; the refused list leaves `cookies` and `storage` in, so it returns and clears the profile's cookies and stored tokens, as cookie.get and cookie.delete do.",
     source: rpcSource(
       "browser/browser-core.ts:248",
-      "src/main/browser/agent-browser/agent-browser-bridge.ts",
+      "src/main/browser/agent-browser/protocol/agent-browser-passthrough-arguments.ts:126",
+      "src/main/browser/agent-browser/commands/agent-browser-bridge-page-commands.ts:113",
     ),
   }),
   entry("rpc:browser.fill", "exec", {
@@ -244,12 +250,13 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Intercepts the page's network requests that match caller patterns.",
     source: rpcSource("browser/browser-extras.ts:74"),
   }),
-  entry("rpc:browser.intercept.list", "exec", {
+  entry("rpc:browser.intercept.list", "admin", {
     reason:
-      "Lists the page's intercepted requests; page admission wakes the page first, so it is not a read.",
+      "Lists the page's paused requests with their headers as sent, which carry Authorization and cookie values; page admission wakes the page first.",
     source: rpcSource(
       "browser/browser-extras.ts:88",
-      "src/main/runtime/browser/commands/browser-command-page-admission.ts:21",
+      "src/main/browser/cdp/debugger/cdp-debugger-events.ts:135",
+      "src/main/browser/agent-browser/agent-browser-bridge.ts:181",
     ),
   }),
   entry("rpc:browser.is", "exec", {
@@ -447,9 +454,13 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Sets the page's viewport size and scale.",
     source: rpcSource("browser/browser-extras.ts:60"),
   }),
-  entry("rpc:browser.wait", "exec", {
-    reason: "Waits for a page condition, including caller JavaScript (`fn`).",
-    source: rpcSource("browser/browser-core.ts:152"),
+  entry("rpc:browser.wait", "destructive", {
+    reason:
+      "Waits for a page condition, including caller JavaScript (`fn`) that runs in the page as eval's does and can clear the page's stored tokens.",
+    source: rpcSource(
+      "browser/browser-core.ts:152",
+      "src/main/browser/agent-browser/protocol/agent-browser-wait-arguments.ts:37",
+    ),
   }),
   entry("rpc:browser.zoom", "write", {
     reason: "Zooms the page and saves the zoom for its site; skips page admission.",

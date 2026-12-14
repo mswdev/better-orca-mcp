@@ -2,6 +2,12 @@ import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./
 
 /** What the parameters of the runtime's methods for the built-in browser (pages, tabs, profiles and hosting) reach, by method, then by parameter. */
 export const RPC_BROWSER_PARAMETER_REACH: readonly RpcParameterReach[] = [
+  pathReach("browser.clientHost.fileChannel.begin", "filename", {
+    access: "write",
+    scope: "download-name",
+    detail: "the name the hosted page's download is saved under in the workspace",
+    source: "src/main/runtime/rpc/methods/browser/browser-client-file-channel.ts:111",
+  }),
   pathReach("browser.clientHost.fileChannel.read", "workspaceRelativePath", {
     access: "read",
     scope: "host",
@@ -13,6 +19,18 @@ export const RPC_BROWSER_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "the page loads it with the tab profile's cookies",
     source: "src/main/runtime/rpc/methods/browser/browser-page-initialization-action.ts:7",
   }),
+  pathReach("browser.clientHost.fileChannel.write", "filename", {
+    access: "write",
+    scope: "download-name",
+    detail: "the name the hosted page's download is saved under in the workspace",
+    source: "src/main/runtime/rpc/methods/browser/browser-client-file-channel.ts:149",
+  }),
+  valueReach("browser.cookie.set", "expires", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail: "an expiry in the past deletes the cookie, as cookie.delete does",
+    source: "src/main/browser/agent-browser/protocol/agent-browser-cookie-set-arguments.ts:11",
+  }),
   valueReach("browser.cookie.set", "value", {
     kind: "secret",
     detail: "a cookie value the page sends, which can be a session credential",
@@ -23,6 +41,11 @@ export const RPC_BROWSER_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail: "where the download is saved",
     source: "src/main/runtime/rpc/methods/browser/browser-core.ts:266",
+  }),
+  valueReach("browser.eval", "expression", {
+    kind: "command",
+    detail: "caller JavaScript the page runs, with the page's sessions and storage",
+    source: "src/main/runtime/browser/commands/browser-capture.ts:78",
   }),
   pathReach("browser.dropFiles", "files", {
     access: "read",
@@ -87,6 +110,16 @@ export const RPC_BROWSER_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "fetched with the page's cookies and saved in the host's download folder",
     source: "src/main/runtime/rpc/methods/browser/browser-page-menu-rpc-methods.ts:25",
   }),
+  valueReach("browser.storage.local.set", "value", {
+    kind: "secret",
+    detail: "a localStorage value the page reads, where sites keep access tokens",
+    source: "src/main/browser/agent-browser/commands/agent-browser-bridge-page-commands.ts:124",
+  }),
+  valueReach("browser.storage.session.set", "value", {
+    kind: "secret",
+    detail: "a sessionStorage value the page reads, where sites keep access tokens",
+    source: "src/main/runtime/rpc/methods/browser/browser-extras.ts:259",
+  }),
   valueReach("browser.setCredentials", "pass", {
     kind: "secret",
     detail: "an HTTP authentication password the page sends",
@@ -107,5 +140,10 @@ export const RPC_BROWSER_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail: "host files handed to the page's file input, which can send them anywhere",
     source: "src/main/runtime/rpc/methods/browser/browser-core.ts:146",
+  }),
+  valueReach("browser.wait", "fn", {
+    kind: "command",
+    detail: "caller JavaScript the page runs until it returns true, as eval runs an expression",
+    source: "src/main/browser/agent-browser/protocol/agent-browser-wait-arguments.ts:37",
   }),
 ];

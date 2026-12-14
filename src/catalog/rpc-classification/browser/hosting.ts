@@ -86,10 +86,13 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/browser/client-pages/runtime-browser-workspace-routing.ts:41",
     ),
   }),
-  entry("rpc:browser.downloadCopyStream", "write", {
+  entry("rpc:browser.downloadCopyStream", "exec", {
     reason:
-      "Subscribing claims a finished download's copy offer and streams the file's bytes to the device it was offered to; agents are refused.",
-    source: rpcSource("browser/browser-screencast.ts:100"),
+      "Subscribing claims a finished download's copy offer and streams the file's bytes off the host to the device it was offered to; a paired device that does not claim to be an agent passes the agent refusal.",
+    source: rpcSource(
+      "browser/browser-screencast.ts:100",
+      "src/main/runtime/rpc/callers/rpc-caller-identity.ts:39",
+    ),
   }),
   entry("rpc:browser.extensionList", "read", {
     reason: "Lists the browser extensions installed in a profile.",
@@ -124,7 +127,7 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:browser.profileClearCookies", "destructive", {
     reason:
-      "Deletes every cookie of a browser profile, signing it out of every site; agents are refused.",
+      "Deletes every cookie of a browser profile, signing it out of every site; a paired device that does not claim to be an agent passes the agent refusal.",
     source: rpcSource(
       "browser/browser-profile-rpc-methods.ts:101",
       "src/main/browser/cookies/browser-profile-cookie-clear.ts:5",
@@ -132,7 +135,7 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:browser.profileClearDefaultCookies", "destructive", {
     reason:
-      "Deletes the default profile's session cookies, signing it out of sites; agents are refused.",
+      "Deletes the default profile's session cookies, signing it out of sites; a paired device that does not claim to be an agent passes the agent refusal.",
     source: rpcSource("browser/browser-profile-rpc-methods.ts:91"),
   }),
   entry("rpc:browser.profileClearGoogleCookies", "destructive", {
@@ -167,13 +170,17 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists browser session profiles.",
     source: rpcSource("browser/browser-profile-rpc-methods.ts:49"),
   }),
-  entry("rpc:browser.readPrintPdf", "read", {
+  entry("rpc:browser.readPrintPdf", "exec", {
     reason:
-      "Reads, in slices, a page's printed PDF that was handed to the calling device; it wakes no page.",
-    source: rpcSource("browser/browser-screencast.ts:85"),
+      "Returns, in slices, the PDF of a signed-in page printed for the calling device, a page read, and its last slice releases the print.",
+    source: rpcSource(
+      "browser/browser-screencast.ts:85",
+      "src/main/browser/guest-lifecycle/prompts/browser-print-viewers.ts:145",
+    ),
   }),
   entry("rpc:browser.releaseDownloadCopy", "write", {
-    reason: "Lets go of a download's copy offer; agents are refused.",
+    reason:
+      "Lets go of a download's copy offer; a paired device that does not claim to be an agent passes the agent refusal.",
     source: rpcSource("browser/browser-screencast.ts:128"),
   }),
   entry("rpc:browser.releasePrintPdf", "write", {
@@ -194,12 +201,12 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:browser.screencast.reclaimForDesktop", "write", {
     reason:
-      "Takes pages back from a phone that is driving them, ending its streams; agents are refused.",
+      "Takes pages back from a phone that is driving them, ending its streams; a paired device that does not claim to be an agent passes the agent refusal.",
     source: rpcSource("browser/browser-screencast.ts:138"),
   }),
   entry("rpc:browser.screencast.unsubscribe", "write", {
     reason:
-      "Ends a screencast or other subscription by its id; a teammate ends only its own connection's.",
+      "Ends any runtime subscription by its id, another client's stream included (a browser host's id is `browser-client-host:<client id>`); a teammate ends only its own connection's.",
     source: rpcSource("browser/browser-screencast.ts:156"),
   }),
   entry("rpc:browser.tabAnnotations", "read", {
