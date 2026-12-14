@@ -84,8 +84,29 @@ describe("describeOperation", () => {
     expect(description?.classReason).toBeUndefined();
   });
 
-  it("knows no unknown command and no rpc: operation yet", () => {
+  it("describes a command with the fields orca_describe had before runtime methods", () => {
+    const description = describeOperation({ surface: "cli", name: "worktree list" });
+
+    expect(Object.keys(description ?? {}).sort()).toEqual([
+      "address",
+      "argumentRule",
+      "backend",
+      "classReason",
+      "command",
+      "curated",
+      "localPathFlags",
+      "notes",
+      "operationClass",
+      "preParserEntryPoint",
+      "requested",
+    ]);
+  });
+
+  it("knows no unknown command", () => {
     expect(describeOperation({ surface: "cli", name: "no such command" })).toBeUndefined();
+  });
+
+  it("describes no runtime method, as orca_describe reaches Orca by its CLI", () => {
     expect(describeOperation({ surface: "rpc", name: "git.diff" })).toBeUndefined();
   });
 });

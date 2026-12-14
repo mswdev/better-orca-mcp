@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { getCliCatalog } from "../cli-catalog.js";
-import { searchCommands } from "./command-search.js";
+import { type CommandSearchResult, searchCommands } from "./command-search.js";
 import evaluation from "./search-eval.json" with { type: "json" };
 
 /** The fewest requests the evaluation holds. */
 const MIN_CASES = 50;
-/** A case passes when an expected command is among this many results. */
+/** A case passes when an expected command or method is among this many results. */
 const PASS_DEPTH = 5;
 /** The fewest cases whose first result is expected. */
 const MIN_FIRST_HITS = 65;
+/** The prefix of an expected runtime method: `rpc:git.diff`. */
+const RPC_PREFIX = "rpc:";
+/** The fewest requests only a runtime method answers. */
+const MIN_METHOD_CASES = 3;
 
 /**
  * Requests the ranking misses at the pin, each with why. The test fails when one starts passing,
@@ -30,22 +35,45 @@ const KNOWN_MISSES: Readonly<Record<string, string>> = {
 };
 
 const catalog = getCliCatalog();
+const rpcCatalog = getRpcCatalog();
 
-/** True when a name is a canonical command or a pre-parser entry point at the pin. */
+/** One evaluation case. */
+type EvaluationCase = (typeof evaluation.cases)[number];
+
+/**
+ * True when a name is a canonical command or a pre-parser entry point at the pin, or `rpc:` and a
+ * runtime method at the pin.
+ */
 function isKnownName(name: string): boolean {
+  if (name.startsWith(RPC_PREFIX)) {
+    return rpcCatalog.findMethod(name.slice(RPC_PREFIX.length)) !== undefined;
+  }
   return (
     catalog.findCommand(name)?.name === name || catalog.findPreParserEntryPoint(name) !== undefined
   );
 }
 
-/** Where the first expected command lands in a case's results: 0 for first, -1 for missing. */
-function rankOf(entry: (typeof evaluation.cases)[number]): number {
+/** A case's results, runtime methods included, as the fixture names them. */
+function resultNames(entry: EvaluationCase, includeMethods: boolean): string[] {
   const results = searchCommands(entry.request, {
     limit: PASS_DEPTH,
     includeHidden: "includeHidden" in entry,
     includeRefused: "includeRefused" in entry,
+    includeMethods,
   });
-  return results.findIndex((result) => entry.expected.includes(result.name));
+  return results.map((result: CommandSearchResult) =>
+    result.surface === "rpc" ? `${RPC_PREFIX}${result.name}` : result.name,
+  );
+}
+
+/** Where the first expected command or method lands in a case's results: 0 for first, -1 for missing. */
+function rankOf(entry: EvaluationCase): number {
+  return resultNames(entry, true).findIndex((name) => entry.expected.includes(name));
+}
+
+/** True for a case only a runtime method answers. */
+function isMethodOnly(entry: EvaluationCase): boolean {
+  return entry.expected.every((name) => name.startsWith(RPC_PREFIX));
 }
 
 describe("the search evaluation fixture", () => {
@@ -68,7 +96,7 @@ describe("the search evaluation fixture", () => {
 describe("the search ranking against the evaluation", () => {
   const ranks = evaluation.cases.map((entry) => ({ request: entry.request, rank: rankOf(entry) }));
 
-  it("finds an expected command in the first five for every request but the known misses", () => {
+  it("finds an expected command or method in the first five for every request but the known misses", () => {
     const misses = ranks.filter((entry) => entry.rank < 0).map((entry) => entry.request);
 
     expect(misses.sort()).toEqual(Object.keys(KNOWN_MISSES).sort());
@@ -78,5 +106,18 @@ describe("the search ranking against the evaluation", () => {
     const firstHits = ranks.filter((entry) => entry.rank === 0).length;
 
     expect(firstHits).toBeGreaterThanOrEqual(MIN_FIRST_HITS);
+  });
+
+  it("holds requests only a runtime method answers", () => {
+    expect(evaluation.cases.filter(isMethodOnly).length).toBeGreaterThanOrEqual(MIN_METHOD_CASES);
+  });
+
+  it("puts the same command first with methods as without them", () => {
+    const changed = evaluation.cases
+      .filter((entry) => !isMethodOnly(entry))
+      .filter((entry) => resultNames(entry, true)[0] !== resultNames(entry, false)[0])
+      .map((entry) => entry.request);
+
+    expect(changed).toEqual([]);
   });
 });

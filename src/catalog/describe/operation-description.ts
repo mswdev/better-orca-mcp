@@ -1,3 +1,4 @@
+import type { RpcCatalog } from "../_shared/rpc-catalog.js";
 import { type BackendHandling, describeBackendHandling } from "../backend-handling.js";
 import type { CliCommandEntry, PreParserEntryPoint } from "../catalog-entry.js";
 import type { ArgumentRule, ClassificationEntry } from "../classification-row.js";
@@ -53,9 +54,12 @@ export interface DescriptionSources {
   readonly table: readonly ClassificationEntry[];
   /** The operations curated tools call. */
   readonly curated: readonly OperationAddress[];
+  /** The generated runtime-method catalog; the checked-in one when absent. */
+  readonly rpcCatalog?: RpcCatalog;
 }
 
-const CHECKED_IN_SOURCES: DescriptionSources = {
+/** The checked-in catalogs, classification table and curated list. */
+export const CHECKED_IN_SOURCES: DescriptionSources = {
   catalog: getCliCatalog(),
   table: CLASSIFICATION_TABLE,
   curated: CURATED_OPERATIONS,
@@ -66,24 +70,46 @@ function canonicalName(catalog: CliCatalog, name: string): string | undefined {
   return catalog.findCommand(name)?.name ?? catalog.findPreParserEntryPoint(name)?.name;
 }
 
+/**
+ * True when a curated tool calls the operation at this canonical address.
+ *
+ * @param sources - Where the curated list comes from.
+ * @param canonical - The canonical address, such as `cli:worktree list`.
+ * @returns Whether a curated tool calls it.
+ */
+export function isCurated(sources: DescriptionSources, canonical: string): boolean {
+  return sources.curated.some((curated) => formatOperationAddress(curated) === canonical);
+}
+
 /** True when a command accepts a flag the backend's paired-target file pin refuses. */
 function hasPinnedFileFlag(command: CliCommandEntry | undefined): boolean {
   return command?.flags.some((flag) => isBackendPinnedFileFlag(flag.name)) ?? false;
 }
 
 /**
- * Describes an operation by address. An alias resolves to its canonical command.
+ * Describes a CLI operation by address, as `orca_describe` shows it. An alias resolves to its
+ * canonical command. A runtime method is described by `describeMethod`
+ * (`./method-description.ts`), which this module does not import: `orca_describe` reaches Orca
+ * through its CLI alone, and the runtime-method catalog it would need weighs about two megabytes.
  *
  * @param address - The operation, for example `{ surface: "cli", name: "worktree remove" }`.
  * @param sources - The catalog, classification table and curated list to read.
- * @returns The description, or undefined for an unknown name or an `rpc:` address (no RPC
- *   catalog exists yet).
+ * @returns The description, or undefined for a name the CLI catalog lacks and for any `rpc:`
+ *   address.
  */
 export function describeOperation(
   address: OperationAddress,
   sources: DescriptionSources = CHECKED_IN_SOURCES,
 ): OperationDescription | undefined {
-  const name = address.surface === "cli" ? canonicalName(sources.catalog, address.name) : undefined;
+  return address.surface === "cli" ? describeCommand(address, sources) : undefined;
+}
+
+/** Describes a CLI command or pre-parser entry point, or undefined for a name the catalog lacks. */
+function describeCommand(
+  address: OperationAddress,
+  sources: DescriptionSources,
+): OperationDescription | undefined {
+  const name = canonicalName(sources.catalog, address.name);
   if (name === undefined) {
     return undefined;
   }
@@ -96,7 +122,7 @@ export function describeOperation(
     operationClass: row?.operationClass,
     classReason: row?.reason,
     argumentRule: row?.argumentRule,
-    curated: sources.curated.some((curated) => formatOperationAddress(curated) === canonical),
+    curated: isCurated(sources, canonical),
     command,
     preParserEntryPoint: sources.catalog.findPreParserEntryPoint(name),
     backend: describeBackendHandling(name, row?.operationClass, hasPinnedFileFlag(command)),
