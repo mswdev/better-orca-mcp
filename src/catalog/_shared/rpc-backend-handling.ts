@@ -72,6 +72,34 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
     rows: [["runtimeEnvironment.wakeRecipeVm", "environment"]],
   },
   {
+    values: "every-value",
+    reason:
+      "names a paired server whose bot the call asks, adds to a group or hands a workspace from, and only this server chooses the runtime it reaches",
+    source:
+      "src/main/runtime/rpc/methods/bots-create-offer.ts:67; src/shared/bots/bot-group-record-schema.ts:58; src/main/runtime/rpc/methods/bots-take-over.ts:105",
+    rows: [
+      ["bots.createOffer", "on"],
+      ["bots.groups.create", "remoteBots[].environmentId"],
+      ["bots.groups.update", "remoteBots[].environmentId"],
+      ["bots.takeOver", "takeOver.workspace.environment"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names a managed Orca server, another runtime, which the call reaches over the SSH target it was deployed on",
+    source:
+      "src/shared/rpc-contract/host-management/managed-server-params.ts:5-10; src/main/managed-server/lifecycle/orcad-managed-runtime-context.ts:60-92",
+    rows: [
+      ["managedServer.cancelStop", "selector"],
+      ["managedServer.recover", "selector"],
+      ["managedServer.rollback", "selector"],
+      ["managedServer.status", "selector"],
+      ["managedServer.stop", "selector"],
+      ["managedServer.update", "selector"],
+    ],
+  },
+  {
     values: "runtime-host-id",
     reason:
       "a `runtime:` value names another Orca runtime; `local` or `ssh:<id>` names this target or one of its SSH hosts",
@@ -89,6 +117,16 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["worktree.forceDeleteBranch", "hostId"],
       ["worktree.restore", "hostId"],
       ["worktree.rm", "hostId"],
+    ],
+  },
+  {
+    values: "runtime-host-id",
+    reason:
+      "names the execution host whose workspace each run uses; a `runtime:` value would name another Orca runtime",
+    source: `src/main/runtime/integrations/automations/runtime-automation-target.ts:54-61; ${EXECUTION_HOST_PARSER}`,
+    rows: [
+      ["automation.create", "runContext.hostId"],
+      ["automation.update", "updates.runContext.hostId"],
     ],
   },
   {
@@ -118,6 +156,50 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["agentSession.create", "location.wslDistro"],
       ["agentSession.ensure", "location.wslDistro"],
       ["browser.exec", "wslDistro"],
+    ],
+  },
+  {
+    values: "none",
+    reason:
+      "names a WSL distro on the target's own machine, whose agent accounts the call reads or changes",
+    source:
+      "src/shared/rpc-contract/accounts/accounts-params.ts; src/shared/rpc-contract/accounts/antigravity-accounts-params.ts; src/shared/agent-launch/startup/host-account-launch-env.ts:7",
+    rows: [
+      ["accounts.addCodexFromHome", "wslDistro"],
+      ["accounts.antigravityAddCurrent", "wslDistro"],
+      ["accounts.antigravityList", "wslDistro"],
+      ["accounts.antigravityReadCurrent", "wslDistro"],
+      ["accounts.antigravityRemove", "target.wslDistro"],
+      ["accounts.antigravityRename", "target.wslDistro"],
+      ["accounts.antigravityReorder", "target.wslDistro"],
+      ["accounts.antigravitySelect", "target.wslDistro"],
+      ["accounts.beginClaudeSignIn", "wslDistro"],
+      ["accounts.cancelClaudeSignIn", "wslDistro"],
+      ["accounts.consumeCodexResetCredit", "expectedScope.target.wslDistro"],
+      ["accounts.finishClaudeSignIn", "wslDistro"],
+      ["accounts.selectCodexForTarget", "target.wslDistro"],
+      ["accounts.setHostLaunchEnv", "wslDistro"],
+    ],
+  },
+  {
+    values: "none",
+    reason:
+      "names a WSL distro on the target's own machine, whose agents' skill folders the call reads or changes",
+    source:
+      "src/main/runtime/rpc/methods/skills/skills-discovery-target.ts:7-18; src/main/skills/discovery/skill-discovery-target.ts:59-118; src/main/skills/install/skill-install-destinations.ts:58-70",
+    rows: [
+      ["skills.delete", "target.projectRuntime.runtime.distro"],
+      ["skills.delete", "target.wslDistro"],
+      ["skills.discover", "projectRuntime.runtime.distro"],
+      ["skills.discover", "wslDistro"],
+      ["skills.install", "destination.executionTarget.distro"],
+      ["skills.installBundle", "destination.executionTarget.distro"],
+      ["skills.previewDelete", "target.projectRuntime.runtime.distro"],
+      ["skills.previewDelete", "target.wslDistro"],
+      ["skills.previewInstall", "destination.executionTarget.distro"],
+      ["skills.removeInstall", "destination.executionTarget.distro"],
+      ["skills.share", "target.projectRuntime.runtime.distro"],
+      ["skills.share", "target.wslDistro"],
     ],
   },
   {
@@ -488,11 +570,6 @@ export const RPC_UNCLASSIFIED_NAME_EXCEPTIONS: Readonly<Record<string, string>> 
 export const RPC_UNCLASSIFIED_REFUSED_NAMES: Readonly<
   Record<string, { readonly names: readonly string[]; readonly source: string }>
 > = {
-  // Sends the owner's answer to a card into that chat session, in the owner's name.
-  "bots.offer.answer": {
-    names: ["sessionId"],
-    source: `${RPC_METHODS_DIRECTORY}/bots-offer-answer.ts:51`,
-  },
   // A file view's runtime environment, and the pane a layout command acts as.
   "layout.apply": {
     names: ["runtimeEnvironmentId", "paneKey"],
@@ -609,6 +686,9 @@ const RETURNS_WEBHOOK_KEY = "returns a webhook's key, which Orca hands only to i
 /** Why a method that needs the caller's terminal handle is refused. */
 const NEEDS_CALLER_HANDLE =
   "it needs the caller's own terminal handle (`from`), and this server has no terminal";
+/** Why a method that needs another caller identity is refused. */
+const NEEDS_CALLER_IDENTITY =
+  "it needs a caller identity (the bot chat, session, workspace, account or installation it acts as), which this server never takes from a client";
 /** Why a method whose parameters cannot be listed is refused. */
 const UNLISTED_PARAMETERS =
   "its parameters cannot be listed from the pinned catalog, so the server cannot check them";
@@ -616,10 +696,25 @@ const UNLISTED_PARAMETERS =
 /**
  * Methods this server refuses whatever their parameters: those whose top-level parameters the
  * pinned catalog cannot list, those that cannot work without a caller identity the server would
- * have to invent, those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}), and
+ * have to invent (each requires a parameter the reach table marks as a caller identity, other than
+ * the connector chats {@link RPC_REFUSED_PARAMETERS} refuses by name), those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}), and
  * `webhooks.reveal`. Tests compute the first two lists from the data and compare.
  */
 export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    [
+      "bots.connector.offer",
+      "bots.connectors",
+      "bots.createOffer",
+      "bots.import.done",
+      "bots.import.plan",
+      "bots.suggest",
+      "bots.work.forget",
+      "host.declareAccount",
+      "host.declareClient",
+      "mcpServers.connect",
+    ].map((method) => [method, NEEDS_CALLER_IDENTITY]),
+  ),
   "orchestration.runCreate": NEEDS_CALLER_HANDLE,
   "orchestration.runCurrent": NEEDS_CALLER_HANDLE,
   "orchestration.runUse": NEEDS_CALLER_HANDLE,

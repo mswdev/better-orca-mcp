@@ -25,7 +25,8 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bots-remote-offers.ts:140"),
   }),
   entry("rpc:bots.offer.answer", "write", {
-    reason: "Answers an offer card in a bot's chat; owner only.",
+    reason:
+      "Answers an offer card in a bot's chat, as the owner; owner only. `sessionId` can name any of the bot's chats to send the answer into.",
     source: rpcSource("bots-offer-answer.ts:51"),
   }),
   entry("rpc:bots.offer.create", "exec", {

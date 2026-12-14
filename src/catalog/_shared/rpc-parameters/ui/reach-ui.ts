@@ -1,7 +1,17 @@
-import { type RpcParameterReach, valueReach } from "../reach-row.js";
+import { type RpcParameterReach, selectorReach, valueReach } from "../reach-row.js";
 
-/** What the parameters of the runtime's saved view state methods reach, by method, then by parameter. */
+/**
+ * What the parameters of the runtime's saved view state and sidebar session methods reach, by
+ * method, then by parameter.
+ */
 export const RPC_UI_PARAMETER_REACH: readonly RpcParameterReach[] = [
+  selectorReach("sidebarSession.begin", "sessionId", {
+    selector: "record",
+    detail:
+      "a sidebar list session the caller names; a new one resets which sleeping rows the host keeps showing, for every client, and acts as no one",
+    source:
+      "src/main/runtime/rpc/methods/sidebar-inputs/sidebar-inputs.ts:106-107; src/main/runtime/sidebar-inputs/temporal/sidebar-retention-owner.ts:62-72",
+  }),
   valueReach("ui.set", "browserKagiSessionLink", {
     kind: "secret",
     detail:

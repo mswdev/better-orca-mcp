@@ -128,6 +128,17 @@ export const RPC_AUTOMATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...destinationRows("automation.create"),
   ...destinationRows("automation.update"),
   ...OWNER_ROWS,
+  ...[
+    ["automation.create", "bot.chat.sessionId"],
+    ["automation.update", "updates.bot.chat.sessionId"],
+  ].map(([method = "", parameter = ""]) =>
+    selectorReach(method, parameter, {
+      selector: "record",
+      detail:
+        "one of the bot's chats, which each run is sent into; Orca refuses a chat that is not the bot's",
+      source: "src/main/runtime/integrations/automations/runtime-automation-target.ts:240-249",
+    }),
+  ),
   selectorReach("automation.list", "selector.targetId", {
     selector: "record",
     detail: "keeps only the automations that belong to that saved SSH target; it contacts nothing",

@@ -169,13 +169,14 @@ function isRequiredAt(schema: Record<string, unknown>, path: readonly string[]):
 describe("RPC_REFUSED_METHODS", () => {
   it("refuses exactly the methods that cannot work without a caller identity the server does not set", () => {
     const setByServer = new Set(RPC_BACKEND_SET_PARAMETERS.map(keyOf));
+    const refusedByName = new Set(RPC_REFUSED_PARAMETERS.map(keyOf));
     const needsCaller = RPC_PARAMETER_REACH.filter(
       (row) => (row.kind === "caller" || row.callerOnly === true) && isRequiredCaller(row),
     )
-      .filter((row) => !setByServer.has(keyOf(row)))
+      .filter((row) => !setByServer.has(keyOf(row)) && !refusedByName.has(keyOf(row)))
       .map((row) => row.method);
     const refusedForIt = Object.entries(RPC_REFUSED_METHODS)
-      .filter(([, reason]) => reason.includes("terminal handle"))
+      .filter(([, reason]) => /terminal handle|caller identity/.test(reason))
       .map(([method]) => method);
 
     expect([...new Set(needsCaller)].sort()).toEqual(refusedForIt.sort());

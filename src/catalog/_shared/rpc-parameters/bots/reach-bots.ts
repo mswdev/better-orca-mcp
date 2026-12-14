@@ -148,6 +148,14 @@ const CALLER_ROWS: readonly RpcParameterReach[] = [
   ...SIGN_IN_METHODS.map((method) => callerReach(method, "callerSessionId", SIGN_IN_CALLER_NOTE)),
   ...ITEM_WRITE_METHODS.map((method) => callerReach(method, "callerSessionId", ITEM_WRITER_NOTE)),
   callerReach(
+    "bots.offer.answer",
+    "sessionId",
+    callerNote(
+      "names the bot chat the owner's card answer goes into, as the owner; without it the answer goes to the bot's Chat",
+      "bots-offer-answer.ts:14-46,51-67",
+    ),
+  ),
+  callerReach(
     "bots.items.show",
     "callerSessionId",
     callerNote(
@@ -316,6 +324,30 @@ const PATH_ROWS: readonly RpcParameterReach[] = [
 ];
 
 const SELECTOR_ROWS: readonly RpcParameterReach[] = [
+  selectorReach("bots.chatTree", "chatId", {
+    selector: "record",
+    detail: "one chat of the bot's tree, read as a page in the viewer's own view of it",
+    source: `${METHODS}bots-chat-tree.ts:69-77`,
+  }),
+  ...[
+    "bots.groups.read",
+    "bots.groups.renameThread",
+    "bots.groups.send",
+    "bots.groups.stop",
+    "bots.groups.turnRows",
+  ].map((method) =>
+    selectorReach(method, "threadId", {
+      selector: "record",
+      detail: "a thread of the group the runtime records; the owner alone may call",
+      source: `src/main/bots/bot-group-delivery.ts:58; ${METHODS}bot-groups.ts:85-160`,
+    }),
+  ),
+  selectorReach("bots.sendRunAgain", "sessionId", {
+    selector: "record",
+    detail:
+      "the bot's chat that holds the run, whose text Orca sends into it once more; the owner alone may call",
+    source: `${METHODS}bots-run-send-again.ts:44-56,101-118`,
+  }),
   selectorReach("bots.createOffer", "on", {
     selector: "other-machine",
     detail: "a saved paired server the offer is for; Orca asks it whether the name is free",
