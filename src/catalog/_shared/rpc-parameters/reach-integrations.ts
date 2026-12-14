@@ -505,6 +505,11 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
       "a bot's tool token; it only narrows the call to that bot's accounts, and without it the caller acts as the owner",
     source: "src/main/bots/bot-of-caller.ts:42",
   }),
+  valueReach("google.finishSignIn", "address", {
+    kind: "secret",
+    detail: "the sign-in's redirect address, which carries Google's one-time authorization code",
+    source: "src/main/google/google-connect.ts:262",
+  }),
   valueReach("google.client.import", "botToken", {
     kind: "secret",
     callerOnly: true,

@@ -8,11 +8,12 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 export const RPC_AGENT_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:agent.launch", "exec", {
     reason:
-      "Launches an agent with a caller-given prompt, arguments, working directory and environment.",
+      "Launches an agent with a caller-given prompt, arguments, working directory and environment. `callerTerminalHandle` and `callerAgentSessionId` can name any terminal or session, which choose the parent and the recorded creator.",
     source: rpcSource("agent-launch/agent-launch.ts:258"),
   }),
   entry("rpc:agent.launchReplay", "exec", {
-    reason: "Replays an agent launch by operation id, launching it when it has not run yet.",
+    reason:
+      "Replays an agent launch by operation id, launching it when it has not run yet. `callerTerminalHandle` and `callerAgentSessionId` can name any terminal or session, which choose the parent and the recorded creator.",
     source: rpcSource("agent-launch/agent-launch.ts:240"),
   }),
   entry("rpc:agent.list", "read", {

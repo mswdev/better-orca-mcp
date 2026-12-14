@@ -16,10 +16,24 @@ const CLASSES: ReadonlyMap<string, OperationClass> = new Map(
   ]),
 );
 
-/** Parameter names that look like a selector, a path, a secret or a command. */
+/** Each classified runtime method's class reason, by method name. */
+const REASONS: ReadonlyMap<string, string> = new Map(
+  CLASSIFICATION_TABLE.filter((entry) => entry.operation.startsWith(RPC_PREFIX)).map((entry) => [
+    entry.operation.slice(RPC_PREFIX.length),
+    entry.reason,
+  ]),
+);
+
+/**
+ * Parameter names that look like a selector, a path, a secret, a command or a caller identity.
+ * Selectors include anything named for a runtime, an environment, an address or a pairing, and
+ * paths anything named for a file name or a home folder.
+ */
 const CANDIDATE_NAMES = [
   /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i,
-  /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination)$/i,
+  /^([a-z]*RuntimeId|[a-z]*HostRuntime|[a-z]*HostKey|environment|address|remote|[a-z]*Pairing)$/i,
+  /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination|filename|home)$/i,
+  /^(callerSessionId|callerTerminalHandle|callerAgentSessionId)$/,
   /(token|tokens|secret|secrets|password|apikey|credential|credentials|literalvalue|pairingcode|privatekey|passphrase|cookie|cookies|env|auth|authorization|headers|^key|^code)$/i,
   /(command|commands|cmd|cmdoverrides|commandoverride|script|scripts|hook|hooks|args|argv)$/i,
 ];
@@ -29,6 +43,60 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "worktree.set crossStoreParentIsBotHome":
+    "a flag saying the cross-store parent is a bot's home folder; it names no path",
+  "agentSession.create accountHome":
+    "an object; its `path` is a row and `variable` only names which variable it sets",
+  "agentSession.ensure accountHome":
+    "an object; its `path` is a row and `variable` only names which variable it sets",
+  "browser.clientHost.attach authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.attach pageInventory[].authorityRuntimeId":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.attach pageInventory[].executionHostKey":
+    "reported by the attached browser host as the page's state; the runtime fetches nothing",
+  "browser.clientHost.commandResult authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.commandResultChunk authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.fileChannel.abort authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.fileChannel.begin authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.fileChannel.read authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.clientHost.fileChannel.write authorityRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.profileClearCookies executorRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "browser.profileClearGoogleCookies executorRuntimeId":
+    "compared with this runtime's own id and refused when it differs; it never sends the call elsewhere",
+  "git.generateCommitMessage commitMessageDiscoveryHostKey":
+    "a key that picks which host's stored model listing and pick the settings use; nothing is reached",
+  "git.generatePullRequestFields commitMessageDiscoveryHostKey":
+    "a key that picks which host's stored model listing and pick the settings use; nothing is reached",
+  "github.uploadAttachment fileName":
+    "the name GitHub shows for the staged image the upload id claims; no file is opened by it",
+  "linear.issueAddComment context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueAttachLink context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueContext context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueCreate context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueRelationWrite context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueSetState context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.issueUpdateTask context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.resolveCurrentIssue remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "linear.saveIssue context.remote":
+    "says the caller runs on another machine, so its working folder is not resolved here; it selects nothing",
+  "terminal.create windowTabCreate.creation.forceHostRuntime":
+    "pins the new tab to the runtime's own host shell instead of the project's WSL runtime on the same machine; it names no other machine",
   "agentSession.conversationCommand command":
     "an agent conversation command name, such as compact, not a host command",
   "agentSession.setOption key": "the name of the chat option to set",
@@ -514,6 +582,25 @@ describe("RPC_PARAMETER_REACH", () => {
 
   it("marks only secrets as saying who the caller is", () => {
     expect(keysWhere((row) => row.callerOnly === true && row.kind !== "secret")).toEqual([]);
+  });
+
+  it("records the caller field Orca declares on every classified orchestration method", () => {
+    const declared = catalog.methods
+      .filter((method) => CLASSES.has(method.name) && method.orchestrationAccess?.caller)
+      .map((method) => keyOf(method.name, method.orchestrationAccess?.caller ?? ""));
+    const callers = new Set(keysWhere((row) => row.kind === "caller"));
+
+    expect(declared.filter((key) => !callers.has(key))).toEqual([]);
+  });
+
+  it("says in the reason that a caller parameter can name any caller", () => {
+    const silent = keysWhere((row) => {
+      const reason = REASONS.get(row.method) ?? "";
+      const named = reason.includes(`\`${leafName(row.parameter)}\``);
+      return row.kind === "caller" && !(named && reason.includes("can name any"));
+    });
+
+    expect(silent).toEqual([]);
   });
 
   it("classes a method that runs a caller-named command as exec, admin or destructive", () => {

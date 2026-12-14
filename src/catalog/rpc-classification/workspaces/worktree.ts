@@ -35,7 +35,8 @@ export const RPC_WORKTREE_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("src/main/runtime/rpc/methods/workspaces/worktree-auto-name-methods.ts:52"),
   }),
   entry("rpc:worktree.create", "exec", {
-    reason: "Creates a worktree and can run its setup, hooks, a startup command or an agent.",
+    reason:
+      "Creates a worktree and can run its setup, hooks, a startup command or an agent. `callerTerminalHandle` and `callerAgentSessionId` can name any terminal or session, which choose the parent and the recorded creator.",
     source: rpcSource("workspaces/worktree.ts:112"),
   }),
   entry("rpc:worktree.detectedList", "read", {
@@ -81,7 +82,7 @@ export const RPC_WORKTREE_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:worktree.resolveCallerParent", "read", {
     reason:
-      "Resolves which workspace a caller's terminal belongs to, for a child in another store.",
+      "Resolves which workspace a caller's terminal belongs to, for a child in another store. `callerTerminalHandle` can name any terminal.",
     source: rpcSource("workspaces/worktree.ts:82"),
   }),
   entry("rpc:worktree.resolveMrBase", "write", {

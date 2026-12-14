@@ -4,11 +4,13 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 /** Classification of Orca's orchestration: runs, tasks, dispatches, workers, gates, mail between agents and between paired computers (`orchestration`). */
 export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:orchestration.approvalAnswer", "exec", {
-    reason: "Answers a worker's approval prompt; approving lets the worker run what it asked to.",
+    reason:
+      "Answers a worker's approval prompt; approving lets the worker run what it asked to. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/worker/worker-approval-answer.ts:40"),
   }),
   entry("rpc:orchestration.ask", "write", {
-    reason: "Asks a party a question and can wait for the answer; it also resumes an earlier ask.",
+    reason:
+      "Asks a party a question and can wait for the answer; it also resumes an earlier ask. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/messaging/ask-methods.ts:28"),
   }),
   entry("rpc:orchestration.brief", "write", {
@@ -24,15 +26,18 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/caller-show.ts:70"),
   }),
   entry("rpc:orchestration.check", "write", {
-    reason: "Reads the caller's mail and acknowledges or marks it read.",
+    reason:
+      "Reads the caller's mail and acknowledges or marks it read. `terminal` can name any terminal, whose mail the call then reads and acknowledges.",
     source: rpcSource("orchestration/messaging/check-methods.ts:36"),
   }),
   entry("rpc:orchestration.dispatch", "exec", {
-    reason: "Dispatches a task to a terminal or agent, injecting its preamble as input.",
+    reason:
+      "Dispatches a task to a terminal or agent, injecting its preamble as input. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/dispatch-methods.ts:37"),
   }),
   entry("rpc:orchestration.dispatchShow", "read", {
-    reason: "Shows a task's dispatch and, with preamble, regenerates its preamble.",
+    reason:
+      "Shows a task's dispatch and, with preamble, regenerates its preamble. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/dispatch-methods.ts:255"),
   }),
   entry("rpc:orchestration.federationAck", "write", {
@@ -81,15 +86,17 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("src/main/runtime/orchestration/legacy-remote/federation-control.ts:248"),
   }),
   entry("rpc:orchestration.gateCreate", "write", {
-    reason: "Creates a decision gate on a task.",
+    reason:
+      "Creates a decision gate on a task. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/gates/gates.ts:86"),
   }),
   entry("rpc:orchestration.gateList", "read", {
-    reason: "Lists a run's decision gates.",
+    reason:
+      "Lists a run's decision gates. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/gates/gates.ts:130"),
   }),
   entry("rpc:orchestration.gateResolve", "write", {
-    reason: "Resolves a decision gate.",
+    reason: "Resolves a decision gate. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/gates/gates.ts:108"),
   }),
   entry("rpc:orchestration.inbox", "read", {
@@ -113,10 +120,13 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     reason: "Delivers mail from a paired computer to a party here.",
     source: rpcSource("orchestration/federation/peer-mail-methods.ts:83"),
   }),
-  entry("rpc:orchestration.peerMailPull", "write", {
+  entry("rpc:orchestration.peerMailPull", "destructive", {
     reason:
-      "Takes the mail waiting for the calling paired computer and can start listening for its asks.",
-    source: rpcSource("orchestration/federation/peer-mail-methods.ts:180"),
+      "Takes the mail waiting for the calling paired computer and can start listening for its asks; `previousPairing` can name any pairing, whose queued mail for the same installation the runtime then drops.",
+    source: rpcSource(
+      "orchestration/federation/peer-mail-methods.ts:180",
+      "src/main/runtime/orchestration/federation/client-asks/client-ask-queue.ts:67",
+    ),
   }),
   entry("rpc:orchestration.peerMailReturn", "write", {
     reason: "Returns undelivered mail to this Orca from a paired computer.",
@@ -127,7 +137,8 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/federation/peer-run-methods.ts:14"),
   }),
   entry("rpc:orchestration.reply", "write", {
-    reason: "Replies to a message, here or, with on, on a paired server.",
+    reason:
+      "Replies to a message, here or, with on, on a paired server. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/messaging/reply-method.ts:45"),
   }),
   entry("rpc:orchestration.requestShow", "write", {
@@ -140,15 +151,18 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/runs/reset-methods.ts:9"),
   }),
   entry("rpc:orchestration.run", "exec", {
-    reason: "Starts a coordinator that creates and dispatches tasks from a spec.",
+    reason:
+      "Starts a coordinator that creates and dispatches tasks from a spec. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/gates/gates.ts:20"),
   }),
   entry("rpc:orchestration.runCreate", "write", {
-    reason: "Creates a run bound to the caller.",
+    reason:
+      "Creates a run bound to the caller. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/runs.ts:52"),
   }),
   entry("rpc:orchestration.runCurrent", "read", {
-    reason: "Shows the caller's current run.",
+    reason:
+      "Shows the caller's current run. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/runs.ts:136"),
   }),
   entry("rpc:orchestration.runList", "read", {
@@ -156,7 +170,8 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/runs/runs.ts:158"),
   }),
   entry("rpc:orchestration.runShow", "read", {
-    reason: "Shows a run and its removed work.",
+    reason:
+      "Shows a run and its removed work. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/runs.ts:169"),
   }),
   entry("rpc:orchestration.runStop", "destructive", {
@@ -164,12 +179,13 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/gates/gates.ts:64"),
   }),
   entry("rpc:orchestration.runUse", "write", {
-    reason: "Binds the caller to a run, optionally taking over a legacy coordinator.",
+    reason:
+      "Binds the caller to a run, optionally taking over a legacy coordinator. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/runs/runs.ts:68"),
   }),
   entry("rpc:orchestration.send", "write", {
     reason:
-      "Sends mail to a party, can interrupt its turn, and with on or onClient reaches a paired server or computer.",
+      "Sends mail to a party, can interrupt its turn, and with on or onClient reaches a paired server or computer. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/messaging/send-methods.ts:44"),
   }),
   entry("rpc:orchestration.sessionAddress", "read", {
@@ -181,15 +197,18 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/worker/session-workers-method.ts:54"),
   }),
   entry("rpc:orchestration.taskCreate", "write", {
-    reason: "Creates a task in a run.",
+    reason:
+      "Creates a task in a run. `callerTerminalHandle` can name any coordinator, and the call acts on its run.",
     source: rpcSource("orchestration/messaging/message-methods.ts:53"),
   }),
   entry("rpc:orchestration.taskList", "read", {
-    reason: "Lists a run's tasks.",
+    reason:
+      "Lists a run's tasks. `callerTerminalHandle` can name any coordinator, and the call acts on its run.",
     source: rpcSource("orchestration/messaging/message-methods.ts:97"),
   }),
   entry("rpc:orchestration.taskUpdate", "write", {
-    reason: "Updates a task's status, result or note.",
+    reason:
+      "Updates a task's status, result or note. `callerTerminalHandle` can name any coordinator, and the call acts on its run.",
     source: rpcSource("orchestration/messaging/message-methods.ts:133"),
   }),
   entry("rpc:orchestration.workerAbandon", "destructive", {
@@ -264,7 +283,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.workerStart", "exec", {
     reason:
-      "Starts a worker: a workspace, its setup and an agent, here or with on on a paired server.",
+      "Starts a worker: a workspace, its setup and an agent, here or with on on a paired server. `from` can name any party, and the call acts as that party.",
     source: rpcSource("orchestration/worker/worker-start-method.ts:42"),
   }),
   entry("rpc:orchestration.workerStop", "destructive", {

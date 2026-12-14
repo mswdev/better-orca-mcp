@@ -176,6 +176,18 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a file the started agent resumes from",
     source: "src/main/runtime/rpc/methods/agent-launch/agent-launch.ts:240",
   }),
+  pathReach("agentHooks.prepareCodexForWslPane", "codexHome", {
+    access: "write",
+    scope: "host",
+    detail: "a Codex home the runtime installs Orca's agent-status hooks into",
+    source: "src/main/runtime/rpc/methods/agent-hooks/agent-hooks.ts:16",
+  }),
+  pathReach("agentHooks.prepareCodexForWslPane", "orcaCodexHome", {
+    access: "write",
+    scope: "host",
+    detail: "Orca's managed Codex home for the pane, prepared before the shell starts",
+    source: "src/main/runtime/rpc/methods/agent-hooks/agent-hooks.ts:16",
+  }),
   selectorReach("agentHooks.prepareCodexForWslPane", "wslDistro", {
     selector: "other-machine",
     detail: "a WSL distro on the runtime's machine, which the call can start",
@@ -378,6 +390,12 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a session file the runtime reads",
     source: "src/main/runtime/rpc/methods/history/ai-vault.ts:196",
   }),
+  pathReach("aiVault.prepareSessionResume", "codexHome", {
+    access: "write",
+    scope: "host",
+    detail: "the Codex home the resumed session uses, where the runtime sets up Orca's hooks",
+    source: "src/main/runtime/rpc/methods/history/ai-vault.ts:169",
+  }),
   selectorReach("aiVault.prepareSessionResume", "executionHostId", {
     selector: "other-machine",
     detail: "a saved SSH connection or execution host the call acts on",
@@ -424,6 +442,16 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     scope: "host",
     detail: "a transcript the runtime reads",
     source: "src/main/runtime/rpc/methods/native-chat/native-chat.ts:119",
+  }),
+  selectorReach("orchestration.partyLocation", "address", {
+    selector: "record",
+    detail: "an orchestration party's address, answered from this Orca's records",
+    source: "src/main/runtime/rpc/methods/orchestration/caller-show.ts:115",
+  }),
+  selectorReach("orchestration.partyOpen", "address", {
+    selector: "record",
+    detail: "an orchestration party's address, answered from this Orca's records",
+    source: "src/main/runtime/rpc/methods/orchestration/caller-show.ts:125",
   }),
   selectorReach("orchestration.peerMailDeliver", "sender.computer", {
     selector: "record",
@@ -672,5 +700,12 @@ export const RPC_AGENT_PARAMETER_REACH: readonly RpcParameterReach[] = [
     kind: "secret",
     detail: "a signing secret the Orca cloud stores and checks every call against",
     source: "src/main/webhooks/webhook-host-service.ts:327",
+  }),
+  valueReach("orchestration.peerMailPull", "clientAsks.previousPairing", {
+    kind: "switch",
+    raisesTo: "destructive",
+    detail:
+      "a pairing fingerprint the caller says it replaced; the runtime drops that pairing's queued mail for the same installation and tells its askers the pairing was re-made, and any fingerprint can be named",
+    source: "src/main/runtime/orchestration/federation/client-asks/client-ask-queue.ts:67",
   }),
 ];

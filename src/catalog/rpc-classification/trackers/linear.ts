@@ -80,11 +80,13 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("integrations/linear/linear.ts:157"),
   }),
   entry("rpc:linear.issueAddComment", "write", {
-    reason: "Comments on a Linear issue, or replies to a comment.",
+    reason:
+      "Comments on a Linear issue, or replies to a comment. `terminalHandle` can name any terminal, so the current issue can be any worktree's. `callerSessionId` can name any chat to credit the comment to.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:140"),
   }),
   entry("rpc:linear.issueAttachLink", "write", {
-    reason: "Attaches a link to a Linear issue.",
+    reason:
+      "Attaches a link to a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:184"),
   }),
   entry("rpc:linear.issueComments", "admin", {
@@ -97,30 +99,33 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueContext", "admin", {
     reason:
-      "Reads a Linear issue's context, asked for with signed file links, bearer links that work for an hour; for the current issue it may also fill in the worktree's link record.",
+      "Reads a Linear issue's context, asked for with signed file links, bearer links that work for an hour; for the current issue it may also fill in the worktree's link record. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:62",
       "src/main/linear/issues/context/issue-context-resolution.ts:204",
     ),
   }),
   entry("rpc:linear.issueCreate", "write", {
-    reason: "Creates a Linear issue.",
+    reason:
+      "Creates a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:195"),
   }),
   entry("rpc:linear.issueRelationWrite", "destructive", {
     reason:
-      "Adds or removes a relation between Linear issues; Orca's CLI marks removal destructive.",
+      "Adds or removes a relation between Linear issues; Orca's CLI marks removal destructive. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:133",
       "src/cli/specs/linear-mcp.ts:97",
     ),
   }),
   entry("rpc:linear.issueSetState", "write", {
-    reason: "Moves a Linear issue to another workflow state.",
+    reason:
+      "Moves a Linear issue to another workflow state. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:119"),
   }),
   entry("rpc:linear.issueUpdateTask", "write", {
-    reason: "Changes a Linear issue's assignee, priority, estimate, due date or labels.",
+    reason:
+      "Changes a Linear issue's assignee, priority, estimate, due date or labels. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:126"),
   }),
   entry("rpc:linear.listCustomViewIssues", "read", {
@@ -157,14 +162,15 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.resolveCurrentIssue", "write", {
     reason:
-      "Finds the Linear issue linked to the caller's worktree, matched by terminal or by path against Orca's worktrees; it may store the link's workspace on the worktree.",
+      "Finds the Linear issue linked to the caller's worktree, matched by terminal or by path against Orca's worktrees; it may store the link's workspace on the worktree. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:112",
       "src/main/runtime/integrations/linear/runtime-linear-team-write-commands.ts:274",
     ),
   }),
   entry("rpc:linear.saveIssue", "write", {
-    reason: "Creates or updates a Linear issue.",
+    reason:
+      "Creates or updates a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:42"),
   }),
   entry("rpc:linear.searchIssues", "read", {

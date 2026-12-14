@@ -171,4 +171,10 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "a saved SSH target",
     source: "src/main/runtime/rpc/methods/ssh/ssh.ts:169",
   }),
+  selectorReach("runtimeEnvironment.wakeRecipeVm", "environment", {
+    selector: "other-machine",
+    detail:
+      "a saved recipe environment: an Orca server in a VM this desktop owns, which the call starts",
+    source: "src/main/runtime/rpc/methods/host-management/recipe-vm-wake.ts:17",
+  }),
 ];

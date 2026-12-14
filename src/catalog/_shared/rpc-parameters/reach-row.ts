@@ -8,8 +8,11 @@ import type { OperationClass } from "../../operation.js";
  * - `secret`: carries a credential or a token the runtime checks, stores or hands on.
  * - `command`: names a command, its arguments or scripts the runtime runs, now or later.
  * - `switch`: a flag or choice that raises the method's class when set.
+ * - `caller`: says who the caller is (an agent session, a bot's chat, a terminal), as Orca's own CLI
+ *   learns from its environment. This server's callers can name any one, so a method that takes it
+ *   is classed as if the caller claimed whichever identity reaches furthest.
  */
-export type ParameterReachKind = "selector" | "path" | "secret" | "command" | "switch";
+export type ParameterReachKind = "selector" | "path" | "secret" | "command" | "switch" | "caller";
 
 /**
  * Where a selector points: one of the runtime's own records, another machine (a paired server, a
@@ -273,4 +276,16 @@ export function valueReach(
   },
 ): RpcParameterReach {
   return { method, parameter, ...spec };
+}
+
+/**
+ * A parameter that says who the caller is.
+ *
+ * @param method - The runtime method name.
+ * @param parameter - The parameter's property path.
+ * @param note - What naming another identity lets the call do, and where Orca reads it.
+ * @returns The row.
+ */
+export function callerReach(method: string, parameter: string, note: ReachNote): RpcParameterReach {
+  return { method, parameter, kind: "caller", ...note };
 }
