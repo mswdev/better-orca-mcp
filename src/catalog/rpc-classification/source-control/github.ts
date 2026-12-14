@@ -86,11 +86,14 @@ export const RPC_GITHUB_ROWS: readonly ClassificationEntry[] = [
     reason: "Returns a file's old and new contents in a GitHub pull request, from GitHub.",
     source: rpcSource("source-control/github/github-pull-request-methods.ts:104"),
   }),
-  entry("rpc:github.prForBranch", "read", {
+  entry("rpc:github.prForBranch", "write", {
     reason:
-      "Finds the GitHub pull request for a branch; a linked pull request URL's host must be one gh is signed in to.",
+      "Finds the GitHub pull request for a branch and stores the answer in the persisted pull-request cache that the sidebar, the cleanup scan and bots trust. `linkedPRNumber`, `fallbackPRNumber` (with `acceptMergedFallbackPR`), `linkedPRUrl` and `currentHeadOid` let a caller choose that answer; a linked pull request URL's host must be one gh is signed in to.",
     source: rpcSource(
       "source-control/github/github-pull-request-methods.ts:16",
+      "src/main/runtime/integrations/reviews/runtime-hosted-review-commands.ts:85-169",
+      "src/main/github/pull-requests/refresh/host-pr-cache-recording.ts:30-61",
+      "src/shared/sidebar-list/feed-facts/workspace-review-facts.ts:43-69",
       "src/main/github/client/pull-request-lookup-candidates.ts:45",
     ),
   }),

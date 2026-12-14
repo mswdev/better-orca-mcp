@@ -47,9 +47,14 @@ export const RPC_REPO_ROWS: readonly ClassificationEntry[] = [
     reason: "Reports whether Git is installed on the host.",
     source: rpcSource("projects/repo.ts:139"),
   }),
-  entry("rpc:repo.hooks", "read", {
-    reason: "Reads a repository's setup and archive hooks.",
-    source: rpcSource("projects/repo.ts:255"),
+  entry("rpc:repo.hooks", "write", {
+    reason:
+      "Reads a repository's setup and archive hooks. With `createSource` it first refreshes the base as a create would: an ungated git fetch that force-moves the remote-tracking ref every other reader sees.",
+    source: rpcSource(
+      "projects/repo.ts:255",
+      "src/main/workspace-hooks/create-source-setup-hooks.ts:39-129",
+      "src/main/runtime/repositories/runtime-remote-tracking-base-fetch.ts:21-45",
+    ),
   }),
   entry("rpc:repo.hooksCheck", "write", {
     reason: "Checks a repository's hooks; with wakeWslDistro it can boot a stopped WSL distro.",

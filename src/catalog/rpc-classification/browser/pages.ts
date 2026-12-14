@@ -202,10 +202,14 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/browser/commands/browser-command-page-admission.ts:21",
     ),
   }),
-  entry("rpc:browser.grab.pickedPresent", "read", {
+  entry("rpc:browser.grab.pickedPresent", "exec", {
     reason:
-      "Says whether a picked element is still in the page; skips page admission, so a dormant page stays dormant.",
-    source: rpcSource("browser/browser-grab.ts:37"),
+      "Says whether a picked element is still in the page by running Orca's grab script in it; it wakes no page, but a script run in a page is never a read.",
+    source: rpcSource(
+      "browser/browser-grab.ts:37",
+      "src/main/runtime/browser/commands/browser-grab-commands.ts:203-216",
+      "src/main/browser/element-grab/grab-picked-element.ts:13-25",
+    ),
   }),
   entry("rpc:browser.grab.setMode", "exec", {
     reason:
@@ -391,12 +395,13 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
       "src/main/browser/site-settings/display/browser-site-display-store.ts",
     ),
   }),
-  entry("rpc:browser.siteDisplay", "read", {
+  entry("rpc:browser.siteDisplay", "exec", {
     reason:
-      "Shows the zoom and color scheme saved for the page's site; skips page admission and reads no page content.",
+      "Shows the zoom and color scheme saved for the page's site. Resolving its target wakes a saved tab when its scope has none live, or the named page when it is not live, so the site loads and runs as the owner; it skips only the load wait.",
     source: rpcSource(
       "browser/browser-extras.ts:137",
-      "src/main/runtime/browser/commands/browser-navigation.ts:113",
+      "src/main/runtime/browser/commands/browser-navigation.ts:113-120",
+      "src/main/runtime/browser/commands/browser-command-targets.ts:178-209,252-302",
     ),
   }),
   entry("rpc:browser.snapshot", "exec", {

@@ -19,12 +19,14 @@ export const RPC_HOSTED_REVIEW_ROWS: readonly ClassificationEntry[] = [
       "src/main/source-control/hosted-review-creation.ts:246",
     ),
   }),
-  entry("rpc:hostedReview.forBranch", "read", {
+  entry("rpc:hostedReview.forBranch", "write", {
     reason:
-      "Finds the pull or merge request for a branch on the repository's forge; `force` and `userRefresh` only skip Orca's cache.",
+      "Finds the pull or merge request for a branch on the repository's forge and stores the answer in Orca's in-memory review cache, which serves every client's later read of that branch. `currentHeadOid` replaces the worktree's real head in the merged-review checks and is not part of the cache key, so a caller can store an answer that hides a merged review until the entry expires. The linked review ids are part of the key, so their answers serve only reads that name the same id; `force` and `userRefresh` only skip the cache.",
     source: rpcSource(
       "source-control/reviews/hosted-review.ts:12",
-      "src/main/runtime/integrations/reviews/runtime-hosted-review-commands.ts:209",
+      "src/main/runtime/integrations/reviews/runtime-hosted-review-commands.ts:171-210",
+      "src/main/source-control/forge-provider.ts:155-168",
+      "src/main/source-control/hosted-review-branch-cache.ts:59-75,93-100,253-270",
     ),
   }),
   entry("rpc:hostedReview.getCreationEligibility", "write", {

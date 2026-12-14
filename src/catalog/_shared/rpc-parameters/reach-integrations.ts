@@ -109,10 +109,38 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
     source:
       "src/main/github/repositories/github-api-repository.ts:186; src/main/github/project-view/project-host-execution.ts:21",
   }),
+  valueReach("github.prForBranch", "acceptMergedFallbackPR", {
+    kind: "switch",
+    raisesTo: "write",
+    detail: "lets a merged `fallbackPRNumber` stand as the branch's answer in the persisted cache",
+    source: "src/main/github/client/lookup/branch-lookup-resolution.ts:224-237",
+  }),
+  valueReach("github.prForBranch", "currentHeadOid", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "replaces the worktree's real head in the merged-PR checks, so it can hide or keep a merged PR in the persisted cache",
+    source: "src/main/github/client/lookup/branch-lookup-resolution.ts:104-152",
+  }),
+  valueReach("github.prForBranch", "fallbackPRNumber", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "a PR stored as the branch's answer in the persisted cache when the branch lookup finds none",
+    source: "src/main/github/client/lookup/implicit-default-branch-pr.ts:133-170",
+  }),
+  valueReach("github.prForBranch", "linkedPRNumber", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "a PR fetched by number, with no check that its head is the branch, and stored as the branch's answer in the persisted cache",
+    source: "src/main/github/client/lookup/branch-lookup-resolution.ts:154-160",
+  }),
   selectorReach("github.prForBranch", "linkedPRUrl", {
     selector: "third-party",
-    detail: "a pull request link; its host must be one gh is signed in to",
-    source: "src/main/github/client/pull-request-lookup-candidates.ts:45",
+    detail:
+      "a pull request link whose repository `linkedPRNumber` is looked up in; its host must be one gh is signed in to, and the answer is stored in the persisted cache",
+    source: "src/main/github/client/pull-request-lookup-candidates.ts:44-75",
   }),
   selectorReach("github.project.addIssueCommentBySlug", "host", {
     selector: "third-party",
@@ -748,6 +776,13 @@ export const RPC_INTEGRATION_PARAMETER_REACH: readonly RpcParameterReach[] = [
     raisesTo: "write",
     detail: "probes each account's services and saves what it finds",
     source: "src/main/google/google-connect.ts:190",
+  }),
+  valueReach("hostedReview.forBranch", "currentHeadOid", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "replaces the worktree's real head in the merged-review checks; it is not part of the cache key, so the answer serves every client's later read",
+    source: "src/main/source-control/hosted-review-branch-cache.ts:59-75,253-270",
   }),
   valueReach("jira.connect", "apiToken", {
     kind: "secret",
