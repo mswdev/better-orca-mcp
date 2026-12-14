@@ -397,6 +397,109 @@ export const RPC_IDENTITY_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
     "a loopback port for a sign-in redirect (bots.tools.signIn.start, mcpServers.signIn.start), not who the caller is",
 };
 
+/** Where Orca's runtime-method handlers live at the pinned commit. */
+const RPC_METHODS_DIRECTORY = "src/main/runtime/rpc/methods";
+
+/** Why a method that hands out pairing material is refused. */
+const RETURNS_PAIRING_MATERIAL = "returns pairing material; pair with the operator command";
+
+/**
+ * Methods that mint or return what lets a new client connect to a runtime (a pairing offer, a
+ * pairing code or QR payload, a relay or direct endpoint list for one, a device key or token, or a
+ * sealed offer for a phone), each with the handler that does it, at the pinned commit. Refused in
+ * every tier: an offer minted with its code redacted would still be a live offer on the runtime that
+ * nobody can see, so redaction alone is not enough. The `pairing-admin` ones answer only on the
+ * owner's local socket (`runtime-rpc-request-admission.ts:61`), so `local` over stdio is where they
+ * would reach; the others answer any paired client too.
+ */
+export const RPC_PAIRING_MATERIAL_METHODS: Readonly<Record<string, string>> = {
+  // pairingAdmin.create: mints an offer whose code and QR payload pair a new device.
+  "pairing.createOffer": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:49`,
+  // The relay endpoint and whether a device credential is installed, for building an offer.
+  "pairing.getEndpoints": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:91`,
+  // The direct endpoints in the order a QR offer lists them.
+  "pairing.getDirectEndpoints": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:103`,
+  // Installs the hash of a relay resume token: a credential a client then connects with.
+  "pairing.provisionRelay": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:115`,
+  // Registers a device's public key, which then signs in as that device.
+  "pairing.registerDeviceKey": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:127`,
+  // Replaces a pairing token with a client token for the device it returns.
+  "pairing.exchangeTicket": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:149`,
+  // Returns each delegated phone's device id and token
+  // (src/shared/remote-runtime/pairing/delegated-mobile-device-contract.ts).
+  "pairing.delegatedMobileDevice.sync": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:187`,
+  // Mints a server offer for a delegated phone.
+  "pairing.delegatedMobileDevice.createOffer": `${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:200`,
+  // Returns a device id and a sealed offer that pairs a phone for a shared bot.
+  "botShare.provisionPhone": `${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:61`,
+  // Returns the grant with its sealed offer (src/shared/bots/bot-share-phone.ts).
+  "sharedBots.phone.provision": `${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:111`,
+};
+
+/**
+ * Method names that sound like pairing, devices, offers or relays; each must be in
+ * {@link RPC_PAIRING_MATERIAL_METHODS} or {@link RPC_PAIRING_NAME_EXCEPTIONS}.
+ */
+export const RPC_PAIRING_NAME_PATTERN =
+  /pair|relay|offer|provision|device|ticket|phone|invite|webclient|qr/i;
+
+/** Orca permissions that govern pairing: every method with one is listed or excepted too. */
+export const RPC_PAIRING_PERMISSIONS: readonly string[] = ["pairing-admin", "device-self"];
+
+/** Where the paired-server ask methods live. */
+const PAIRED_SERVER_ASKS = `${RPC_METHODS_DIRECTORY}/paired-server-asks/paired-server-asks-methods.ts`;
+/** Where the bot offer methods live. */
+const BOT_OFFERS = `${RPC_METHODS_DIRECTORY}/bots-remote-offers.ts`;
+/** Why a bot offer method hands out no pairing material. */
+const BOT_OFFER_CARD =
+  "a bot's proposal card in a chat, not a pairing offer; it returns no credential";
+
+/**
+ * Methods the pairing name pattern or permissions match that, read at the pinned commit, mint and
+ * return nothing a new client could connect with: the reason, then the handler.
+ */
+export const RPC_PAIRING_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "botShare.revokePhone": `revokes a phone's access to a shared bot; ${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:75`,
+  "sharedBots.phone.list": `lists phone grants without their offers; ${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:89`,
+  "sharedBots.phone.accept": `accepts a grant, which mints nothing until the refused provision; ${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:100`,
+  "sharedBots.phone.decline": `declines a grant; ${RPC_METHODS_DIRECTORY}/bots-share-phone.ts:100`,
+  "bots.connector.offer": `${BOT_OFFER_CARD}; ${RPC_METHODS_DIRECTORY}/bots-connector-offer.ts:133`,
+  "bots.createOffer": `${BOT_OFFER_CARD}; ${RPC_METHODS_DIRECTORY}/bots-create-offer.ts:205`,
+  "bots.offer.abandon": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:140`,
+  "bots.offer.answer": `${BOT_OFFER_CARD}; ${RPC_METHODS_DIRECTORY}/bots-offer-answer.ts:51`,
+  "bots.offer.create": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:93`,
+  "bots.offer.lookup": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:130`,
+  "bots.offer.reservation": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:66`,
+  "bots.offer.reserve": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:45`,
+  "bots.offer.settle": `${BOT_OFFER_CARD}; ${BOT_OFFERS}:76`,
+  "browser.setDevice": `emulates a phone or tablet in the browser page; ${RPC_METHODS_DIRECTORY}/browser/browser-extras.ts:165`,
+  "emulator.listDevices": `lists simulators and emulators; ${RPC_METHODS_DIRECTORY}/emulator/emulator.ts:142`,
+  "host.declareAccount": `declares the device's Orca account and returns nothing; ${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:139`,
+  "mobileRelay.hosts.list": `lists the servers a phone can reach, with no credential (src/shared/remote-runtime/relay/mobile-relay-hosts-contract.ts); ${RPC_METHODS_DIRECTORY}/pairing/mobile-relay-hosts.ts:45`,
+  "mobileRelay.hosts.worktrees": `lists one server's worktrees for a phone, with no credential; ${RPC_METHODS_DIRECTORY}/pairing/mobile-relay-hosts.ts:53`,
+  "mobileRelay.hosts.unwatchRows": `ends a watch, refused as a subscription-ending method; ${RPC_METHODS_DIRECTORY}/pairing/mobile-relay-hosts.ts:80`,
+  "mobileRelay.projectSections": `lists project sections for a phone; ${RPC_METHODS_DIRECTORY}/mobile-delivery/mobile-project-sections.ts:13`,
+  "notifications.registerPush": `registers this device for push notifications and returns no credential; ${RPC_METHODS_DIRECTORY}/notifications/notifications.ts:129`,
+  "notifications.testPush": `sends a test push; ${RPC_METHODS_DIRECTORY}/notifications/notifications.ts:143`,
+  "notifications.unregisterPush": `unregisters push; ${RPC_METHODS_DIRECTORY}/notifications/notifications.ts:155`,
+  "pairedServerAsks.list": `lists already-paired servers' agent asks, with no credential; ${PAIRED_SERVER_ASKS}:99`,
+  "pairedServerAsks.decide": `answers an already-paired server's ask; ${PAIRED_SERVER_ASKS}:143`,
+  "pairedServerAsks.servers": `lists already-paired servers, with no credential; ${PAIRED_SERVER_ASKS}:155`,
+  "pairedServerAsks.setServerAccess": `sets an already-paired server's agent access; ${PAIRED_SERVER_ASKS}:165`,
+  "pairing.listDevices": `lists paired devices' ids, names, scopes and times, never a token; ${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:67`,
+  "pairing.revokeDevice": `revokes a paired device; ${RPC_METHODS_DIRECTORY}/pairing/pairing.ts:79`,
+  "sidebarInputs.pairedServerRows": `the sidebar's rows of paired servers, with no credential; ${RPC_METHODS_DIRECTORY}/sidebar-inputs/sidebar-inputs.ts:34`,
+  "worktree.adoptProvisionedRoot": `adopts a worktree folder a setup provisioned; ${RPC_METHODS_DIRECTORY}/workspaces/worktree-provisioned-root-method.ts:6`,
+};
+
+/**
+ * Why `webhooks.reveal` is refused: it returns a webhook's key and its URL with the key in the
+ * path (`reveal` in `src/main/webhooks/webhook-host-service.ts:294`, "The key, for Orca's UI
+ * alone"), which lets anyone send calls into the automation, and neither is under a
+ * credential-named key.
+ */
+const RETURNS_WEBHOOK_KEY = "returns a webhook's key, which Orca hands only to its own UI";
+
 /** Why a method that needs the caller's terminal handle is refused. */
 const NEEDS_CALLER_HANDLE =
   "it needs the caller's own terminal handle (`from`), and this server has no terminal";
@@ -406,8 +509,9 @@ const UNLISTED_PARAMETERS =
 
 /**
  * Methods this server refuses whatever their parameters: those whose top-level parameters the
- * pinned catalog cannot list, and those that cannot work without a caller identity the server
- * would have to invent. Tests compute both lists from the data and compare.
+ * pinned catalog cannot list, those that cannot work without a caller identity the server would
+ * have to invent, those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}), and
+ * `webhooks.reveal`. Tests compute the first two lists from the data and compare.
  */
 export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
   "orchestration.runCreate": NEEDS_CALLER_HANDLE,
@@ -416,10 +520,11 @@ export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
   "orchestration.workerStart": NEEDS_CALLER_HANDLE,
   "plugins.panelAction": UNLISTED_PARAMETERS,
   "ui.recordFeatureInteraction": UNLISTED_PARAMETERS,
+  "webhooks.reveal": RETURNS_WEBHOOK_KEY,
+  ...Object.fromEntries(
+    Object.keys(RPC_PAIRING_MATERIAL_METHODS).map((method) => [method, RETURNS_PAIRING_MATERIAL]),
+  ),
 };
-
-/** Where Orca's runtime-method handlers live at the pinned commit. */
-const RPC_METHODS_DIRECTORY = "src/main/runtime/rpc/methods";
 
 /**
  * Methods that end a subscription or a watch in Orca's runtime, each with the handler line that

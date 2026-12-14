@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  RPC_PAIRING_MATERIAL_METHODS,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SENDER_LABEL,
   RPC_SUBSCRIPTION_ENDING_METHODS,
@@ -62,6 +63,13 @@ describe("pinRpcParams", () => {
     "refuses %s, which ends a subscription, as a second line",
     (method) => {
       expect(() => pin(method, { subscriptionId: "s-1" })).toThrow(/ends a subscription/);
+    },
+  );
+
+  it.each(Object.keys(RPC_PAIRING_MATERIAL_METHODS))(
+    "refuses %s, which hands out pairing material, as a second line",
+    (method) => {
+      expect(() => pin(method, {})).toThrow(/returns pairing material/);
     },
   );
 

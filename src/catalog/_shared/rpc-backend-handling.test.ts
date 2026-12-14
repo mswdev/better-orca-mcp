@@ -17,6 +17,10 @@ import {
   RPC_CLI_RULE_TWINS,
   RPC_IDENTITY_NAME_EXCEPTIONS,
   RPC_IDENTITY_NAME_PATTERN,
+  RPC_PAIRING_MATERIAL_METHODS,
+  RPC_PAIRING_NAME_EXCEPTIONS,
+  RPC_PAIRING_NAME_PATTERN,
+  RPC_PAIRING_PERMISSIONS,
   RPC_REFUSED_METHODS,
   RPC_REFUSED_PARAMETERS,
   RPC_REFUSED_VALUES,
@@ -178,6 +182,47 @@ describe("RPC_REFUSED_METHODS", () => {
     );
 
     expect(unlisted.map((method) => method.name)).toEqual(refusedForIt.map(([method]) => method));
+  });
+});
+
+describe("RPC_PAIRING_MATERIAL_METHODS", () => {
+  it("refuses each in every call, saying it returns pairing material", () => {
+    for (const method of Object.keys(RPC_PAIRING_MATERIAL_METHODS)) {
+      expect(RPC_REFUSED_METHODS[method]).toBe(
+        "returns pairing material; pair with the operator command",
+      );
+    }
+  });
+
+  it("lists, or excepts with a reason, every method named or permitted like pairing (tripwire)", () => {
+    const matched = rpc.methods
+      .filter(
+        (method) =>
+          RPC_PAIRING_NAME_PATTERN.test(method.name) ||
+          RPC_PAIRING_PERMISSIONS.includes(method.permission),
+      )
+      .map((method) => method.name);
+
+    const unreviewed = matched.filter(
+      (name) =>
+        !Object.hasOwn(RPC_PAIRING_MATERIAL_METHODS, name) &&
+        !Object.hasOwn(RPC_PAIRING_NAME_EXCEPTIONS, name),
+    );
+
+    expect(unreviewed).toEqual([]);
+  });
+
+  it("names only methods the catalog has, and never one both ways", () => {
+    const listed = [
+      ...Object.keys(RPC_PAIRING_MATERIAL_METHODS),
+      ...Object.keys(RPC_PAIRING_NAME_EXCEPTIONS),
+    ];
+
+    expect(listed.filter((name) => rpc.findMethod(name) === undefined)).toEqual([]);
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(Object.values(RPC_PAIRING_NAME_EXCEPTIONS).every((why) => why.includes("src/"))).toBe(
+      true,
+    );
   });
 });
 

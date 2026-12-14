@@ -25,6 +25,10 @@ const SERVICE_GROUPS: readonly { service: string; word: RegExp }[] = [
   { service: "Slack", word: /slack/i },
   { service: "Linear", word: /linear/i },
   { service: "Jira", word: /jira/i },
+  { service: "GitHub", word: /github/i },
+  { service: "GitLab", word: /gitlab/i },
+  { service: "Bitbucket", word: /bitbucket/i },
+  { service: "Hosted reviews (pull and merge requests on any code host)", word: /hostedreview/i },
 ];
 
 /** Backticked deny patterns in one piece of text. */

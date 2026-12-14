@@ -293,6 +293,16 @@ describe("runtime methods over stdio at the full tier", () => {
     expectOneDenial(data.path, "rpc:orchestration.check", "arguments_refused");
   });
 
+  it("refuses a method that mints a pairing offer, with one denial and nothing sent", async () => {
+    const refused = await keep("orca_run_write", onHarnessMethod("pairing.createOffer", {}));
+
+    expect(refused.error).toMatchObject({ reason: "arguments_refused" });
+    expect(refused.text).toContain("returns pairing material");
+    // One decision and no outcome: the backend was never called. Orca has no method that lists
+    // offers alone; `pair devices` lists unused ones only on the server's owner socket.
+    expectOneDenial(data.path, "rpc:pairing.createOffer", "arguments_refused");
+  });
+
   it("returns a large staged answer cut cleanly to the output limit", async () => {
     const ran = await keep(
       "orca_run_read",
