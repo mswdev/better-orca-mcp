@@ -156,6 +156,7 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["agentSession.create", "location.wslDistro"],
       ["agentSession.ensure", "location.wslDistro"],
       ["browser.exec", "wslDistro"],
+      ["network.browserTunnel", "executionHost.distro"],
     ],
   },
   {
@@ -208,6 +209,7 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
     source:
       "src/main/runtime/rpc/methods/ssh/ssh.ts:105; src/main/runtime/rpc/methods/projects/repo.ts:114",
     rows: [
+      ["network.browserTunnel", "executionHost.targetId"],
       ["repo.addRemote", "remotePath"],
       ["ssh.addTarget", "target.host"],
       ["ssh.addTarget", "target.remoteRuntime"],

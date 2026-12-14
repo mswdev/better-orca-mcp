@@ -48,6 +48,14 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "network.browserTunnel authorityRuntimeId":
+    "an identity check: Orca refuses the call unless it equals this runtime's own id (src/main/runtime/rpc/methods/browser/browser-network-tunnel.ts:67-69)",
+  "network.browserTunnel executionHost.runtimeId":
+    "an identity check: a native or WSL route is refused unless it equals this runtime's own id (src/main/browser/network/execution-routes/browser-network-execution-route.ts:26-35)",
+  "workspacePorts.killHost executionHostId":
+    "a precondition: Orca refuses unless it equals the host it resolves from `worktree`, and signals only there (src/main/ports/workspace-port-execution-host.ts:53-58)",
+  "workspacePorts.probePage host":
+    "must be a loopback name; Orca refuses any other before it connects (src/main/ports/workspace-port-page-probe.ts:66-74)",
   "accounts.addClaudeFromConfigDir configDir":
     "accepted and unused: the handler refuses every call (src/main/runtime/rpc/methods/accounts/accounts.ts:238)",
   "accounts.addClaudeFromConfigDir wslDistro":

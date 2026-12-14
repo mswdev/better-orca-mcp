@@ -50,8 +50,6 @@ export const PENDING_RPC_METHODS: readonly string[] = [
   "mobileWeb.bundle.localeCatalog",
   "mobileWeb.bundle.manifest",
   "mobileWeb.bundle.range",
-  "network.browserTunnel",
-  "network.portForward",
   "pairedServerAsks.decide",
   "pairedServerAsks.list",
   "pairedServerAsks.servers",
@@ -62,9 +60,4 @@ export const PENDING_RPC_METHODS: readonly string[] = [
   "sharedBots.phone.decline",
   "sharedBots.phone.list",
   "sharedBots.phone.provision",
-  "workspacePorts.kill",
-  "workspacePorts.killHost",
-  "workspacePorts.probePage",
-  "workspacePorts.scan",
-  "workspacePorts.scanHost",
 ];

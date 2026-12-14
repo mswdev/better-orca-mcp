@@ -16,7 +16,7 @@
  * it lives in a child directory (`accounts/`, `automations/`, `bots/`, `connectors/`, `host-capabilities/`, `managed-servers/`, `mcp-servers/`,
  * `notifications/`,
  * `orca-account/`,
- * `orcad/`, `pairing/`, `plugins/`, `skills/`, `ui/`), and this is the one file here that imports from those children. A family file never
+ * `orcad/`, `pairing/`, `plugins/`, `skills/`, `ui/`, `workspace-ports/`), and this is the one file here that imports from those children. A family file never
  * imports another family's, and nothing else imports a family file;
  * `classification-structure.test.ts` pins both, as it does for `classification-table.ts`.
  */
@@ -44,6 +44,7 @@ import { RPC_GIT_PARAMETER_REACH } from "./reach-source-control.js";
 import { RPC_WORKSPACE_PARAMETER_REACH } from "./reach-workspaces.js";
 import { RPC_SKILL_PARAMETER_REACH } from "./skills/reach-skills.js";
 import { RPC_UI_PARAMETER_REACH } from "./ui/reach-ui.js";
+import { RPC_WORKSPACE_PORT_PARAMETER_REACH } from "./workspace-ports/reach-workspace-ports.js";
 
 /**
  * Selectors so common they are recorded once by name: each picks one of the runtime's own records,
@@ -89,6 +90,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_CONNECTOR_PARAMETER_REACH,
   ...RPC_CALLER_PARAMETER_REACH,
   ...RPC_WORKSPACE_PARAMETER_REACH,
+  ...RPC_WORKSPACE_PORT_PARAMETER_REACH,
 ].sort(compareReach);
 
 /**
