@@ -55,9 +55,9 @@ export const MACHINE_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:diagnostics memory", "read", {
     reason:
-      "Returns a memory snapshot of the runtime and its terminals; writes nothing (diagnostics.memory).",
+      "Returns a memory snapshot of the runtime and its terminals; writes nothing, and measures with fixed read-only system tools (ps or PowerShell, and on macOS top and memory_pressure) that no caller value reaches (diagnostics.memory).",
     source:
-      "src/cli/specs/diagnostics.ts:6; src/cli/diagnostics/diagnostics.ts; src/main/runtime/rpc/methods/host-management/diagnostics.ts:6",
+      "src/cli/specs/diagnostics.ts:6; src/cli/diagnostics/diagnostics.ts; src/main/runtime/rpc/methods/host-management/diagnostics.ts:6; src/main/memory/collector.ts:49-59; src/main/memory/host-process-index.ts:18,45; src/main/memory/darwin-process-footprint.ts:6,71; src/main/memory/host-memory.ts:83",
     argumentRule: DIAGNOSTICS_MEMORY_RULE,
   }),
   entry("cli:open", "exec", {

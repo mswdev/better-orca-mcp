@@ -30,17 +30,15 @@ const AGENT_SEND_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/**
- * Selecting a workspace reads which one is meant and nothing more: the CLI resolves the selector
- * through `worktree.show` and `worktree.list`, and the runtime reads that workspace's own host,
- * forwarding the same read to the runtime that owns it.
- */
-const WORKSPACE_SELECTOR_REASON =
-  "Selects the workspace whose host is read; resolving it calls only worktree.show and worktree.list (src/cli/workspace-selection/workspace-selector.ts:98; src/main/runtime/rpc/methods/preflight/installed-agents.ts:36).";
-
 /** Which `agent installed` calls only read: the flag picks the workspace whose host is listed. */
 const AGENT_INSTALLED_RULE: ArgumentRule = {
-  plainFlags: [{ name: "worktree", reason: WORKSPACE_SELECTOR_REASON }],
+  plainFlags: [
+    {
+      name: "worktree",
+      reason:
+        "Selects the workspace whose host is read, resolved by worktree.show and worktree.list. A workspace hosted on a runtime the target manages is read from that runtime; a target is an Orca runtime and what it fronts, so reading through the target is reading the target (src/cli/workspace-selection/workspace-selector.ts:98; src/main/runtime/rpc/methods/preflight/installed-agents.ts:62-92).",
+    },
+  ],
   otherFlags: [],
   otherwise: "write",
 };
@@ -57,24 +55,6 @@ const AGENT_LIST_RULE: ArgumentRule = {
       name: "worktree",
       reason:
         "Keeps the agents of one workspace, resolved by worktree.show (src/cli/agents/agent-conversations.ts:41-53).",
-    },
-  ],
-  otherFlags: [],
-  otherwise: "write",
-};
-
-/** Which `agent models` calls only read: the flags pick the agent and the workspace's host. */
-const AGENT_MODELS_RULE: ArgumentRule = {
-  plainFlags: [
-    {
-      name: "agent",
-      reason:
-        "Which agent's model catalog to read, refused unless it is installed and enabled (src/cli/agents/agent-models.ts:198; src/main/runtime/rpc/methods/preflight/workspace-agent-models.ts:37).",
-    },
-    {
-      name: "worktree",
-      reason:
-        "Reads the catalog where that workspace runs agents (preflight.agentModels), refused outside the native host (src/cli/agents/agent-models.ts:64-75; src/main/runtime/rpc/methods/preflight/workspace-agent-models.ts:21).",
     },
   ],
   otherFlags: [],
@@ -160,11 +140,11 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/agent-conversations.ts:6",
     argumentRule: AGENT_LIST_RULE,
   }),
-  entry("cli:agent models", "read", {
+  entry("cli:agent models", "exec", {
     reason:
-      "Lists the models an agent can use; Orca may open a discovery session, but no caller command runs.",
-    source: "src/cli/specs/agent-launch.ts:48",
-    argumentRule: AGENT_MODELS_RULE,
+      "Not a read: when the saved model listing is missing or stale, the runtime starts the agent's provider CLI under the owner's sign-in to fetch a new one and saves it for the model picker (agentSession.modelCatalog with waitForListing).",
+    source:
+      "src/cli/agents/agent-models.ts:100-101; src/main/native-chat/agent-model-catalog/agent-model-catalog-service.ts:118-128; src/main/native-chat/agent-model-catalog/agent-model-catalog-probe-runner.ts:99; src/main/native-chat/agent-model-catalog/agent-model-catalog-entry-lifetime.ts:232,255; src/main/native-chat/agent-model-catalog/agent-model-catalog-persistence.ts:70-77",
   }),
   entry("cli:agent read", "read", {
     reason: "Reads a conversation; never starts the agent.",
