@@ -65,6 +65,7 @@ import { RPC_HOSTED_REVIEW_ROWS } from "./rpc-classification/source-control/host
 import { RPC_TERMINAL_ROWS } from "./rpc-classification/terminals/terminal.js";
 import { RPC_JIRA_ROWS } from "./rpc-classification/trackers/jira.js";
 import { RPC_LINEAR_ROWS } from "./rpc-classification/trackers/linear.js";
+import { RPC_WORKSPACE_CLEANUP_ROWS } from "./rpc-classification/workspaces/workspace-cleanup.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
 /**
@@ -207,6 +208,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "terminals/terminal", rows: RPC_TERMINAL_ROWS },
   { name: "trackers/jira", rows: RPC_JIRA_ROWS },
   { name: "trackers/linear", rows: RPC_LINEAR_ROWS },
+  { name: "workspaces/workspace-cleanup", rows: RPC_WORKSPACE_CLEANUP_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];
 
