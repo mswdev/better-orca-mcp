@@ -185,7 +185,12 @@ describe("orca_agent_respond, after typing", () => {
 
 describe("orca_agent_respond refuses an agent it cannot answer, typing nothing", () => {
   it.each([
-    ["a chat", chatAgent("waiting"), CHAT_REFERENCE, "not_supported"],
+    [
+      "a chat, answered in the terminal form",
+      chatAgent("waiting"),
+      CHAT_REFERENCE,
+      "invalid_arguments",
+    ],
     [
       "an agent of an unknown kind",
       { list: { ...chatAgent().list, kind: "browser" } },

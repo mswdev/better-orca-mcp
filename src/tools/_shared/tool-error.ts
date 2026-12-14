@@ -26,6 +26,10 @@ import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../policy/gat
  *   is sent or typed into it;
  * - `agent_not_waiting`: the agent is not waiting on a question or a permission prompt;
  * - `prompt_not_reported`: the agent waits for a person, but Orca does not say for what;
+ * - `prompt_changed`: the chat no longer waits on the prompt the caller read, as it was read (it
+ *   was answered, withdrawn or changed), so nothing was sent;
+ * - `person_required`: this server will not allow that approval (only a person may, or it could
+ *   not show all of it); refusing it still works, or answer it in Orca;
  * - `input_refused`: Orca refused terminal input without an error, and wrote nothing;
  * - `repository_not_found`, `worktree_not_found`: the target has no such repository or worktree;
  * - `worktree_exists`: the repository already has a worktree with that name;
@@ -43,6 +47,8 @@ export type ToolErrorCode =
   | "agent_not_live"
   | "agent_not_waiting"
   | "prompt_not_reported"
+  | "prompt_changed"
+  | "person_required"
   | "input_refused"
   | "repository_not_found"
   | "worktree_not_found"

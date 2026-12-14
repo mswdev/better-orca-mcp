@@ -5,6 +5,12 @@ import { MAX_AGENT_REFERENCE_LENGTH } from "../../policy/access/agents/agent-ref
 import type { ResolvedAgent } from "../../policy/access/agents/agent-resolution.js";
 import { authorizeGated } from "../../policy/access/gated-authorization.js";
 import type { GatedCaller } from "../../policy/access/gated-call.js";
+import {
+  MAX_ANSWER_IDENTIFIER_LENGTH,
+  MAX_ANSWERED_QUESTIONS,
+  MAX_PICKED_OPTIONS,
+} from "../../policy/access/operations/chats/chat-answers.js";
+import { MAX_PROMPT_REFERENCE_LENGTH } from "../../policy/access/operations/chats/prompt-view.js";
 import { TERMINAL_SEND_OPERATION } from "../../policy/access/operations/messaging/terminal-send.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
 import { toolErrorFromActionRefusal } from "../_shared/action-errors.js";
@@ -20,6 +26,8 @@ import {
   toAgentStateOutput,
   unsupportedKindError,
 } from "./agent-checks.js";
+import { type ClientChatAnswer, MAX_CHAT_ANSWER_TEXT_BYTES } from "./chat-answer.js";
+import { respondInChat } from "./chat-respond.js";
 import { type PromptAnswer, typeAnswer } from "./prompt-answer.js";
 
 /** The tool's name. */
@@ -28,6 +36,9 @@ export const ORCA_AGENT_RESPOND_TOOL_NAME = "orca_agent_respond";
 export const MAX_ANSWER_TEXT_BYTES = 2048;
 /** One choice key: a digit or a letter, as agent CLIs number or letter their options. */
 export const CHOICE_KEY_PATTERN = /^[0-9A-Za-z]$/;
+
+/** An option or question id, as Orca takes it in an answer. */
+const AnswerIdSchema = z.string().min(1).max(MAX_ANSWER_IDENTIFIER_LENGTH);
 
 const InputSchema = z.strictObject({
   target: z
@@ -52,6 +63,39 @@ const InputSchema = z.strictObject({
     .describe(
       `For a question: the answer, one line of at most ${MAX_ANSWER_TEXT_BYTES} bytes with no control characters. Typed, then submitted with one Enter.`,
     ),
+  prompt: z
+    .string()
+    .min(1)
+    .max(MAX_PROMPT_REFERENCE_LENGTH)
+    .optional()
+    .describe(
+      "For a chat: the pending prompt's `prompt`, from orca_agent_read. The answer goes to that prompt as it was read, or nowhere.",
+    ),
+  option: AnswerIdSchema.optional().describe(
+    "For a chat: the id of the option to pick, for an approval or for a prompt with one question.",
+  ),
+  answers: z
+    .array(
+      z.strictObject({
+        question: AnswerIdSchema.describe("The question's id, from orca_agent_read."),
+        options: z
+          .array(AnswerIdSchema)
+          .max(MAX_PICKED_OPTIONS)
+          .optional()
+          .describe("The ids of the options picked."),
+        text: clientTextSchema({ maxBytes: MAX_CHAT_ANSWER_TEXT_BYTES, allowLineBreaks: true })
+          .optional()
+          .describe(
+            `Your own words, for a question that takes text (\`takesText\`); at most ${MAX_CHAT_ANSWER_TEXT_BYTES} bytes.`,
+          ),
+      }),
+    )
+    .min(1)
+    .max(MAX_ANSWERED_QUESTIONS)
+    .optional()
+    .describe(
+      "For a chat's question prompt: one entry per question answered; a skippable question may be left out.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -64,10 +108,30 @@ const OutputSchema = z.object({
     .object({
       choice: z.string().optional(),
       text: z.string().optional(),
-      enter: z.boolean().describe("Whether one Enter was sent after the text."),
+      enter: z
+        .boolean()
+        .optional()
+        .describe("For a terminal: whether one Enter was sent after the text."),
+      option: z.string().optional().describe("For a chat: the option picked."),
+      answers: z
+        .array(
+          z.object({
+            question: z.string(),
+            options: z.array(z.string()),
+            text: z.boolean().describe("Whether your text went with this answer."),
+          }),
+        )
+        .optional()
+        .describe("For a chat: the answers sent, one per question."),
     })
-    .describe("Exactly what was typed. This is not proof the prompt took it: see agentState."),
-  bytesWritten: z.number().int().describe("The bytes Orca wrote into the terminal in all."),
+    .describe(
+      "Exactly what was typed into a terminal, or sent to a chat. For a terminal this is not proof the prompt took it: see agentState. A chat's answer was accepted by Orca.",
+    ),
+  bytesWritten: z
+    .number()
+    .int()
+    .optional()
+    .describe("For a terminal: the bytes Orca wrote into it in all."),
   after: z
     .enum(["listed", "not_listed", "unread"])
     .describe(
@@ -80,12 +144,15 @@ type Input = z.infer<typeof InputSchema>;
 type Output = z.infer<typeof OutputSchema>;
 
 const DESCRIPTION = [
-  "Answer a question or a permission prompt that a coding agent shows in an Orca terminal, by typing into that terminal.",
-  "A permission prompt takes `choice`, one option key typed without Enter; a question takes `text`, typed and then submitted with Enter.",
-  "Only an agent that Orca reports live and waiting on a question or a permission is answered; anything else is refused and nothing is typed.",
-  "Orca must report what the agent waits for: an agent that does not report it is refused (prompt_not_reported); answer it in Orca.",
-  "Chats are refused (not_supported): answer them in Orca.",
-  "The result says what was typed and the agent's state at one read afterwards; it does not claim the prompt took the answer.",
+  "Answer a question or a permission prompt (an approval) that a coding agent waits on, in an Orca terminal or an Orca chat.",
+  "Terminal agent: a permission prompt takes `choice`, one option key typed without Enter; a question takes `text`, typed and then submitted with Enter.",
+  "Only a terminal agent that Orca reports live and waiting on a question or a permission is answered; one that does not say what it waits for is refused (prompt_not_reported).",
+  "Chat: read the pending prompt with orca_agent_read, then pass its `prompt` with `option` (an approval, or a prompt with one question) or `answers` (one per question).",
+  "The answer goes only to that prompt as it was read: if it was answered or changed since, nothing is sent (prompt_changed).",
+  "Answering a chat's question needs the message tier; an approval can let the agent run commands, so it needs a full tier.",
+  "This server never allows an approval it could not show whole, or one the agent lets only a person allow (person_required); refusing it still works, or answer it in Orca.",
+  "Each chat answer gets a fresh operation id. If an answer times out it may still have landed: read the chat before answering again; Orca accepts the same answer again without a second effect and refuses a different one.",
+  "The result says what was sent and the agent's state at one read afterwards.",
   "Mail held for the agent is released once it is idle again.",
 ].join(" ");
 
@@ -106,13 +173,32 @@ export const ORCA_AGENT_RESPOND_TOOL = defineTool<Input, Output>({
   handle: respondToAgent,
 });
 
-/**
- * Order: read the answer from the arguments; authorize `terminal send` (no backend call); resolve
- * the agent (two reads); check it is a live terminal agent waiting on a question or permission
- * that this answer fits; type it; read the agent once more.
- */
+/** The answer's form: typed into a terminal, or sent to a chat's prompt. */
+type AnswerForm =
+  | { readonly kind: "terminal"; readonly answer: PromptAnswer }
+  | { readonly kind: "chat"; readonly answer: ClientChatAnswer };
+
+/** Routes the answer by its form. */
 async function respondToAgent(call: ToolCall<Input>): Promise<Output> {
-  const answer = readAnswer(call.input);
+  const form = readAnswerForm(call.input);
+  if (form.kind === "terminal") {
+    return respondInTerminal(call, form.answer);
+  }
+  const target = await resolveTarget(call.dependencies.targets, call.input.target);
+  const context = { caller: call.caller, target, reference: call.input.agent };
+  return {
+    target: target.name,
+    agent: call.input.agent,
+    ...(await respondInChat(context, form.answer)),
+  };
+}
+
+/**
+ * Order: authorize `terminal send` (no backend call); resolve the agent (two reads); check it is
+ * a live terminal agent waiting on a question or permission that this answer fits; type it; read
+ * the agent once more.
+ */
+async function respondInTerminal(call: ToolCall<Input>, answer: PromptAnswer): Promise<Output> {
   const target = await resolveTarget(call.dependencies.targets, call.input.target);
   const authorization = await authorizeGated(call.caller, {
     target,
@@ -139,6 +225,37 @@ async function respondToAgent(call: ToolCall<Input>): Promise<Output> {
   };
 }
 
+/** The two forms' arguments. */
+const TERMINAL_FORM = "`choice` or `text` (an agent in a terminal)";
+const CHAT_FORM = "`prompt` with `option` or `answers` (a chat)";
+
+/** One form, whole: a terminal's `choice` or `text`, or a chat's `prompt` with one answer. */
+function readAnswerForm(input: Input): AnswerForm {
+  const isChat = [input.prompt, input.option, input.answers].some((value) => value !== undefined);
+  const isTerminal = input.choice !== undefined || input.text !== undefined;
+  if (isChat && isTerminal) {
+    throw argumentMismatchError(`Pass either ${TERMINAL_FORM} or ${CHAT_FORM}, not both.`);
+  }
+  if (!isChat) {
+    return { kind: "terminal", answer: readAnswer(input) };
+  }
+  const hasOneAnswer = (input.option === undefined) !== (input.answers === undefined);
+  if (input.prompt === undefined || !hasOneAnswer) {
+    throw argumentMismatchError(
+      "A chat's answer takes `prompt` (from orca_agent_read) with exactly one of `option` and `answers`.",
+    );
+  }
+  const { prompt, option, answers } = input;
+  return {
+    kind: "chat",
+    answer: {
+      prompt,
+      ...(option === undefined ? {} : { option }),
+      ...(answers === undefined ? {} : { answers }),
+    },
+  };
+}
+
 /** Exactly one of `choice` and `text`. */
 function readAnswer(input: Input): PromptAnswer {
   if (input.choice !== undefined && input.text === undefined) {
@@ -148,7 +265,7 @@ function readAnswer(input: Input): PromptAnswer {
     return { kind: "text", text: input.text };
   }
   throw argumentMismatchError(
-    "Pass exactly one of `choice` (a permission prompt) and `text` (a question).",
+    `Pass exactly one of \`choice\` (a permission prompt) and \`text\` (a question) for an agent in a terminal, or ${CHAT_FORM}.`,
   );
 }
 
@@ -156,10 +273,8 @@ function readAnswer(input: Input): PromptAnswer {
 function requireAnswerablePrompt(resolved: ResolvedAgent): "permission" | "question" {
   const { agent } = resolved;
   if (agent.kind === "chat") {
-    throw refusal(
-      "not_supported",
-      "A chat's prompts take structured answers, which this server does not offer yet; answer it in Orca.",
-      agent.target,
+    throw argumentMismatchError(
+      `This agent is a chat: answer it with ${CHAT_FORM}; read its pending prompt with orca_agent_read. Nothing was typed.`,
     );
   }
   if (agent.kind !== "terminal") {
