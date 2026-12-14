@@ -61,6 +61,7 @@ const FULL_TIER_CALLERS = [
   "orca_work_start",
   "orca_run_read",
   "orca_run_write",
+  "orca_execute",
   "orca-doctor",
 ];
 /**
