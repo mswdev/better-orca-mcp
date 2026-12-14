@@ -14,6 +14,7 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/shared/remote-runtime/pairing/pairing-local-ui-fields.ts:3-62",
       "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
       "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
+      "src/main/persistence/loading-store/profile-loading/loaded-state-parsing.ts:161-167",
     ),
   }),
   entry("rpc:ui.getJiraQuickFilters", "read", {
@@ -51,11 +52,12 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/client/runtime-client-state.ts:279-284",
       "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
       "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
+      "src/main/persistence/loading-store/profile-loading/loaded-state-parsing.ts:161-167",
     ),
   }),
-  entry("rpc:ui.set", "admin", {
+  entry("rpc:ui.set", "destructive", {
     reason:
-      "Saves fields of the host's view state, which every client of the host shares. Besides layout, filters and dismissed notices, `trustedOrcaHooks` approves a project's orca.yaml hooks, so worktree creates that cannot ask run them unasked; `releaseChannelOverride` picks the release channel this desktop and its servers update from; `browserKagiSessionLink` saves a search-service session link. It returns the whole saved view state, that link included. Fields each pairing keeps for itself are dropped, and only the host's own phone can set its other-devices filter.",
+      "Saves fields of the host's view state, which every client of the host shares. Besides layout, filters and dismissed notices, `trustedOrcaHooks` approves a project's orca.yaml hooks, so worktree creates that cannot ask run them unasked; `releaseChannelOverride` picks the release channel this desktop and its servers update from; `browserKagiSessionLink` saves a search-service session link whose token signs the holder in, and an empty value deletes the saved one, which only a person can enter again. It returns the whole saved view state, that link included. Fields each pairing keeps for itself are dropped, and only the host's own phone can set its other-devices filter.",
     source: rpcSource(
       "client-state/client-ui.ts:220",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:220-240",
@@ -64,6 +66,7 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/workspace-hooks/effective-hook-config.ts:100-131",
       "src/main/updater/lifecycle/main-window-updater.ts:92-95",
       "src/main/updater/releases/remote-server-release-policy.ts:84-94",
+      "src/main/persistence/applying-settings/ui-state-update.ts:63-71",
     ),
   }),
   entry("rpc:ui.setCollapsed", "write", {
@@ -92,6 +95,7 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:242-260",
       "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
       "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
+      "src/main/persistence/loading-store/profile-loading/loaded-state-parsing.ts:161-167",
     ),
   }),
 ];

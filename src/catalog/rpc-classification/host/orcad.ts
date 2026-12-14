@@ -23,23 +23,27 @@ export const RPC_ORCAD_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orcad.migration.catalogState", "admin", {
     reason:
-      "Orca requires host administration and answers only a paired runtime client, such as a desktop moving its state onto this server; the caller builds the manifest, whose digest it computes itself. Returns whether a migration is absent, staged or committed here; it changes nothing, and is classed with the host administration Orca requires for it.",
+      "Orca requires host administration and answers only a paired runtime client. Returns whether a migration is absent, staged or committed here; for a committed one it also finishes installing the history the commit received, as the commit's own follow-up does.",
     source: rpcSource(
       "orcad/orcad-migration.ts:88",
       "src/main/runtime/rpc/methods/orcad/orcad-migration.ts:88-96",
       "src/main/persistence/migrating-orcad-catalog/orcad-catalog-import.ts:222-226",
+      "src/main/runtime/hosts/migration/orcad-migration-catalog-import.ts:55-66",
+      "src/main/runtime/hosts/migration/orcad-migration-catalog-import.ts:97-110",
     ),
   }),
   entry("rpc:orcad.migration.commitCatalog", "exec", {
     reason:
-      "Orca requires host administration and answers only a paired runtime client, such as a desktop moving its state onto this server; the caller builds the manifest, whose digest it computes itself. Imports a staged manifest into this server: new projects, project groups and folder workspaces, terminal history, and automations that the server then runs on their schedules with their prompts and pre-check commands. It refuses ids or project paths that already exist, so it replaces nothing.",
+      "Orca requires host administration and answers only a paired runtime client, such as a desktop moving its state onto this server; the caller builds the manifest, whose digest it computes itself. Imports a staged manifest into this server: new projects with their hook scripts, which Orca runs when it creates their worktrees, project groups, folder workspaces, terminal and shell history, sleeping agent sessions with their launch settings, and automations, which must arrive disabled. It refuses ids or project paths that already exist, so it replaces nothing.",
     source: rpcSource(
       "orcad/orcad-migration.ts:28",
       "src/main/runtime/rpc/methods/orcad/orcad-migration.ts:28-39",
       "src/main/persistence/migrating-orcad-catalog/orcad-catalog-import.ts:161-191",
       "src/main/persistence/migrating-orcad-catalog/orcad-catalog-import.ts:234-256",
       "src/main/persistence/migrating-orcad-catalog/catalog-commit/orcad-catalog-records.ts:92-140",
-      "src/main/persistence/migrating-orcad-catalog/destination/orcad-destination-automation-state.ts:22-60",
+      "src/main/persistence/migrating-orcad-catalog/path-rewrite/orcad-migration-path-fields.ts:190-199",
+      "src/shared/orcad-migration/orcad-migration-dormant-automation-validation.ts:140-148",
+      "src/main/persistence/migrating-orcad-catalog/destination/orcad-dormant-state-records.ts:124-150",
     ),
   }),
   entry("rpc:orcad.migration.stageBlobChunk", "admin", {
@@ -75,11 +79,13 @@ export const RPC_ORCAD_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orcad.terminalCensus", "destructive", {
     reason:
-      "Orca requires host administration. Counts the live terminal and chat sessions on this server. With `releaseFinishedAutomationTerminals` it first closes the unused terminals of finished automation runs, ending their processes; with `closeAdmissionForMs` it refuses new terminals for up to that long, and 0 reopens.",
+      "Orca requires host administration. Counts the live terminal and chat sessions on this server. With `releaseFinishedAutomationTerminals` it first closes, with no grace and none kept, the terminal of every automation run that no client used and that has completed or whose shell is back at its prompt, ending its process; a completed run's own workspace is put to sleep instead. With `closeAdmissionForMs` it refuses new terminals for up to that long, and 0 reopens.",
     source: rpcSource(
       "orcad/orcad-terminal-census.ts:19",
       "src/main/runtime/rpc/methods/orcad/orcad-terminal-census.ts:19-77",
-      "src/main/automations/automation-service.ts:71",
+      "src/main/runtime/integrations/automations/runtime-automation-controller.ts:63-65",
+      "src/main/automations/terminal-retention/run-terminal-retention.ts:52-149",
+      "src/main/automations/terminal-retention/runtime-run-terminal-retention.ts:45-53",
       "src/shared/remote-runtime/orcad-lifecycle/orcad-terminal-census.ts:77-95",
     ),
   }),

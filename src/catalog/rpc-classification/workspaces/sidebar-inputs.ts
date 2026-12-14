@@ -90,6 +90,7 @@ export const RPC_SIDEBAR_INPUT_ROWS: readonly ClassificationEntry[] = [
       "sidebar-inputs/sidebar-inputs.ts:112",
       "src/shared/sidebar-list/feed/sidebar-inputs-switch.ts:1-10",
       "src/main/runtime/rpc/methods/eager-rpc-method-registry.ts:23",
+      "src/main/runtime/workspaces/lifecycle/workspace-lifecycle-queue.ts:147",
     ),
   }),
   entry("rpc:sidebarInputs.workspaceRows", "read", {
@@ -99,6 +100,7 @@ export const RPC_SIDEBAR_INPUT_ROWS: readonly ClassificationEntry[] = [
       "sidebar-inputs/sidebar-inputs.ts:41",
       "src/shared/sidebar-list/feed/sidebar-inputs-switch.ts:1-10",
       "src/main/runtime/rpc/methods/eager-rpc-method-registry.ts:23",
+      "src/main/runtime/sidebar-inputs/workspace-rows/workspace-rows-producer.ts:142-150",
     ),
   }),
   entry("rpc:sidebarSession.begin", "write", {

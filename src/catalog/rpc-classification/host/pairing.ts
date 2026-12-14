@@ -5,7 +5,7 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 export const RPC_PAIRING_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:pairing.createOffer", "admin", {
     reason:
-      "Mints a pairing offer, a code and link a new phone or runtime pairs with, for this runtime's pairings (Orca gives the pairing administration this needs only to the owner's local command line). Before advertising a network address it widens the runtime's listener to the network, a change Orca does not undo; `relay` lets a phone offer use the relay; `rotate` revokes the unused offers still pending; `grantDesktopControl` grants the new device desktop control; `address` is written into the link for the device to dial. `callerTerminalHandle` can name any terminal: Orca records the new device as created by the paired device that opened it.",
+      "Mints a pairing offer, a code and link a new phone or runtime pairs with, for this runtime's pairings (Orca gives the pairing administration this needs only to the owner's local command line). Before advertising a network address it widens the runtime's listener to the network, a change Orca does not undo; `relay` lets a phone offer use the relay; `rotate` revokes that creator's unused offers of the same kind, which no device has signed in with, so no device loses access; `grantDesktopControl` grants the new device desktop control; `address` is written into the link for the device to dial. `callerTerminalHandle` can name any terminal: Orca records the new device as created by the paired device that opened it.",
     source: rpcSource(
       "pairing/pairing.ts:49",
       "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:60-64",
@@ -15,25 +15,29 @@ export const RPC_PAIRING_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/rpc/server/pairing/device-registry.ts:120-131",
       "src/main/runtime/rpc/server/pairing/paired-terminal-creators.ts:36-43",
       "src/shared/remote-runtime/pairing/pairing-create-offer-contract.ts:7-27",
+      "src/main/runtime/rpc/server/pairing/device-registry.ts:121-133",
     ),
   }),
   entry("rpc:pairing.delegatedMobileDevice.createOffer", "admin", {
     reason:
-      "Mints a pairing offer to this host for a phone that a paired desktop relays here, chained to that phone's row; only such a phone can call it. `connectionMode` picks whether the offer may use the relay.",
+      "Mints a pairing offer to this host for a phone that a paired desktop relays here, chained to that phone's row and expiring after a set time; only such a phone can call it. It never widens the listener: it advertises a direct address only when the listener already answers off this host. `connectionMode` picks whether the offer may use the relay; minting can replace this phone's own unused offer.",
     source: rpcSource(
       "pairing/pairing.ts:200",
       "src/main/runtime/rpc/server/runtime-rpc-mobile-pairing.ts:35-43",
       "src/shared/remote-runtime/pairing/delegated-phone-server-offer-contract.ts:12-21",
+      "src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.ts:26-80",
+      "src/main/runtime/rpc/server/runtime-rpc-mobile-pairing.ts:150-185",
     ),
   }),
   entry("rpc:pairing.delegatedMobileDevice.sync", "destructive", {
     reason:
-      "A paired desktop sets the phones and clients it relays here: Orca creates a device row for each new `phones` entry, with a credential the desktop hands to that phone, and revokes the delegated devices of that desktop installation (`clientInstanceId`) that the list leaves out, which then must pair again. Only a paired runtime device can call it.",
+      "A paired desktop sets the phones and clients it relays here: Orca creates a device row for each new `phones` entry, with a credential the desktop hands to that phone, and revokes the delegated devices of that desktop installation that the list leaves out, which then must pair again. `clientInstanceId` can name any desktop installation: Orca takes it over the one the connection declared and revokes that installation's phones under any paired row. Only a paired runtime device can call it.",
     source: rpcSource(
       "pairing/pairing.ts:187",
       "src/main/runtime/rpc/server/pairing/device-registry.ts:133-150",
       "src/main/runtime/rpc/server/pairing/delegated-mobile-devices.ts:40-150",
       "src/shared/remote-runtime/pairing/delegated-mobile-device-contract.ts:18-45",
+      "src/main/runtime/rpc/server/runtime-rpc-mobile-devices.ts:242-268",
     ),
   }),
   entry("rpc:pairing.exchangeTicket", "admin", {

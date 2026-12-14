@@ -212,11 +212,6 @@ export const RPC_CALLER_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "names the caller's terminal, recorded as where the worktree was asked for",
     source: WORKTREE_CREATE_CALLER,
   }),
-  callerReach("pairing.createOffer", "callerTerminalHandle", {
-    detail:
-      "can name any terminal: Orca records the new device as created by the paired device that opened it, and rotation then revokes that device's unused offers",
-    source: "src/main/runtime/rpc/server/pairing/paired-terminal-creators.ts:36-43",
-  }),
   callerReach("worktree.resolveCallerParent", "callerTerminalHandle", {
     detail: "names the caller's terminal, whose worktree is answered as the parent",
     source: "src/main/runtime/rpc/methods/workspaces/worktree.ts:82",
