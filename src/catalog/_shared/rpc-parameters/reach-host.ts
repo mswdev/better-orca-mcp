@@ -101,6 +101,12 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail: "stored in the project's or the host's settings",
     source: "src/main/runtime/rpc/methods/client-state/client-ui.ts:118",
   }),
+  valueReach("speech.openAiKey.set", "apiKey", {
+    kind: "secret",
+    detail:
+      "an OpenAI API key; Orca checks it against OpenAI's transcription endpoint, then stores it as a credential",
+    source: "src/main/speech/openai-api-key-verification.ts:18-24",
+  }),
   valueReach("settings.updateTerminalQuickCommands", "mutation.command", {
     kind: "command",
     detail: "a command the runtime runs, now or when it starts the terminal or server",

@@ -48,6 +48,7 @@ import { RPC_EMULATOR_ROWS } from "./rpc-classification/devices/emulator.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
 import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
+import { RPC_SPEECH_ROWS } from "./rpc-classification/host/speech.js";
 import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_MCP_SERVER_ROWS } from "./rpc-classification/mcp-servers/mcp-servers.js";
@@ -188,6 +189,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "files/files", rows: RPC_FILES_ROWS },
   { name: "google/google", rows: RPC_GOOGLE_ROWS },
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
+  { name: "host/speech", rows: RPC_SPEECH_ROWS },
   { name: "host/ssh", rows: RPC_SSH_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
   { name: "mcp-servers/mcp-servers", rows: RPC_MCP_SERVER_ROWS },
