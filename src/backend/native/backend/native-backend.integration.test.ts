@@ -394,3 +394,43 @@ describe("terminal.subscribe on the harness server", () => {
     await subscription.close();
   });
 });
+
+describe("chat methods on the paired harness server", () => {
+  /** What `agentSession.agents` answers: the chat agents this client may open. */
+  interface AgentsAnswer {
+    readonly agents: readonly { readonly agent: string }[];
+  }
+
+  it("answers a read-class chat call, which needs the structured-session capability", async () => {
+    // Orca refuses this to a paired client that does not declare `agent-session.structured.v1`
+    // (`requireStructuredCapability`), with `structured_agent_session_unsupported`.
+    const listed = await native.call(rpc("agentSession.agents", {}));
+
+    const agents = (listed.data as AgentsAnswer).agents.map((entry) => entry.agent);
+    expect(listed.meta).toMatchObject({ backend: "native", target: "harness" });
+    expect(agents).toContain("claude");
+  });
+
+  it("opens a chat stream, which needs the same capability, and receives its first frame", async () => {
+    const events: BackendSubscriptionEvent[] = [];
+
+    const subscription = await native.subscribe(
+      rpc("agentSession.subscribeAvailability", {}),
+      (event) => events.push(event),
+    );
+    const frame = await waitFor(
+      async () => events.find((event) => event.type !== "data" || isAvailability(event.data)),
+      { waitingFor: "the availability stream's first frame" },
+    );
+
+    expect(frame.type).toBe("data");
+    await subscription.close();
+  });
+});
+
+/** True for an `agentSession.subscribeAvailability` frame. */
+function isAvailability(data: unknown): boolean {
+  return (
+    typeof data === "object" && data !== null && "type" in data && data.type === "availability"
+  );
+}

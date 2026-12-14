@@ -5,7 +5,10 @@ import { FakeOrcaClient } from "../../../test-support/native/fake-orca-client.js
 import { FAKE_RUNTIME_ID, failedReply } from "../../../test-support/native/fake-replies.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import { OrcaBackendError } from "../../errors.js";
-import { NATIVE_CLIENT_CAPABILITIES } from "../client-capabilities.js";
+import {
+  NATIVE_CLIENT_CAPABILITIES,
+  STRUCTURED_SESSION_CAPABILITY,
+} from "../client-capabilities.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
 import {
   isRuntimeChangedNotice,
@@ -123,6 +126,21 @@ describe("NativeSubscription: opening and events", () => {
     expect(socket.options?.clientCapabilities).toBe(NATIVE_CLIENT_CAPABILITIES);
     expect(socket.options?.signal?.aborted).toBe(false);
     expect(noted).toEqual([FAKE_RUNTIME_ID]);
+    await subscription.close();
+  });
+
+  it("declares the structured-session capability on a chat stream's socket", async () => {
+    const { client, subscription } = rig(
+      {},
+      { method: "agentSession.subscribeStatus", params: undefined },
+    );
+
+    await subscription.open();
+
+    expect(client.lastSocket().options?.clientCapabilities).toEqual([
+      ...NATIVE_CLIENT_CAPABILITIES,
+      STRUCTURED_SESSION_CAPABILITY,
+    ]);
     await subscription.close();
   });
 

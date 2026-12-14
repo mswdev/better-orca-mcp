@@ -28,13 +28,58 @@ import {
  *
  * Not declared: `agent-session.rename-only.v1`, which lets a runtime client rename chats without
  * structured-session support (`requireRenameStructuredHost`, under
- * `src/main/runtime/rpc/methods/structured-sessions/creation/`),
- * and the structured-session read capabilities the CLI adds for `agent read`; no chat operation
- * uses this backend yet. The repository-search, waiting-item and wait-ended capabilities the CLI
- * also lists are already in Orca's base list.
+ * `src/main/runtime/rpc/methods/structured-sessions/creation/`). The structured-session
+ * capability is declared only for the chat methods, by {@link clientCapabilitiesFor}. The
+ * repository-search, waiting-item and wait-ended capabilities the CLI also lists are already in
+ * Orca's base list.
  */
 export const NATIVE_CLIENT_CAPABILITIES: readonly string[] = [
   RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY,
   CLI_AGENT_CALLER_CLIENT_CAPABILITY,
   AGENT_LAUNCH_RUNTIME_CAPABILITY,
 ];
+
+/**
+ * The capability a paired client declares to reach Orca's chats (structured agent sessions):
+ * `STRUCTURED_AGENT_SESSION_RUNTIME_CAPABILITY`
+ * (`src/shared/agent-session/capabilities/agent-session-runtime-capabilities.ts:41`). Without it
+ * a paired caller's `agentSession.*` call or stream is refused with
+ * `structured_agent_session_unsupported` (`requireStructuredCapability`,
+ * `src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-gate.ts:26`;
+ * `supportsStructuredAgentSessions`,
+ * `src/main/runtime/rpc/methods/structured-sessions/structured-agent-session-policy.ts:28`). The
+ * local socket is exempt: Orca sets no client kind there.
+ */
+export const STRUCTURED_SESSION_CAPABILITY = "agent-session.structured.v1";
+
+/** The method family that declares {@link STRUCTURED_SESSION_CAPABILITY}: Orca's chat methods. */
+export const STRUCTURED_SESSION_METHOD_PREFIX = "agentSession.";
+
+/** {@link NATIVE_CLIENT_CAPABILITIES} with the structured-session capability. */
+const STRUCTURED_SESSION_CLIENT_CAPABILITIES: readonly string[] = [
+  ...NATIVE_CLIENT_CAPABILITIES,
+  STRUCTURED_SESSION_CAPABILITY,
+];
+
+/**
+ * The capabilities one socket declares, by the method it carries. Each socket carries one call or
+ * one subscription, so what it declares lasts only as long as that request.
+ *
+ * A chat method (`agentSession.*`, the call and the stream alike) adds
+ * {@link STRUCTURED_SESSION_CAPABILITY}. Orca's own CLI does the same, only for the requests that
+ * reach chats, so other commands keep how they launch chats (`clientCapabilitiesFor`,
+ * `src/cli/runtime/connection/websocket-transport.ts:53-69`). The per-agent capabilities the CLI
+ * also adds there are not declared: Orca still refuses this client a `pi` chat, and leaves Claude
+ * and other registered agents' chats out of restart offers (`clientRendersStructuredAgent`,
+ * `structured-agent-session-policy.ts:38-58`). Every other method declares
+ * {@link NATIVE_CLIENT_CAPABILITIES} exactly.
+ *
+ * @param method - The runtime method the socket carries.
+ * @returns The capabilities to declare.
+ * @example clientCapabilitiesFor("agentSession.history") // [...NATIVE_CLIENT_CAPABILITIES, "agent-session.structured.v1"]
+ */
+export function clientCapabilitiesFor(method: string): readonly string[] {
+  return method.startsWith(STRUCTURED_SESSION_METHOD_PREFIX)
+    ? STRUCTURED_SESSION_CLIENT_CAPABILITIES
+    : NATIVE_CLIENT_CAPABILITIES;
+}

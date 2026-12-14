@@ -1,7 +1,7 @@
 import type { TargetName } from "../../fleet/target.js";
 import type { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import type { CallDeadline } from "./call-deadline.js";
-import { NATIVE_CLIENT_CAPABILITIES } from "./client-capabilities.js";
+import { clientCapabilitiesFor } from "./client-capabilities.js";
 import type { OrcaClient } from "./orca-client.js";
 import {
   type PairedRuntimeConnection,
@@ -24,8 +24,8 @@ export interface PairedChannelOptions {
 
 /**
  * Sends requests to a paired runtime, one socket per request, the way Orca's own client does
- * (`sendRemoteRuntimeRequestOnSocket`). Every socket declares {@link NATIVE_CLIENT_CAPABILITIES},
- * passes no orchestration envelope, and waits for a slot in the target's dial limit. A reply
+ * (`sendRemoteRuntimeRequestOnSocket`). Every socket declares the capabilities of the method it
+ * carries ({@link clientCapabilitiesFor}), passes no orchestration envelope, and waits for a slot in the target's dial limit. A reply
  * over 4 MiB arrives staged and is read back in parts with Orca's own reader, each part on its own
  * socket under the same deadline. Orca's client errors keep their `pairingStage`.
  */
@@ -63,7 +63,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
         undefined,
         undefined,
         deadline.signal,
-        NATIVE_CLIENT_CAPABILITIES,
+        clientCapabilitiesFor(method),
       );
     return limiter.run(target, sendOnSocket, deadline.signal);
   }

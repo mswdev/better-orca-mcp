@@ -4,7 +4,10 @@ import { FakeOrcaClient } from "../../test-support/native/fake-orca-client.js";
 import { okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { CallDeadline } from "./call-deadline.js";
-import { NATIVE_CLIENT_CAPABILITIES } from "./client-capabilities.js";
+import {
+  NATIVE_CLIENT_CAPABILITIES,
+  STRUCTURED_SESSION_CAPABILITY,
+} from "./client-capabilities.js";
 import { PairedRuntimeChannel } from "./paired-channel.js";
 
 const TARGET = parseTargetName("harness");
@@ -44,6 +47,21 @@ describe("PairedRuntimeChannel", () => {
       clientCapabilities: NATIVE_CLIENT_CAPABILITIES,
     });
     expect(client.requests[0]?.timeoutMs).toBeLessThanOrEqual(TIMEOUT_MS);
+  });
+
+  it("declares the structured-session capability on a chat method's socket only", async () => {
+    const client = new FakeOrcaClient();
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    const channel = channelWith(client);
+
+    await channel.send("agentSession.history", { sessionId: "s" }, deadline);
+    await channel.send("status.get", undefined, deadline);
+
+    deadline.dispose();
+    expect(client.requests.map((request) => request.clientCapabilities)).toEqual([
+      [...NATIVE_CLIENT_CAPABILITIES, STRUCTURED_SESSION_CAPABILITY],
+      NATIVE_CLIENT_CAPABILITIES,
+    ]);
   });
 
   it("reassembles a staged reply from its parts, each on its own socket", async () => {
