@@ -118,7 +118,8 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("browser/browser-identity-rpc.ts:47"),
   }),
   entry("rpc:browser.openUrl", "exec", {
-    reason: "Opens a caller-chosen URL in the hosting client's browser.",
+    reason:
+      "Opens a caller-chosen URL in the hosting client's browser. `fromTabId` can name any tab; it only places the new tab beside it.",
     source: rpcSource("browser/browser-tab-lifecycle-rpc-methods.ts:27"),
   }),
   entry("rpc:browser.pagePromptAnswer", "exec", {
@@ -218,7 +219,8 @@ export const RPC_BROWSER_HOSTING_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("browser/browser-tab-lifecycle-rpc-methods.ts:34"),
   }),
   entry("rpc:browser.tabCreate", "exec", {
-    reason: "Opens a tab at a caller-chosen URL.",
+    reason:
+      "Opens a tab at a caller-chosen URL. `splitFromTabId` can name any tab; it only places the new tab beside it.",
     source: rpcSource("browser/browser-tab-lifecycle-rpc-methods.ts:14"),
   }),
   entry("rpc:browser.tabCurrent", "read", {

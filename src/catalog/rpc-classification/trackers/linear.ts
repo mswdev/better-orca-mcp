@@ -82,12 +82,12 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueAddComment", "write", {
     reason:
-      "Comments on a Linear issue, or replies to a comment. `terminalHandle` can name any terminal, so the current issue can be any worktree's. `callerSessionId` can name any chat to credit the comment to.",
+      "Comments on a Linear issue, or replies to a comment. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's. `callerSessionId` can name any chat to credit the comment to.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:140"),
   }),
   entry("rpc:linear.issueAttachLink", "write", {
     reason:
-      "Attaches a link to a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Attaches a link to a Linear issue. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:184"),
   }),
   entry("rpc:linear.issueComments", "admin", {
@@ -101,7 +101,7 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueContext", "admin", {
     reason:
-      "Hands out credentials: reads the issue's context with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the description and its media list, and in comments and sub-issues when asked for; for the current issue it may also fill in the worktree's link record. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Hands out credentials: reads the issue's context with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the description and its media list, and in comments and sub-issues when asked for; for the current issue it may also fill in the worktree's link record. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:62",
       "src/main/linear/accounts/linear-account-client.ts:44,88-98",
@@ -114,12 +114,12 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueCreate", "write", {
     reason:
-      "Creates a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Creates a Linear issue. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:195"),
   }),
   entry("rpc:linear.issueRelationWrite", "destructive", {
     reason:
-      "Adds or removes a relation between Linear issues; Orca's CLI marks removal destructive. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Adds or removes a relation between Linear issues; Orca's CLI marks removal destructive. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:133",
       "src/cli/specs/linear-mcp.ts:97",
@@ -127,12 +127,12 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueSetState", "write", {
     reason:
-      "Moves a Linear issue to another workflow state. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Moves a Linear issue to another workflow state. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:119"),
   }),
   entry("rpc:linear.issueUpdateTask", "write", {
     reason:
-      "Changes a Linear issue's assignee, priority, estimate, due date or labels. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Changes a Linear issue's assignee, priority, estimate, due date or labels. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:126"),
   }),
   entry("rpc:linear.listCustomViewIssues", "read", {
@@ -169,7 +169,7 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.resolveCurrentIssue", "write", {
     reason:
-      "Finds the Linear issue linked to the caller's worktree, matched by terminal or by path against Orca's worktrees; it may store the link's workspace on the worktree. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Finds the Linear issue linked to the caller's worktree, matched by terminal or by path against Orca's worktrees; it may store the link's workspace on the worktree. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:112",
       "src/main/runtime/integrations/linear/runtime-linear-team-write-commands.ts:274",
@@ -177,7 +177,7 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.saveIssue", "write", {
     reason:
-      "Creates or updates a Linear issue. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Creates or updates a Linear issue. `terminalHandle` and `worktreeId` can name any terminal and worktree, so the current issue can be any worktree's.",
     source: rpcSource("integrations/linear/linear-agent-access.ts:42"),
   }),
   entry("rpc:linear.searchIssues", "read", {

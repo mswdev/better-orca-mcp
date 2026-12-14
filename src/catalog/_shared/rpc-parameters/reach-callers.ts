@@ -64,23 +64,36 @@ const LINEAR_METHODS_WITH_CALLER_TERMINAL = [
   "linear.saveIssue",
 ];
 
-/** The orchestration methods whose `from` names the calling party. */
+/** The orchestration methods whose `from` Orca declares as the calling party. */
 const ORCHESTRATION_METHODS_FROM_CALLER = [
   "orchestration.approvalAnswer",
   "orchestration.ask",
   "orchestration.dispatch",
-  "orchestration.dispatchShow",
   "orchestration.gateCreate",
   "orchestration.gateList",
   "orchestration.gateResolve",
   "orchestration.reply",
-  "orchestration.run",
   "orchestration.runCreate",
   "orchestration.runCurrent",
-  "orchestration.runShow",
   "orchestration.runUse",
   "orchestration.send",
   "orchestration.workerStart",
+];
+
+/** Where Orca refuses only a paired Orca's coordinator address as a claimed caller or pane. */
+const PEER_ADDRESS_REFUSAL =
+  "src/main/runtime/rpc/methods/orchestration/access/orchestration-method-access.ts:86";
+
+/** The Linear methods whose `context.worktreeId` names the caller's worktree for `--current`. */
+const LINEAR_METHODS_WITH_CALLER_WORKTREE = [
+  "linear.issueAddComment",
+  "linear.issueAttachLink",
+  "linear.issueContext",
+  "linear.issueCreate",
+  "linear.issueRelationWrite",
+  "linear.issueSetState",
+  "linear.issueUpdateTask",
+  "linear.saveIssue",
 ];
 
 /** The orchestration task methods whose `callerTerminalHandle` names the calling coordinator. */
@@ -142,6 +155,47 @@ export const RPC_CALLER_PARAMETER_REACH: readonly RpcParameterReach[] = [
       source: ORCHESTRATION_CALLER_FIELDS,
     }),
   ),
+  ...LINEAR_METHODS_WITH_CALLER_WORKTREE.map((method) =>
+    callerReach(method, "context.worktreeId", {
+      detail:
+        "names the caller's worktree, whose linked issue `current` acts on; naming another acts on that worktree's issue",
+      source: "src/cli/linear/linear-request-builders.ts:175",
+    }),
+  ),
+  callerReach("linear.resolveCurrentIssue", "worktreeId", {
+    detail:
+      "names the caller's worktree, whose linked issue is resolved; naming another resolves that worktree's issue",
+    source: "src/main/runtime/rpc/methods/integrations/linear/linear-agent-access.ts:112",
+  }),
+  callerReach("orchestration.dispatchShow", "from", {
+    detail:
+      "names the caller; used only as the coordinator in the preview preamble of a task not yet dispatched",
+    source: "src/main/runtime/rpc/methods/orchestration/runs/dispatch-methods.ts:277",
+  }),
+  callerReach("orchestration.run", "from", {
+    detail: "names the coordinator the run starts as",
+    source: "src/main/runtime/rpc/methods/orchestration/gates/gates.ts:33",
+  }),
+  callerReach("orchestration.check", "terminalPaneKey", {
+    detail:
+      "the caller's pane key, sent with `terminal`; any local pane can be named, and only a paired Orca's coordinator address is refused",
+    source: PEER_ADDRESS_REFUSAL,
+  }),
+  ...["orchestration.send", "orchestration.taskUpdate"].map((method) =>
+    callerReach(method, "senderPaneKey", {
+      detail:
+        "the caller's pane key, sent with its caller field; any local pane can be named, and only a paired Orca's coordinator address is refused",
+      source: PEER_ADDRESS_REFUSAL,
+    }),
+  ),
+  callerReach("browser.openUrl", "fromTabId", {
+    detail: "names the caller's tab, beside which the new tab opens; it grants nothing",
+    source: "src/cli/browser/browser-tab.ts:31",
+  }),
+  callerReach("browser.tabCreate", "splitFromTabId", {
+    detail: "names the caller's tab, beside which the split opens; it grants nothing",
+    source: "src/cli/browser/browser-tab.ts:95",
+  }),
   callerReach("orchestration.check", "terminal", {
     detail: "names the terminal whose mail is read; naming another reads and acknowledges its mail",
     source: ORCHESTRATION_CALLER_FIELDS,

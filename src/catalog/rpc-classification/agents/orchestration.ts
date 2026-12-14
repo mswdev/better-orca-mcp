@@ -27,7 +27,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.check", "write", {
     reason:
-      "Reads the caller's mail and acknowledges or marks it read. `terminal` can name any terminal, whose mail the call then reads and acknowledges.",
+      "Reads the caller's mail and acknowledges or marks it read. `terminal` and `terminalPaneKey` can name any terminal and pane, whose mail the call then reads and marks read; marked mail stays in the store, so this stays write.",
     source: rpcSource("orchestration/messaging/check-methods.ts:36"),
   }),
   entry("rpc:orchestration.dispatch", "exec", {
@@ -37,7 +37,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.dispatchShow", "read", {
     reason:
-      "Shows a task's dispatch and, with preamble, regenerates its preamble. `from` can name any party, and the call acts as that party.",
+      "Shows a task's dispatch and, with preamble, regenerates its preamble. `from` can name any party; it only names the coordinator in a preview of a task not yet dispatched.",
     source: rpcSource("orchestration/runs/dispatch-methods.ts:255"),
   }),
   entry("rpc:orchestration.federationAck", "write", {
@@ -152,7 +152,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.run", "exec", {
     reason:
-      "Starts a coordinator that creates and dispatches tasks from a spec. `from` can name any party, and the call acts as that party.",
+      "Starts a coordinator that creates and dispatches tasks from a spec. `from` can name any party, and the run starts as that coordinator.",
     source: rpcSource("orchestration/gates/gates.ts:20"),
   }),
   entry("rpc:orchestration.runCreate", "write", {
@@ -170,8 +170,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/runs/runs.ts:158"),
   }),
   entry("rpc:orchestration.runShow", "read", {
-    reason:
-      "Shows a run and its removed work. `from` can name any party, and the call acts as that party.",
+    reason: "Shows a run and its removed work.",
     source: rpcSource("orchestration/runs/runs.ts:169"),
   }),
   entry("rpc:orchestration.runStop", "destructive", {
@@ -185,7 +184,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.send", "write", {
     reason:
-      "Sends mail to a party, can interrupt its turn, and with on or onClient reaches a paired server or computer. `from` can name any party, and the call acts as that party.",
+      "Sends mail to a party, can interrupt its turn, and with on or onClient reaches a paired server or computer. `from` and `senderPaneKey` can name any party and pane, and the call acts as that party.",
     source: rpcSource("orchestration/messaging/send-methods.ts:44"),
   }),
   entry("rpc:orchestration.sessionAddress", "read", {
@@ -208,7 +207,7 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.taskUpdate", "write", {
     reason:
-      "Updates a task's status, result or note. `callerTerminalHandle` can name any coordinator, and the call acts on its run.",
+      "Updates a task's status, result or note. `callerTerminalHandle` and `senderPaneKey` can name any coordinator and pane, and the call acts on its run.",
     source: rpcSource("orchestration/messaging/message-methods.ts:133"),
   }),
   entry("rpc:orchestration.workerAbandon", "destructive", {

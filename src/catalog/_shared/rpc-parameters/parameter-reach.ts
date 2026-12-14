@@ -2,7 +2,7 @@
  * What the parameters of the classified runtime methods reach: the selectors that choose a record,
  * another machine or a third-party service; the paths the runtime opens, lists, writes or runs a
  * process in, with how it limits them; the secrets it checks, stores or hands on; the commands it
- * runs; and the switches that raise a method's class.
+ * runs; the parameters that say who the caller is; and the switches that raise a method's class.
  *
  * Found by tracing each classified method's handler at the pinned commit (`orca-pin.json`) for every
  * parameter whose name looks like a selector, a path, a secret or a command, and by reviewing every

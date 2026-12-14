@@ -33,7 +33,7 @@ const CANDIDATE_NAMES = [
   /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i,
   /^([a-z]*RuntimeId|[a-z]*HostRuntime|[a-z]*HostKey|environment|address|remote|[a-z]*Pairing)$/i,
   /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination|filename|home)$/i,
-  /^(callerSessionId|callerTerminalHandle|callerAgentSessionId)$/,
+  /^(caller[A-Z][a-zA-Z]*|[a-z]*PaneKey|fromTabId|splitFromTabId|from|terminalHandle)$/,
   /(token|tokens|secret|secrets|password|apikey|credential|credentials|literalvalue|pairingcode|privatekey|passphrase|cookie|cookies|env|auth|authorization|headers|^key|^code)$/i,
   /(command|commands|cmd|cmdoverrides|commandoverride|script|scripts|hook|hooks|args|argv)$/i,
 ];
@@ -43,6 +43,14 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "agentSession.find range.from": "the start of the transcript range searched; it names no caller",
+  "browser.drag from": "the element the drag starts at; it names no caller",
+  "google.calendar.list from": "the start of the date range; it names no caller",
+  "google.calendar.suggestTime from": "the start of the date range; it names no caller",
+  "google.signIn.start callerLoopbackPort":
+    "a port on the caller's own machine that Google's redirect is addressed to; the runtime serves nothing there and waits for the address to be pasted (src/main/google/google-sign-in-run.ts:180)",
+  "orchestration.runShow from":
+    "accepted and unused: the handler shows the run by id (src/main/runtime/rpc/methods/orchestration/runs/runs.ts:170)",
   "worktree.set crossStoreParentIsBotHome":
     "a flag saying the cross-store parent is a bot's home folder; it names no path",
   "agentSession.create accountHome":
@@ -585,8 +593,12 @@ describe("RPC_PARAMETER_REACH", () => {
 
   it("records the caller field Orca declares on every classified orchestration method", () => {
     const declared = catalog.methods
-      .filter((method) => CLASSES.has(method.name) && method.orchestrationAccess?.caller)
-      .map((method) => keyOf(method.name, method.orchestrationAccess?.caller ?? ""));
+      .filter((method) => CLASSES.has(method.name))
+      .flatMap((method) =>
+        [method.orchestrationAccess?.caller, method.orchestrationAccess?.callerPane]
+          .filter((field) => field !== undefined)
+          .map((field) => keyOf(method.name, field)),
+      );
     const callers = new Set(keysWhere((row) => row.kind === "caller"));
 
     expect(declared.filter((key) => !callers.has(key))).toEqual([]);
