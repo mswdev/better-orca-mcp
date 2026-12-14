@@ -88,6 +88,13 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
   {
     values: "every-value",
     reason:
+      "names a paired server whose workspace rows the desktop fetches; any value that reaches anything is one",
+    source: "src/main/runtime/mobile-desktop-relay/mobile-relay-host-catalog.ts:267-304",
+    rows: [["mobileRelay.hosts.worktrees", "hostId"]],
+  },
+  {
+    values: "every-value",
+    reason:
       "names the paired runtime environment a file an editor tab shows lives on, which every client that shows the tab reads it from",
     source:
       "src/shared/rpc-contract/workspace-layout/workspace-layout-editor-file-params.ts:6-16; src/shared/workspace-layout/commands/workspace-layout-owner-transitions.ts:138-143",
