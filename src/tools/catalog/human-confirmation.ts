@@ -175,8 +175,8 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
  * hide text or pass for another argument; flags come in name order, switches first.
  *
  * The question and the `Command`, `Target` and `Class` lines are the server's own words and names:
- * no redaction ever reads them, so nothing a caller sends can blank them. A command's argument
- * lines go through the strict redactor one line at a time. A runtime method's parameters are shown
+ * no redaction ever reads them, so nothing a caller sends can blank them. A command whose argument
+ * lines the strict redactor would change is never put to the person. A runtime method's parameters are shown
  * with each secret replaced at its own path only (a parameter the reach table marks as a secret, or
  * a credential-named key); any other value the strict redactor would change means the call cannot
  * be shown in full, so it is never put to the person. When a value was hidden, the prompt says so,
@@ -185,8 +185,9 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
  * @param call - The call as it will run.
  * @param prompt - What the gate asks to confirm.
  * @returns The prompt's message, or undefined when a prompt cannot show the call in full: more
- *   arguments or a longer value than a prompt shows, or a parameter value outside a secret's own
- *   path that looks like a secret. Such a call is never put to the person.
+ *   arguments or a longer value than a prompt shows, a command argument that looks like a secret,
+ *   or a parameter value outside a secret's own path that looks like one. Such a call is never put
+ *   to the person.
  */
 export function promptMessage(
   call: ConfirmationCall,
@@ -209,15 +210,18 @@ export function promptMessage(
   ].join("\n");
 }
 
-/** A command's argument lines, each through the strict redactor, and a notice when it hid one. */
+/**
+ * A command's argument lines, or undefined when the strict redactor would change one. A command
+ * has no secret argument the gate knows of (no destructive command takes a credential flag at the
+ * pin), so a value that looks like one could be the very selector the person must see: such a call
+ * is never put to them.
+ */
 function commandArgumentLines(call: ConfirmationCall): string[] | undefined {
   const lines = argumentLinesOf(call);
-  if (lines === undefined) {
+  if (lines === undefined || lines.some((line) => redactText(line) !== line)) {
     return undefined;
   }
-  const redacted = lines.map((line) => redactText(line));
-  const isHidden = redacted.some((line, index) => line !== lines[index]);
-  return isHidden ? [...redacted, HIDDEN_VALUES_LINE] : lines;
+  return lines;
 }
 
 /**

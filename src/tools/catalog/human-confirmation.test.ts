@@ -136,15 +136,12 @@ describe("promptMessage", () => {
     expect(promptMessage(callWith({ flags: { label: values } }), PROMPT)).toBeUndefined();
   });
 
-  it("removes a pairing link from an argument and says a value was hidden", () => {
-    const link = "orca://pair?code=eyJ2IjoxLCJ0IjoiZmFrZSJ9";
-
-    const message = promptMessage(callWith({ positionals: [link] }), PROMPT);
-
-    expect(message).not.toContain(link);
-    expect(message?.split("\n").at(-1)).toBe(
-      "Some values that look like secrets are hidden above.",
-    );
+  it.each([
+    ["a pairing link", { positionals: ["orca://pair?code=eyJ2IjoxLCJ0IjoiZmFrZSJ9"] }],
+    ["a selector shaped like a secret", { positionals: ["id:wt token=abc"] }],
+    ["a flag value shaped like a bearer token", { flags: { worktree: "Bearer abcdefgh" } }],
+  ])("never asks about a command with %s, which hiding would keep from the person", (_l, args) => {
+    expect(promptMessage(callWith(args), PROMPT)).toBeUndefined();
   });
 });
 
