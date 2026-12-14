@@ -216,7 +216,7 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
   valueReach("ui.set", "browserKagiSessionLink", {
     kind: "secret",
     detail:
-      "a Kagi private-session link, whose address carries the account's session token; ui.get returns it to any caller",
+      "a search-service session link whose token signs the holder in; ui.get, ui.set, ui.setWorkspaceNotificationMuted and ui.recordFeatureInteraction return it",
     source: "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
   }),
   selectorReach("runtimeEnvironment.wakeRecipeVm", "environment", {

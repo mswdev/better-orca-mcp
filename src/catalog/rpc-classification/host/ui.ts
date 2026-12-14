@@ -3,9 +3,9 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of the host's saved view state (`ui`): the layout, filters and preferences every client of the host shares. */
 export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:ui.get", "read", {
+  entry("rpc:ui.get", "admin", {
     reason:
-      "Returns the host's saved view state without the fields each pairing keeps for itself; it changes nothing. The state includes the approvals of each project's orca.yaml hooks and, when one is saved, the Kagi private-session link, whose address carries the Kagi account's session token.",
+      "Returns the host's whole saved view state, without only the fields each pairing keeps for itself; it changes nothing. That state holds `browserKagiSessionLink`, a search-service session link whose token signs the holder in, and the approvals of repository hooks.",
     source: rpcSource(
       "client-state/client-ui.ts:213",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:25-35",
@@ -13,6 +13,7 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/client/runtime-client-state.ts:221-226",
       "src/shared/remote-runtime/pairing/pairing-local-ui-fields.ts:3-62",
       "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
+      "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
     ),
   }),
   entry("rpc:ui.getJiraQuickFilters", "read", {
@@ -41,18 +42,20 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/shared/rpc-contract/jira/jira-saved-filter-params.ts:11-28",
     ),
   }),
-  entry("rpc:ui.recordFeatureInteraction", "write", {
+  entry("rpc:ui.recordFeatureInteraction", "admin", {
     reason:
-      "Records in the host's saved view state that a known feature was used, which hides that feature's prompts on every client.",
+      "Records in the host's saved view state that a known feature was used, which hides that feature's prompts on every client. It returns the host's whole saved view state, which holds `browserKagiSessionLink`, a search-service session link whose token signs the holder in, and the approvals of repository hooks.",
     source: rpcSource(
       "client-state/client-ui.ts:262",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:262-269",
       "src/main/runtime/client/runtime-client-state.ts:279-284",
+      "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
+      "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
     ),
   }),
   entry("rpc:ui.set", "admin", {
     reason:
-      "Saves fields of the host's view state, which every client of the host shares. Besides layout, filters and dismissed notices, `trustedOrcaHooks` approves a project's orca.yaml hooks, so worktree creates that cannot ask run them unasked; `releaseChannelOverride` picks the release channel this desktop and its servers update from; `browserKagiSessionLink` saves a Kagi session link. Fields each pairing keeps for itself are dropped, and only the host's own phone can set its other-devices filter.",
+      "Saves fields of the host's view state, which every client of the host shares. Besides layout, filters and dismissed notices, `trustedOrcaHooks` approves a project's orca.yaml hooks, so worktree creates that cannot ask run them unasked; `releaseChannelOverride` picks the release channel this desktop and its servers update from; `browserKagiSessionLink` saves a search-service session link. It returns the whole saved view state, that link included. Fields each pairing keeps for itself are dropped, and only the host's own phone can set its other-devices filter.",
     source: rpcSource(
       "client-state/client-ui.ts:220",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:220-240",
@@ -81,12 +84,14 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:62-71",
     ),
   }),
-  entry("rpc:ui.setWorkspaceNotificationMuted", "write", {
+  entry("rpc:ui.setWorkspaceNotificationMuted", "admin", {
     reason:
-      "Mutes or unmutes notifications for one workspace in the host's saved view state, for every client of the host.",
+      "Mutes or unmutes notifications for one workspace in the host's saved view state, for every client of the host. It returns the host's whole saved view state, which holds `browserKagiSessionLink`, a search-service session link whose token signs the holder in, and the approvals of repository hooks.",
     source: rpcSource(
       "client-state/client-ui.ts:242",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:242-260",
+      "src/shared/orca-profiles/persisted-ui-state-types.ts:270-271",
+      "src/renderer/src/components/settings/browser/KagiSessionLinkForm.tsx:62,95",
     ),
   }),
 ];
