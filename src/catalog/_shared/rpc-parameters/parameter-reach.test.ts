@@ -619,6 +619,67 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "worktree.show": ["matchFolderWorkspaces"],
 };
 
+/**
+ * Every list of free strings (no enum, no constant) in a parameter of a method classed `read`, at
+ * any depth, that has no row: where Orca sends the elements, with the handler line that shows it.
+ * A list whose elements reach another program's command line, a path, an address or a query
+ * language unguarded is a row in the table instead, and its method is not `read`.
+ */
+const REVIEWED_READ_STRING_LISTS: Readonly<Record<string, string>> = {
+  "agentCliUpdate.check agents":
+    "kept only when each is one of Orca's known update agents: src/main/agent-cli-update/agent-cli-update-service.ts:173-176",
+  "agentSession.createSupport resumeFrom.closingPaneKeys":
+    "compared as a set with the live terminal writers of the session: src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-handler.ts:217-222; src/main/runtime/agent-session/lifecycle/structured-agent-cli-writers.ts:25-27",
+  "agentSession.earlierOperations operationIds":
+    "looked up in the session's recorded sends: src/main/runtime/rpc/methods/structured-sessions/history/structured-agent-session-send-recorded.ts:47-52",
+  "agentSession.restartResumable sessionIds":
+    "never read: the handler ignores its parameters: src/main/runtime/rpc/methods/structured-sessions/conversation/structured-agent-session-restart-resume.ts:30-34",
+  "bots.chats.own botIds":
+    "filters the bots whose own side-chat work is read: src/main/runtime/rpc/methods/bots-chat-tree.ts:88-93",
+  "bots.items.owner.list chatIds":
+    "filters the owner's items by chat in the item store: src/main/runtime/rpc/methods/bots-items-owner-methods.ts:61-68",
+  "bots.items.owner.list uids":
+    "filters the owner's items by id in the item store: src/main/runtime/rpc/methods/bots-items-owner-methods.ts:77-83",
+  "files.listAll excludePaths":
+    "each kept only as a path inside the root, then escaped into the value of an rg `--glob !/…`, never an option of its own: src/shared/quick-open/quick-open-filter.ts:69-91,171-175; src/main/ipc/filesystem/search/filesystem-list-files.ts:67-72",
+  "files.searchPaths excludePaths":
+    "each kept only as a path inside the root and matched as a prefix of a listed path: src/main/runtime/files/search/file-search.ts:156-163; src/main/ipc/filesystem/search/filesystem-search-file-paths.ts:74; src/shared/quick-open/quick-open-filter.ts:69-91",
+  "git.history refs":
+    "each must be a full branch or tag ref name and is used only when the repository lists it; Git gets the resolved revisions on stdin: src/shared/git/history/git-history-revisions.ts:11-18; src/shared/git/history/git-history-execution.ts:153-154,207-217,255-258",
+  "github.project.listAssignableUsersBySlug seedLogins":
+    "only added to the answer's user list, never sent: src/main/github/project-view/repository-field-options.ts:105-111",
+  "google.calendar.suggestTime with":
+    "each email becomes `items[].id` in the JSON body sent to Google's fixed free/busy address: src/main/google/google-calendar-free-time.ts:65,103-108",
+  "jira.listIssues filters.statuses":
+    "each name enters the search's JQL as a double-quoted literal with backslash and quote escaped, and JQL here only searches: src/shared/jira/jira-preset-jql.ts:21-24; src/shared/jira/jira-quick-filters.ts:8-20",
+  "layout.subscribe workspaces":
+    "filters which workspaces' layouts the stream sends: src/main/runtime/rpc/methods/workspace-layout/workspace-layout.ts:44-46",
+  "linear.listIssues attributeFilter.labelIds":
+    "go into the issue filter object, sent as a GraphQL variable, never into the query text: src/main/linear/issues/issue-list-filter.ts:59-62; src/main/linear/issues/linear-issue-query-support.ts:161",
+  "linear.listIssues attributeFilter.stateIds":
+    "go into the issue filter object, sent as a GraphQL variable, never into the query text: src/main/linear/issues/issue-list-filter.ts:46-48; src/main/linear/issues/linear-issue-query-support.ts:161",
+  "notifications.pushCoverage tokenDigests":
+    "intersected with the digests of registered push tokens whose burst slot is held: src/main/runtime/push/push-burst-slots.ts:61-77",
+  "orchestration.federationFleetSnapshot dispatchIds":
+    "each looked up as one of this runtime's dispatches; a local-only method: src/main/runtime/orchestration/legacy-remote/federation-control.ts:28-33",
+  "orchestration.partyLocation messageIds":
+    "each looked up as a message in the orchestration database; a local-only method: src/main/runtime/rpc/methods/orchestration/caller-show.ts:46,115-117",
+  "sidebarInputs.repoIcons ids":
+    "matched to the current repos, whose stored icons are read: src/main/runtime/rpc/methods/sidebar-inputs/sidebar-repo-icons.ts:11; src/main/runtime/sidebar-inputs/repo-icons/repo-icon-data-urls.ts:66-69,83-107",
+  "skills.planBundledOrca force":
+    "compared only, as path keys, with the planned target paths; never opened: src/main/skills/bundled-skill-install/bundled-skill-plan.ts:99,189,250",
+  "skills.planBundledOrca names":
+    "each must match the schema's skill-name pattern and name a bundled skill: src/main/skills/bundled-skill-install/bundled-skill-plan.ts:309-330",
+  "webhooks.check filters.pick":
+    "field paths into a fetched call, each checked against forbidden segments, matched in memory: src/main/webhooks/webhook-call-inspection.ts:44-64; cloud/packages/connector-contract/src/webhook-matcher.ts:55-72",
+  "webhooks.check filters.where[].values":
+    "compared in memory, by equality or containment, with fields of calls the host fetched: src/main/webhooks/webhook-call-inspection.ts:44-64; cloud/packages/connector-contract/src/webhook-matcher.ts:103-115",
+  "workspaceCleanup.scan skipGitWorktreeIds":
+    "compared with the ids of the workspaces Git lists, whose Git reads are then skipped: src/main/ipc/workspace-cleanup/workspace-cleanup-scan.ts:99,274",
+  "workspaceCleanup.scan worktreeIds":
+    "each parsed for its repository id, which picks among registered repositories; a workspace is scanned only when the id of one Git lists there equals it, and the pull-request backfill filters the same way: src/main/ipc/workspace-cleanup/workspace-cleanup-scan-targets.ts:11-27; src/main/ipc/workspace-cleanup/workspace-cleanup-scan.ts:64-74; src/main/ipc/workspace-cleanup/workspace-cleanup-worktree-listing.ts:186-198; src/main/runtime/construction/runtime-repository-command-state.ts:145-165",
+};
+
 /** Each class's rank for tier purposes: a tier that allows one class of a rank allows them all. */
 const TIER_RANK: Readonly<Record<OperationClass, number>> = {
   read: 0,
@@ -696,6 +757,60 @@ function isSwitch(schema: Schema): boolean {
     choices.length > 0 &&
     choices.every((branch) => branch !== undefined && ("const" in branch || isSwitch(branch)))
   );
+}
+
+/** The types a schema declares, as a list. */
+function typesOf(schema: Schema): unknown[] {
+  return Array.isArray(schema.type) ? schema.type : [schema.type];
+}
+
+/** The branches of a union schema. */
+function unionBranches(schema: Schema): Schema[] {
+  return ["anyOf", "oneOf"].flatMap((key) => {
+    const value = schema[key];
+    const branches: unknown[] = Array.isArray(value) ? value : [];
+    return branches.map(asSchema).filter((branch): branch is Schema => branch !== undefined);
+  });
+}
+
+/** True when the schema is a string with no fixed set of values, alone or in a union. */
+function isFreeString(schema: Schema): boolean {
+  const isFixed = Array.isArray(schema.enum) || "const" in schema;
+  return (
+    (typesOf(schema).includes("string") && !isFixed) || unionBranches(schema).some(isFreeString)
+  );
+}
+
+/** True when the schema itself is a list whose items are free strings. */
+function isStringList(schema: Schema): boolean {
+  return typesOf(schema).includes("array") && isFreeString(asSchema(schema.items) ?? {});
+}
+
+/** Every path under a schema, at any depth and inside lists, maps and unions, that is a list of free strings. */
+function stringListPaths(value: unknown, path = ""): string[] {
+  const schema = asSchema(value);
+  if (!schema) {
+    return [];
+  }
+  const own = path && isStringList(schema) ? [path] : [];
+  const properties = Object.entries(asSchema(schema.properties) ?? {}).flatMap(([name, child]) =>
+    stringListPaths(child, path ? `${path}.${name}` : name),
+  );
+  const nested = nestedSchemas(schema, path).flatMap(([child, childPath]) =>
+    stringListPaths(child, childPath),
+  );
+  return [...own, ...properties, ...nested];
+}
+
+/** Every list of free strings in a parameter of a method classed `read`, as keys. */
+function readStringListKeys(): string[] {
+  return [...CLASSES]
+    .filter(([, operationClass]) => operationClass === "read")
+    .flatMap(([method]) => {
+      const params = catalog.findMethod(method)?.params;
+      const paths = params?.kind === "schema" ? stringListPaths(params.jsonSchema) : [];
+      return [...new Set(paths)].map((path) => keyOf(method, path));
+    });
 }
 
 /** `method parameter`, the key both reviewed lists use. */
@@ -877,6 +992,24 @@ describe("REVIEWED_READ_SWITCHES", () => {
     );
 
     expect(found).toEqual(REVIEWED_READ_SWITCHES);
+  });
+});
+
+describe("REVIEWED_READ_STRING_LISTS", () => {
+  it("lists every list of free strings in a parameter of a method classed read that has no row", () => {
+    const rows = new Set(RPC_PARAMETER_REACH.map((row) => keyOf(row.method, row.parameter)));
+
+    const found = readStringListKeys().filter((key) => !rows.has(key));
+
+    expect(found.sort()).toEqual(Object.keys(REVIEWED_READ_STRING_LISTS).sort());
+  });
+
+  it("says where each list's elements go, with an Orca source line", () => {
+    const unsourced = Object.entries(REVIEWED_READ_STRING_LISTS).filter(
+      ([, note]) => !/: (src|cloud)\/\S+\.ts:\d/.test(note),
+    );
+
+    expect(unsourced).toEqual([]);
   });
 });
 
