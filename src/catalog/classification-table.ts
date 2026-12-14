@@ -32,6 +32,10 @@ import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-sessio
 import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
+import { RPC_BOT_ACCOUNT_ROWS } from "./rpc-classification/bots/bot-accounts.js";
+import { RPC_BOT_ITEM_ROWS } from "./rpc-classification/bots/bot-items.js";
+import { RPC_BOT_SHARING_ROWS } from "./rpc-classification/bots/bot-sharing.js";
+import { RPC_BOT_TOOL_ROWS } from "./rpc-classification/bots/bot-tools.js";
 import { RPC_BOTS_ROWS } from "./rpc-classification/bots/bots.js";
 import { RPC_WEBHOOKS_ROWS } from "./rpc-classification/bots/webhooks.js";
 import { RPC_BROWSER_HOSTING_ROWS } from "./rpc-classification/browser/hosting.js";
@@ -161,6 +165,10 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
+  { name: "bots/bot-accounts", rows: RPC_BOT_ACCOUNT_ROWS },
+  { name: "bots/bot-items", rows: RPC_BOT_ITEM_ROWS },
+  { name: "bots/bot-sharing", rows: RPC_BOT_SHARING_ROWS },
+  { name: "bots/bot-tools", rows: RPC_BOT_TOOL_ROWS },
   { name: "bots/bots", rows: RPC_BOTS_ROWS },
   { name: "bots/webhooks", rows: RPC_WEBHOOKS_ROWS },
   { name: "browser/hosting", rows: RPC_BROWSER_HOSTING_ROWS },

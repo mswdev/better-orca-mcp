@@ -49,6 +49,43 @@ const CANDIDATE_NAMES = [
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "agentSession.find range.from": "the start of the transcript range searched; it names no caller",
+  "bots.items.add callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.cancel callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.comment callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.done callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.link callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.reassign callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.set callerSessionId":
+    "checked against the agent session Orca resolved for the connection, not taken from the caller; a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40)",
+  "bots.items.show callerSessionId":
+    "accepted and unused: the handler shows the item by number or id (src/main/runtime/rpc/methods/bots-items.ts:97)",
+  "bots.composio.startSetup from":
+    "names where the owner started the setup, for the bot's message; it names no caller",
+  "bots.googleSetup.start from":
+    "names where the owner started the setup, for the bot's message; it names no caller",
+  "bots.tools.add config.headers[].key": "the name of a header; its value is the secret row",
+  "bots.tools.add config.env[].key":
+    "the name of an environment variable; its value is the secret row",
+  "bots.tools.update config.headers[].key": "the name of a header; its value is the secret row",
+  "bots.tools.update config.env[].key":
+    "the name of an environment variable; its value is the secret row",
+  "bots.tools.signIn.start callerLoopbackPort":
+    "a port on the caller's own machine that the sign-in's redirect is addressed to; the runtime serves nothing there",
+  "bots.chatTree finishedAfter.key": "a paging cursor, not a credential",
+  "bots.share.prepare outsideSkills[].key":
+    "the opt-in mark of a skill a linked project brings in from outside itself; it names no path (src/shared/bots/bot-share-skill-picks.ts:7)",
+  "bots.takeOver takeOver.workspace.computer":
+    "the paired computer's name as the owner sees it, for the bot's message; `environment` is the row that reaches it",
+  "bots.items.owner.comment skills[].path":
+    "recorded with the comment as the skill a held answer names; the handler opens no file (src/shared/bots/bot-item-held-answers.ts:65)",
+  "bots.request.outcome onClient":
+    "a switch that reads a client ask's outcome instead of a bot request's, from the same store; it names no machine (src/main/runtime/rpc/methods/bots-request-outcome.ts:17)",
   "browser.drag from": "the element the drag starts at; it names no caller",
   "google.calendar.list from": "the start of the date range; it names no caller",
   "google.calendar.suggestTime from": "the start of the date range; it names no caller",
@@ -329,6 +366,12 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "agentSession.subscribe": ["capabilities.liveTextViewer.shown"],
   "agentSession.subscribeTurnCompletions": ["includePrompts"],
   "aiVault.listSessions": ["includeAntigravityIdeSessions", "unlimited", "force", "scopeOnly"],
+  "bots.chats": ["all"],
+  "bots.groups.read": ["includeReplies"],
+  "bots.items.list": ["all", "here", "everyone"],
+  "bots.items.owner.list": ["everyone", "summary", "closedOnly"],
+  "bots.items.owner.show": ["newest"],
+  "bots.request.outcome": ["onClient"],
   "files.listAll": ["includeIgnored", "followSymlinks"],
   "files.readDir": ["followSymlinks", "after.isDirectory"],
   "files.readDocPreviewChunk": ["media"],
