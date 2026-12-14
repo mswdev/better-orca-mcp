@@ -170,7 +170,8 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("orchestration/runs/runs.ts:158"),
   }),
   entry("rpc:orchestration.runShow", "read", {
-    reason: "Shows a run and its removed work.",
+    reason:
+      "Shows a run and its removed work. `from` can name any caller; the handler does not use it.",
     source: rpcSource("orchestration/runs/runs.ts:169"),
   }),
   entry("rpc:orchestration.runStop", "destructive", {

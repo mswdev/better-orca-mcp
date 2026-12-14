@@ -48,23 +48,28 @@ export const RPC_BOT_ITEM_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bot-groups.ts:60"),
   }),
   entry("rpc:bots.items.add", "write", {
-    reason: "Adds a tracked item.",
+    reason:
+      "Adds a tracked item. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:44"),
   }),
   entry("rpc:bots.items.cancel", "write", {
-    reason: "Closes an item as dropped.",
+    reason:
+      "Closes an item as dropped. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:208"),
   }),
   entry("rpc:bots.items.comment", "write", {
-    reason: "Comments on an item, mailing the bots it concerns.",
+    reason:
+      "Comments on an item, mailing the bots it concerns. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:130"),
   }),
   entry("rpc:bots.items.done", "write", {
-    reason: "Closes an item as done.",
+    reason:
+      "Closes an item as done. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:200"),
   }),
   entry("rpc:bots.items.link", "write", {
-    reason: "Links workers, pull requests or URLs to an item.",
+    reason:
+      "Links workers, pull requests or URLs to an item. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:216"),
   }),
   entry("rpc:bots.items.list", "read", {
@@ -104,15 +109,17 @@ export const RPC_BOT_ITEM_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bots-items-owner-methods.ts:169"),
   }),
   entry("rpc:bots.items.reassign", "write", {
-    reason: "Reassigns an item to another bot and mails it.",
+    reason:
+      "Reassigns an item to another bot and mails it. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items.ts:214"),
   }),
   entry("rpc:bots.items.set", "write", {
-    reason: "Changes an item's fields or status.",
+    reason:
+      "Changes an item's fields or status. `callerSessionId` can name any bot chat; Orca refuses one that is not the session it verified for the call.",
     source: rpcSource("bots-items-write-methods.ts:52"),
   }),
   entry("rpc:bots.items.show", "read", {
-    reason: "Shows one item.",
+    reason: "Shows one item. `callerSessionId` can name any bot chat; the handler does not use it.",
     source: rpcSource("bots-items.ts:97"),
   }),
 ];

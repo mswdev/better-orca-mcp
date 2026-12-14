@@ -16,7 +16,7 @@ export const RPC_CONNECTOR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:connector.leaveThread", "write", {
     reason:
-      "The calling bot chat, as Orca verified it, stops being woken in the Slack thread it answers until someone mentions it. Orca saves the mute on the thread's link, and the turn's end posts Orca's own confirmation line in the thread.",
+      "`sessionId` can name any chat; Orca refuses any but the calling bot chat as it verified it. That chat stops being woken in the Slack thread it answers until someone mentions it. Orca saves the mute on the thread's link, and the turn's end posts Orca's own confirmation line in the thread.",
     source: rpcSource(
       "connector-leave-thread.ts:38",
       "src/main/runtime/rpc/methods/connector-leave-thread.ts:37-175",
@@ -74,7 +74,7 @@ export const RPC_CONNECTOR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:connector.wakeReplyPlace", "read", {
     reason:
-      "Returns where the calling bot chat's running turn started, for a worker it starts to name. Orca answers only when `sessionId` is the calling chat as it verified it; any other gets no place. It changes nothing.",
+      "Returns where the calling bot chat's running turn started, for a worker it starts to name. `sessionId` can name any chat; Orca answers only the calling chat as it verified it, and any other gets no place. It changes nothing.",
     source: rpcSource(
       "connectors/connector.ts:131",
       "src/main/runtime/rpc/methods/connectors/connector.ts:130-177",

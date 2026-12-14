@@ -53,22 +53,6 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "accounts.addClaudeFromConfigDir wslDistro":
     "accepted and unused: the handler refuses every call (src/main/runtime/rpc/methods/accounts/accounts.ts:238)",
   "agentSession.find range.from": "the start of the transcript range searched; it names no caller",
-  "bots.items.add callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.cancel callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.comment callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.done callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.link callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.reassign callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.set callerSessionId":
-    "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
-  "bots.items.show callerSessionId":
-    "accepted and unused: the handler shows the item by number or id (src/main/runtime/rpc/methods/bots-items.ts:97)",
   "bots.composio.startSetup from":
     "names where the owner started the setup, for the bot's message; it names no caller",
   "bots.googleSetup.start from":
@@ -95,8 +79,6 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "google.calendar.suggestTime from": "the start of the date range; it names no caller",
   "google.signIn.start callerLoopbackPort":
     "a port on the caller's own machine that Google's redirect is addressed to; the runtime serves nothing there and waits for the address to be pasted (src/main/google/google-sign-in-run.ts:180)",
-  "orchestration.runShow from":
-    "accepted and unused: the handler shows the run by id (src/main/runtime/rpc/methods/orchestration/runs/runs.ts:170)",
   "worktree.set crossStoreParentIsBotHome":
     "a flag saying the cross-store parent is a bot's home folder; it names no path",
   "agentSession.create accountHome":

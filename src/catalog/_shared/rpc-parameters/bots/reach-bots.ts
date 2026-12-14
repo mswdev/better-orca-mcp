@@ -121,6 +121,22 @@ const TOOL_CONFIG = "src/shared/bot-tools.ts:100";
 /** Where a bot item's attached files are copied from the host into the chat attachment store. */
 const ITEM_FILES = "src/main/bots/bot-item-comment-attachments.ts:68";
 
+/** The bot item writes, whose `callerSessionId` Orca checks against the session it verified. */
+const ITEM_WRITE_METHODS = [
+  "bots.items.add",
+  "bots.items.cancel",
+  "bots.items.comment",
+  "bots.items.done",
+  "bots.items.link",
+  "bots.items.reassign",
+  "bots.items.set",
+];
+/** A bot item write's caller note. */
+const ITEM_WRITER_NOTE = callerNote(
+  "names the bot chat writing the item; Orca checks it against the session it verified for the call and refuses any other",
+  "bots-items-write-support.ts:38-50",
+);
+
 /** The Google setup methods that take a bot's tool token. */
 const GOOGLE_SETUP_METHODS = ["bots.googleSetup.read", "bots.googleSetup.write"];
 
@@ -130,6 +146,15 @@ const CALLER_ROWS: readonly RpcParameterReach[] = [
   ),
   ...TOOL_METHODS.map((method) => callerReach(method, "callerSessionId", TOOL_CALLER_NOTE)),
   ...SIGN_IN_METHODS.map((method) => callerReach(method, "callerSessionId", SIGN_IN_CALLER_NOTE)),
+  ...ITEM_WRITE_METHODS.map((method) => callerReach(method, "callerSessionId", ITEM_WRITER_NOTE)),
+  callerReach(
+    "bots.items.show",
+    "callerSessionId",
+    callerNote(
+      "names the bot chat asking; the handler shows the item by number or id and does not use it",
+      "bots-items.ts:96-110",
+    ),
+  ),
 ];
 
 const TOOL_CONFIG_ROWS: readonly RpcParameterReach[] = [
