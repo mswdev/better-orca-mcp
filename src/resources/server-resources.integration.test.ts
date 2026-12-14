@@ -26,6 +26,7 @@ const PINNED_VERSION = loadOrcaPin().version;
 const TARGETS_URI = "orca://targets";
 const DOCTOR_URI = "orca://doctor";
 const CATALOG_URI = "orca://catalog/cli";
+const RPC_CATALOG_URI = "orca://catalog/rpc";
 /** The name the audit log records for orca://doctor's calls. */
 const DOCTOR_NAME = "orca-doctor";
 /** The harness server's host name: the address the runner's pairing points at. */
@@ -44,7 +45,12 @@ async function readResource(client: Client, uri: string) {
 /** Every resource is listed. */
 async function expectEveryResourceListed(client: Client): Promise<void> {
   const { resources } = await client.listResources();
-  expect(resources.map((resource) => resource.uri)).toEqual([TARGETS_URI, DOCTOR_URI, CATALOG_URI]);
+  expect(resources.map((resource) => resource.uri)).toEqual([
+    TARGETS_URI,
+    DOCTOR_URI,
+    CATALOG_URI,
+    RPC_CATALOG_URI,
+  ]);
 }
 
 /** Text that must never be in a doctor report: paths of this server and the target's address. */
@@ -84,6 +90,15 @@ describe("over stdio from the real entry point, at the observe tier", () => {
     expect((body as { commands: unknown[] }).commands).toContainEqual(
       expect.objectContaining({ operation: "cli:worktree list", operationClass: "read" }),
     );
+  });
+
+  it("orca://catalog/rpc lists runtime methods, as many as fit", async () => {
+    const { body } = await readResource(server.client, RPC_CATALOG_URI);
+
+    const { methods } = body as { methods: { operation: string }[] };
+    expect(body).toMatchObject({ orcaRelease: PINNED_VERSION });
+    expect(methods.length).toBeGreaterThan(0);
+    expect(methods.every((method) => method.operation.startsWith("rpc:"))).toBe(true);
   });
 
   it("orca://targets gives what orca_targets gives: harness healthy, local unreachable", async () => {
