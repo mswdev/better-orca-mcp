@@ -398,6 +398,13 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
   "skills.removeInstall destination.executionTarget.connectionId":
     "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
+  "automation.create on[].from":
+    "a filter on the senders whose mail starts a run; it names no host or path",
+  "automation.create on[].where[].path": "a path into a webhook call's JSON payload, not a file",
+  "automation.update updates.on[].from":
+    "a filter on the senders whose mail starts a run; it names no host or path",
+  "automation.update updates.on[].where[].path":
+    "a path into a webhook call's JSON payload, not a file",
 };
 
 /**
@@ -413,6 +420,7 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "agentSession.subscribe": ["capabilities.liveTextViewer.shown"],
   "agentSession.subscribeTurnCompletions": ["includePrompts"],
   "aiVault.listSessions": ["includeAntigravityIdeSessions", "unlimited", "force", "scopeOnly"],
+  "automation.runs": ["preview"],
   "bots.chats": ["all"],
   "bots.groups.read": ["includeReplies"],
   "bots.items.list": ["all", "here", "everyone"],
