@@ -15,8 +15,17 @@
  *    every call, and both return a typed {@link GatedOutcome}: never a raw backend result.
  * 5. Page lists by item with `readPageStart` / `createPageCursor` (`item-pages.ts`).
  *
+ * A runtime method (`rpc:`) is defined instead as a `RuntimeOperation`
+ * (`operations/runtime-operation.ts`): its address, a strict zod schema of the parameters the tool
+ * builds, and a zod schema of the part of Orca's answer the tool reads. Call it with
+ * `callRuntimeGated`, and ask first with `authorizeRuntimeGated` where the tool reads before it
+ * acts. Parameters outside the schema are refused before the gate; the rest are sent as the JSON
+ * they are written as, so the gate classifies exactly what Orca receives (a method's class can
+ * depend on its parameter paths: see `classifyParameters`). See `operations/chats/`.
+ *
  * Arguments: text from the MCP client goes into flag values only, which the backend renders as
- * one `--name=value` token. A positional is accepted only when it matches its operation's strict
+ * one `--name=value` token (for a runtime method, into the one parameter the operation names for
+ * it, never as a key or a structure). A positional is accepted only when it matches its operation's strict
  * pattern (an id, a handle), and no flag outside the operation's allow-list is ever passed, so
  * nothing a client sends can add a flag, choose a target or turn one command into another.
  */

@@ -57,6 +57,7 @@ export type {
 export {
   AGENT_LAUNCH_RUNTIME_CAPABILITY,
   CLI_AGENT_CALLER_CLIENT_CAPABILITY,
+  createStructuredAgentSessionOperationId,
   describeRuntimeCompatBlock,
   evaluateRuntimeCompat,
   isEndResult,
@@ -68,4 +69,5 @@ export {
   RuntimeClientError,
   readRuntimeRpcStagedReply,
   redactOrchestrationCompatibilitySecrets,
+  structuredAgentSessionPayloadFingerprint,
 } from "./vendored/orca-client.js";

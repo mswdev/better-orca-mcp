@@ -21,10 +21,36 @@ export interface RuleFlag {
 }
 
 /**
+ * One parameter path of a runtime method's rule, with the reason for its place there. A path names
+ * a value inside the method's `params` object: property names joined by `.`, with `[]` after the
+ * name of a list for each of its elements, such as `answers[].optionIds[]`.
+ */
+export interface RuleParameter {
+  /** The path, as above. */
+  readonly path: string;
+  /** One line, naming the Orca source it was checked against. */
+  readonly reason: string;
+}
+
+/**
+ * Which calls of a runtime method keep its class, by the parameters they pass. A call keeps the
+ * row's class only when its `params` is one plain JSON object and the path of every value in it is
+ * one of {@link ParameterRule.plainPaths}; every other call has the rule's
+ * {@link ArgumentRule.otherwise} class.
+ */
+export interface ParameterRule {
+  /** Parameter paths that can do no more than the row's class allows. */
+  readonly plainPaths: readonly RuleParameter[];
+  /** Every other parameter path of the method at the pin, each with why it is not plain. */
+  readonly otherPaths: readonly RuleParameter[];
+}
+
+/**
  * Which calls of an operation keep its class. A call keeps the row's class only when its arguments
  * are known and every flag it passes, and every flag its positionals fill, is plain (with a value of
  * the flag's {@link RuleFlag.plainValue} kind, where it names one); every other
- * call has the class {@link ArgumentRule.otherwise}, which is stricter. Nothing a caller sends can
+ * call has the class {@link ArgumentRule.otherwise}, which is stricter. A runtime method's rule
+ * names no flags: it decides by {@link ArgumentRule.parameters} instead. Nothing a caller sends can
  * lower a class.
  */
 export interface ArgumentRule {
@@ -34,6 +60,11 @@ export interface ArgumentRule {
   readonly otherFlags: readonly RuleFlag[];
   /** The class of any call that is not plain. */
   readonly otherwise: OperationClass;
+  /**
+   * For a runtime method only: the parameter paths that keep the row's class. A runtime method's
+   * row with a rule but no parameters gives every call the class `otherwise`.
+   */
+  readonly parameters?: ParameterRule;
 }
 
 /** One row of the classification table. */

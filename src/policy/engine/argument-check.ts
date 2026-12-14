@@ -19,7 +19,10 @@ import { checkRpcCall } from "./rpc-check.js";
 export interface ArgumentRefusal {
   /** Why. */
   readonly reason: PolicyDenialReason;
-  /** For `arguments_refused`: which arguments, never repeating a value. */
+  /**
+   * For `arguments_refused`: which arguments, never repeating a value. For `tool_only_method`: the
+   * tool to call instead.
+   */
   readonly detail?: string;
 }
 
@@ -35,7 +38,7 @@ export interface ArgumentCheck {
 }
 
 /** What the check reads of a request. */
-export type ArgumentCheckRequest = Pick<PolicyRequest, "mode" | "target" | "operation"> & {
+export type ArgumentCheckRequest = Pick<PolicyRequest, "mode" | "target" | "operation" | "tool"> & {
   /** The call's arguments; without them only the command itself is checked. */
   readonly args?: BackendArgs;
   /**

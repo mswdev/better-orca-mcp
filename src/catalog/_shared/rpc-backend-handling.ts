@@ -811,3 +811,29 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
     reason: "a runtime method acts on the runtime that answers it, never on this server",
   },
 ];
+
+/** A runtime method that one of this server's tools alone may call. */
+export interface ToolOnlyMethod {
+  /** The tool, by the name it is registered under, that may call the method. */
+  readonly tool: string;
+  /** What that tool checks before it calls, which a direct call would skip. */
+  readonly reason: string;
+  /** The Orca source of what the tool checks, at the pinned commit. */
+  readonly source: string;
+}
+
+/**
+ * Runtime methods that only one tool may call, because the tool checks what the call answers and
+ * the gate cannot. The gate refuses a call of one of these from any other tool, in every tier, as
+ * `tool_only_method`, so `orca_run_write` and a script's `orca.run` (whose calls carry
+ * `orca_execute`) cannot reach it. The tool it reads is the one the server sets for the call (the
+ * registered name of the tool being run), never a value a client sends.
+ */
+export const RPC_TOOL_ONLY_METHODS: Readonly<Record<string, ToolOnlyMethod>> = {
+  "agentSession.respondToApproval": {
+    tool: "orca_agent_respond",
+    reason:
+      "it reads the approval again first, allows it only when it showed it whole, and never allows one that only a person may allow",
+    source: `${RPC_METHODS_DIRECTORY}/structured-sessions/conversation/structured-agent-session-prompt-response.ts:19; src/shared/agent-session/journal/agent-session-journal-types.ts:211 (personOnly)`,
+  },
+};

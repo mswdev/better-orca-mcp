@@ -115,6 +115,50 @@ describe("orca_describe", () => {
     expect(method?.parameterNotes.map((row) => row.parameter)).toContain("filePath");
   });
 
+  it("shows a runtime method's parameter rule: the plain paths keep its class, every other gets the stricter", async () => {
+    const result = await describeOperation("rpc:agentSession.respondToQuestion");
+
+    const rule = result.structuredContent?.argumentRule as {
+      otherwise: string;
+      parameters: { plainPaths: { path: string }[]; otherPaths: { path: string }[] };
+    };
+    expect(result.structuredContent?.operationClass).toBe("message");
+    expect(rule.otherwise).toBe("write");
+    expect(rule.parameters.plainPaths.map(({ path }) => path)).toContain("answers[].optionIds[]");
+    expect(rule.parameters.otherPaths.map(({ path }) => path)).toEqual([
+      "answers[].attachments[]",
+      "optionId",
+    ]);
+  });
+
+  it("shows no rule for a runtime method whose row has none", async () => {
+    const result = await describeOperation("rpc:agentSession.respondToApproval");
+
+    expect(result.structuredContent).toMatchObject({ operationClass: "exec", argumentRule: null });
+  });
+
+  it("says a chat's approval is answered through orca_agent_respond alone, and a question through any tool", async () => {
+    const approval = await describeOperation("rpc:agentSession.respondToApproval");
+    const question = await describeOperation("rpc:agentSession.respondToQuestion");
+
+    expect(approval.structuredContent?.server).toMatchObject({ alwaysRefused: false });
+    expect(approval.structuredContent?.server).toMatchObject({
+      refusedArguments: expect.arrayContaining([
+        "every call from a tool other than orca_agent_respond",
+      ]),
+    });
+    expect(approval.structuredContent?.serverNotes).toEqual([
+      {
+        text: expect.stringMatching(
+          /^Only orca_agent_respond may call this method: .+ Call orca_agent_respond instead\.$/,
+        ),
+        source: expect.stringContaining("structured-agent-session-prompt-response.ts"),
+      },
+    ]);
+    expect(question.structuredContent?.serverNotes).toEqual([]);
+    expect(JSON.stringify(question.structuredContent?.server)).not.toContain("orca_agent_respond");
+  });
+
   it("describes a method whose parameters cannot be listed as refused, with the reason", async () => {
     const result = await describeOperation("rpc:plugins.panelAction");
 

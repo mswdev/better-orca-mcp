@@ -145,6 +145,20 @@ describe("the product prompts, through a real client", () => {
     expect(prompt?.description).toContain(tier);
   });
 
+  it("unblock-agents says how a chat is answered, at which tier, and what person_required means", async () => {
+    const text = await render("unblock-agents", {});
+
+    expect(text).toContain("prompt set to that prompt's reference");
+    expect(text).toMatch(/option set to the id of the option the user chose.+or answers/);
+    expect(text).toContain("A chat's question can be answered at the message tier or higher");
+    expect(text).toContain(
+      "a chat's approval and a terminal agent need the full-confirm or full tier",
+    );
+    expect(text).toMatch(/person_required: .+allow it in Orca on that machine/);
+    expect(text).toContain("An agent waiting on a sign-in: these tools cannot answer it.");
+    expect(text).not.toMatch(/A chat[^.]*cannot answer/);
+  });
+
   it("reached neither the gate nor the targets", () => {
     expect([gate.calls, gate.authorizations]).toEqual([[], []]);
   });

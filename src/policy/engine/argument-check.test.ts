@@ -14,11 +14,11 @@ describe("checkCallArguments", () => {
     const args = { kind: "rpc", params: { path: "a.txt" } } as const;
 
     const overHttp = checkCallArguments(
-      { mode: "http", target: pairedTarget("p"), operation, args },
+      { mode: "http", target: pairedTarget("p"), operation, args, tool: "orca_run_write" },
       catalog,
     );
     const overStdio = checkCallArguments(
-      { mode: "stdio", target: createLocalTarget(), operation },
+      { mode: "stdio", target: createLocalTarget(), operation, tool: "orca_run_write" },
       catalog,
     );
 
@@ -34,7 +34,7 @@ describe("checkCallArguments", () => {
     const args = { kind: "cli", positionals: ["ref"], flags: { out: "mail.eml" } } as const;
 
     const check = checkCallArguments(
-      { mode: "stdio", target: createLocalTarget(), operation, args },
+      { mode: "stdio", target: createLocalTarget(), operation, args, tool: "orca_run_write" },
       catalog,
     );
 
@@ -66,6 +66,23 @@ describe("the arguments_refused message", () => {
 
     expect(message).toBe(
       "The arguments do not fit this operation at the Orca release this server was built for.",
+    );
+  });
+});
+
+describe("the tool_only_method message", () => {
+  it("names the tool to use when the detail gives it, and reads as one sentence without it", () => {
+    const detail =
+      "Only orca_agent_respond may call x.y: it checks. Call orca_agent_respond instead.";
+
+    const withTool = describeDenial("tool_only_method", { tier: "full", column: "exec", detail });
+    const bare = describeDenial("tool_only_method", { tier: "full", column: "exec" });
+
+    expect(withTool).toBe(
+      `This runtime method is reachable through one tool only, and not through this one. ${detail}`,
+    );
+    expect(bare).toBe(
+      "This runtime method is reachable through one tool only, and not through this one.",
     );
   });
 });

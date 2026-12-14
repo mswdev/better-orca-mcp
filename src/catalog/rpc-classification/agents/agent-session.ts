@@ -1,5 +1,75 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
-import { type ClassificationEntry, entry } from "../../classification-row.js";
+import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/** Where the question-answer parameters are declared at the pin. */
+const QUESTION_PARAMS = "structured-agent-session-question-params.ts";
+/** Where the mutation envelope is declared at the pin. */
+const ENVELOPE_PARAMS = "structured-agent-session-mutation-envelope.ts";
+
+/**
+ * Which calls of `agentSession.respondToQuestion` keep the `message` class: those that answer with
+ * the offered option ids and text, as the chat's person would. A file attached to an answer is a
+ * path on the target's machine, and the older packed `optionId` form can carry such paths too, so
+ * either makes the call `write`.
+ */
+const RESPOND_TO_QUESTION_RULE: ArgumentRule = {
+  plainFlags: [],
+  otherFlags: [],
+  otherwise: "write",
+  parameters: {
+    plainPaths: [
+      {
+        path: "envelope.sessionId",
+        reason: `Names the chat the answer is for (${ENVELOPE_PARAMS}).`,
+      },
+      {
+        path: "envelope.clientOperationId",
+        reason: `The caller's id for this answer, which Orca replays on a retry (agent-session-operation-ledger.ts).`,
+      },
+      {
+        path: "envelope.expectedRuntimeFence",
+        reason: `The chat's checkpoint the caller read; hosts at the pin ignore it (agent-session-mutation-envelope.ts).`,
+      },
+      {
+        path: "envelope.payloadFingerprint",
+        reason: `A digest of the answer, which Orca checks against the answer itself (agent-session-mutation-envelope.ts).`,
+      },
+      {
+        path: "itemId",
+        reason:
+          "The pending question to answer; another kind of item is refused (journal-prompt-mutation.ts).",
+      },
+      {
+        path: "expectedRevision",
+        reason:
+          "The question's revision the caller read; a moved question is refused (journal-prompt-mutation.ts).",
+      },
+      {
+        path: "answers[].questionId",
+        reason: `Which question of the prompt an answer is for (${QUESTION_PARAMS}).`,
+      },
+      {
+        path: "answers[].optionIds[]",
+        reason: `Options the question offered; Orca refuses any other (agent-session-question-answer.ts).`,
+      },
+      {
+        path: "answers[].other",
+        reason: `The caller's own words for a question that takes them, delivered to the agent as text (${QUESTION_PARAMS}).`,
+      },
+    ],
+    otherPaths: [
+      {
+        path: "answers[].attachments[]",
+        reason: `Paths on the target's machine whose files Orca reads into the answer (structured-agent-session-turns-prompt.ts).`,
+      },
+      {
+        path: "optionId",
+        reason:
+          "The older packed form, which can carry a grouped answer with its file paths (agent-session-question-answer.ts).",
+      },
+    ],
+  },
+};
 
 /** Classification of Orca's chats (structured agent sessions), their attachments and agent transcripts: `agentSession`, `agentSessionAttachment` and `nativeChat`. */
 export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
@@ -216,16 +286,20 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("structured-sessions/conversation/structured-agent-session-rename.ts:13"),
   }),
   entry("rpc:agentSession.respondToApproval", "exec", {
-    reason: "Answers an agent's approval prompt, which can let it run a command.",
+    reason:
+      "Answers an agent's approval prompt, which can let it run a command; an option can grant a standing permission (allow_always).",
     source: rpcSource(
       "structured-sessions/conversation/structured-agent-session-prompt-response.ts:19",
     ),
   }),
-  entry("rpc:agentSession.respondToQuestion", "write", {
-    reason: "Answers a question an agent asked, on its behalf.",
+  entry("rpc:agentSession.respondToQuestion", "message", {
+    reason:
+      "Answers a question an agent asked in its chat with options it offered or the caller's text; Orca refuses it for an approval.",
     source: rpcSource(
       "structured-sessions/conversation/structured-agent-session-prompt-response.ts:30",
+      "src/main/native-chat/agent-session-journal/writing/journal-prompt-mutation.ts:43",
     ),
+    argumentRule: RESPOND_TO_QUESTION_RULE,
   }),
   entry("rpc:agentSession.restartContinue", "exec", {
     reason: "Continues chats interrupted by a restart, starting their agents again.",

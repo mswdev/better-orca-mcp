@@ -12,6 +12,7 @@ import {
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_TOOL_ONLY_METHODS,
   RPC_UNCLASSIFIED_NAME_EXCEPTIONS,
   RPC_UNCLASSIFIED_NAME_PATTERNS,
   RPC_UNCLASSIFIED_REFUSED_NAMES,
@@ -22,7 +23,7 @@ import { findParameterReach } from "../../catalog/_shared/rpc-parameters/paramet
 import type { RpcMethodEntry, RpcParams } from "../../catalog/catalog-entry.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { isCredentialKey, REDACTED } from "../../redaction.js";
-import type { ArgumentCheck, ArgumentCheckRequest } from "./argument-check.js";
+import type { ArgumentCheck, ArgumentCheckRequest, ArgumentRefusal } from "./argument-check.js";
 import {
   isJsonObject,
   keysIn,
@@ -51,7 +52,8 @@ const RUNTIME_HOST_ID = /^\s*runtime:/i;
  * joined into one detail. Over HTTP a method the pinned catalog lacks is refused in every tier;
  * over stdio it is left to the matrix (unclassified, so `full` only), with the name backstops still
  * applied to its parameters. A method with no class also has every parameter refused, at any depth,
- * whose name points at another machine or claims a caller ({@link findUnclassifiedNames}).
+ * whose name points at another machine or claims a caller ({@link findUnclassifiedNames}). A method
+ * one tool alone may call is refused, in every tier, to every other tool ({@link findToolOnlyRefusal}).
  *
  * @param request - Transport, operation and, when known, the arguments.
  * @param describe - Joins refusal sentences into one detail.
@@ -73,6 +75,10 @@ export function checkRpcCall(
   if (method?.streaming === true) {
     return { refusal: { reason: "streaming_method" }, opensLocalPath: false };
   }
+  const toolOnly = findToolOnlyRefusal(request);
+  if (toolOnly !== undefined) {
+    return { refusal: toolOnly, opensLocalPath: false };
+  }
   const args: RpcArgs | undefined = request.args?.kind === "rpc" ? request.args : undefined;
   const sentences = [
     ...findRpcRefusals(request.operation.name, method, args),
@@ -84,6 +90,28 @@ export function checkRpcCall(
   return {
     refusal: { reason: "arguments_refused", detail: describe(sentences) },
     opensLocalPath: false,
+  };
+}
+
+/**
+ * The refusal of a method that one tool alone may call ({@link RPC_TOOL_ONLY_METHODS}), when the
+ * call comes from another. The tool is the one the server set for the call, never a client's value.
+ *
+ * @param request - The call, with the tool it is made for.
+ * @returns The refusal, naming the tool to use; undefined when the call may go on.
+ */
+export function findToolOnlyRefusal(
+  request: Pick<ArgumentCheckRequest, "tool" | "operation">,
+): ArgumentRefusal | undefined {
+  const name = request.operation.name;
+  // Own keys only, so a method named like an Object property (`constructor`) is not listed.
+  const only = Object.hasOwn(RPC_TOOL_ONLY_METHODS, name) ? RPC_TOOL_ONLY_METHODS[name] : undefined;
+  if (only === undefined || request.tool === only.tool) {
+    return undefined;
+  }
+  return {
+    reason: "tool_only_method",
+    detail: `Only ${only.tool} may call ${name}: ${only.reason}. Call ${only.tool} instead.`,
   };
 }
 

@@ -49,6 +49,11 @@ export const POLICY_DENIAL_REASONS = [
    */
   "subscription_method",
   /**
+   * The runtime method may be called only through one tool, which checks what the call answers
+   * (`RPC_TOOL_ONLY_METHODS`), and this call came from another; refused in every tier.
+   */
+  "tool_only_method",
+  /**
    * The call makes the CLI open a path on the machine running this server (a local-path flag, or a
    * positional that fills one); refused over HTTP in every tier, because that machine holds the
    * server's pairing and OAuth stores.

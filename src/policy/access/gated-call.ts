@@ -2,6 +2,7 @@
  * One call to Orca on behalf of a tool, resource, prompt or sandbox script, through the policy
  * gate. See the developer note at the top of `curated-operation.ts` for how tools use it.
  */
+import type { z } from "zod";
 import type { BackendResult } from "../../backend/backend.js";
 import { MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
 import type { OrcaBackendError, OrcaBackendErrorCode } from "../../backend/errors.js";
@@ -118,7 +119,7 @@ export async function callGated<Answer>(
     args,
     options: callOptions(caller, request),
   });
-  return toOutcome(execution, request);
+  return toGatedOutcome(execution, { target, operation: request.operation });
 }
 
 /** The arguments, or the `invalid_arguments` failure that refuses them. */
@@ -147,34 +148,54 @@ function callOptions(caller: GatedCaller, request: GatedRequest<unknown>): Backe
   };
 }
 
-/** Turns the gate's execution into an outcome. */
-function toOutcome<Answer>(
+/** What reading an answer needs of an operation: its address and its answer's schema. */
+export interface AnsweredOperation<Answer> {
+  readonly address: OperationAddress;
+  /** The part of Orca's answer the caller reads. */
+  readonly answer: z.ZodType<Answer>;
+}
+
+/** Which call an execution belongs to. */
+export interface ExecutionScope<Answer> {
+  readonly target: TargetName;
+  readonly operation: AnsweredOperation<Answer>;
+}
+
+/**
+ * Turns the gate's execution of one call into an outcome: the gate's denial, the backend's
+ * failure, or the answer read with the operation's schema.
+ *
+ * @param execution - What the gate did with the call.
+ * @param scope - The target and the operation the call was for.
+ * @returns The outcome; an answer the schema does not read, or one cut short, is `unexpected_answer`.
+ */
+export function toGatedOutcome<Answer>(
   execution: PolicyExecution,
-  request: GatedRequest<Answer>,
+  scope: ExecutionScope<Answer>,
 ): GatedOutcome<Answer> {
-  const target = request.target.name;
+  const { target, operation } = scope;
   if (execution.status === "denied") {
     const { reason, message } = execution.decision;
-    return { status: "denied", target, operation: request.operation.address, reason, message };
+    return { status: "denied", target, operation: operation.address, reason, message };
   }
   if (execution.status === "failed") {
     return { status: "failed", target, failure: fromBackendError(execution.error) };
   }
-  return readAnswer(execution.result, request);
+  return readAnswer(execution.result, scope);
 }
 
 /** Validates a successful result against the operation's answer schema. */
 function readAnswer<Answer>(
   result: BackendResult,
-  request: GatedRequest<Answer>,
+  scope: ExecutionScope<Answer>,
 ): GatedOutcome<Answer> {
-  const target = request.target.name;
-  const operation = request.operation.address;
+  const { target } = scope;
+  const operation = scope.operation.address;
   if (result.meta.truncated) {
     const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;
     return { status: "failed", target, failure: unexpectedAnswer(operation, message) };
   }
-  const parsed = request.operation.answer.safeParse(result.data);
+  const parsed = scope.operation.answer.safeParse(result.data);
   if (!parsed.success) {
     const message = `Orca answered ${formatOperationAddress(operation)} in a form this server does not read; the target's Orca may be a different version from the one this server was built for.`;
     return { status: "failed", target, failure: unexpectedAnswer(operation, message) };

@@ -11,6 +11,36 @@ import { CLASSIFICATION_TABLE, type ClassificationEntry } from "./classification
 
 const catalog = getRpcCatalog();
 
+/** The runtime-method rows whose argument rule was reviewed, parameter by parameter. */
+const REVIEWED_PARAMETER_RULES = ["rpc:agentSession.respondToQuestion"];
+
+/** A reason names an Orca source file. */
+const NAMES_ORCA_SOURCE = /[A-Za-z0-9_-]+\.ts\b/;
+
+/** A JSON Schema node, as far as these tests read one. */
+interface SchemaNode {
+  readonly type?: string;
+  readonly properties?: Readonly<Record<string, SchemaNode>>;
+  readonly items?: SchemaNode;
+}
+
+/**
+ * Every leaf path a JSON Schema declares, in the form argument rules write them: property names
+ * joined by `.`, with `[]` for a list's elements.
+ */
+function leafPaths(schema: unknown, prefix = ""): string[] {
+  const node = schema as SchemaNode;
+  if (node.type === "object" && node.properties !== undefined) {
+    return Object.entries(node.properties).flatMap(([key, child]) =>
+      leafPaths(child, prefix === "" ? key : `${prefix}.${key}`),
+    );
+  }
+  if (node.type === "array" && node.items !== undefined) {
+    return leafPaths(node.items, `${prefix}[]`);
+  }
+  return [prefix];
+}
+
 /** One runtime-method row with the method it classifies. */
 interface ClassifiedMethod {
   readonly row: ClassificationEntry;
@@ -60,9 +90,53 @@ describe("runtime-method rows", () => {
     expect(lenient).toEqual([]);
   });
 
-  it("carry no argument rule: each is classed at the strictest its parameters allow", () => {
-    // The gate passes no runtime-method arguments to the classifier, so a rule would never apply.
-    expect(operationsWhere(({ row }) => row.argumentRule !== undefined)).toEqual([]);
+  it("carry an argument rule only where one was reviewed; every other is classed at the strictest its parameters allow", () => {
+    expect(operationsWhere(({ row }) => row.argumentRule !== undefined)).toEqual(
+      REVIEWED_PARAMETER_RULES,
+    );
+  });
+
+  it("decide a reviewed rule by parameter paths, never by flags", () => {
+    const wrong = operationsWhere(({ row }) => {
+      const rule = row.argumentRule;
+      const hasFlags = (rule?.plainFlags.length ?? 0) + (rule?.otherFlags.length ?? 0) > 0;
+      return rule !== undefined && (hasFlags || rule.parameters === undefined);
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("sort every parameter path of the method at the pin into plain or not, once each", () => {
+    const mismatched = operationsWhere(({ row, method }) => {
+      const parameters = row.argumentRule?.parameters;
+      if (parameters === undefined) {
+        return false;
+      }
+      const listed = [...parameters.plainPaths, ...parameters.otherPaths].map(({ path }) => path);
+      const declared = method?.params.kind === "schema" ? leafPaths(method.params.jsonSchema) : [];
+      return (
+        listed.length !== new Set(listed).size ||
+        [...listed].sort().join() !== declared.sort().join()
+      );
+    });
+
+    expect(mismatched).toEqual([]);
+  });
+
+  it("give every parameter path a one-line reason that names the Orca source", () => {
+    const paths = CLASSIFIED.flatMap(({ row }) => {
+      const parameters = row.argumentRule?.parameters;
+      const all = [...(parameters?.plainPaths ?? []), ...(parameters?.otherPaths ?? [])];
+      return all.map((parameter) => ({ operation: row.operation, ...parameter }));
+    });
+
+    const unexplained = paths.filter(
+      ({ reason }) =>
+        reason.trim() === "" || reason.includes("\n") || !NAMES_ORCA_SOURCE.test(reason),
+    );
+
+    expect(paths.length).toBeGreaterThan(0);
+    expect(unexplained.map(({ operation, path }) => `${operation} ${path}`)).toEqual([]);
   });
 
   it("say, for a stream, whether subscribing changes the runtime", () => {
