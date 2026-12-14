@@ -6,6 +6,7 @@ import {
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_UNCLASSIFIED_REFUSED_NAMES,
   type SelectorValueRule,
 } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
@@ -17,6 +18,7 @@ import {
 } from "../_shared/rpc-parameters/reach-row.js";
 import type { BackendHandling } from "../backend-handling.js";
 import type { RpcMethodEntry } from "../catalog-entry.js";
+import { getClassificationLookup } from "../classification-lookup.js";
 import { formatOperationAddress } from "../operation.js";
 import {
   CHECKED_IN_SOURCES,
@@ -34,6 +36,13 @@ const EVERY_METHOD_REFUSALS: readonly string[] = [
   "a parameter named like a caller identity, at any depth (`callerX`, `senderPaneKey`, `terminalPaneKey`, `botToken`, `launchToken`, `…compatibilityEvidence`)",
   "a `runtime:<id>` value under any key named like a host or connection, at any depth: it names another Orca runtime",
 ];
+
+/**
+ * What the gate also refuses on a method with no class (`findUnclassifiedNames` in
+ * `src/policy/engine/rpc-check.ts`), which has no reach rows to say where a parameter reaches.
+ */
+const UNCLASSIFIED_REFUSAL =
+  "while the method has no class: a parameter at any depth named for another machine, runtime, environment, address or pairing (`environmentId`, `hostId`, `…RuntimeId`, `…Url`, `address`, `on`, …) or for a caller (`callerX`, `…PaneKey`, `from`, `terminalHandle`)";
 
 /** Why a streaming method is refused: the gate and the backend serve single answers only. */
 const STREAMING_REFUSAL = "every call: it streams, and this server answers single calls only";
@@ -76,11 +85,28 @@ export function describeMethodHandling(method: RpcMethodEntry): BackendHandling 
   return {
     alwaysRefused: whole.length > 0,
     refusedOnPairedTargets: false,
-    refusedArguments: [...whole, ...refusedParameters, ...EVERY_METHOD_REFUSALS],
+    refusedArguments: [
+      ...whole,
+      ...refusedParameters,
+      ...EVERY_METHOD_REFUSALS,
+      ...unclassifiedRefusalsOf(method.name),
+    ],
     addedFlags: RPC_BACKEND_SET_PARAMETERS.filter((row) => row.method === method.name).map(
       (row) => `\`${row.parameter}\` = ${JSON.stringify(row.value)}: ${row.reason}`,
     ),
   };
+}
+
+/** The refusals that apply while a method has no class, including the names listed for it. */
+function unclassifiedRefusalsOf(name: string): string[] {
+  if (getClassificationLookup().lookup({ surface: "rpc", name }) !== undefined) {
+    return [];
+  }
+  const listed = (RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? []).map(
+    (parameter) =>
+      `\`${parameter}\` at any depth, while the method has no class: its handler reads it as a caller or another runtime`,
+  );
+  return [UNCLASSIFIED_REFUSAL, ...listed];
 }
 
 /** The first word of a note on a parameter the server refuses. */

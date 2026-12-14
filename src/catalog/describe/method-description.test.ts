@@ -89,6 +89,16 @@ describe("a runtime method's handling", () => {
     expect(handling?.refusedArguments[0]).toBe(`every call: ${RPC_REFUSED_METHODS[name]}`);
   });
 
+  it("says what is refused while a method has no class, with the names listed for it", () => {
+    const pending = describeMethod("connector.reply")?.backend.refusedArguments.join(" ");
+    const classified = describeMethod("git.diff")?.backend.refusedArguments.join(" ");
+
+    expect(pending).toMatch(/while the method has no class: a parameter at any depth named/);
+    expect(pending).toMatch(/`paneKey` at any depth, while the method has no class/);
+    expect(pending).toMatch(/`sessionId` at any depth/);
+    expect(classified).not.toMatch(/has no class/);
+  });
+
   it("names the refused and server-set parameters of one method", () => {
     const handling = describeMethod("orchestration.send")?.backend;
 

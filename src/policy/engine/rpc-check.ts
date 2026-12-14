@@ -11,11 +11,15 @@ import {
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
+  RPC_UNCLASSIFIED_NAME_EXCEPTIONS,
+  RPC_UNCLASSIFIED_NAME_PATTERNS,
+  RPC_UNCLASSIFIED_REFUSED_NAMES,
   type SelectorValueRule,
 } from "../../catalog/_shared/rpc-backend-handling.js";
 import { getRpcCatalog, type RpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
 import type { RpcMethodEntry, RpcParams } from "../../catalog/catalog-entry.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { isCredentialKey } from "../../redaction.js";
 import type { ArgumentCheck, ArgumentCheckRequest } from "./argument-check.js";
 import {
@@ -45,7 +49,8 @@ const RUNTIME_HOST_ID = /^\s*runtime:/i;
  * Checks one `rpc:` call before the tier matrix decides it, and returns its refusal sentences
  * joined into one detail. Over HTTP a method the pinned catalog lacks is refused in every tier;
  * over stdio it is left to the matrix (unclassified, so `full` only), with the name backstops still
- * applied to its parameters.
+ * applied to its parameters. A method with no class also has every parameter refused, at any depth,
+ * whose name points at another machine or claims a caller ({@link findUnclassifiedNames}).
  *
  * @param request - Transport, operation and, when known, the arguments.
  * @param describe - Joins refusal sentences into one detail.
@@ -68,7 +73,10 @@ export function checkRpcCall(
     return { refusal: { reason: "streaming_method" }, opensLocalPath: false };
   }
   const args: RpcArgs | undefined = request.args?.kind === "rpc" ? request.args : undefined;
-  const sentences = findRpcRefusals(request.operation.name, method, args);
+  const sentences = [
+    ...findRpcRefusals(request.operation.name, method, args),
+    ...(isClassifiedCall(request) ? [] : findUnclassifiedNames(request.operation.name, args)),
+  ];
   if (sentences.length === 0) {
     return ACCEPTED;
   }
@@ -76,6 +84,55 @@ export function checkRpcCall(
     refusal: { reason: "arguments_refused", detail: describe(sentences) },
     opensLocalPath: false,
   };
+}
+
+/** Whether the call's method has a class: as the gate's lookup says, else the checked-in table. */
+function isClassifiedCall(request: ArgumentCheckRequest): boolean {
+  return request.isClassified ?? getClassificationLookup().lookup(request.operation) !== undefined;
+}
+
+/**
+ * The parameters refused on a method with no class: every key, at any depth, whose name one of
+ * `RPC_UNCLASSIFIED_NAME_PATTERNS` matches or `RPC_UNCLASSIFIED_REFUSED_NAMES` lists for it, less
+ * the reviewed exceptions and the keys the caller-identity backstop already refuses. Parameters
+ * that are not one object, or nest too deep, or a method refused outright, are refused by
+ * {@link findRpcRefusals} already and add nothing here.
+ *
+ * @param name - The method name.
+ * @param args - The call's arguments, when known.
+ * @returns One sentence per refused name.
+ */
+export function findUnclassifiedNames(name: string, args: RpcArgs | undefined): string[] {
+  const params = args?.params;
+  if (
+    !isJsonObject(params) ||
+    nestsDeeperThan(params) ||
+    Object.hasOwn(RPC_REFUSED_METHODS, name)
+  ) {
+    return [];
+  }
+  const listed = RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? [];
+  const refused = keysIn(params)
+    .map((key) => key.name)
+    .filter((key) => listed.includes(key) || isUnclassifiedRefusedName(name, key))
+    .filter((key) => !isRefusedIdentityKey(key));
+  return [...new Set(refused)].map(
+    (key) =>
+      `\`${key}\` is refused while ${name} has no class: its name points at another machine or claims a caller.`,
+  );
+}
+
+/** Whether a pattern refuses a key on an unclassified method, and no reviewed exception keeps it. */
+function isUnclassifiedRefusedName(method: string, key: string): boolean {
+  return (
+    RPC_UNCLASSIFIED_NAME_PATTERNS.some((pattern) => pattern.test(key)) &&
+    !Object.hasOwn(RPC_UNCLASSIFIED_NAME_EXCEPTIONS, `${method} ${key}`)
+  );
+}
+
+/** Whether the caller-identity backstop refuses a key on every method. */
+function isRefusedIdentityKey(key: string): boolean {
+  return RPC_IDENTITY_NAME_PATTERN.test(key) && !Object.hasOwn(RPC_IDENTITY_NAME_EXCEPTIONS, key);
 }
 
 /**
@@ -200,10 +257,7 @@ function findIdentityKeys(params: Record<string, unknown>): string[] {
   const names = new Set(
     keysIn(params)
       .map((key) => key.name)
-      .filter(
-        (key) =>
-          RPC_IDENTITY_NAME_PATTERN.test(key) && !Object.hasOwn(RPC_IDENTITY_NAME_EXCEPTIONS, key),
-      ),
+      .filter(isRefusedIdentityKey),
   );
   return [...names].map(
     (key) =>

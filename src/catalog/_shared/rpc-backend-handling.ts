@@ -391,14 +391,80 @@ export const RPC_REFUSED_PARAMETERS: readonly RefusedParameter[] = [
 export const RPC_IDENTITY_NAME_PATTERN =
   /^caller[A-Z]|^(?:sender|terminal)PaneKey$|^botToken$|^launchToken$|compatibilityEvidence$/;
 
+/** Where Orca's runtime-method handlers live at the pinned commit. */
+const RPC_METHODS_DIRECTORY = "src/main/runtime/rpc/methods";
+
+/**
+ * Parameter names that point at a machine: another runtime, host, environment, server, device,
+ * address or URL. The first of three patterns that the reach table's tripwire
+ * (`CANDIDATE_NAMES` in `rpc-parameters/parameter-reach.test.ts`) and the check of unclassified
+ * methods share, so the two never drift apart.
+ */
+export const RPC_MACHINE_NAME_PATTERN =
+  /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i;
+
+/** Parameter names that point at another runtime, an environment, an address or a pairing. */
+export const RPC_REMOTE_NAME_PATTERN =
+  /^([a-z]*RuntimeId|[a-z]*HostRuntime|[a-z]*HostKey|environment|address|remote|[a-z]*Pairing)$/i;
+
+/** Parameter names that claim a caller: its pane, tab, terminal or sender. */
+export const RPC_CALLER_NAME_PATTERN =
+  /^(caller[A-Z][a-zA-Z]*|[a-z]*PaneKey|fromTabId|splitFromTabId|from|terminalHandle)$/;
+
+/**
+ * The names refused at any depth of a method that has no class (pending review, or missing from
+ * the catalog over stdio): such a method has no reach rows, so nothing else shows where a
+ * parameter of that name reaches.
+ */
+export const RPC_UNCLASSIFIED_NAME_PATTERNS: readonly RegExp[] = [
+  RPC_MACHINE_NAME_PATTERN,
+  RPC_REMOTE_NAME_PATTERN,
+  RPC_CALLER_NAME_PATTERN,
+];
+
+/**
+ * Names the patterns above match on an unclassified method that, read in the handler, reach no
+ * other machine and claim no caller: `method name`, then why and the Orca source. None at the pinned
+ * commit: `callerLoopbackPort` (bots.tools.signIn.start, mcpServers.signIn.start) points a sign-in
+ * redirect at a loopback port the caller picks, which suits only a caller on the browser's own
+ * machine, so it stays refused.
+ */
+export const RPC_UNCLASSIFIED_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {};
+
+/**
+ * Names refused, at any depth, on unclassified methods whose handlers read a name the patterns
+ * miss as a caller identity or another runtime, by method, with the Orca source.
+ */
+export const RPC_UNCLASSIFIED_REFUSED_NAMES: Readonly<
+  Record<string, { readonly names: readonly string[]; readonly source: string }>
+> = {
+  // The replying chat: `paneKey`, or the pane of `sessionId`, checked against the caller's session.
+  "connector.reply": {
+    names: ["paneKey", "sessionId"],
+    source: `${RPC_METHODS_DIRECTORY}/connectors/connector.ts:52,75`,
+  },
+  // Wakes the reply place of the caller's own session, checked against the caller.
+  "connector.wakeReplyPlace": {
+    names: ["sessionId"],
+    source: `${RPC_METHODS_DIRECTORY}/connectors/connector.ts:139`,
+  },
+  // Sends the owner's answer to a card into that chat session, in the owner's name.
+  "bots.offer.answer": {
+    names: ["sessionId"],
+    source: `${RPC_METHODS_DIRECTORY}/bots-offer-answer.ts:51`,
+  },
+  // A file view's runtime environment, and the pane a layout command acts as.
+  "layout.apply": {
+    names: ["runtimeEnvironmentId", "paneKey"],
+    source: `${RPC_METHODS_DIRECTORY}/workspace-layout/workspace-layout.ts:139`,
+  },
+};
+
 /** Names the identity pattern matches that, reviewed, do not claim an identity. */
 export const RPC_IDENTITY_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
   callerLoopbackPort:
     "a loopback port for a sign-in redirect (bots.tools.signIn.start, mcpServers.signIn.start), not who the caller is",
 };
-
-/** Where Orca's runtime-method handlers live at the pinned commit. */
-const RPC_METHODS_DIRECTORY = "src/main/runtime/rpc/methods";
 
 /** Why a method that hands out pairing material is refused. */
 const RETURNS_PAIRING_MATERIAL = "returns pairing material; pair with the operator command";

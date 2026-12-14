@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { RPC_REFUSED_METHODS } from "../../catalog/_shared/rpc-backend-handling.js";
+import {
+  RPC_REFUSED_METHODS,
+  RPC_UNCLASSIFIED_NAME_EXCEPTIONS,
+  RPC_UNCLASSIFIED_NAME_PATTERNS,
+  RPC_UNCLASSIFIED_REFUSED_NAMES,
+} from "../../catalog/_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { PENDING_RPC_METHODS } from "../../catalog/_shared/rpc-pending.js";
 import type { RpcParams } from "../../catalog/catalog-entry.js";
@@ -12,9 +17,11 @@ import {
   declaredParameterNames,
   findCallSecrets,
   findRpcRefusals,
+  findUnclassifiedNames,
   MIN_CALL_SECRET_LENGTH,
   maskCallSecrets,
 } from "./rpc-check.js";
+import { MAX_RPC_PARAMS_DEPTH } from "./rpc-parameter-walk.js";
 
 /** A value the refusal sentences must never repeat. */
 const SENTINEL = "runtime:sentinel-value-7f3a";
@@ -245,6 +252,174 @@ describe("findRpcRefusals: refused values", () => {
     expect(refusals("worktree.create", { repo: "r", parentWorktree: "id:parent" })).toEqual([]);
   });
 });
+
+describe("findUnclassifiedNames", () => {
+  it("refuses, at any depth, a name for another machine or a caller, once each", () => {
+    const params = {
+      remoteBots: [{ environmentId: SENTINEL }, { environmentId: SENTINEL }],
+      layout: { nested: { address: SENTINEL, terminalHandle: SENTINEL } },
+      name: "kept",
+    };
+
+    const sentences = findUnclassifiedNames("bots.groups.create", { kind: "rpc", params });
+
+    expect(sentences).toEqual([
+      "`environmentId` is refused while bots.groups.create has no class: its name points at another machine or claims a caller.",
+      "`address` is refused while bots.groups.create has no class: its name points at another machine or claims a caller.",
+      "`terminalHandle` is refused while bots.groups.create has no class: its name points at another machine or claims a caller.",
+    ]);
+    expect(sentences.join(" ")).not.toContain(SENTINEL);
+  });
+
+  it("refuses the names a method's handler reads as a caller, which the patterns miss", () => {
+    const params = { paneKey: SENTINEL, text: "hello" };
+
+    expect(findUnclassifiedNames("connector.reply", { kind: "rpc", params })).toHaveLength(1);
+    expect(findUnclassifiedNames("connector.act", { kind: "rpc", params })).toEqual([]);
+  });
+
+  it("leaves to the other checks a key the identity backstop refuses, and bad shapes", () => {
+    expect(findUnclassifiedNames("x.y", { kind: "rpc", params: { callerPaneKey: "p" } })).toEqual(
+      [],
+    );
+    expect(findUnclassifiedNames("x.y", { kind: "rpc", params: notAnObject() })).toEqual([]);
+    expect(findUnclassifiedNames("x.y", { kind: "rpc" })).toEqual([]);
+    expect(findUnclassifiedNames("x.y", undefined)).toEqual([]);
+    expect(
+      findUnclassifiedNames("plugins.panelAction", { kind: "rpc", params: { host: "h" } }),
+    ).toEqual([]);
+    expect(findUnclassifiedNames("x.y", { kind: "rpc", params: deeperThanChecked() })).toEqual([]);
+  });
+
+  it("applies to a method without a class only, as the request or the checked-in table says", () => {
+    const params = { remoteBots: [{ environmentId: "e" }] };
+    const request = {
+      mode: "stdio" as const,
+      target: createLocalTarget(),
+      operation: parseOperationAddress("rpc:bots.groups.create"),
+      args: { kind: "rpc" as const, params },
+    };
+
+    expect(checkRpcCall(request, joinRefusalSentences).refusal?.reason).toBe("arguments_refused");
+    expect(checkRpcCall({ ...request, isClassified: true }, joinRefusalSentences)).toEqual({
+      opensLocalPath: false,
+    });
+    expect(
+      check("git.diff", { worktree: "w", nested: { host: "h" } }).refusal?.detail,
+    ).not.toContain("has no class");
+  });
+});
+
+describe("every pending method's parameters, walked through its schema", () => {
+  it("refuses each name the shared patterns flag, unless a reviewed exception keeps it", () => {
+    const flagged = PENDING_RPC_METHODS.flatMap((method) =>
+      schemaPathsOf(method)
+        .filter((path) => isFlaggedLeaf(method, leafOf(path)))
+        .map((path) => ({ method, path })),
+    );
+
+    const missed = flagged.filter(({ method, path }) => !isRefusedAt(method, path));
+
+    expect(flagged.length).toBeGreaterThan(Object.keys(RPC_UNCLASSIFIED_REFUSED_NAMES).length);
+    expect(missed.map(({ method, path }) => `${method} ${path}`)).toEqual([]);
+  });
+
+  it("lists explicit names and exceptions only for pending methods the catalog has", () => {
+    const named = [
+      ...Object.keys(RPC_UNCLASSIFIED_REFUSED_NAMES),
+      ...Object.keys(RPC_UNCLASSIFIED_NAME_EXCEPTIONS).map((key) => key.split(" ")[0] ?? key),
+    ];
+
+    expect(named.filter((method) => !PENDING_RPC_METHODS.includes(method))).toEqual([]);
+  });
+});
+
+/**
+ * Whether a call with one value at a path is refused for it: the name is refused, or the whole
+ * method is (it streams, or it is refused outright).
+ */
+function isRefusedAt(method: string, path: string): boolean {
+  const refusal = check(method, paramsAt(path)).refusal;
+  if (refusal === undefined) {
+    return false;
+  }
+  const isWholeMethod =
+    refusal.reason !== "arguments_refused" || Object.hasOwn(RPC_REFUSED_METHODS, method);
+  return isWholeMethod || (refusal.detail ?? "").includes(`\`${leafOf(path)}\` is refused`);
+}
+
+/** Whether a leaf name is refused on an unclassified method: by pattern or listed, not excepted. */
+function isFlaggedLeaf(method: string, leaf: string): boolean {
+  const listed = RPC_UNCLASSIFIED_REFUSED_NAMES[method]?.names.includes(leaf) === true;
+  const matched = RPC_UNCLASSIFIED_NAME_PATTERNS.some((pattern) => pattern.test(leaf));
+  return (
+    listed || (matched && !Object.hasOwn(RPC_UNCLASSIFIED_NAME_EXCEPTIONS, `${method} ${leaf}`))
+  );
+}
+
+/** Every property path a method's schema declares, with `[]` for list items and `{}` for maps. */
+function schemaPathsOf(method: string): string[] {
+  const params = getRpcCatalog().findMethod(method)?.params;
+  return params?.kind === "schema" ? [...new Set(pathsUnder(params.jsonSchema, ""))] : [];
+}
+
+/** The property paths under one schema. */
+function pathsUnder(schema: unknown, prefix: string): string[] {
+  if (typeof schema !== "object" || schema === null) {
+    return [];
+  }
+  const record = schema as Record<string, unknown>;
+  const named = Object.entries((record.properties ?? {}) as Record<string, unknown>).flatMap(
+    ([name, child]) => {
+      const path = prefix === "" ? name : `${prefix}.${name}`;
+      return [path, ...pathsUnder(child, path)];
+    },
+  );
+  const branches = [record.anyOf, record.oneOf, record.allOf]
+    .flatMap((list) => (Array.isArray(list) ? list : []))
+    .flatMap((branch) => pathsUnder(branch, prefix));
+  const items = record.items === undefined ? [] : pathsUnder(record.items, `${prefix}[]`);
+  const map = record.additionalProperties;
+  const values = typeof map === "object" && map !== null ? pathsUnder(map, `${prefix}{}`) : [];
+  return [...named, ...branches, ...items, ...values];
+}
+
+/** A path's last name, without `[]` or `{}`. */
+function leafOf(path: string): string {
+  return (path.split(".").at(-1) ?? path).replaceAll("[]", "").replaceAll("{}", "");
+}
+
+/** Parameters with one string at a path: lists of one item, and maps of one key. */
+function paramsAt(path: string): Record<string, unknown> {
+  const [head = "", ...rest] = path.split(".");
+  const name = head.replaceAll("[]", "").replaceAll("{}", "");
+  const inner = rest.length === 0 ? "x" : paramsAt(rest.join("."));
+  return { [name]: wrapIn(head.slice(name.length), inner) };
+}
+
+/** Wraps a value in the lists (`[]`) and maps (`{}`) a path segment's suffix names, innermost last. */
+function wrapIn(suffix: string, value: unknown): unknown {
+  if (suffix === "") {
+    return value;
+  }
+  const outer = suffix.slice(0, 2);
+  const wrapped = wrapIn(suffix.slice(2), value);
+  return outer === "[]" ? [wrapped] : { key: wrapped };
+}
+
+/** A list where one object of parameters belongs, past the type that refuses it. */
+function notAnObject(): Record<string, unknown> {
+  return [] as unknown as Record<string, unknown>;
+}
+
+/** Parameters one level deeper than the gate checks. */
+function deeperThanChecked(): Record<string, unknown> {
+  let value: unknown = "x";
+  for (let level = 0; level <= MAX_RPC_PARAMS_DEPTH; level += 1) {
+    value = { a: value };
+  }
+  return value as Record<string, unknown>;
+}
 
 describe("maskCallSecrets", () => {
   it("replaces secret rows and credential-named keys where they sit, and keeps equal values elsewhere", () => {

@@ -2,7 +2,11 @@ import type { BackendArgs } from "../../backend/request.js";
 import { type CallArguments, classifyCall } from "../../catalog/arguments/call-class.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { type CliCatalog, getCliCatalog } from "../../catalog/cli-catalog.js";
-import { formatOperationAddress, type OperationClass } from "../../catalog/operation.js";
+import {
+  formatOperationAddress,
+  type OperationAddress,
+  type OperationClass,
+} from "../../catalog/operation.js";
 import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
 import type { PolicyDecision, PolicyDenialReason, PolicyDenied, PolicyRequest } from "../gate.js";
 import { capTier } from "../tier.js";
@@ -102,7 +106,10 @@ export async function authorize(
   dependencies: AuthorizeDependencies,
 ): Promise<PolicyDecision> {
   const catalog = dependencies.catalog ?? getCliCatalog();
-  const check = checkCallArguments(request, catalog);
+  const check = checkCallArguments(
+    { ...request, isClassified: isClassifiedMethod(request.operation, dependencies.lookup) },
+    catalog,
+  );
   const operationClass = classOfCall(request, { ...dependencies, catalog }, check);
   const context: DecisionContext = {
     tier: capTier(request.auth.tier, dependencies.config.serverTier),
@@ -121,6 +128,17 @@ export async function authorize(
     return confirmWithHuman(request, context);
   }
   return decideByRule(rule, context);
+}
+
+/**
+ * For a runtime method, whether the lookup gives it a class: a method with none has more parameter
+ * names refused. Undefined for a CLI command, whose check does not ask.
+ */
+function isClassifiedMethod(
+  operation: OperationAddress,
+  lookup: ClassificationLookup,
+): boolean | undefined {
+  return operation.surface === "rpc" ? lookup.lookup(operation) !== undefined : undefined;
 }
 
 /** The class of the call: by operation and argument rule, raised when it opens a local path. */

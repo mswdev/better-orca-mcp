@@ -38,6 +38,11 @@ export interface ArgumentCheck {
 export type ArgumentCheckRequest = Pick<PolicyRequest, "mode" | "target" | "operation"> & {
   /** The call's arguments; without them only the command itself is checked. */
   readonly args?: BackendArgs;
+  /**
+   * Whether the gate's classification lookup gives the operation a class. An `rpc:` method with
+   * none has more parameter names refused. When left out, the checked-in table decides.
+   */
+  readonly isClassified?: boolean;
 };
 
 /**

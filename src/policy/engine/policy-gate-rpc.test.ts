@@ -40,6 +40,19 @@ function buildGate(answer: () => unknown = () => ({ ok: true }), deny?: readonly
   return { gate, backend, audit };
 }
 
+/** What a gate is built from besides its lookup: the full tier, the backend and an audit sink. */
+function gateDependencies(backend: FakeBackend) {
+  return {
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: "full",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    }),
+    router: backend,
+    audit: new RecordingAuditSink(),
+  };
+}
+
 /** One `rpc:` call. */
 function rpcCall(
   method: string,
@@ -104,6 +117,11 @@ const REFUSALS: readonly Refusal[] = [
     call: rpcCall("orchestration.send", { subject: "s", on: "srv" }),
     reason: "arguments_refused",
   },
+  {
+    name: "another environment, nested in a method with no class",
+    call: rpcCall("bots.groups.create", { remoteBots: [{ environmentId: SENTINEL }] }),
+    reason: "arguments_refused",
+  },
   ...TIERS.flatMap((tier) =>
     MODES.map((mode) => ({
       name: `a method that ends a subscription, at ${tier} over ${mode}`,
@@ -137,6 +155,28 @@ describe("AuditedPolicyGate: rpc: refusals", () => {
       expect(audit.events.map((event) => event.kind)).toEqual(["decision"]);
     },
   );
+});
+
+describe("AuditedPolicyGate: rpc: a method's class, as the gate's lookup gives it", () => {
+  it("decides whether a nested parameter named for another machine is refused", async () => {
+    const real = getClassificationLookup();
+    const { gate, backend } = buildGate();
+    const classing = new AuditedPolicyGate({
+      ...gateDependencies(backend),
+      lookup: {
+        lookup: (address) =>
+          address.name === "bots.groups.create" ? "write" : real.lookup(address),
+        argumentRule: (address) => real.argumentRule(address),
+      },
+    });
+    const call = rpcCall("bots.groups.create", { remoteBots: [{ environmentId: "e" }] });
+
+    const unclassified = await gate.execute(call);
+    const classified = await classing.execute(call);
+
+    expect(unclassified).toMatchObject({ status: "denied" });
+    expect(classified).toMatchObject({ status: "succeeded" });
+  });
 });
 
 describe("AuditedPolicyGate: rpc: audit records", () => {

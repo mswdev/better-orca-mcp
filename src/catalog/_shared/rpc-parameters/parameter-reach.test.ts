@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { CLASSIFICATION_TABLE } from "../../classification-table.js";
 import type { OperationClass } from "../../operation.js";
+import {
+  RPC_CALLER_NAME_PATTERN,
+  RPC_MACHINE_NAME_PATTERN,
+  RPC_REMOTE_NAME_PATTERN,
+} from "../rpc-backend-handling.js";
 import { getRpcCatalog } from "../rpc-catalog.js";
 import { COMMON_SELECTORS, findParameterReach, RPC_PARAMETER_REACH } from "./parameter-reach.js";
 import { PATH_SCOPES, type RpcParameterReach } from "./reach-row.js";
@@ -30,10 +35,10 @@ const REASONS: ReadonlyMap<string, string> = new Map(
  * paths anything named for a file name or a home folder.
  */
 const CANDIDATE_NAMES = [
-  /^(on|onClient|connectionId|executionHostId|hostId|repoHostId|sourceHostId|targetId|environmentId|serverId|computer|deviceId|includeRemote|allComputers|remoteUrl|remoteName|remotePath|remoteRuntime|host|distro|wslDistro|[a-z]*HostId|[a-z]*Url|[a-z]*Uri|endpoint|[a-z]*BaseUrl)$/i,
-  /^([a-z]*RuntimeId|[a-z]*HostRuntime|[a-z]*HostKey|environment|address|remote|[a-z]*Pairing)$/i,
+  RPC_MACHINE_NAME_PATTERN,
+  RPC_REMOTE_NAME_PATTERN,
   /(path|paths|dir|directory|file|files|folder|root|roots|cwd|destination|filename|home)$/i,
-  /^(caller[A-Z][a-zA-Z]*|[a-z]*PaneKey|fromTabId|splitFromTabId|from|terminalHandle)$/,
+  RPC_CALLER_NAME_PATTERN,
   /(token|tokens|secret|secrets|password|apikey|credential|credentials|literalvalue|pairingcode|privatekey|passphrase|cookie|cookies|env|auth|authorization|headers|^key|^code)$/i,
   /(command|commands|cmd|cmdoverrides|commandoverride|script|scripts|hook|hooks|args|argv)$/i,
 ];
