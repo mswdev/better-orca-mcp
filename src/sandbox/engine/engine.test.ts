@@ -12,6 +12,7 @@ import {
   MAX_ARGUMENT_BYTES,
   MAX_CONCURRENT_SCRIPTS,
   MAX_HOST_CALLS,
+  MAX_HOST_CALLS_IN_FLIGHT,
   MAX_HOST_VALUE_BYTES,
   MAX_OUTPUT_BYTES,
   MAX_RESULT_BYTES,
@@ -221,6 +222,53 @@ describe("SandboxEngine: a script and its record", () => {
   );
 
   it(
+    "runs at most the in-flight limit of calls at once; the rest wait their turn and all finish in order",
+    async () => {
+      let inFlight = 0;
+      let mostInFlight = 0;
+      const host = new FakeSandboxHost(async (call) => {
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight -= 1;
+        return succeed((call.request as { operation: string }).operation);
+      });
+      const script = `const names = Array.from({ length: 12 }, (_, index) => "cli:op " + index);
+        return await Promise.all(names.map((name) => orca.describe(name)));`;
+
+      const result = await engine.run(script, host);
+
+      expect(mostInFlight).toBe(MAX_HOST_CALLS_IN_FLIGHT);
+      expect(result.outcome).toEqual({
+        status: "completed",
+        result: Array.from({ length: 12 }, (_, index) => `cli:op ${index}`),
+      });
+      expect(result.calls.map((call) => call.status)).toEqual(Array(12).fill("succeeded"));
+    },
+    WORKER_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "at the deadline, calls in flight are running and calls waiting behind them are refused",
+    async () => {
+      const script = "for (let i = 0; i < 10; i++) orca.targets(); await new Promise(() => {});";
+
+      const result = await engineWith({ wallTimeMs: SHORT_WALL_TIME_MS }).run(
+        script,
+        new FakeSandboxHost(NEVER),
+      );
+
+      expect(result.outcome).toEqual(failure("deadline"));
+      expect(result.calls.map((call) => call.error?.code ?? call.status)).toEqual([
+        ...Array(MAX_HOST_CALLS_IN_FLIGHT).fill("running"),
+        "script_stopped",
+        "script_stopped",
+      ]);
+    },
+    WORKER_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "aborts the host's calls when the script ends",
     async () => {
       const signals: AbortSignal[] = [];
@@ -368,7 +416,7 @@ describe("SandboxEngine: limits, each hit", () => {
   );
 
   it(
-    "host calls: a loop that does not await records at most one call past the limit",
+    "host calls: a loop that does not await records one call past the limit, and runs only the calls in flight",
     async () => {
       const host = new FakeSandboxHost(NEVER);
 
@@ -377,8 +425,15 @@ describe("SandboxEngine: limits, each hit", () => {
         host,
       );
 
-      expect(result.calls.length).toBeLessThanOrEqual(MAX_HOST_CALLS + 1);
-      expect(host.calls).toHaveLength(MAX_HOST_CALLS);
+      const statuses = result.calls.map((call) => call.error?.code ?? call.status);
+      const waited = MAX_HOST_CALLS - MAX_HOST_CALLS_IN_FLIGHT;
+      expect(result.outcome).toEqual(failure("host_call_limit"));
+      expect(host.calls).toHaveLength(MAX_HOST_CALLS_IN_FLIGHT);
+      expect(statuses).toEqual([
+        ...Array(MAX_HOST_CALLS_IN_FLIGHT).fill("running"),
+        ...Array(waited).fill("script_stopped"),
+        "host_call_limit",
+      ]);
     },
     WORKER_TEST_TIMEOUT_MS,
   );

@@ -380,3 +380,83 @@ describe("runScript: stopping", () => {
     expect(worker.isTerminated).toBe(true);
   });
 });
+
+describe("runScript: calls in flight", () => {
+  it("runs at most the limit at once; the rest wait their turn, in the order asked", async () => {
+    const answers: ((value: HostAnswer) => void)[] = [];
+    const respond = () => new Promise<HostAnswer>((resolve) => answers.push(resolve));
+    const { result, worker, host } = startRun({ respond, limits: { hostCallsInFlight: 2 } });
+
+    for (let sequence = 1; sequence <= 4; sequence += 1) {
+      worker.send(call(sequence));
+    }
+    await vi.waitFor(() => expect(host.calls).toHaveLength(2));
+    answers[1]?.(succeed("second"));
+    await vi.waitFor(() => expect(host.calls).toHaveLength(3));
+    answers[0]?.(succeed("first"));
+    await vi.waitFor(() => expect(host.calls).toHaveLength(4));
+    answers[2]?.(succeed("third"));
+    answers[3]?.(succeed("fourth"));
+    await vi.waitFor(() => expect(worker.answers).toHaveLength(4));
+    worker.send({ kind: "finished", outcome: { status: "returned" } });
+
+    expect(worker.answers.map((answer) => answer.kind === "answer" && answer.sequence)).toEqual([
+      2, 1, 3, 4,
+    ]);
+    expect((await result).calls.map((record) => record.status)).toEqual(Array(4).fill("succeeded"));
+  });
+
+  it("starts no waiting call once stopped, and records the waiting ones as refused", async () => {
+    const controller = new AbortController();
+    const { result, worker, host } = startRun({
+      respond: ANSWERS_ON_ABORT,
+      limits: { hostCallsInFlight: 1 },
+      signal: controller.signal,
+    });
+    worker.send(call(1));
+    worker.send(call(2));
+    await vi.waitFor(() => expect(host.calls).toHaveLength(1));
+
+    controller.abort();
+    await new Promise((resolve) => setImmediate(resolve));
+    worker.send(FINISHED_STOPPED);
+
+    expect(host.calls).toHaveLength(1);
+    expect((await result).calls).toMatchObject([
+      { sequence: 1, status: "running" },
+      { sequence: 2, status: "refused", error: { code: "script_stopped" } },
+    ]);
+  });
+
+  it("records a call still waiting when the script returns as refused", async () => {
+    const { result, worker } = startRun({ respond: NEVER, limits: { hostCallsInFlight: 1 } });
+
+    worker.send(call(1));
+    worker.send(call(2));
+    worker.send({ kind: "finished", outcome: { status: "returned" } });
+
+    expect((await result).calls.map((record) => record.status)).toEqual(["running", "refused"]);
+  });
+
+  it("counts waiting calls toward the call limit", async () => {
+    const { result, worker, host } = startRun({
+      respond: NEVER,
+      limits: { hostCalls: 2, hostCallsInFlight: 1 },
+    });
+
+    worker.send(call(1));
+    worker.send(call(2));
+    worker.send(call(3));
+    worker.send(FINISHED_STOPPED);
+
+    expect(host.calls).toHaveLength(1);
+    expect(await result).toMatchObject({
+      outcome: failure("host_call_limit"),
+      calls: [
+        { sequence: 1, status: "running" },
+        { sequence: 2, status: "refused", error: { code: "script_stopped" } },
+        { sequence: 3, status: "refused", error: { code: "host_call_limit" } },
+      ],
+    });
+  });
+});

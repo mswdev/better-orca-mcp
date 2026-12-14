@@ -42,10 +42,10 @@ export interface ScriptRunOptions {
 /** The error code Node gives a worker that ran out of its heap. */
 const WORKER_OUT_OF_MEMORY = "ERR_WORKER_OUT_OF_MEMORY";
 
-/** A call the script asked for after the run was stopped. */
+/** A call asked for after the run was stopped, or still waiting for its turn when it ended. */
 const STOPPED_REFUSAL: HostCallError = {
   code: "script_stopped",
-  message: "The script was stopped before this call could run.",
+  message: "The script ended before this call could run.",
 };
 
 /** The call past the limit. */
@@ -53,6 +53,12 @@ const CALL_LIMIT_REFUSAL: HostCallError = {
   code: "host_call_limit",
   message: "The script asked for more calls than the sandbox allows.",
 };
+
+/** A call the host is to be asked, now or when its turn comes. */
+interface HostCallJob {
+  readonly entry: CallRequestEntry;
+  readonly request: HostCallRequest;
+}
 
 /**
  * Runs one script in a new worker and resolves with how it ended. Never rejects.
@@ -78,6 +84,10 @@ class ScriptRun {
   private resolveDone!: (result: SandboxRunResult) => void;
   private worker: SandboxWorkerHandle | undefined;
   private stopOutcome: SandboxOutcome | undefined;
+  /** Calls waiting for their turn, oldest first. */
+  private readonly waiting: HostCallJob[] = [];
+  /** Calls the host has been asked and has not answered. */
+  private inFlight = 0;
   private result: SandboxRunResult | undefined;
   private readonly onAbort = (): void => this.stop(failure("cancelled"));
 
@@ -189,7 +199,7 @@ class ScriptRun {
       this.refuse(call.entry, call.refusal);
       return;
     }
-    void this.dispatch(call.entry, call.request);
+    this.enqueue(call);
   }
 
   /** Why the run takes no more calls, if it does not: it was stopped, or the limit is reached. */
@@ -209,19 +219,43 @@ class ScriptRun {
     }
   }
 
-  /** Asks the host, then records the end of the call and answers the script. */
-  private async dispatch(entry: CallRequestEntry, request: HostCallRequest): Promise<void> {
-    this.ledger.open(entry);
+  /** Asks the host now while fewer calls than the limit run, or queues the call for its turn. */
+  private enqueue(job: HostCallJob): void {
+    if (this.inFlight < this.options.limits.hostCallsInFlight) {
+      this.ledger.open(job.entry);
+      void this.dispatch(job);
+      return;
+    }
+    this.ledger.queue(job.entry);
+    this.waiting.push(job);
+  }
+
+  /** Asks the host, then records the end of the call, answers the script and starts the next. */
+  private async dispatch(job: HostCallJob): Promise<void> {
+    this.inFlight += 1;
     const context = { signal: this.hostCalls.signal, remainingMs: this.remainingMs() };
-    const answer = await callHost(this.options.host, request, context);
+    const answer = await callHost(this.options.host, job.request, context);
+    this.inFlight -= 1;
     if (this.stopOutcome !== undefined || this.result !== undefined) {
       // The record holds from the moment the run stopped: a call that had not finished then is
-      // reported as running, even when the host answers (or gives up on the abort) a little later.
+      // reported as running, even when the host answers (or gives up on the abort) a little later,
+      // and no waiting call starts.
       return;
     }
     const delivery = deliverAnswer(answer, this.options.limits);
-    this.ledger.close(entry.sequence, delivery.end);
-    this.answer({ kind: "answer", sequence: entry.sequence, ...delivery.reply });
+    this.ledger.close(job.entry.sequence, delivery.end);
+    this.answer({ kind: "answer", sequence: job.entry.sequence, ...delivery.reply });
+    this.startNext();
+  }
+
+  /** Starts the call that has waited longest, if any. */
+  private startNext(): void {
+    const next = this.waiting.shift();
+    if (next === undefined) {
+      return;
+    }
+    this.ledger.start(next.entry.sequence);
+    void this.dispatch(next);
   }
 
   /** Sends an answer while the script may still use it. */
@@ -250,7 +284,7 @@ class ScriptRun {
     }
     this.result = {
       outcome,
-      calls: this.ledger.records(),
+      calls: this.ledger.records(STOPPED_REFUSAL),
       output: this.output.snapshot(),
       durationMs: this.elapsedMs(),
     };
