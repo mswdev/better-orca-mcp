@@ -74,6 +74,20 @@ export function promptQuestion(overrides: Record<string, unknown> = {}): Record<
   };
 }
 
+/** An approval's options where an allow and a standing allow share one id, as a newer Orca might write. */
+export const REPEATED_ID_APPROVAL_OPTIONS: readonly Record<string, unknown>[] = [
+  { id: "allow", label: "Allow", intent: "allow_once" },
+  { id: "allow", label: "Allow for this session", intent: "allow_always" },
+  { id: "deny", label: "Deny", intent: "reject_once" },
+];
+
+/** A question's options where two share one id; the third's id is its own. */
+export const REPEATED_ID_QUESTION_OPTIONS: readonly Record<string, unknown>[] = [
+  { id: "q1:choice-2", label: "First" },
+  { id: "q1:choice-2", label: "Second" },
+  { id: "q1:choice-3", label: "Third" },
+];
+
 /**
  * A question's body as Orca reports the stub's `AskUserQuestion`.
  *

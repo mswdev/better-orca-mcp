@@ -3,6 +3,9 @@
  * the same call, and turning it into the answer Orca takes. Every id in the result is Orca's: the
  * client's prompt, question and option values are only compared with Orca's. The client's text
  * goes only into a question's answer text. Nothing here calls Orca: a refusal sends nothing.
+ *
+ * Orca finds the option an answer names by its id. A prompt whose options repeat an id is not
+ * answered at all, allow and refuse alike: Orca could act on another option than the one checked.
  */
 
 import {
@@ -11,11 +14,13 @@ import {
 } from "../../policy/access/operations/chats/chat-answers.js";
 import type {
   ApprovalBody,
+  PromptOption,
   PromptQuestion,
 } from "../../policy/access/operations/chats/chat-reads.js";
 import type { ChatPrompt } from "../../policy/access/operations/chats/pending-prompts.js";
 import {
   type AllowRefusal,
+  hasRepeatedOptionIds,
   isGrantingOption,
   promptQuestions,
 } from "../../policy/access/operations/chats/prompt-view.js";
@@ -57,8 +62,10 @@ export type ChatAnswerPlan =
  * @param answer - The client's answer.
  * @param allowRefusal - For an approval, why this server will not allow it, if it will not.
  * @returns The answer, with Orca's ids.
- * @throws ToolError `invalid_arguments` for an answer that does not fit the prompt, and
- *   `person_required` for allowing an approval this server will not allow; both `effect: none`.
+ * @throws ToolError `invalid_arguments` for an answer that does not fit the prompt,
+ *   `person_required` for allowing an approval this server will not allow, and `not_supported`
+ *   for a prompt this server does not answer (too many questions, or options that share an id);
+ *   all `effect: none`.
  */
 export function planChatAnswer(
   prompt: ChatPrompt,
@@ -77,6 +84,7 @@ export function planChatAnswer(
       effect: "none",
     });
   }
+  refuseRepeatedOptionIds(questions.map((question) => question.options));
   const answers = answer.answers ?? singleQuestionAnswer(questions, answer.option);
   return { kind: "question", answers: planQuestions(questions, answers) };
 }
@@ -87,6 +95,7 @@ function planApproval(
   answer: ClientChatAnswer,
   allowRefusal: AllowRefusal | undefined,
 ): ChatAnswerPlan {
+  refuseRepeatedOptionIds([body.options]);
   if (answer.option === undefined) {
     throw mismatch("An approval takes `option`, one of its option ids, and no text or `answers`.");
   }
@@ -100,6 +109,19 @@ function planApproval(
     throw personRequired(allowRefusal);
   }
   return { kind: "approval", optionId: option.id };
+}
+
+/** Refuses a prompt where two options of one approval or question share an id. */
+function refuseRepeatedOptionIds(optionLists: readonly (readonly PromptOption[])[]): void {
+  if (!optionLists.some((options) => hasRepeatedOptionIds(options))) {
+    return;
+  }
+  throw new ToolError({
+    code: "not_supported",
+    message: `Two of this prompt's options have the same id, so this server cannot tell which one Orca would act on. Answer it in Orca. ${NOTHING_SENT}`,
+    retryable: false,
+    effect: "none",
+  });
 }
 
 /** `option` alone answers a prompt that asks one question. */
@@ -188,7 +210,7 @@ function findOffered(question: PromptQuestion, id: string): string {
 const ALLOW_REFUSAL_MESSAGES: Readonly<Record<AllowRefusal, string>> = {
   person_only: "The agent lets only a person allow this approval.",
   not_shown_whole:
-    "This server could not show all of this approval as Orca reported it (text, an option or a field was cut, removed or hidden), so it will not allow it.",
+    "This server could not show all of this approval as Orca reported it (text, an option or a field was cut, removed, hidden or missing), so it will not allow it.",
   unknown_subject:
     "This approval asks about something this server does not show, so it will not allow it.",
 };

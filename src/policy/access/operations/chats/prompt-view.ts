@@ -6,9 +6,11 @@
  *
  * An approval may be allowed only when this server shows every word of it as Orca reported it:
  * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no
- * character that hides or reorders text, no option or field left out, and no subject of a kind
- * this server does not show. Control characters are shown as U+FFFD: visible, so they hide
- * nothing. Refusing it is always possible.
+ * character that hides or reorders text, no option or field left out, no subject of a kind this
+ * server does not show or without what it is about, and no two options with the same id. Control
+ * characters are shown as U+FFFD: visible, so they hide nothing. Refusing it is possible unless
+ * two of its options share an id: Orca acts on an id, so this server answers no prompt, approval
+ * or question, whose options repeat one (`chat-answer.ts`).
  */
 import { z } from "zod";
 import { REDACTED, redactContentText } from "../../../../redaction.js";
@@ -109,7 +111,7 @@ const OptionViewSchema = z.object({
       .string()
       .optional()
       .describe(
-        "Pass it to orca_agent_respond; absent when it holds text this server does not pass on.",
+        "Pass it to orca_agent_respond; absent when it holds text this server does not pass on, or when another option of the same approval or question has the same id (answer that prompt in Orca).",
       ),
     label: z.string(),
     description: z.string().optional(),
@@ -140,7 +142,7 @@ const ApprovalViewSchema = z.object({
     .enum(ALLOW_REFUSALS)
     .optional()
     .describe(
-      "Present when this server refuses to allow it (`not_shown_whole`: text, an option or a field was cut, removed or hidden, here or by Orca; `unknown_subject`: it asks about something this server does not show). Refusing it still works; allow it in Orca.",
+      "Present when this server refuses to allow it (`not_shown_whole`: text, an option or a field was cut, removed, hidden or missing, here or by Orca, or two options share an id; `unknown_subject`: it asks about something this server does not show). Refusing it still works, unless two options share an id; allow it in Orca.",
     ),
   options: z.array(OptionViewSchema),
   optionsNotShown: OptionsNotShownSchema,
@@ -270,6 +272,17 @@ export function promptQuestions(body: QuestionBody): readonly PromptQuestion[] {
 }
 
 /**
+ * Whether two of the options share an id. Orca finds the option an answer names by its id, so it
+ * could act on another option than the one this server checked or showed.
+ *
+ * @param options - An approval's or a question's options, as Orca reported them.
+ * @returns True when an id appears more than once.
+ */
+export function hasRepeatedOptionIds(options: readonly PromptOption[]): boolean {
+  return repeatedOptionIds(options).size > 0;
+}
+
+/**
  * Whether choosing an option could grant what an approval asks: every option but one whose intent
  * refuses, so an option with no intent, or one a newer Orca names, counts as granting.
  *
@@ -317,7 +330,11 @@ function viewApproval(body: ApprovalBody, context: ApprovalContext): ViewedPromp
   const text = new TextRenderer();
   const untrusted = approvalText(body, text);
   const options = viewOptions(body.options, text);
-  const isWhole = text.isWhole && !context.isShortenedByOrca && !hasUnshownField(body);
+  const isWhole =
+    text.isWhole &&
+    !context.isShortenedByOrca &&
+    !hasUnshownField(body) &&
+    hasSubjectContent(body.subject);
   const allowRefusal = findAllowRefusal(body, isWhole);
   const view: ApprovalView = {
     ...context.head,
@@ -366,6 +383,20 @@ function hasUnshownField(body: ApprovalBody): boolean {
   );
 }
 
+/**
+ * Whether a subject holds what it is about: a plan its text, a page its address. Orca's types
+ * require both (`agent-session-journal-approval-subject.ts:8-20`), but the journal is read open,
+ * and a plan shown only by its file path is not shown whole. A subject of a kind this server does
+ * not show is refused before this is asked.
+ */
+function hasSubjectContent(subject: ApprovalBody["subject"]): boolean {
+  if (subject === undefined) {
+    return true;
+  }
+  const content = subject.kind === "plan" ? subject.text : subject.url;
+  return content !== undefined && content.trim().length > 0;
+}
+
 /** Why allowing this approval is refused here, or `undefined` when it may be allowed. */
 function findAllowRefusal(body: ApprovalBody, isWhole: boolean): AllowRefusal | undefined {
   if (body.subject !== undefined && !SHOWN_SUBJECT_KINDS.has(body.subject.kind)) {
@@ -400,14 +431,21 @@ function viewQuestions(body: QuestionBody): Pick<QuestionView, "questions" | "qu
   return notShown > 0 ? { questions: shown, questionsNotShown: notShown } : { questions: shown };
 }
 
-/** The options shown, and how many were left out; leaving any out means not shown whole. */
+/**
+ * The options shown, and how many were left out. Leaving any out, or two options sharing an id,
+ * means not shown whole; a shared id is not shown on either option.
+ */
 function viewOptions(
   options: readonly PromptOption[],
   text: TextRenderer,
 ): { options: OptionView[]; optionsNotShown?: number } {
+  const repeatedIds = repeatedOptionIds(options);
+  if (repeatedIds.size > 0) {
+    text.isWhole = false;
+  }
   const shown = options
     .slice(0, MAX_PROMPT_OPTIONS_SHOWN)
-    .map((option) => viewOption(option, text));
+    .map((option) => viewOption(option, text, repeatedIds));
   const notShown = options.length - shown.length;
   if (notShown === 0) {
     return { options: shown };
@@ -416,9 +454,26 @@ function viewOptions(
   return { options: shown, optionsNotShown: notShown };
 }
 
-/** One option, rendered; its id only where it passes unchanged. */
-function viewOption(option: PromptOption, text: TextRenderer): OptionView {
-  const id = toUntrustedIdentifier(option.id);
+/** The ids that two or more of the options share. */
+function repeatedOptionIds(options: readonly PromptOption[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const option of options) {
+    if (seen.has(option.id)) {
+      repeated.add(option.id);
+    }
+    seen.add(option.id);
+  }
+  return repeated;
+}
+
+/** One option, rendered; its id only where it passes unchanged and no other option has it. */
+function viewOption(
+  option: PromptOption,
+  text: TextRenderer,
+  repeatedIds: ReadonlySet<string>,
+): OptionView {
+  const id = repeatedIds.has(option.id) ? undefined : toUntrustedIdentifier(option.id);
   const description = text.optional(option.description, MAX_OPTION_TEXT_LENGTH);
   const preview = text.optional(option.preview, MAX_OPTION_TEXT_LENGTH);
   return {

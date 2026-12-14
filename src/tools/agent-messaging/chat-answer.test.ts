@@ -10,6 +10,8 @@ import {
   promptQuestion,
   QUESTION_REFERENCE,
   questionBody,
+  REPEATED_ID_APPROVAL_OPTIONS,
+  REPEATED_ID_QUESTION_OPTIONS,
 } from "../../test-support/gate/chat-fakes.js";
 import { ToolError } from "../_shared/tool-error.js";
 import { type ClientChatAnswer, planChatAnswer } from "./chat-answer.js";
@@ -90,6 +92,24 @@ describe("planChatAnswer for an approval", () => {
       });
       expect(error.details.message).toMatch(message);
       expect(error.details.message).toContain("Allow it in Orca, or refuse it here.");
+    },
+  );
+
+  it.each(["allow", "deny"])(
+    "answers %s on an approval whose options share an id with not_supported, saying to answer it in Orca",
+    (option) => {
+      const body = approvalBody({ options: REPEATED_ID_APPROVAL_OPTIONS }) as ApprovalBody;
+
+      const error = refusalOf(() =>
+        planChatAnswer({ ...APPROVAL, body }, { prompt: APPROVAL_REFERENCE, option }, undefined),
+      );
+
+      expect(error.details).toMatchObject({
+        code: "not_supported",
+        effect: "none",
+        retryable: false,
+      });
+      expect(error.details.message).toMatch(/same id.*Answer it in Orca\. Nothing was sent\.$/);
     },
   );
 
@@ -203,6 +223,39 @@ describe("planChatAnswer for a question", () => {
 
     expect(error.details).toMatchObject({ code: "invalid_arguments", effect: "none" });
     expect(error.details.message).toMatch(message);
+  });
+
+  it("refuses a question whose options share an id, whatever the answer, saying to answer it in Orca", () => {
+    const prompt = asking(promptQuestion({ options: REPEATED_ID_QUESTION_OPTIONS }));
+
+    const error = refusalOf(() =>
+      planChatAnswer(prompt, answering({ question: "q1", options: ["q1:choice-3"] }), undefined),
+    );
+
+    expect(error.details).toMatchObject({ code: "not_supported", effect: "none" });
+    expect(error.details.message).toMatch(/same id.*Answer it in Orca/);
+  });
+
+  it("answers questions that each offer an option with the same id", () => {
+    const options = [{ id: "shared", label: "Yes" }];
+    const prompt = asking(
+      promptQuestion({ id: "q1", options }),
+      promptQuestion({ id: "q2", options }),
+    );
+
+    const plan = planChatAnswer(
+      prompt,
+      answering({ question: "q1", options: ["shared"] }),
+      undefined,
+    );
+
+    expect(plan).toEqual({
+      kind: "question",
+      answers: [
+        { questionId: "q1", optionIds: ["shared"] },
+        { questionId: "q2", optionIds: [] },
+      ],
+    });
   });
 
   it("refuses a prompt with more questions than this server answers, saying to answer it in Orca", () => {
