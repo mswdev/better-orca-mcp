@@ -60,6 +60,7 @@ import { RPC_SPEECH_ROWS } from "./rpc-classification/host/speech.js";
 import { RPC_SSH_ROWS } from "./rpc-classification/host/ssh.js";
 import { RPC_STATUS_ROWS } from "./rpc-classification/host/status.js";
 import { RPC_UI_ROWS } from "./rpc-classification/host/ui.js";
+import { RPC_UPDATER_ROWS } from "./rpc-classification/host/updater.js";
 import { RPC_MCP_SERVER_ROWS } from "./rpc-classification/mcp-servers/mcp-servers.js";
 import { RPC_NOTIFICATION_ROWS } from "./rpc-classification/mobile/notifications.js";
 import { RPC_PLUGIN_ROWS } from "./rpc-classification/plugins/plugins.js";
@@ -216,6 +217,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "host/ssh", rows: RPC_SSH_ROWS },
   { name: "host/status", rows: RPC_STATUS_ROWS },
   { name: "host/ui", rows: RPC_UI_ROWS },
+  { name: "host/updater", rows: RPC_UPDATER_ROWS },
   { name: "mcp-servers/mcp-servers", rows: RPC_MCP_SERVER_ROWS },
   { name: "mobile/notifications", rows: RPC_NOTIFICATION_ROWS },
   { name: "plugins/plugins", rows: RPC_PLUGIN_ROWS },
