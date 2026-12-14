@@ -36,8 +36,11 @@ const PROJECT_REPO = "path:/home/orca/project";
 const BIG_LISTING = "path:/home/orca/big-listing";
 /** Orca's files.list limit at the pin (`MOBILE_FILE_LIST_LIMIT`). */
 const LISTED_FILES = 5000;
+const BYTES_PER_MEBIBYTE = 1024 * 1024;
 /** The largest `ORCA_MCP_OUTPUT_LIMIT_BYTES`: 16 MiB. */
-const LARGEST_OUTPUT_LIMIT = String(16 * 1024 * 1024);
+const LARGEST_OUTPUT_LIMIT = String(16 * BYTES_PER_MEBIBYTE);
+/** Above this many bytes Orca stages a reply (`rpc.staged-reply.v1`) instead of sending one frame. */
+const STAGED_REPLY_THRESHOLD_BYTES = 4 * BYTES_PER_MEBIBYTE;
 /** Text the seeded README holds. */
 const README_TEXT = "Integration harness project";
 /** What no answer, audit line or log line may hold: a pairing link or a pairing code's key. */
@@ -125,11 +128,21 @@ function expectOneDenial(dataDirectory: string, operation: string, reason: strin
   ]);
 }
 
-/** Expects no secret shape in the audit log, the answers or the log text. */
-function expectNoSecret(dataDirectory: string, answers: readonly ToolAnswer[], logText = ""): void {
-  const texts = [auditText(dataDirectory), logText, ...answers.map((answer) => answer.text)];
+/** Where to look for secrets, and the literal secrets to look for beside the shapes. */
+interface SecretSearch {
+  readonly answers: readonly ToolAnswer[];
+  readonly logText?: string;
+  readonly secrets?: readonly string[];
+}
+
+/** Expects no secret shape, nor any given secret, in the audit log, the answers or the log text. */
+function expectNoSecret(dataDirectory: string, search: SecretSearch): void {
+  const answerTexts = search.answers.map((answer) => answer.text);
+  const texts = [auditText(dataDirectory), search.logText ?? "", ...answerTexts];
+  const secrets = search.secrets ?? [];
   // Booleans only: a failed string assertion would print the text, secrets and all.
   expect(texts.some((text) => SECRET_SHAPES.test(text))).toBe(false);
+  expect(texts.some((text) => secrets.some((secret) => text.includes(secret)))).toBe(false);
 }
 
 beforeAll(() => assertInsideRunner());
@@ -224,7 +237,7 @@ describe("runtime methods over HTTP at the observe tier", () => {
       ["outcome", undefined],
     ]);
     expect(JSON.stringify(diff[0]?.args)).not.toContain("README.md");
-    expectNoSecret(data.path, answers, http.logText());
+    expectNoSecret(data.path, { answers, logText: http.logText(), secrets: [token] });
   });
 });
 
@@ -291,7 +304,7 @@ describe("runtime methods over stdio at the full tier", () => {
   });
 
   it("writes no secret in an answer or the audit log", () => {
-    expectNoSecret(data.path, answers);
+    expectNoSecret(data.path, { answers });
   });
 });
 
@@ -321,7 +334,7 @@ describe("runtime methods with the largest output limit", () => {
     expect(ran.structured).toMatchObject({ backend: "native" });
     expect(ran.structured.truncated).toBeUndefined();
     expect(listing.files).toHaveLength(LISTED_FILES);
-    expect(ran.text.length).toBeGreaterThan(4 * 1024 * 1024);
+    expect(ran.text.length).toBeGreaterThan(STAGED_REPLY_THRESHOLD_BYTES);
   });
 });
 
