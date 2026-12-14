@@ -103,7 +103,7 @@ function writeFixture(files: Readonly<Record<string, string>>): string {
 describe("the classification table's file structure", () => {
   it("has family files to check", () => {
     expect(typeScriptFiles(join(CATALOG_DIRECTORY, "classification")).length).toBeGreaterThan(1);
-    for (const family of ["accounts", "bots", "plugins"]) {
+    for (const family of ["accounts", "bots", "mcp-servers", "plugins"]) {
       const familyDirectory = join(CATALOG_DIRECTORY, "_shared/rpc-parameters", family);
       expect(typeScriptFiles(familyDirectory)).toHaveLength(1);
     }

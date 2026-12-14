@@ -315,6 +315,24 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
   "linear.issueAttachLink url": "a link Linear stores on the issue; Orca does not open it",
   "orchestration.ask compatibilityCliCommand": "only text in the hints the reply shows",
   "orchestration.ask compatibilityWindowsCommand": "only text in the hints the reply shows",
+  "mcpServers.add workspaces.on":
+    "keys of the host's workspaces where the server is on; it names no machine",
+  "mcpServers.add config.headers[].key": "the name of a header; its value is the secret row",
+  "mcpServers.add config.env[].key":
+    "the name of an environment variable; its value is the secret row",
+  "mcpServers.update config.headers[].key": "the name of a header; its value is the secret row",
+  "mcpServers.update config.env[].key":
+    "the name of an environment variable; its value is the secret row",
+  "mcpServers.copy key":
+    "names a server found in an agent's own MCP file, as mcpServers.discover lists it; not a credential",
+  "mcpServers.move key":
+    "names a server found in an agent's own MCP file, as mcpServers.discover lists it; not a credential",
+  "mcpServers.setWorkspaces workspaces.on":
+    "keys of the host's workspaces where the server is on; it names no machine",
+  "mcpServers.setWorkspaces base.on":
+    "keys of the host's workspaces the client last saw on, to merge with; it names no machine",
+  "mcpServers.signIn.start callerLoopbackPort":
+    "a port on the caller's own machine that the sign-in's redirect is addressed to; the runtime serves nothing there",
   "orchestration.check compatibilityCliCommand": "only text in the hints the reply shows",
   "orchestration.federationAck settlements[].lifecycle.code":
     "a lifecycle status code the remote runtime reports",
