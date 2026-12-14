@@ -118,6 +118,11 @@ const REFUSALS: readonly Refusal[] = [
     reason: "arguments_refused",
   },
   {
+    name: "the bot chat a connector call acts as",
+    call: rpcCall("connector.act", { sessionId: SENTINEL, verb: "capabilities" }),
+    reason: "arguments_refused",
+  },
+  {
     name: "another environment, nested in a method with no class",
     call: rpcCall("bots.groups.create", { remoteBots: [{ environmentId: SENTINEL }] }),
     reason: "arguments_refused",
@@ -194,6 +199,51 @@ describe("AuditedPolicyGate: rpc: audit records", () => {
       },
     });
     expect(JSON.stringify(audit.events)).not.toContain(SENTINEL);
+  });
+});
+
+describe("AuditedPolicyGate: credentials a method's answer holds under ordinary keys", () => {
+  /** A Slack download and an upload slot, as `connector.act` answers them. */
+  const connectorAnswer = () => ({
+    ok: true,
+    result: {
+      download: {
+        id: "F1",
+        name: "notes.txt",
+        url: `https://files.example.com/${SENTINEL}`,
+        ticket: SENTINEL,
+      },
+      upload: { url: `https://uploads.example.com/slot?sig=${SENTINEL}` },
+      target: { ref: "slack:T1:C1" },
+    },
+  });
+
+  it("are removed from that method's answer, and nothing else is", async () => {
+    const { gate } = buildGate(connectorAnswer);
+
+    const execution = await gate.execute(
+      rpcCall("connector.act", { verb: "read", ref: "slack:T1:C1" }),
+    );
+
+    expect(execution).toMatchObject({ status: "succeeded" });
+    expect(JSON.stringify(execution)).not.toContain(SENTINEL);
+    const data = execution.status === "succeeded" ? execution.result.data : undefined;
+    expect(data).toEqual({
+      ok: true,
+      result: {
+        download: { id: "F1", name: "notes.txt", url: "[redacted]", ticket: "[redacted]" },
+        upload: { url: "[redacted]" },
+        target: { ref: "slack:T1:C1" },
+      },
+    });
+  });
+
+  it("stay in another method's answer, where the same keys are ordinary data", async () => {
+    const { gate } = buildGate(connectorAnswer);
+
+    const execution = await gate.execute(rpcCall("git.diff", { worktree: "id:w" }));
+
+    expect(execution).toMatchObject({ status: "succeeded", result: { data: connectorAnswer() } });
   });
 });
 

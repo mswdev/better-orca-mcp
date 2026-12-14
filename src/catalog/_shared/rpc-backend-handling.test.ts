@@ -13,6 +13,7 @@ import { getClassificationLookup } from "../classification-lookup.js";
 import { getCliCatalog } from "../cli-catalog.js";
 import { isBackendPinnedFileFlag } from "../local-path-flags.js";
 import {
+  RPC_ANSWER_SECRET_PATHS,
   RPC_BACKEND_SET_PARAMETERS,
   RPC_CLI_RULE_TWINS,
   RPC_IDENTITY_NAME_EXCEPTIONS,
@@ -112,6 +113,7 @@ describe("the rules' methods and parameters", () => {
       ...RPC_BACKEND_SET_PARAMETERS,
       ...RPC_REFUSED_VALUES,
       ...RPC_REFUSED_PARAMETERS,
+      ...RPC_ANSWER_SECRET_PATHS,
       ...Object.keys(RPC_REFUSED_METHODS).map((method) => ({ method })),
     ].map((row) => row.method);
 

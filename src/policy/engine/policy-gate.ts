@@ -22,7 +22,7 @@ import type {
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
-import { findCallSecrets } from "./rpc-check.js";
+import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
 
 /** The client-safe message when a call is refused because its decision went unrecorded. */
 export const AUDIT_UNAVAILABLE_MESSAGE =
@@ -138,7 +138,8 @@ export class AuditedPolicyGate implements PolicyGate {
 
   /**
    * Routes and runs the call, turning every failure into a client-safe error. The secret values
-   * an `rpc:` call sends are removed from its answer and its error (`findCallSecrets`).
+   * an `rpc:` call sends are removed from its answer and its error (`findCallSecrets`), and so are
+   * the credentials its method's answer holds under ordinary keys (`removeAnswerSecrets`).
    */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
     const secrets = findCallSecrets(call.operation.name, call.args);
@@ -150,7 +151,8 @@ export class AuditedPolicyGate implements PolicyGate {
         args: call.args,
         options: call.options,
       });
-      return { status: "succeeded", decision, result: withoutSecretsInResult(result, secrets) };
+      const answer = withoutAnswerSecrets(call, result);
+      return { status: "succeeded", decision, result: withoutSecretsInResult(answer, secrets) };
     } catch (error) {
       const backendError = withoutSecretsInError(toBackendError(error, call), secrets);
       return { status: "failed", decision, error: backendError };
@@ -304,6 +306,13 @@ function auditedArgs(args: BackendArgs): BackendArgs {
   }
   const names = Object.keys(args.params).map((name) => [name, RPC_VALUE_NOT_RECORDED]);
   return { kind: "rpc", params: Object.fromEntries(names) };
+}
+
+/** A runtime method's result with the credentials its answer holds under ordinary keys removed. */
+function withoutAnswerSecrets(call: PolicyCall, result: BackendResult): BackendResult {
+  return call.operation.surface === "rpc"
+    ? { ...result, data: removeAnswerSecrets(call.operation.name, result.data) }
+    : result;
 }
 
 /** A result with one call's secret values removed from its data. */

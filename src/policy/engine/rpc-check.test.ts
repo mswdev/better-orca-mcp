@@ -20,6 +20,7 @@ import {
   findUnclassifiedNames,
   MIN_CALL_SECRET_LENGTH,
   maskCallSecrets,
+  removeAnswerSecrets,
 } from "./rpc-check.js";
 import { MAX_RPC_PARAMS_DEPTH } from "./rpc-parameter-walk.js";
 
@@ -274,7 +275,7 @@ describe("findUnclassifiedNames", () => {
   it("refuses the names a method's handler reads as a caller, which the patterns miss", () => {
     const params = { paneKey: SENTINEL, text: "hello" };
 
-    expect(findUnclassifiedNames("connector.reply", { kind: "rpc", params })).toHaveLength(1);
+    expect(findUnclassifiedNames("layout.apply", { kind: "rpc", params })).toHaveLength(1);
     expect(findUnclassifiedNames("connector.act", { kind: "rpc", params })).toEqual([]);
   });
 
@@ -428,6 +429,25 @@ describe("maskCallSecrets", () => {
     const masked = maskCallSecrets("browser.setCredentials", params, "M");
 
     expect(masked).toEqual({ user: "same-text", pass: "M", extra: { apiToken: "M" } });
+  });
+});
+
+describe("removeAnswerSecrets", () => {
+  it("leaves an answer without the listed places as it is", () => {
+    const refusal = { ok: false, refusal: "not_a_bot_session", message: "no" };
+
+    expect(removeAnswerSecrets("connector.act", refusal)).toEqual(refusal);
+    expect(removeAnswerSecrets("connector.act", "text")).toBe("text");
+  });
+
+  it("replaces a listed place in every item of a list it meets", () => {
+    const answer = { result: { download: [{ ticket: "t1" }, { ticket: "t2", name: "n" }] } };
+
+    const removed = removeAnswerSecrets("connector.act", answer);
+
+    expect(removed).toEqual({
+      result: { download: [{ ticket: "[redacted]" }, { ticket: "[redacted]", name: "n" }] },
+    });
   });
 });
 

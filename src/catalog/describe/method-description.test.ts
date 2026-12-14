@@ -90,13 +90,19 @@ describe("a runtime method's handling", () => {
   });
 
   it("says what is refused while a method has no class, with the names listed for it", () => {
-    const pending = describeMethod("connector.reply")?.backend.refusedArguments.join(" ");
+    const pending = describeMethod("layout.apply")?.backend.refusedArguments.join(" ");
     const classified = describeMethod("git.diff")?.backend.refusedArguments.join(" ");
 
     expect(pending).toMatch(/while the method has no class: a parameter at any depth named/);
     expect(pending).toMatch(/`paneKey` at any depth, while the method has no class/);
-    expect(pending).toMatch(/`sessionId` at any depth/);
+    expect(pending).toMatch(/`runtimeEnvironmentId` at any depth/);
     expect(classified).not.toMatch(/has no class/);
+  });
+
+  it("says a connector method's bot chat is refused whatever its class", () => {
+    const handling = describeMethod("connector.act")?.backend.refusedArguments.join(" ");
+
+    expect(handling).toMatch(/`sessionId` refused: it names the bot chat the call acts as/);
   });
 
   it("names the refused and server-set parameters of one method", () => {

@@ -317,6 +317,43 @@ export interface RefusedParameter {
   readonly reason: string;
 }
 
+/**
+ * Where `connector.act` answers `{ ok, result }` (`connector-act.ts:302-304`, unwrapped by the CLI at
+ * `src/cli/slack/slack.ts:98`) and the CLI reads a download's link and ticket, sends the ticket as a
+ * bearer token and leaves both out of what it prints.
+ */
+const CONNECTOR_DOWNLOAD =
+  "src/main/runtime/rpc/methods/connector-act.ts:302-304; src/cli/slack/slack.ts:98,146-149; src/cli/slack/slack-action-files.ts:169,205";
+/** Where the CLI writes an attached file's bytes to the address the answer names. */
+const CONNECTOR_UPLOAD = "src/cli/slack/slack.ts:98,116-122";
+
+/** A place in one method's answer that holds a credential under an ordinary-looking key. */
+export interface AnswerSecretPath {
+  /** The method. */
+  readonly method: string;
+  /** The path in its answer: `.` between names, `[]` after a list, `{}` after a map. */
+  readonly path: string;
+  /** Where Orca builds or reads it, at the pinned commit. */
+  readonly source: string;
+}
+
+/**
+ * Credentials in a method's answer under keys that are ordinary words elsewhere (`ticket`, `url`),
+ * so no global credential key can name them without blanking real data: the gate replaces each
+ * with `[redacted]` in that method's answer only. `connector.act`'s Slack download answers the
+ * file's `url` and a `ticket` Orca's CLI sends as `Authorization: Bearer` and never prints; an
+ * attach answers `upload.url`, an address the caller writes the file to, which may be signed.
+ */
+export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
+  { method: "connector.act", path: "result.download.ticket", source: CONNECTOR_DOWNLOAD },
+  { method: "connector.act", path: "result.download.url", source: CONNECTOR_DOWNLOAD },
+  { method: "connector.act", path: "result.upload.url", source: CONNECTOR_UPLOAD },
+];
+
+/** Why a connector method's chat parameter is refused. */
+const CALLING_BOT_CHAT =
+  "it names the bot chat the call acts as, a caller identity this server never takes from a client";
+
 /** Why the parent context fields are refused. */
 const PARENT_CONTEXT_REASON =
   "Orca's CLI fills it from the caller's own workspace, directory or another environment";
@@ -380,6 +417,18 @@ export const RPC_REFUSED_PARAMETERS: readonly RefusedParameter[] = [
     reason:
       "it lists workers on other paired runtimes too, and only this server chooses the runtime",
   },
+  // The calling bot chat, which the call acts as: `connector-act.ts:114-120` ("the calling chat
+  // names its bot; the cloud acts as it", unchecked against the caller), `connector-react.ts:1,39`,
+  // `connector-leave-thread.ts:1,42`, `connectors/connector.ts:52,75,139`. Required by each, so
+  // none of these methods runs through this server, whatever its class.
+  ...[
+    ["connector.act", "sessionId"],
+    ["connector.react", "sessionId"],
+    ["connector.leaveThread", "sessionId"],
+    ["connector.reply", "sessionId"],
+    ["connector.reply", "paneKey"],
+    ["connector.wakeReplyPlace", "sessionId"],
+  ].map(([method = "", parameter = ""]) => ({ method, parameter, reason: CALLING_BOT_CHAT })),
 ];
 
 /**
@@ -433,21 +482,12 @@ export const RPC_UNCLASSIFIED_NAME_EXCEPTIONS: Readonly<Record<string, string>> 
 
 /**
  * Names refused, at any depth, on unclassified methods whose handlers read a name the patterns
- * miss as a caller identity or another runtime, by method, with the Orca source.
+ * miss as a caller identity or another runtime, by method, with the Orca source. The connector
+ * methods' chat parameters are refused whatever the class, in {@link RPC_REFUSED_PARAMETERS}.
  */
 export const RPC_UNCLASSIFIED_REFUSED_NAMES: Readonly<
   Record<string, { readonly names: readonly string[]; readonly source: string }>
 > = {
-  // The replying chat: `paneKey`, or the pane of `sessionId`, checked against the caller's session.
-  "connector.reply": {
-    names: ["paneKey", "sessionId"],
-    source: `${RPC_METHODS_DIRECTORY}/connectors/connector.ts:52,75`,
-  },
-  // Wakes the reply place of the caller's own session, checked against the caller.
-  "connector.wakeReplyPlace": {
-    names: ["sessionId"],
-    source: `${RPC_METHODS_DIRECTORY}/connectors/connector.ts:139`,
-  },
   // Sends the owner's answer to a card into that chat session, in the owner's name.
   "bots.offer.answer": {
     names: ["sessionId"],

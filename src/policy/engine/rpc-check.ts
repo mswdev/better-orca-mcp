@@ -2,6 +2,7 @@ import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import {
   isRefusedValue,
   type RefusedValueRule,
+  RPC_ANSWER_SECRET_PATHS,
   RPC_BACKEND_SET_PARAMETERS,
   RPC_HOST_KEY_PATTERN,
   RPC_IDENTITY_NAME_EXCEPTIONS,
@@ -20,7 +21,7 @@ import { getRpcCatalog, type RpcCatalog } from "../../catalog/_shared/rpc-catalo
 import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
 import type { RpcMethodEntry, RpcParams } from "../../catalog/catalog-entry.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
-import { isCredentialKey } from "../../redaction.js";
+import { isCredentialKey, REDACTED } from "../../redaction.js";
 import type { ArgumentCheck, ArgumentCheckRequest } from "./argument-check.js";
 import {
   isJsonObject,
@@ -133,6 +134,22 @@ function isUnclassifiedRefusedName(method: string, key: string): boolean {
 /** Whether the caller-identity backstop refuses a key on every method. */
 function isRefusedIdentityKey(key: string): boolean {
   return RPC_IDENTITY_NAME_PATTERN.test(key) && !Object.hasOwn(RPC_IDENTITY_NAME_EXCEPTIONS, key);
+}
+
+/**
+ * A method's answer with each credential `RPC_ANSWER_SECRET_PATHS` names for it replaced by
+ * `[redacted]`: credentials under keys that are ordinary words elsewhere, so no global rule names
+ * them. Any other method's answer is returned as it is.
+ *
+ * @param name - The method name.
+ * @param answer - Its answer, as the backend returned it.
+ * @returns The answer to pass on.
+ */
+export function removeAnswerSecrets(name: string, answer: unknown): unknown {
+  return RPC_ANSWER_SECRET_PATHS.filter((row) => row.method === name).reduce(
+    (value, row) => replaceAtPath(value, row.path, REDACTED),
+    answer,
+  );
 }
 
 /**
