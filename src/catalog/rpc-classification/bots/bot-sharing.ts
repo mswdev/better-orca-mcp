@@ -7,9 +7,14 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
     reason: "Grants or refuses a person's request for access to a bot; owner only.",
     source: rpcSource("bots-access.ts:27"),
   }),
-  entry("rpc:bots.access.list", "read", {
-    reason: "Lists the access requests waiting for the owner, from the host's store.",
-    source: rpcSource("bots-access.ts:16"),
+  entry("rpc:bots.access.list", "admin", {
+    reason:
+      "Lists the access requests waiting for the owner. When the host's watch has no answer yet, or bots are off, it asks Orca Cloud, adds each person whose request was granted to that bot's members, records the requests it announced and notifies the owner. Applying a grant changes who may use a bot, as `bots.access.decide` and `redeem` do.",
+    source: rpcSource(
+      "bots-access.ts:16-24",
+      "src/main/bots/bot-access-request-watch.ts:160-199,225-238",
+      "src/main/bots/bot-access-host.ts:57-72,155-185",
+    ),
   }),
   entry("rpc:bots.access.redeem", "admin", {
     reason: "Redeems an access link's token at the Orca cloud for a bot here.",
@@ -83,9 +88,10 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
       "src/shared/bots/bot-share-status.ts:9-24",
     ),
   }),
-  entry("rpc:bots.share.stop", "write", {
-    reason: "Stops a bot's share link.",
-    source: rpcSource("bots-share.ts:81"),
+  entry("rpc:bots.share.stop", "destructive", {
+    reason:
+      "Revokes a bot's live share link at Orca Cloud: everyone holding the link loses access at once, and the bot's stored picks for it are forgotten. Like `artifacts.unshare`.",
+    source: rpcSource("bots-share.ts:81-87", "src/main/bots/sharing/bot-share-service.ts:294-303"),
   }),
   entry("rpc:bots.share.view", "read", {
     reason: "Shows the files of a prepared share.",

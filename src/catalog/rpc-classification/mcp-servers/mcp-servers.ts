@@ -1,6 +1,16 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
+/** Why a server change that answers the saved server is `admin`, by this file's rule. */
+const ANSWERS_SAVED_SERVER =
+  "Its answer is the saved server with its address or full command line unmasked, which can carry a key.";
+/** Why a sign-in cancel stays below `admin`, though its answer can be the waiting view. */
+const CANCEL_ANSWER =
+  "Its answer can still be the waiting view with the sign-in's authorization address, but this call ends that sign-in, so the address no longer completes one.";
+/** Where a server's answer gets its saved address or command line. */
+const SERVER_DETAIL =
+  "src/main/mcp-servers/mcp-host-list.ts:45-56; src/shared/bot-tools.ts:214-215";
+
 /** Classification of the host's MCP server list (`mcpServers`). Every method needs only Orca's `workspace` permission. Anything that returns a server's saved address or command is `admin`, because an address or argument can carry a key. */
 export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:mcpServers.add", "exec", {
@@ -26,12 +36,13 @@ export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
       "src/main/mcp-servers/mcp-server-connection.ts:55-95,161-175",
     ),
   }),
-  entry("rpc:mcpServers.copy", "write", {
-    reason:
-      "Copies a server the user already configured in an agent's own MCP file into the host's list; the caller picks it by key and cannot change its command.",
+  entry("rpc:mcpServers.copy", "admin", {
+    reason: `Copies a server the user already configured in an agent's own MCP file into the host's list; the caller picks it by key and cannot change its command. ${ANSWERS_SAVED_SERVER}`,
     source: rpcSource(
       "mcp-servers.ts:278",
       "src/main/mcp-servers/agent-configs/agent-mcp-import.ts:220",
+      "src/main/runtime/rpc/methods/mcp-servers-import.ts:105-136",
+      SERVER_DETAIL,
     ),
   }),
   entry("rpc:mcpServers.details", "admin", {
@@ -52,12 +63,13 @@ export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
       "Lists the host's MCP servers; each server's detail is its saved address or full command line, unmasked, and an address or argument can carry a key.",
     source: rpcSource("mcp-servers.ts:104", "src/main/mcp-servers/mcp-host-list.ts:46-57,156"),
   }),
-  entry("rpc:mcpServers.move", "write", {
-    reason:
-      "Moves a server the user already configured in an agent's own MCP file into the host's list and removes it from the agent files; the caller picks it by key.",
+  entry("rpc:mcpServers.move", "admin", {
+    reason: `Moves a server the user already configured in an agent's own MCP file into the host's list and removes it from the agent files; the caller picks it by key. ${ANSWERS_SAVED_SERVER}`,
     source: rpcSource(
       "mcp-servers.ts:271",
       "src/main/mcp-servers/agent-configs/agent-mcp-import.ts:246-272",
+      "src/main/runtime/rpc/methods/mcp-servers-import.ts:105-136",
+      SERVER_DETAIL,
     ),
   }),
   entry("rpc:mcpServers.previewPaste", "read", {
@@ -67,7 +79,7 @@ export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:mcpServers.problems", "exec", {
     reason:
-      "Health-checks the host's servers through an agent's CLI, which starts each stdio server's command; the remote scope checks only address servers.",
+      "Health-checks the host's servers through an agent's CLI, which starts each stdio server's command; the remote scope checks only address servers. A problem's detail is the CLI's or the server's own output text, to which Orca adds no saved address, so the answer stays below `admin`.",
     source: rpcSource("mcp-servers.ts:175"),
   }),
   entry("rpc:mcpServers.remove", "destructive", {
@@ -87,21 +99,20 @@ export const RPC_MCP_SERVER_ROWS: readonly ClassificationEntry[] = [
     reason: "Counts the host's agent terminals still running on an older server list.",
     source: rpcSource("mcp-servers.ts:312"),
   }),
-  entry("rpc:mcpServers.setAgentEnabled", "write", {
-    reason: "Turns one server on or off for one agent.",
-    source: rpcSource("mcp-servers.ts:225"),
+  entry("rpc:mcpServers.setAgentEnabled", "admin", {
+    reason: `Turns one server on or off for one agent. ${ANSWERS_SAVED_SERVER}`,
+    source: rpcSource("mcp-servers.ts:91,225-235", SERVER_DETAIL),
   }),
-  entry("rpc:mcpServers.setSharedProcess", "write", {
-    reason:
-      "Sets whether Orca runs a command server once for every agent instead of once per agent.",
-    source: rpcSource("mcp-servers.ts:251"),
+  entry("rpc:mcpServers.setSharedProcess", "admin", {
+    reason: `Sets whether Orca runs a command server once for every agent instead of once per agent. ${ANSWERS_SAVED_SERVER}`,
+    source: rpcSource("mcp-servers.ts:91,251-258", SERVER_DETAIL),
   }),
-  entry("rpc:mcpServers.setWorkspaces", "write", {
-    reason: "Sets the workspaces where one server is on.",
-    source: rpcSource("mcp-servers.ts:237"),
+  entry("rpc:mcpServers.setWorkspaces", "admin", {
+    reason: `Sets the workspaces where one server is on. ${ANSWERS_SAVED_SERVER}`,
+    source: rpcSource("mcp-servers.ts:91,237-250", SERVER_DETAIL),
   }),
   entry("rpc:mcpServers.signIn.cancel", "write", {
-    reason: "Cancels a sign-in the caller started.",
+    reason: `Cancels a sign-in the caller started. ${CANCEL_ANSWER}`,
     source: rpcSource("mcp-servers-sign-in.ts:96"),
   }),
   entry("rpc:mcpServers.signIn.finish", "admin", {

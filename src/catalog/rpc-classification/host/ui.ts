@@ -34,9 +34,9 @@ export const RPC_UI_ROWS: readonly ClassificationEntry[] = [
       "src/main/runtime/client/runtime-client-state.ts:221-226",
     ),
   }),
-  entry("rpc:ui.mutateJiraSavedFilters", "write", {
+  entry("rpc:ui.mutateJiraSavedFilters", "destructive", {
     reason:
-      "Saves, deletes or selects one of the Jira filters saved in the host's view state, which every client of the host shares.",
+      'Saves, deletes or selects one of the Jira filters saved in the host\'s view state, which every client of the host shares. `kind: "delete"` removes a saved filter with no undo.',
     source: rpcSource(
       "client-state/client-ui.ts:81",
       "src/main/runtime/rpc/methods/client-state/client-ui.ts:81-91",

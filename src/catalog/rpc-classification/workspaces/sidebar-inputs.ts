@@ -15,7 +15,7 @@ export const RPC_SIDEBAR_INPUT_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:sidebarInputs.desktopFacts", "read", {
     reason:
-      "Registered only in builds with Orca's main-owned sidebar switch on; shipped builds at the pin have it off. Returns the host's sidebar facts: projects, view settings, saved SSH targets with their connection state, WSL distro states and the host's installation id. Reading the id creates the id file only if it is missing; Orca publishes it at startup.",
+      "Registered only in builds with Orca's main-owned sidebar switch on; shipped builds at the pin have it off. Returns the host's sidebar facts: projects, view settings, saved SSH targets with their connection state, WSL distro states and the host's installation id. Reading the id creates the id file only if it is missing; Orca publishes it at startup. It stays `read`: that file is housekeeping Orca does on its own, holding no value the caller sends.",
     source: rpcSource(
       "sidebar-inputs/sidebar-inputs.ts:23",
       "src/shared/sidebar-list/feed/sidebar-inputs-switch.ts:1-10",

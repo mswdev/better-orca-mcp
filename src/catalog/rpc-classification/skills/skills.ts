@@ -95,7 +95,7 @@ export const RPC_SKILL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:skills.listManagedInstalls", "read", {
     reason:
-      "Lists the skill installs Orca manages, from its own install receipts, and checks each install's files to report whether it was changed; it waits for Orca's startup recovery of interrupted installs and writes nothing. For an install inside a WSL distro the check runs in that distro, which starts it if it is stopped; it starts no distro but those holding the installs it reads.",
+      "Lists the skill installs Orca manages, from its own install receipts, and checks each install's files to report whether it was changed; it waits for Orca's startup recovery of interrupted installs and writes nothing. For an install inside a WSL distro the check runs in that distro, which starts it if it is stopped; it starts no distro but those holding the installs it reads. It stays `read`: starting a distro is part of reading an install inside it.",
     source: rpcSource(
       "skills/skills.ts:211",
       "src/main/runtime/integrations/skill/runtime-skill-install-queries.ts:63-80",

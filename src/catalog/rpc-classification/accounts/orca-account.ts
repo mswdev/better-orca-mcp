@@ -14,7 +14,7 @@ export const RPC_ORCA_ACCOUNT_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orcaAccount.signIn.cancel", "write", {
     reason:
-      "Answered by a headless Orca server and by the desktop app, which a paired client may sign in too. Cancels a sign-in. Orca refuses a sign-in started under another owner key; every local command-line caller shares one key and each paired device has its own, so any local caller reaches a sign-in another local caller started.",
+      "Answered by a headless Orca server and by the desktop app, which a paired client may sign in too. Cancels a sign-in. Orca refuses a sign-in started under another owner key; every local command-line caller shares one key and each paired device has its own, so any local caller reaches a sign-in another local caller started. Its answer can hold the sign-in's prompt, but this call ends that sign-in, so the prompt no longer completes one.",
     source: rpcSource(
       "orca-account.ts:68",
       "src/main/runtime/rpc/methods/orca-account.ts:68-73",

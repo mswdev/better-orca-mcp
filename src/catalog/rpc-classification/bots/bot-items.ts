@@ -19,9 +19,16 @@ export const RPC_BOT_ITEM_ROWS: readonly ClassificationEntry[] = [
     reason: "Starts a new thread in a group.",
     source: rpcSource("bot-groups.ts:140"),
   }),
-  entry("rpc:bots.groups.read", "read", {
-    reason: "Reads a group's thread.",
-    source: rpcSource("bot-groups.ts:86"),
+  entry("rpc:bots.groups.read", "write", {
+    reason:
+      "Reads a page of a group's thread. On the way it folds paired servers' answers into the room and marks that orchestration mail read, and writes a \"never started\" error onto turns whose mail never started, so it changes what other readers see.",
+    source: rpcSource(
+      "bot-groups.ts:86-93",
+      "src/main/bots/bot-group-runtime.ts:263-272",
+      "src/main/bots/bot-group-delivery.ts:298-317",
+      "src/main/bots/bot-group-remote-answers.ts:72-127",
+      "src/main/bots/bot-group-dead-mail-turns.ts:26-110",
+    ),
   }),
   entry("rpc:bots.groups.renameThread", "write", {
     reason: "Renames a group thread.",

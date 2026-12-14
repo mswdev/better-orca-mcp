@@ -1,6 +1,16 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
+/**
+ * Why a Composio read is not `read`: the first `bots.composio.*` call in a runtime's life builds
+ * the Composio instance, which sends Composio the deletions owed for bots deleted earlier.
+ */
+const COMPOSIO_FIRST_USE =
+  "The first Composio call in a runtime's life also sends Composio the deletions of sign-ins and triggers still owed for bots deleted earlier, and a read through a connected account must change nothing there.";
+/** Where the first Composio call drains the owed deletions. */
+const COMPOSIO_CLEANUP =
+  "src/main/runtime/rpc/methods/bots-composio.ts:95-105; src/main/composio/composio-bots.ts:272-280";
+
 /** Classification of a bot's tools: MCP servers, their sign-ins, Composio, Google setup and connectors (`bots`). */
 export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:bots.composio.add", "admin", {
@@ -8,13 +18,21 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
       "Gives a bot the Composio tool: an MCP server with a session under the saved key, which reaches every app it signs in.",
     source: rpcSource("bots-composio.ts:263", "src/main/composio/composio-bots.ts:220"),
   }),
-  entry("rpc:bots.composio.app", "read", {
-    reason: "Reads one Composio app with the saved key.",
-    source: rpcSource("bots-composio.ts:220", "src/main/composio/composio-bots.ts:172"),
+  entry("rpc:bots.composio.app", "write", {
+    reason: `Reads one Composio app with the saved key. ${COMPOSIO_FIRST_USE}`,
+    source: rpcSource(
+      "bots-composio.ts:220",
+      "src/main/composio/composio-bots.ts:172",
+      COMPOSIO_CLEANUP,
+    ),
   }),
-  entry("rpc:bots.composio.apps", "read", {
-    reason: "Lists Composio apps with the saved key.",
-    source: rpcSource("bots-composio.ts:213", "src/main/composio/composio-bots.ts:165"),
+  entry("rpc:bots.composio.apps", "write", {
+    reason: `Lists Composio apps with the saved key. ${COMPOSIO_FIRST_USE}`,
+    source: rpcSource(
+      "bots-composio.ts:213",
+      "src/main/composio/composio-bots.ts:165",
+      COMPOSIO_CLEANUP,
+    ),
   }),
   entry("rpc:bots.composio.cancelConnect", "write", {
     reason: "Stops waiting for a Composio sign-in.",
@@ -29,9 +47,13 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
       "Gives the bot the Composio tool if it has none and returns a link that signs an app account in for the bot, granting it that account.",
     source: rpcSource("bots-composio.ts:235", "src/main/composio/composio-bots.ts:191"),
   }),
-  entry("rpc:bots.composio.connections", "read", {
-    reason: "Lists a bot's finished app sign-ins at Composio.",
-    source: rpcSource("bots-composio.ts:226", "src/main/composio/composio-bots.ts:176"),
+  entry("rpc:bots.composio.connections", "write", {
+    reason: `Lists a bot's finished app sign-ins at Composio. ${COMPOSIO_FIRST_USE}`,
+    source: rpcSource(
+      "bots-composio.ts:226",
+      "src/main/composio/composio-bots.ts:176",
+      COMPOSIO_CLEANUP,
+    ),
   }),
   entry("rpc:bots.composio.declineKey", "write", {
     reason: "Records that the owner declined to add a key on a setup card.",
@@ -51,13 +73,21 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
       "Creates an ingress webhook for events set up by hand, whose calls run the bot; owner only.",
     source: rpcSource("bots-composio-events.ts:91"),
   }),
-  entry("rpc:bots.composio.eventsStatus", "read", {
-    reason: "Reads a Composio trigger's setup state.",
-    source: rpcSource("bots-composio-events.ts:56"),
+  entry("rpc:bots.composio.eventsStatus", "write", {
+    reason:
+      "Reads a Composio trigger's setup state; when the bot's hook is saved under another project's label, it relabels the stored hook.",
+    source: rpcSource(
+      "bots-composio-events.ts:56-62",
+      "src/main/composio/composio-events.ts:94-104,120-142",
+    ),
   }),
-  entry("rpc:bots.composio.key", "read", {
-    reason: "Reads the Composio key's state and its last four characters, never the key.",
-    source: rpcSource("bots-composio.ts:177", "src/main/composio/composio-key-access.ts:37"),
+  entry("rpc:bots.composio.key", "write", {
+    reason: `Reads the Composio key's state and its last four characters, never the whole key. ${COMPOSIO_FIRST_USE}`,
+    source: rpcSource(
+      "bots-composio.ts:177",
+      "src/main/composio/composio-key-access.ts:37-39",
+      COMPOSIO_CLEANUP,
+    ),
   }),
   entry("rpc:bots.composio.remove", "destructive", {
     reason:
@@ -92,10 +122,13 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
       "Records the owner's chat as the bot's Composio setup Home and posts the setup card there; owner only.",
     source: rpcSource("bots-composio.ts:281", "bots-setup-home.ts:97"),
   }),
-  entry("rpc:bots.composio.status", "read", {
-    reason:
-      "Reads whether the Composio key is set, the held rate limit and whether the bot has the tool.",
-    source: rpcSource("bots-composio.ts:151", "src/main/composio/composio-bots.ts:81"),
+  entry("rpc:bots.composio.status", "write", {
+    reason: `Reads whether the Composio key is set, the held rate limit and whether the bot has the tool. ${COMPOSIO_FIRST_USE}`,
+    source: rpcSource(
+      "bots-composio.ts:151",
+      "src/main/composio/composio-bots.ts:81",
+      COMPOSIO_CLEANUP,
+    ),
   }),
   entry("rpc:bots.connector.offer", "write", {
     reason:
@@ -119,10 +152,13 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
       "src/main/google/google-setup-saved-key.ts:93-117",
     ),
   }),
-  entry("rpc:bots.googleSetup.read", "read", {
+  entry("rpc:bots.googleSetup.read", "write", {
     reason:
-      "Reads a bot's Google setup run and what blocks it. `callerSessionId` can name any bot's chat.",
-    source: rpcSource("bots-google-setup.ts:216"),
+      "Reads a bot's Google setup run and what blocks it; when Google already finished a running setup outside Orca, it marks the run done and writes the setup cards into the bot's chat. `callerSessionId` can name any bot's chat.",
+    source: rpcSource(
+      "bots-google-setup.ts:66-93,216-222",
+      "src/main/google/google-setup-finished-outside.ts:81-100",
+    ),
   }),
   entry("rpc:bots.googleSetup.start", "write", {
     reason: "Starts or rejoins a bot's Google setup run and writes its cards.",
@@ -174,7 +210,7 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:bots.tools.problems", "exec", {
     reason:
-      "Health-checks a bot's tools, which starts each stdio tool's command (remote scope checks only URL servers). `callerSessionId` can name any bot's chat.",
+      "Health-checks a bot's tools, which starts each stdio tool's command (remote scope checks only URL servers). A problem's detail is the CLI's or the server's own output text, to which Orca adds no saved address, so the answer stays below `admin`. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-tools.ts:172", "src/main/bots/bot-tools-host.ts:121"),
   }),
   entry("rpc:bots.tools.remove", "destructive", {
@@ -188,7 +224,8 @@ export const RPC_BOT_TOOL_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bots-tools-host-mcp.ts:16"),
   }),
   entry("rpc:bots.tools.signIn.cancel", "write", {
-    reason: "Cancels a tool sign-in. `callerSessionId` can name any bot's chat.",
+    reason:
+      "Cancels a tool sign-in. Its answer can still be the waiting view with the sign-in's authorization address, but this call ends that sign-in, so the address no longer completes one. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-tools-owned-sign-in.ts:99"),
   }),
   entry("rpc:bots.tools.signIn.finish", "admin", {

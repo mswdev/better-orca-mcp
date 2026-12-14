@@ -31,7 +31,7 @@ export const RPC_EMULATOR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:emulator.exec", "exec", {
     reason:
-      "Runs a caller command against the device: an adb shell line on Android, or serve-sim arguments on the host for iOS.",
+      "Runs a caller command against the device: an adb shell line on Android, or serve-sim arguments on the host for iOS. A caller-written command is `exec` whatever it does, so this stays `exec` though a command can delete device data.",
     source: rpcSource(
       "emulator/emulator.ts:106",
       "src/main/emulator/android/android-input-commands.ts:135",
@@ -66,9 +66,16 @@ export const RPC_EMULATOR_ROWS: readonly ClassificationEntry[] = [
     reason: "Lists the host's simulators, shut down ones included.",
     source: rpcSource("emulator/emulator.ts:128"),
   }),
-  entry("rpc:emulator.logcat", "read", {
-    reason: "Returns a one-shot logcat dump from the device.",
-    source: rpcSource("emulator/emulator.ts:177"),
+  entry("rpc:emulator.logcat", "exec", {
+    reason:
+      "Returns a one-shot logcat dump from the device. Each `filters` entry is appended unchecked to `adb logcat`'s command line, so an entry that is an option rather than a filter runs as one on the device.",
+    source: rpcSource(
+      "emulator/emulator.ts:177",
+      "src/main/runtime/emulator/runtime-emulator-commands.ts:256-265",
+      "src/main/emulator/android/android-logcat.ts:2-18",
+      "src/main/emulator/android/android-capability-operations.ts:74-89",
+      "src/shared/rpc-contract/emulator/emulator-params.ts:141-149",
+    ),
   }),
   entry("rpc:emulator.permissions", "exec", {
     reason: "Grants or revokes an app's runtime permissions on the device.",

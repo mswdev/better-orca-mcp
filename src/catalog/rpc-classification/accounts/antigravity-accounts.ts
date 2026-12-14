@@ -34,7 +34,8 @@ export const RPC_ANTIGRAVITY_ACCOUNT_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("accounts/antigravity-accounts.ts:281"),
   }),
   entry("rpc:accounts.antigravityChatSignInCancel", "write", {
-    reason: "Cancels an Antigravity chat sign-in.",
+    reason:
+      "Cancels an Antigravity chat sign-in. Its answer can hold the Google page address, only for the client that started the sign-in, and this call ends that sign-in, so the address no longer completes one.",
     source: rpcSource("accounts/antigravity-accounts.ts:267"),
   }),
   entry("rpc:accounts.antigravityChatSignInComplete", "admin", {

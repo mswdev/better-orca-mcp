@@ -53,12 +53,15 @@ export const RPC_ACCOUNT_ROWS: readonly ClassificationEntry[] = [
     reason: "Waits for one of the caller's host sign-ins to change; needs accounts-admin.",
     source: rpcSource("accounts/accounts.ts:270"),
   }),
-  entry("rpc:accounts.list", "read", {
+  entry("rpc:accounts.list", "write", {
     reason:
-      "Lists the managed accounts and their usage; the refresh switches ask each provider for fresh usage with the saved sign-ins, as Orca's own polling does.",
+      "Lists the managed accounts and their usage; the refresh switches ask each provider for fresh usage with the saved sign-ins, as Orca's own polling does. `refreshUsage` forces the full usage fetch, which saves a refreshed Gemini access token back into the Gemini CLI's credential file when the old one has expired.",
     source: rpcSource(
-      "accounts/accounts.ts:175",
-      "src/main/runtime/rpc/methods/accounts/accounts.ts:175-191",
+      "accounts/accounts.ts:175-191",
+      "src/main/runtime/agent-session/environment/runtime-account-controller.ts:181-188",
+      "src/main/rate-limits/service/service-account-refresh.ts:30-43",
+      "src/main/rate-limits/service/service-full-cycle-fetchers.ts:226-233",
+      "src/main/rate-limits/providers/gemini/gemini-usage-fetcher.ts:182-204",
     ),
   }),
   entry("rpc:accounts.listData", "read", {

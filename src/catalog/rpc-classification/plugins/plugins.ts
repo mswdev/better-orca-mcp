@@ -1,7 +1,7 @@
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
-/** Classification of Orca plugins (`plugins`). Every method but the list and the panel entry needs Orca's `host-admin` permission. Anything that loads, enables, invokes or renders a plugin runs its code on the host, so it is `exec`. */
+/** Classification of Orca plugins (`plugins`). Every method but the list and the panel entry needs Orca's `host-admin` permission. Anything that loads, enables, invokes or renders a plugin runs its code on the host, so it is at least `exec`; a method that approves a plugin, or turns the plugin system on or off, is `admin`: a grant of permission to act, or a host setting. */
 export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
   entry("rpc:plugins.catalogAdd", "admin", {
     reason:
@@ -26,9 +26,9 @@ export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/plugin-install.ts:100",
     ),
   }),
-  entry("rpc:plugins.consent", "exec", {
+  entry("rpc:plugins.consent", "admin", {
     reason:
-      "Approves a plugin's declared capabilities and enables it, which starts its worker code on the host. The approval fingerprint is in the refusal Orca returns, so a caller can approve without a person.",
+      "Approves a plugin's declared capabilities and enables it, which starts its worker code on the host: a grant of permission to act. The approval fingerprint is in the refusal Orca returns, so a caller can approve without a person.",
     source: rpcSource(
       "plugins/plugins.ts:95",
       "src/main/plugins/cli/plugin-cli-approval.ts:60-64,88",
@@ -46,10 +46,10 @@ export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
     reason: "Opens DevTools for a plugin's panel frame in the Orca desktop app.",
     source: rpcSource("plugins/plugins.ts:213"),
   }),
-  entry("rpc:plugins.devLoad", "exec", {
+  entry("rpc:plugins.devLoad", "admin", {
     reason:
-      "Loads a plugin from a folder on the host as a development plugin and approves it, which starts its code.",
-    source: rpcSource("plugins/plugins.ts:158"),
+      "Loads a plugin from a folder on the host as a development plugin and approves it, a grant of permission to act, which starts its code.",
+    source: rpcSource("plugins/plugins.ts:158-175"),
   }),
   entry("rpc:plugins.devRequest", "exec", {
     reason: "Calls a handler in a plugin's panel code on the host.",
@@ -103,14 +103,15 @@ export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
     reason: "Stops a plugin's worker so it starts again on its next use.",
     source: rpcSource("plugins/plugins.ts:238"),
   }),
-  entry("rpc:plugins.setEnabled", "exec", {
+  entry("rpc:plugins.setEnabled", "admin", {
     reason:
-      "Turns a plugin on or off; turning it on approves it as plugins.consent does, which starts its code.",
+      "Turns a plugin on or off; turning it on approves it as plugins.consent does, a grant of permission to act, which starts its code.",
     source: rpcSource("plugins/plugins.ts:130"),
   }),
-  entry("rpc:plugins.setSystemEnabled", "exec", {
-    reason: "Turns Orca's plugin system on or off; on, every enabled plugin's code starts.",
-    source: rpcSource("plugins/plugins.ts:196"),
+  entry("rpc:plugins.setSystemEnabled", "admin", {
+    reason:
+      "Turns Orca's plugin system on or off, a host setting that needs Orca's `host-admin` permission; on, every enabled plugin's code starts. It approves no plugin itself.",
+    source: rpcSource("plugins/plugins.ts:195-209"),
   }),
   entry("rpc:plugins.shot", "exec", {
     reason:
@@ -124,7 +125,7 @@ export const RPC_PLUGIN_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:plugins.shotEditor", "exec", {
     reason:
-      "Opens a host file in a plugin's custom editor in the hidden plugin view, runs the given acts and returns the image; with inPlace the acts change the file itself.",
+      "Opens a host file in a plugin's custom editor in the hidden plugin view, runs the given acts and returns the image; with inPlace the acts change the file itself. It stays `exec`, as `files.write` is: it writes a file, and removes nothing by name.",
     source: rpcSource(
       "plugins/plugin-view.ts:40",
       "src/shared/rpc-contract/plugins/plugins-params.ts:175",

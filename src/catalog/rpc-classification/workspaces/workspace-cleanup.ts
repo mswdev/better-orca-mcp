@@ -54,7 +54,7 @@ export const RPC_WORKSPACE_CLEANUP_ROWS: readonly ClassificationEntry[] = [
       "src/main/codex/history/disk-usage/codex-history-disk-usage-reader.ts",
     ),
   }),
-  entry("rpc:workspaceCleanup.report", "read", {
+  entry("rpc:workspaceCleanup.report", "write", {
     reason:
       "Returns the host's cleanup run history from Orca's run-history file, whether a run is going and when the next is due. On first use it starts the host's cleanup runner, which Orca starts itself shortly after launch, earlier; it runs nothing until its own schedule. When a run is going it notes that a client saw it, so Orca announces that run's end to clients.",
     source: rpcSource(
@@ -87,7 +87,7 @@ export const RPC_WORKSPACE_CLEANUP_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:workspaceCleanup.scan", "read", {
     reason:
-      "Scans workspaces for cleanup candidates: Git reads on every project, or on the workspaces `worktreeIds` names, plus Orca's bot and automation stores; `skipGitWorktreeIds`, `includeAllWorkspaces` and `refreshActivity` only narrow, widen or refresh what is read. It saves no scan (workspaceCleanup.scanStream does). The Git listing may refresh Orca's in-memory worktree listing, without pruning, and on a headless host it first refreshes the saved pull-request cache with GitHub's answers for linked pull requests. On Windows a project inside WSL is listed by running Git in its distro, which starts it if it is stopped; it starts no distro but those holding the projects it reads.",
+      "Scans workspaces for cleanup candidates: Git reads on every project, or on the workspaces `worktreeIds` names, plus Orca's bot and automation stores; `skipGitWorktreeIds`, `includeAllWorkspaces` and `refreshActivity` only narrow, widen or refresh what is read. It saves no scan (workspaceCleanup.scanStream does). The Git listing may refresh Orca's in-memory worktree listing, without pruning, and on a headless host it first refreshes the saved pull-request cache with GitHub's answers for linked pull requests. On Windows a project inside WSL is listed by running Git in its distro, which starts it if it is stopped; it starts no distro but those holding the projects it reads. It stays `read`: the pull-request cache gets what GitHub answered, never a value the caller sends, and starting a distro is part of reading a project inside it.",
     source: rpcSource(
       "workspaces/workspace-cleanup-scan-method.ts:14",
       "src/main/runtime/rpc/methods/workspaces/workspace-cleanup-scan-method.ts:14-29",

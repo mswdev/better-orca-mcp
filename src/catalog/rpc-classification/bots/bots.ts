@@ -3,18 +3,24 @@ import { type ClassificationEntry, entry } from "../../classification-row.js";
 
 /** Classification of Orca's long-lived agents, their chats, memory and runs (`bots`). */
 export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
-  entry("rpc:bots.activity", "read", {
-    reason: "Reads a bot's activity.",
-    source: rpcSource("bots.ts:236"),
+  entry("rpc:bots.activity", "write", {
+    reason:
+      "Reads a bot's activity. To list the agents it handed to paired computers it asks each of them, and drops from the bot's saved record the handed workspaces an answer shows have moved away.",
+    source: rpcSource(
+      "bots.ts:236-243",
+      "src/main/bots/bot-activity-host.ts:122-160,203,311-316",
+      "src/main/bots/bot-paired-handed-agents.ts:77-140",
+    ),
   }),
   entry("rpc:bots.agentChoices", "read", {
     reason:
       "Lists the agents a bot can use on this host, from the host's installed-agent detection, which never wakes WSL.",
     source: rpcSource("bots-agent-choices.ts:135"),
   }),
-  entry("rpc:bots.avatar.read", "read", {
-    reason: "Reads a bot's avatar image or its generation revision.",
-    source: rpcSource("bots.ts:208"),
+  entry("rpc:bots.avatar.read", "write", {
+    reason:
+      "Reads a bot's avatar image, or with `catalogRevision` its generation revision; when the bot's home file holds a newer picture than the profile, that read saves the bot record and tells every client the bots changed.",
+    source: rpcSource("bots.ts:208-215", "src/main/bots/bot-controller.ts:101-127"),
   }),
   entry("rpc:bots.avatar.slackIcon.upload", "write", {
     reason: "Stores a Slack icon for a bot.",
@@ -38,9 +44,14 @@ export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
       "Starts a new Home chat for a bot (a caller bot's own when none is named); the old conversation stops, and the requests it never read are dropped and cannot be brought back. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots.ts:254", "src/main/bots/bot-chat-session.ts:148"),
   }),
-  entry("rpc:bots.chatTree", "read", {
-    reason: "Reads a bot's chat tree.",
-    source: rpcSource("bots-chat-tree.ts:62"),
+  entry("rpc:bots.chatTree", "write", {
+    reason:
+      "Reads a bot's chat tree. The full read, without `chatId`, lists the agents the bot handed to paired computers as `bots.activity` does, and drops from the bot's saved record the handed workspaces that have moved away.",
+    source: rpcSource(
+      "bots-chat-tree.ts:62",
+      "src/main/bots/bot-chat-tree-host.ts:148-237",
+      "src/main/bots/bot-paired-handed-agents.ts:77-140",
+    ),
   }),
   entry("rpc:bots.chats", "read", {
     reason: "Lists a bot's chats. `callerSessionId` can name any bot's chat.",
@@ -55,9 +66,14 @@ export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
     reason: "Reads bots' own work.",
     source: rpcSource("bots-chat-tree.ts:84"),
   }),
-  entry("rpc:bots.chats.search", "read", {
-    reason: "Searches a bot's chats.",
-    source: rpcSource("bots-chat-tree.ts:100"),
+  entry("rpc:bots.chats.search", "write", {
+    reason:
+      "Searches a bot's chats over the full chat-tree read, which drops from the bot's saved record the handed workspaces that have moved away, as `bots.chatTree` does.",
+    source: rpcSource(
+      "bots-chat-tree.ts:100-117",
+      "src/main/bots/bot-chat-search-host.ts:264-268",
+      "src/main/bots/bot-paired-handed-agents.ts:77-140",
+    ),
   }),
   entry("rpc:bots.chats.seen", "write", {
     reason: "Marks bot threads seen.",
@@ -168,8 +184,9 @@ export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("bots-take-over.ts:23"),
   }),
   entry("rpc:bots.templates.suggest", "read", {
-    reason: "Lists the built-in bot templates.",
-    source: rpcSource("bots-templates.ts:7"),
+    reason:
+      "At the pinned release it only returns a fixed error saying bot suggestions were removed; it reads and changes nothing.",
+    source: rpcSource("bots-templates.ts:7-15"),
   }),
   entry("rpc:bots.tidyUp.get", "read", {
     reason: "Reads a bot's memory tidy-up state.",
@@ -205,9 +222,9 @@ export const RPC_BOTS_ROWS: readonly ClassificationEntry[] = [
       "Forgets a conversation's work so its next request starts a new worker. `callerSessionId` can name any bot's chat.",
     source: rpcSource("bots-work.ts:44"),
   }),
-  entry("rpc:bots.work.list", "read", {
+  entry("rpc:bots.work.list", "write", {
     reason:
-      "Lists the workers a bot started; marks closed the rows whose worker is proven gone, as each bot turn does. `callerSessionId` can name any bot's chat.",
-    source: rpcSource("bots-work.ts:33"),
+      "Lists the workers a bot started, and closes in the store the rows whose worker is proven gone. `callerSessionId` can name any bot's chat.",
+    source: rpcSource("bots-work.ts:33-40", "src/main/bots/bot-work-record.ts:88-97,137-170"),
   }),
 ];

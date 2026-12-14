@@ -501,7 +501,6 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
  * `read`.
  */
 const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
-  "accounts.list": ["refreshUsage", "refreshStaleUsage", "refreshProvider"],
   "agent.list": ["state"],
   "agentSession.find": ["firstOnly", "foldSearchVariants"],
   "agentSession.history": ["direction"],
@@ -510,7 +509,6 @@ const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
   "aiVault.listSessions": ["includeAntigravityIdeSessions", "unlimited", "force", "scopeOnly"],
   "automation.runs": ["preview"],
   "bots.chats": ["all"],
-  "bots.groups.read": ["includeReplies"],
   "bots.items.list": ["all", "here", "everyone"],
   "bots.items.owner.list": ["everyone", "summary", "closedOnly"],
   "bots.items.owner.show": ["newest"],

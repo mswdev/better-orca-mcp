@@ -74,6 +74,14 @@ const SECRET_ROWS: readonly RpcParameterReach[] = [
 ];
 
 const PATH_AND_HOST_ROWS: readonly RpcParameterReach[] = [
+  valueReach("accounts.list", "refreshUsage", {
+    kind: "switch",
+    raisesTo: "write",
+    detail:
+      "forces the full usage fetch, which saves a refreshed Gemini access token back into the Gemini CLI's credential file when the old one has expired",
+    source:
+      "src/main/runtime/rpc/methods/accounts/accounts.ts:182-183; src/main/rate-limits/service/service-account-refresh.ts:30-43; src/main/rate-limits/providers/gemini/gemini-usage-fetcher.ts:182-204",
+  }),
   pathReach("accounts.addCodexFromHome", "sourceHome", {
     access: "read",
     scope: "host",
