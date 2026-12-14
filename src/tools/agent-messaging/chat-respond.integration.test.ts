@@ -273,7 +273,7 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
     );
     const prompt = await pendingPrompt(full, agent);
     const named = parsePromptReference(prompt.prompt);
-    const history = await callTool<{ result?: { page?: { fence?: number } } }>(
+    const history = await callTool<{ untrusted?: { page?: { fence?: number } } }>(
       full.client,
       "orca_run_read",
       {
@@ -282,7 +282,7 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
         params: { sessionId, direction: "tail", limit: 1 },
       },
     );
-    const fence = history.output?.result?.page?.fence ?? null;
+    const fence = history.output?.untrusted?.page?.fence ?? null;
     const params = buildQuestionParams(
       { sessionId, itemId: named?.itemId ?? "", revision: named?.revision ?? 0, fence },
       [{ questionId: "q1", optionIds: [optionId(prompt, "allow_once")] }],
@@ -295,7 +295,8 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
     });
     await settle();
 
-    expect(JSON.stringify(written)).toMatch(/promptGone|agent_session_operation_invalid/);
+    expect(fence).not.toBeNull();
+    expect(JSON.stringify(written)).toContain("promptGone");
     expect(answerCount(await chatText(sessionId))).toBe(0);
     expect((await pendingPrompt(full, agent)).prompt).toBe(prompt.prompt);
   });
