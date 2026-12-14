@@ -2,6 +2,8 @@
  * TEST SUPPORT ONLY: a backend whose subscriptions a test drives by hand, and a recording audit
  * sink, for the policy gate's server-subscription seam and the live-event journal above it.
  */
+
+import { pino } from "pino";
 import type {
   BackendResult,
   BackendRouter,
@@ -12,10 +14,16 @@ import type {
 import { OrcaBackendError } from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
-import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import {
+  createClassificationLookup,
+  getClassificationLookup,
+} from "../../catalog/classification-lookup.js";
+import { EventJournal } from "../../events/event-journal.js";
+import type { JournalSettings, StreamCaller } from "../../events/journal-types.js";
 import type { AuditEvent, AuditSink } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
+import { type PolicyGate, SERVER_STREAM_NAMES, SERVER_STREAMS } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
 
 /** One subscription the fake backend opened. */
@@ -39,6 +47,10 @@ export class FakeStreamBackend implements OrcaBackend, BackendRouter {
   readonly calls: BackendRequest[] = [];
   /** Methods whose `subscribe` fails, with what it throws. */
   readonly failures = new Map<string, unknown>();
+  /** Methods whose `subscribe` delivers these events before it resolves, as a fast stream may. */
+  readonly earlyEvents = new Map<string, readonly BackendSubscriptionEvent[]>();
+  /** When true, closing a subscription rejects (after marking it closed). */
+  isCloseBroken = false;
 
   async route(): Promise<OrcaBackend> {
     return this;
@@ -58,9 +70,15 @@ export class FakeStreamBackend implements OrcaBackend, BackendRouter {
     if (this.failures.has(request.operation.name)) {
       throw this.failures.get(request.operation.name);
     }
+    for (const event of this.earlyEvents.get(request.operation.name) ?? []) {
+      onEvent(event);
+    }
     return {
       close: async () => {
         isClosed = true;
+        if (this.isCloseBroken) {
+          throw new Error("close failed");
+        }
       },
     };
   }
@@ -143,3 +161,73 @@ export function buildStreamGate(options: StreamGateOptions = {}) {
   });
   return { gate, backend, audit };
 }
+
+/** Journal settings small enough to test their bounds. */
+export const TEST_JOURNAL_SETTINGS: JournalSettings = {
+  maxTargets: 4,
+  maxEventsPerTarget: 100,
+  maxBytesPerTarget: 1_000_000,
+  maxEventBytes: 16_384,
+  retryIntervalMs: 60_000,
+};
+
+/** A reader at the observe tier over HTTP, reading for `orca_events_since`. */
+export const OBSERVER: StreamCaller = {
+  auth: { scheme: "bearer", clientId: "client-a", tier: "observe" },
+  mode: "http",
+  tool: "orca_events_since",
+  origin: "tool",
+};
+
+/** What a journal over the fake backend is built from. */
+export interface JournalWorldOptions extends StreamGateOptions {
+  readonly settings?: Partial<JournalSettings>;
+  readonly epoch?: string;
+  /** Wraps the real gate, to stand in for a caller-specific policy. */
+  readonly wrapGate?: (gate: PolicyGate) => PolicyGate;
+}
+
+/**
+ * A live-event journal over the real policy gate, a fake backend, a recording audit sink, a log
+ * kept in memory and a clock the test moves.
+ *
+ * @param options - The gate's options, the journal's settings (small ones by default) and an epoch.
+ * @returns The journal, its fakes, the log lines and the clock.
+ */
+export function buildJournalWorld(options: JournalWorldOptions = {}) {
+  const built = buildStreamGate(options);
+  const lines: string[] = [];
+  const logger = pino({ level: "info" }, { write: (line: string) => lines.push(line) });
+  let now = 1_800_000_000_000;
+  const journal = new EventJournal({
+    gate: options.wrapGate === undefined ? built.gate : options.wrapGate(built.gate),
+    mode: "http",
+    settings: { ...TEST_JOURNAL_SETTINGS, ...options.settings },
+    logger,
+    clock: () => now,
+    ...(options.epoch === undefined ? {} : { epoch: options.epoch }),
+  });
+  const advance = (milliseconds: number) => {
+    now += milliseconds;
+  };
+  return { ...built, journal, lines, advance };
+}
+
+/** A classification with every stream of the fixed table classed `read`, as once all rows merge. */
+export function everyStreamReadLookup(): ClassificationLookup {
+  return createClassificationLookup(
+    SERVER_STREAM_NAMES.map((stream) => ({
+      operation: `rpc:${SERVER_STREAMS[stream].operation.name}`,
+      operationClass: "read" as const,
+      reason: "A stand-in row for tests.",
+      source: "test",
+    })),
+  );
+}
+
+/** The streaming methods of the fixed table, by stream. */
+export const STREAM_METHODS = {
+  agentStatus: SERVER_STREAMS.agentStatus.operation.name,
+  sessionTabs: SERVER_STREAMS.sessionTabs.operation.name,
+  notifications: SERVER_STREAMS.notifications.operation.name,
+} as const;

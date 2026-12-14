@@ -20,7 +20,7 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 | 4 | `catalog/` | Operation addresses, operation classes, classification |
 | 5 | `backend/` | `OrcaBackend`, requests and results, routing, backend errors |
 | 6 | `policy/` | Tiers, auth context, confirmation, the policy gate |
-| 7 | `sandbox/` | Code-mode sandbox |
+| 7 | `sandbox/`, `events/` | Code-mode sandbox; the live-event journal |
 | 8 | `tools/`, `resources/`, `prompts/` | MCP tools, resources and prompts |
 | 9 | `server.ts` | MCP server assembly |
 | 10 | `transport/` | stdio and Streamable HTTP, request authentication, HTTP routes |
@@ -29,7 +29,7 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 | 13 | `index.ts` | Process entry point |
 | 14 | `test-support/` | Helpers for tests only; product code never imports it |
 
-**One more rule:** `tools/`, `resources/`, `prompts/`, `sandbox/` and `server.ts` reach Orca only through the policy gate. They may import **types** from `backend/` (`import type`), never values. `import { type A, B }` loads the module at runtime, so it counts as a value import.
+**One more rule:** `tools/`, `resources/`, `prompts/`, `sandbox/`, `events/` and `server.ts` reach Orca only through the policy gate. They may import **types** from `backend/` (`import type`), never values. `import { type A, B }` loads the module at runtime, so it counts as a value import.
 
 **The layer test enforces both rules.** `src/layers.test.ts` reads every import, re-export and dynamic `import()` under `src/` and fails on an upward or sideways import, an import of `backend/` values from a gated unit, or a unit missing from its table. Its table is the single source of truth: add a row entry there (and here) when you add a top-level unit. Test files are exempt.
 

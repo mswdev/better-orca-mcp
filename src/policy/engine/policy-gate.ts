@@ -10,6 +10,7 @@ import {
   OrcaBackendError,
   type ReadonlyJsonValue,
 } from "../../backend/errors.js";
+import { isRuntimeChangedNotice } from "../../backend/native/backend/native-subscription.js";
 import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
@@ -461,7 +462,8 @@ function streamPolicyRequest(
 
 /**
  * The event sink the backend is given: passes each event on, with the credentials the method's
- * answer holds under ordinary keys removed, and records the end on a final event.
+ * answer holds under ordinary keys removed and the backend's runtime notice turned into a
+ * `runtime_changed` event, and records the end on a final event.
  */
 function auditedEvents(
   scope: SubscriptionScope,
@@ -469,6 +471,10 @@ function auditedEvents(
 ): (event: BackendSubscriptionEvent) => void {
   const method = scope.policyRequest.operation.name;
   return (event) => {
+    if (event.type === "data" && isRuntimeChangedNotice(event.data)) {
+      scope.request.onEvent({ type: "runtime_changed" });
+      return;
+    }
     if (event.type === "data") {
       scope.request.onEvent({ type: "data", data: removeAnswerSecrets(method, event.data) });
       return;

@@ -187,6 +187,16 @@ export const SERVER_STREAMS: Readonly<Record<ServerStreamName, ServerStream>> = 
  */
 export const SERVER_PRINCIPAL_ID = "better-orca-mcp";
 
+/**
+ * What a server subscription delivers: the backend's events, with its notice that the target's
+ * runtime restarted turned into an event of its own, so nothing above the gate reads the
+ * backend's notice format.
+ */
+export type ServerStreamEvent =
+  | Exclude<BackendSubscriptionEvent, { readonly type: "data" }>
+  | { readonly type: "data"; readonly data: unknown }
+  | { readonly type: "runtime_changed" };
+
 /** A request to open one stream of {@link SERVER_STREAMS} on one target. */
 export interface ServerSubscriptionRequest {
   /** Which stream: a name from the fixed table, never an address. */
@@ -196,10 +206,11 @@ export interface ServerSubscriptionRequest {
   /** The transport this process serves; the tier matrix is read for it. */
   readonly mode: TransportMode;
   /**
-   * Receives each event. A `data` event's payload is content-redacted; `error` and `end` are
-   * final. Never called after the subscription's `close()` resolves.
+   * Receives each event. A `data` event's payload is content-redacted; `runtime_changed` says the
+   * target's Orca restarted and the stream's events now come from the new one; `error` and `end`
+   * are final. Never called after the subscription's `close()` resolves.
    */
-  readonly onEvent: (event: BackendSubscriptionEvent) => void;
+  readonly onEvent: (event: ServerStreamEvent) => void;
 }
 
 /** What opening a server subscription came to. */

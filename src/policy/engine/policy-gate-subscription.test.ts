@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { BackendSubscriptionEvent } from "../../backend/backend.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import {
@@ -20,6 +19,7 @@ import type { AuditSubscriptionEvent } from "../audit-event.js";
 import {
   SERVER_STREAM_NAMES,
   SERVER_STREAMS,
+  type ServerStreamEvent,
   type ServerStreamName,
   type ServerSubscriptionRequest,
 } from "../gate.js";
@@ -42,7 +42,7 @@ function standInLookup(classes: Partial<Record<ServerStreamName, OperationClass>
 
 /** A request for one table stream on alpha, collecting the events it receives. */
 function subscriptionRequest(stream: ServerStreamName, target: Target = ALPHA) {
-  const received: BackendSubscriptionEvent[] = [];
+  const received: ServerStreamEvent[] = [];
   const request: ServerSubscriptionRequest = {
     stream,
     target,
@@ -196,6 +196,19 @@ describe("AuditedPolicyGate.openServerSubscription", () => {
     });
     expect(events[0]?.subscriptionId).toBe(events[1]?.subscriptionId);
     expect(JSON.stringify(audit.events)).not.toContain("content-x");
+  });
+
+  it("turns the backend's runtime notice into an event of its own", async () => {
+    const { gate, backend } = buildStreamGate();
+    const { request, received } = subscriptionRequest("sessionTabs");
+    await gate.openServerSubscription(request);
+
+    backend.stream("alpha", TABS_METHOD).emit({
+      type: "data",
+      data: { orcaMcpNotice: "runtime_changed", runtimeId: "runtime-2" },
+    });
+
+    expect(received).toEqual([{ type: "runtime_changed" }]);
   });
 
   it("records a failure that ends the stream with its code, once", async () => {
@@ -470,6 +483,6 @@ describe("the subscription seam's call sites", () => {
       OPEN_CALL.test(readFileSync(join(SOURCE_ROOT, path), "utf8")),
     );
 
-    expect(callers.every((path) => path.startsWith(join("events", "")))).toBe(true);
+    expect(callers).toEqual([join("events", "stream-watch.ts")]);
   });
 });

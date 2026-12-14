@@ -16,7 +16,8 @@ const LAYERS: readonly (readonly string[])[] = [
   ["catalog"],
   ["backend"],
   ["policy"],
-  ["sandbox"],
+  // The code-mode sandbox, and the live-event journal: siblings that never import each other.
+  ["sandbox", "events"],
   ["tools", "resources", "prompts"],
   ["server.ts"],
   ["transport"],
@@ -36,6 +37,7 @@ const GATED_UNITS: ReadonlySet<string> = new Set([
   "resources",
   "prompts",
   "sandbox",
+  "events",
   "server.ts",
 ]);
 const BACKEND_UNIT = "backend";
