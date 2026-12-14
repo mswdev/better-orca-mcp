@@ -30,12 +30,15 @@ import {
 
 const TOOL = "orca_events_since";
 const AGENTS_STATUS_URI = "orca://agents/status";
+/** The stream that carries terminal tabs and their agents. */
+const TABS_OPERATION = "rpc:session.tabs.subscribeAll";
 const HARNESS = HARNESS_ENVIRONMENT_NAME;
 /** How long a change may take to reach the journal. */
 const CHANGE_TIMEOUT_MS = 60_000;
 /**
  * The shortest retry interval, so the chat status stream opens soon after the runtime installs
- * its chat host: before the first chat, Orca refuses the stream with reason `hostDisabled`.
+ * its chat host: before the first chat, Orca refuses the stream with reason `hostDisabled`
+ * (`requireHostOrRefusal`, `structured-agent-session-gate.ts:103-112` at the pinned commit).
  */
 const RETRY_MS = "1000";
 
@@ -48,6 +51,7 @@ interface EventItem {
   tabs?: { terminal?: string; agent?: { state: string } }[];
   sessionId?: string;
   status?: string | null;
+  sessions?: { sessionId: string; status: string | null }[];
 }
 
 /** The tool's output. */
@@ -87,9 +91,38 @@ function auditLines(dataPath: string): AuditLine[] {
     .map((line) => JSON.parse(line) as AuditLine);
 }
 
+/** Whether a record is the opening of one of the server's subscriptions. */
+function isOpening(line: AuditLine): boolean {
+  return line.event === "subscription" && line.phase === "opening";
+}
+
+/** Whether an opening re-opens a stream that had ended before it: a retry. */
+function isRetry(lines: readonly AuditLine[], opening: AuditLine): boolean {
+  const index = lines.findIndex((line) => line.subscriptionId === opening.subscriptionId);
+  return lines
+    .slice(0, index)
+    .some(
+      (line) =>
+        line.event === "subscription" &&
+        line.operation === opening.operation &&
+        line.phase === "ended",
+    );
+}
+
 /** Whether an event shows a terminal agent in the terminal given. */
 function showsTerminalAgent(event: EventItem, handle: string): boolean {
   return (event.tabs ?? []).some((tab) => tab.terminal === handle && tab.agent !== undefined);
+}
+
+/**
+ * Whether an event shows the chat idle: a `status` update, or the snapshot that opens the stream.
+ * On a runtime that has had no chat yet, Orca refuses the status stream until the first chat
+ * installs its chat host; the server opens it again on a later read, and the chat is then in the
+ * opening snapshot.
+ */
+function showsIdleChat(event: EventItem, sessionId: string): boolean {
+  const sessions = event.sessions ?? [event];
+  return sessions.some((session) => session.sessionId === sessionId && session.status === "idle");
 }
 
 /**
@@ -170,23 +203,25 @@ describe("live events over Streamable HTTP at the observe tier", () => {
     const { events } = await readUntil(connection.client, first.cursor, (event) =>
       showsTerminalAgent(event, handle),
     );
-    const between = auditLines(data.path).slice(recordsAfterFirst);
+    const all = auditLines(data.path);
+    const between = all.slice(recordsAfterFirst);
 
     expect(first.events).toEqual([]);
     expect(first.targets).toEqual([expect.objectContaining({ target: HARNESS, watched: true })]);
     expect(events.some((event) => event.stream === "sessionTabs")).toBe(true);
     // Between the first read and the one that returned the change, the server only read its
-    // journal: no call to Orca (an allowed decision, or an outcome) and no subscription opened.
-    // A denied decision is the caller's read of a stream it may not read: nothing ran.
+    // journal: no call to Orca (an allowed decision, or an outcome), and the tabs stream that
+    // delivered the change was not opened again. A denied decision is the caller's read of a
+    // stream it may not read: nothing ran. The only other opening a read may cause is the retry
+    // of a stream that had ended (see RETRY_MS).
     const calls = between.filter(
       (line) =>
         line.event === "outcome" || (line.event === "decision" && line.decision !== "denied"),
     );
-    const openings = between.filter(
-      (line) => line.event === "subscription" && line.phase !== "ended",
-    );
+    const openings = between.filter(isOpening);
     expect(calls).toEqual([]);
-    expect(openings).toEqual([]);
+    expect(openings.filter((line) => line.operation === TABS_OPERATION)).toEqual([]);
+    expect(openings.every((line) => isRetry(all, line))).toBe(true);
     expect(between.filter((line) => line.event === "stream_read").length).toBeGreaterThan(0);
     await waitFor(async () => (updates.includes(AGENTS_STATUS_URI) ? true : undefined), {
       waitingFor: "a resources/updated notification for orca://agents/status",
@@ -200,11 +235,9 @@ describe("live events over Streamable HTTP at the observe tier", () => {
 
   it("keeps the stream open across a CLI call on the same pairing", async () => {
     const first = await eventsSince(connection.client);
-    const openings = () =>
-      auditLines(data.path).filter(
-        (line) => line.event === "subscription" && line.phase === "opening",
-      );
-    const openedBefore = openings().length;
+    const tabsOpenings = () =>
+      auditLines(data.path).filter((line) => isOpening(line) && line.operation === TABS_OPERATION);
+    const openedBefore = tabsOpenings().length;
     const worktrees = await connection.client.callTool({
       name: "orca_worktree_list",
       arguments: { target: HARNESS },
@@ -221,7 +254,7 @@ describe("live events over Streamable HTTP at the observe tier", () => {
 
     expect(worktrees.isError).toBeFalsy();
     expect(events.length).toBeGreaterThan(0);
-    expect(openings().length).toBe(openedBefore);
+    expect(tabsOpenings().length).toBe(openedBefore);
     const tabs = (await eventsSince(connection.client)).targets[0]?.streams.find(
       (stream) => stream.stream === "sessionTabs",
     );
@@ -233,16 +266,12 @@ describe("live events over Streamable HTTP at the observe tier", () => {
 
     const chat = await launchChatStub({ name: "live-events-chat", prompt: "hello live chat" });
     await waitForAgentRow(chat.sessionId, "done");
-    const { events } = await readUntil(
-      connection.client,
-      first.cursor,
-      (event) => event.sessionId === chat.sessionId && event.status === "idle",
+    const { events } = await readUntil(connection.client, first.cursor, (event) =>
+      showsIdleChat(event, chat.sessionId),
     );
     const status = await connection.client.readResource({ uri: AGENTS_STATUS_URI });
 
-    expect(events.some((event) => event.stream === "agentStatus" && event.kind === "status")).toBe(
-      true,
-    );
+    expect(events.some((event) => event.stream === "agentStatus")).toBe(true);
     expect((status.contents[0] as { text: string }).text).toContain(`"s.${chat.sessionId}"`);
   });
 
