@@ -54,6 +54,7 @@ import { RPC_MCP_SERVER_ROWS } from "./rpc-classification/mcp-servers/mcp-server
 import { RPC_PLUGIN_ROWS } from "./rpc-classification/plugins/plugins.js";
 import { RPC_PROJECT_ROWS } from "./rpc-classification/projects/project.js";
 import { RPC_REPO_ROWS } from "./rpc-classification/projects/repo.js";
+import { RPC_SKILL_ROWS } from "./rpc-classification/skills/skills.js";
 import { RPC_BITBUCKET_ROWS } from "./rpc-classification/source-control/bitbucket.js";
 import { RPC_GIT_ROWS } from "./rpc-classification/source-control/git.js";
 import { RPC_GITHUB_ROWS } from "./rpc-classification/source-control/github.js";
@@ -193,6 +194,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "plugins/plugins", rows: RPC_PLUGIN_ROWS },
   { name: "projects/project", rows: RPC_PROJECT_ROWS },
   { name: "projects/repo", rows: RPC_REPO_ROWS },
+  { name: "skills/skills", rows: RPC_SKILL_ROWS },
   { name: "source-control/bitbucket", rows: RPC_BITBUCKET_ROWS },
   { name: "source-control/git", rows: RPC_GIT_ROWS },
   { name: "source-control/github", rows: RPC_GITHUB_ROWS },

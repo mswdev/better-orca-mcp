@@ -378,6 +378,26 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "stored review state keyed by file; nothing is opened",
   "worktree.set mobileDiffReview.files{}.oldPath":
     "stored review data that names a file; nothing is opened",
+  "skills.delete target.projectRuntime.repair.preferredRuntime.distro":
+    "a repair-required project runtime is refused before its distro is used (src/main/skills/discovery/skill-discovery-target.ts:64-68)",
+  "skills.discover projectRuntime.repair.preferredRuntime.distro":
+    "a repair-required project runtime is refused before its distro is used (src/main/skills/discovery/skill-discovery-target.ts:64-68)",
+  "skills.previewDelete target.projectRuntime.repair.preferredRuntime.distro":
+    "a repair-required project runtime is refused before its distro is used (src/main/skills/discovery/skill-discovery-target.ts:64-68)",
+  "skills.share target.projectRuntime.repair.preferredRuntime.distro":
+    "a repair-required project runtime is refused before its distro is used (src/main/skills/discovery/skill-discovery-target.ts:64-68)",
+  "skills.install ingress.path":
+    "a local-file package is refused: no runtime caller sets allowTrustedLocalFile (src/main/skills/install/skill-install-request.ts:69)",
+  "skills.installBundle ingress.path":
+    "a local-file package is refused: no runtime caller sets allowTrustedLocalFile (src/main/skills/install/skill-bundle-install-request.ts:66)",
+  "skills.install destination.executionTarget.connectionId":
+    "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
+  "skills.installBundle destination.executionTarget.connectionId":
+    "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
+  "skills.previewInstall destination.executionTarget.connectionId":
+    "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
+  "skills.removeInstall destination.executionTarget.connectionId":
+    "an SSH destination is refused before the id is used (src/main/skills/install/skill-install-destinations.ts:73-75)",
 };
 
 /**
