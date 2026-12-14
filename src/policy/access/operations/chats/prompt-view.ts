@@ -7,7 +7,7 @@
  * An approval may be allowed only when this server shows every word of it as Orca reported it:
  * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no
  * character that hides or reorders text, no option or field left out, no subject of a kind this
- * server does not show, and no two options with the same id. Control
+ * server does not show or without what it is about, and no two options with the same id. Control
  * characters are shown as U+FFFD: visible, so they hide nothing. Refusing it is possible unless
  * two of its options share an id: Orca acts on an id, so this server answers no prompt, approval
  * or question, whose options repeat one (`chat-answer.ts`).
@@ -142,7 +142,7 @@ const ApprovalViewSchema = z.object({
     .enum(ALLOW_REFUSALS)
     .optional()
     .describe(
-      "Present when this server refuses to allow it (`not_shown_whole`: text, an option or a field was cut, removed or hidden, here or by Orca, or two options share an id; `unknown_subject`: it asks about something this server does not show). Refusing it still works, unless two options share an id; allow it in Orca.",
+      "Present when this server refuses to allow it (`not_shown_whole`: text, an option or a field was cut, removed, hidden or missing, here or by Orca, or two options share an id; `unknown_subject`: it asks about something this server does not show). Refusing it still works, unless two options share an id; allow it in Orca.",
     ),
   options: z.array(OptionViewSchema),
   optionsNotShown: OptionsNotShownSchema,
@@ -330,7 +330,11 @@ function viewApproval(body: ApprovalBody, context: ApprovalContext): ViewedPromp
   const text = new TextRenderer();
   const untrusted = approvalText(body, text);
   const options = viewOptions(body.options, text);
-  const isWhole = text.isWhole && !context.isShortenedByOrca && !hasUnshownField(body);
+  const isWhole =
+    text.isWhole &&
+    !context.isShortenedByOrca &&
+    !hasUnshownField(body) &&
+    hasSubjectContent(body.subject);
   const allowRefusal = findAllowRefusal(body, isWhole);
   const view: ApprovalView = {
     ...context.head,
@@ -377,6 +381,20 @@ function hasUnshownField(body: ApprovalBody): boolean {
   return parts.some(
     ([part, fields]) => part !== undefined && Object.keys(part).some((key) => !fields.has(key)),
   );
+}
+
+/**
+ * Whether a subject holds what it is about: a plan its text, a page its address. Orca's types
+ * require both (`agent-session-journal-approval-subject.ts:8-20`), but the journal is read open,
+ * and a plan shown only by its file path is not shown whole. A subject of a kind this server does
+ * not show is refused before this is asked.
+ */
+function hasSubjectContent(subject: ApprovalBody["subject"]): boolean {
+  if (subject === undefined) {
+    return true;
+  }
+  const content = subject.kind === "plan" ? subject.text : subject.url;
+  return content !== undefined && content.trim().length > 0;
 }
 
 /** Why allowing this approval is refused here, or `undefined` when it may be allowed. */

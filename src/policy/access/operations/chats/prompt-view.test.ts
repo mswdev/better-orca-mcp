@@ -165,6 +165,13 @@ describe("viewPrompt for an approval", () => {
       "its ask rule has such a field",
       approval({ matchedAskRule: { source: "s", toolName: "t", x: "y" } }),
     ],
+    [
+      "its plan has a file path and no text",
+      approval({ subject: { kind: "plan", filePath: "plan.md" } }),
+    ],
+    ["its plan's text is blank", approval({ subject: { kind: "plan", text: " \n" } })],
+    ["its page has no address", approval({ subject: { kind: "url", completedAt: 5 } })],
+    ["its page's address is blank", approval({ subject: { kind: "url", url: "" } })],
     ["two of its options share an id", approval({ options: REPEATED_ID_APPROVAL_OPTIONS })],
   ])("refuses to allow an approval when %s", (_name, prompt) => {
     const viewed = viewPrompt(prompt);

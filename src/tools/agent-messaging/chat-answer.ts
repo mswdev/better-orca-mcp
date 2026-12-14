@@ -210,7 +210,7 @@ function findOffered(question: PromptQuestion, id: string): string {
 const ALLOW_REFUSAL_MESSAGES: Readonly<Record<AllowRefusal, string>> = {
   person_only: "The agent lets only a person allow this approval.",
   not_shown_whole:
-    "This server could not show all of this approval as Orca reported it (text, an option or a field was cut, removed or hidden), so it will not allow it.",
+    "This server could not show all of this approval as Orca reported it (text, an option or a field was cut, removed, hidden or missing), so it will not allow it.",
   unknown_subject:
     "This approval asks about something this server does not show, so it will not allow it.",
 };
