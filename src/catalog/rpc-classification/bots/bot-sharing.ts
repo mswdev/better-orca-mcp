@@ -61,8 +61,17 @@ export const RPC_BOT_SHARING_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:bots.share.review", "write", {
     reason:
-      "Downloads a received bot share from the Orca cloud, unpacks it into a temporary folder on the host to build a review, and keeps the review for Create.",
-    source: rpcSource("bots-share-receive.ts:9", "src/main/bots/sharing/bot-share-service.ts:114"),
+      "Downloads a received bot share from the Orca cloud and unpacks it to build a review, which it keeps for Create. It stays a write because all three hold: it unpacks only into a temporary folder Orca makes under its own data folder; each entry must be a plain file whose name is relative, has no `..` and matches the manifest, and is opened only if nothing is there; and the archive comes from the address the Orca cloud's grant gives, which must be on Orca's fixed download host, over https in a packaged build.",
+    source: rpcSource(
+      "bots-share-receive.ts:9",
+      "src/main/bots/sharing/bot-share-receive.ts:64",
+      "src/main/backend/shared-runtime-construction.ts:152",
+      "src/main/bots/sharing/bot-package-transport.ts:111",
+      "src/shared/skills/packages/skill-package-manifest.ts:57",
+      "src/main/skills/package-archive/skill-package-tar.ts:180",
+      "src/main/skills/bundle-archive/skill-bundle-extraction.ts:83",
+      "src/main/skills/runtime-transfer/skill-client-mediated-transfer.ts:20",
+    ),
   }),
   entry("rpc:bots.share.status", "read", {
     reason: "Reads a bot's share state.",

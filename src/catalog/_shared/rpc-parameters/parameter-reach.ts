@@ -11,6 +11,11 @@
  * method's parameter is neither here nor there. Completeness is relative to those name patterns.
  *
  * Every row's `source` is relative to the Orca repository.
+ *
+ * This file is the composition root of the reach table: a family whose rows no longer fit beside
+ * it lives in a child directory (`bots/`), and this is the one file here that imports from those
+ * children. A family file never imports another family's, and nothing else imports a family file;
+ * `classification-structure.test.ts` pins both, as it does for `classification-table.ts`.
  */
 
 import { RPC_BOT_PARAMETER_REACH } from "./bots/reach-bots.js";
