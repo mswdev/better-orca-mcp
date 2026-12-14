@@ -13,6 +13,7 @@ import {
   findCallSecrets,
   findRpcRefusals,
   MIN_CALL_SECRET_LENGTH,
+  maskCallSecrets,
 } from "./rpc-check.js";
 
 /** A value the refusal sentences must never repeat. */
@@ -242,6 +243,16 @@ describe("findRpcRefusals: refused values", () => {
     expect(refusals("worktree.create", { repo: "r", parentWorktree: "Active" })).toHaveLength(1);
     expect(refusals("worktree.set", { worktree: "w", parentWorktree: " " })).toHaveLength(1);
     expect(refusals("worktree.create", { repo: "r", parentWorktree: "id:parent" })).toEqual([]);
+  });
+});
+
+describe("maskCallSecrets", () => {
+  it("replaces secret rows and credential-named keys where they sit, and keeps equal values elsewhere", () => {
+    const params = { user: "same-text", pass: "same-text", extra: { apiToken: "same-text" } };
+
+    const masked = maskCallSecrets("browser.setCredentials", params, "M");
+
+    expect(masked).toEqual({ user: "same-text", pass: "M", extra: { apiToken: "M" } });
   });
 });
 

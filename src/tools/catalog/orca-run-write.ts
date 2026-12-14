@@ -21,7 +21,7 @@ import {
 export const ORCA_RUN_WRITE_TOOL_NAME = "orca_run_write";
 
 /** Why a destructive call that needs a confirmation was not put to the person. */
-export const TOO_LONG_TO_SHOW = `This call needs a person's confirmation, and a prompt shows every argument in full: at most ${MAX_PROMPT_ARGUMENTS} arguments, each at most ${MAX_PROMPT_VALUE_LENGTH} characters, or parameters of at most ${MAX_PROMPT_PARAMETERS_LENGTH} characters of JSON nested at most ${MAX_PROMPT_PARAMETERS_DEPTH} levels. This call has more, so it was not asked and did not run.`;
+export const TOO_LONG_TO_SHOW = `This call needs a person's confirmation, and a prompt shows every argument in full: at most ${MAX_PROMPT_ARGUMENTS} arguments, each at most ${MAX_PROMPT_VALUE_LENGTH} characters, or parameters of at most ${MAX_PROMPT_PARAMETERS_LENGTH} characters of JSON nested at most ${MAX_PROMPT_PARAMETERS_DEPTH} levels, hiding no value except a secret parameter's own. This call cannot be shown that way, so it was not asked and did not run.`;
 
 const DESCRIPTION = [
   "Run one Orca CLI command, or runtime method (rpc:, with params), that may change something, on one target, and get Orca's JSON answer: send input to agents, create or remove worktrees, change settings, run commands.",
@@ -79,7 +79,7 @@ async function runWrite(call: ToolCall<RunInput>): Promise<RunOutput | ClientInp
   if (isDenied && outcome.reason === "confirmation_pending" && pending !== undefined) {
     return pending;
   }
-  if (isDenied && confirmation.wasTooLongToShow()) {
+  if (isDenied && confirmation.couldNotShowInFull()) {
     throw new ToolError({ ...runRefusalError(outcome).details, message: TOO_LONG_TO_SHOW });
   }
   throw runRefusalError(outcome);

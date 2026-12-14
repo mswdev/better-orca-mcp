@@ -67,6 +67,72 @@ export function valuesAtPath(params: unknown, path: string): unknown[] {
   return values;
 }
 
+/**
+ * A copy of the parameters with every value a reach-table path leads to replaced, found the way
+ * {@link valuesAtPath} finds them (a key segment also looks inside a list it meets). Nothing else
+ * changes, and keys such as `__proto__` stay the own keys they are.
+ *
+ * @param params - The call's parameters.
+ * @param path - A reach-table path.
+ * @param replacement - What each value found becomes.
+ * @returns The copy; the input is not modified.
+ * @example replaceAtPath({ a: [{ b: 1 }, { c: 2 }] }, "a[].b", "x") // { a: [{ b: "x" }, { c: 2 }] }
+ */
+export function replaceAtPath(params: unknown, path: string, replacement: unknown): unknown {
+  return replaceAlong(params, pathSegments(path), replacement);
+}
+
+/** The value with what the remaining segments lead to replaced. */
+function replaceAlong(value: unknown, segments: readonly string[], replacement: unknown): unknown {
+  const [segment, ...rest] = segments;
+  if (segment === undefined) {
+    return replacement;
+  }
+  if (Array.isArray(value)) {
+    const inner = segment === LIST_SEGMENT ? rest : segments;
+    return value.map((item) => replaceAlong(item, inner, replacement));
+  }
+  if (!isJsonObject(value) || (segment !== MAP_SEGMENT && !Object.hasOwn(value, segment))) {
+    return value;
+  }
+  return mapOwnEntries(value, (key, child) =>
+    segment === MAP_SEGMENT || key === segment ? replaceAlong(child, rest, replacement) : child,
+  );
+}
+
+/**
+ * A copy of a value with the whole value under every key the predicate picks replaced, at any
+ * depth and inside lists.
+ *
+ * @param value - Any JSON value, no deeper than {@link MAX_RPC_PARAMS_DEPTH}.
+ * @param isPicked - Picks a key by its name.
+ * @param replacement - What the value under a picked key becomes.
+ * @returns The copy; the input is not modified.
+ */
+export function replaceUnderKeys(
+  value: unknown,
+  isPicked: (key: string) => boolean,
+  replacement: unknown,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => replaceUnderKeys(item, isPicked, replacement));
+  }
+  if (!isJsonObject(value)) {
+    return value;
+  }
+  return mapOwnEntries(value, (key, child) =>
+    isPicked(key) ? replacement : replaceUnderKeys(child, isPicked, replacement),
+  );
+}
+
+/** A copy of an object with each own value mapped; `Object.fromEntries` keeps every key as own. */
+function mapOwnEntries(
+  value: Record<string, unknown>,
+  map: (key: string, child: unknown) => unknown,
+): Record<string, unknown> {
+  return Object.fromEntries(Object.keys(value).map((key) => [key, map(key, value[key])]));
+}
+
 /** The children of a JSON value: a list's items or an object's values. */
 function childrenOf(value: unknown): unknown[] {
   if (Array.isArray(value)) {

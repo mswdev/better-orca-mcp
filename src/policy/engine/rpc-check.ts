@@ -24,6 +24,8 @@ import {
   MAX_RPC_PARAMS_DEPTH,
   nestsDeeperThan,
   pathSegments,
+  replaceAtPath,
+  replaceUnderKeys,
   stringsIn,
   valuesAtPath,
 } from "./rpc-parameter-walk.js";
@@ -262,6 +264,28 @@ function refusedValue(rule: RefusedValueRule, params: Record<string, unknown>): 
  * removing it would rewrite ordinary text.
  */
 export const MIN_CALL_SECRET_LENGTH = 4;
+
+/**
+ * A runtime method's parameters with each secret replaced where it sits, and nowhere else: every
+ * value under a parameter the reach table marks as a secret, and every value under a
+ * credential-named key at any depth. A value equal to a secret but at another path is kept, so a
+ * caller cannot hide one part of a call by sending the same text again as a "secret".
+ *
+ * @param name - The method name.
+ * @param params - The call's parameters.
+ * @param marker - What each secret becomes.
+ * @returns A copy; the input is not modified.
+ */
+export function maskCallSecrets(
+  name: string,
+  params: Readonly<Record<string, unknown>>,
+  marker: string,
+): unknown {
+  const masked = findParameterReach(name)
+    .filter((row) => row.kind === "secret")
+    .reduce<unknown>((value, row) => replaceAtPath(value, row.parameter, marker), params);
+  return replaceUnderKeys(masked, (key) => isCredentialKey(key), marker);
+}
 
 /**
  * The secret values one call sends: every string under a parameter the reach table marks as a

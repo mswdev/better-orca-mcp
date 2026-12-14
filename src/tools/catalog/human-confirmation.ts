@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { CliFlags, CliFlagValue } from "../../backend/request.js";
+import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
 import { formatOperationAddress } from "../../catalog/operation.js";
 import type { AuthContext } from "../../policy/auth-context.js";
 import type {
@@ -20,9 +21,9 @@ import type {
   ConfirmationPrompt,
   ConfirmFn,
 } from "../../policy/confirmation.js";
-import { findCallSecrets } from "../../policy/engine/rpc-check.js";
-import { nestsDeeperThan } from "../../policy/engine/rpc-parameter-walk.js";
-import { redactLiteralValues, redactText } from "../../redaction.js";
+import { maskCallSecrets } from "../../policy/engine/rpc-check.js";
+import { nestsDeeperThan, valuesAtPath } from "../../policy/engine/rpc-parameter-walk.js";
+import { REDACTED, redactText, redactValue } from "../../redaction.js";
 import { type ClientInput, ClientInputRequest } from "../_shared/client-input.js";
 import { ConfirmationTickets } from "./confirmation-tickets.js";
 
@@ -85,7 +86,7 @@ export interface ClientConfirmation {
   /** The prompt to return when the gate answered `confirmation_pending`; undefined before. */
   pendingRequest(): ClientInputRequest | undefined;
   /** True when the call was not put to the person because a prompt could not show all of it. */
-  wasTooLongToShow(): boolean;
+  couldNotShowInFull(): boolean;
 }
 
 /**
@@ -102,7 +103,7 @@ export function confirmThroughClient(
   tickets: ConfirmationTickets = PROCESS_TICKETS,
 ): ClientConfirmation {
   let pending: ClientInputRequest | undefined;
-  let isTooLong = false;
+  let isUnshowable = false;
   const confirm: ConfirmFn = async (prompt) => {
     const subject = confirmationSubject(call, prompt);
     const answer = await readAnswer(clientInput, subject, tickets);
@@ -110,7 +111,7 @@ export function confirmThroughClient(
       return answer;
     }
     const message = promptMessage(call, prompt);
-    isTooLong = message === undefined;
+    isUnshowable = message === undefined;
     if (!clientInput.canElicit || message === undefined) {
       return "unavailable";
     }
@@ -121,7 +122,7 @@ export function confirmThroughClient(
     );
     return "pending";
   };
-  return { confirm, pendingRequest: () => pending, wasTooLongToShow: () => isTooLong };
+  return { confirm, pendingRequest: () => pending, couldNotShowInFull: () => isUnshowable };
 }
 
 /**
@@ -171,48 +172,98 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
 /**
  * The text the person reads: what runs, where, its class, and every argument, in full. Each value
  * is JSON-quoted with invisible and reordering characters escaped, so no value can add a line,
- * hide text or pass for another argument; flags come in name order, switches first. Secrets are
- * removed at the strict level, which replaces whatever looks like one (a caller can shape a value
- * so that it does), and then the prompt says that values are hidden, so the person can decline a
- * call they cannot fully see.
+ * hide text or pass for another argument; flags come in name order, switches first.
+ *
+ * The question and the `Command`, `Target` and `Class` lines are the server's own words and names:
+ * no redaction ever reads them, so nothing a caller sends can blank them. A command's argument
+ * lines go through the strict redactor one line at a time. A runtime method's parameters are shown
+ * with each secret replaced at its own path only (a parameter the reach table marks as a secret, or
+ * a credential-named key); any other value the strict redactor would change means the call cannot
+ * be shown in full, so it is never put to the person. When a value was hidden, the prompt says so,
+ * and the person can decline a call they cannot fully see.
  *
  * @param call - The call as it will run.
  * @param prompt - What the gate asks to confirm.
- * @returns The prompt's message, or undefined when the call has more arguments, or a longer value,
- *   than a prompt shows: such a call is never put to the person, so no argument is left out.
+ * @returns The prompt's message, or undefined when a prompt cannot show the call in full: more
+ *   arguments or a longer value than a prompt shows, or a parameter value outside a secret's own
+ *   path that looks like a secret. Such a call is never put to the person.
  */
 export function promptMessage(
   call: ConfirmationCall,
   prompt: ConfirmationPrompt,
 ): string | undefined {
   const argumentLines =
-    call.params === undefined ? argumentLinesOf(call) : parameterLinesOf(call.params);
+    call.params === undefined
+      ? commandArgumentLines(call)
+      : parameterLines(call.params, prompt.operation.name);
   if (argumentLines === undefined) {
     return undefined;
   }
   const kind = prompt.operation.surface === "rpc" ? "runtime method" : "command";
-  const text = [
+  return [
     `An MCP client asks to run a ${prompt.operationClass} Orca ${kind}. Allow it?`,
     `Command: ${formatOperationAddress(prompt.operation)}`,
     `Target: ${prompt.target}`,
     `Class: ${prompt.operationClass}`,
     ...argumentLines,
   ].join("\n");
-  const redacted = redactText(redactLiteralValues(text, secretsShownIn(call, prompt)));
-  return redacted === text ? text : `${redacted}\n${HIDDEN_VALUES_LINE}`;
+}
+
+/** A command's argument lines, each through the strict redactor, and a notice when it hid one. */
+function commandArgumentLines(call: ConfirmationCall): string[] | undefined {
+  const lines = argumentLinesOf(call);
+  if (lines === undefined) {
+    return undefined;
+  }
+  const redacted = lines.map((line) => redactText(line));
+  const isHidden = redacted.some((line, index) => line !== lines[index]);
+  return isHidden ? [...redacted, HIDDEN_VALUES_LINE] : lines;
 }
 
 /**
- * A runtime method's secret parameter values as the prompt writes them: inside canonical JSON,
- * with invisible characters escaped. A command's arguments have none; the strict redactor alone
- * reads them.
+ * A runtime method's parameter line: canonical JSON of the parameters with each secret replaced at
+ * its own path, escaped as argument values are, and a notice when a secret was hidden. Undefined
+ * when the parameters are longer or deeper than a prompt shows, when hiding a secret would change
+ * what a selector or path parameter shows (where the call acts), or when a value outside a secret's
+ * path would be changed by the strict redactor, read one string at a time: hiding that value could
+ * hide what the person needs to see.
  */
-function secretsShownIn(call: ConfirmationCall, prompt: ConfirmationPrompt): string[] {
-  if (call.params === undefined) {
-    return [];
+function parameterLines(
+  params: Readonly<Record<string, unknown>>,
+  method: string,
+): string[] | undefined {
+  const shown = maskCallSecrets(method, params, REDACTED);
+  const text = canonicalJson(shown);
+  if (isTooLargeToShow(params) || isTooLargeToShow(shown)) {
+    return undefined;
   }
-  const secrets = findCallSecrets(prompt.operation.name, { kind: "rpc", params: call.params });
-  return secrets.map((secret) => escapeInvisible(JSON.stringify(secret).slice(1, -1)));
+  if (hidesWhereItActs(method, params, shown) || canonicalJson(redactValue(shown)) !== text) {
+    return undefined;
+  }
+  const line = `Parameters: ${escapeInvisible(text)}`;
+  return text === canonicalJson(params) ? [line] : [line, HIDDEN_VALUES_LINE];
+}
+
+/**
+ * True when hiding secrets changed what a selector or path parameter of the method shows: the
+ * person must see where a call acts, so such a call is never put to them.
+ */
+function hidesWhereItActs(method: string, params: unknown, shown: unknown): boolean {
+  return findParameterReach(method)
+    .filter((row) => row.kind === "selector" || row.kind === "path")
+    .some(
+      (row) =>
+        canonicalJson(valuesAtPath(shown, row.parameter)) !==
+        canonicalJson(valuesAtPath(params, row.parameter)),
+    );
+}
+
+/** True when parameters are longer, as canonical JSON, or deeper than a prompt shows. */
+function isTooLargeToShow(params: unknown): boolean {
+  return (
+    canonicalJson(params).length > MAX_PROMPT_PARAMETERS_LENGTH ||
+    nestsDeeperThan(params, MAX_PROMPT_PARAMETERS_DEPTH)
+  );
 }
 
 /** Text with every invisible character written as its escape. */
@@ -233,21 +284,6 @@ function argumentLinesOf(call: ConfirmationCall): string[] | undefined {
   return words.length === 0
     ? ["Arguments: none"]
     : ["Arguments:", ...words.map((word) => `  ${word}`)];
-}
-
-/**
- * The parameter line: the whole object as canonical JSON, escaped as argument values are.
- * Undefined when it is longer or deeper than a prompt shows.
- */
-function parameterLinesOf(params: Readonly<Record<string, unknown>>): string[] | undefined {
-  const text = canonicalJson(params);
-  if (
-    text.length > MAX_PROMPT_PARAMETERS_LENGTH ||
-    nestsDeeperThan(params, MAX_PROMPT_PARAMETERS_DEPTH)
-  ) {
-    return undefined;
-  }
-  return [`Parameters: ${escapeInvisible(text)}`];
 }
 
 /**

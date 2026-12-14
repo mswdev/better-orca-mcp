@@ -1,8 +1,12 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
+import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
+import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
 import type { ConfirmationPrompt } from "../../policy/confirmation.js";
+import { isCredentialKey } from "../../redaction.js";
 import { ConfirmationTickets } from "./confirmation-tickets.js";
 import {
   type ConfirmationCall,
@@ -219,6 +223,46 @@ describe("the prompt for a runtime method", () => {
     );
   });
 
+  it("keeps the command, target, class and every other value when a nested secret repeats them", () => {
+    const repeated = { token: "worktree.rm", secret: "local", password: "destructive" };
+    const params = {
+      worktree: "id:victim",
+      force: true,
+      options: { ...repeated, apiKey: "id:victim" },
+    };
+
+    const lines = promptMessage(callWith({ params }), RPC_PROMPT)?.split("\n");
+
+    expect(lines).toEqual([
+      "An MCP client asks to run a destructive Orca runtime method. Allow it?",
+      "Command: rpc:worktree.rm",
+      "Target: local",
+      "Class: destructive",
+      'Parameters: {"force":true,"options":{"apiKey":"[redacted]","password":"[redacted]","secret":"[redacted]","token":"[redacted]"},"worktree":"id:victim"}',
+      "Some values that look like secrets are hidden above.",
+    ]);
+  });
+
+  it("reads each value on its own, so one ending in a secret's key word hides nothing after it", () => {
+    const params = { a: "x token=", worktree: "id:victim" };
+
+    const lines = promptMessage(callWith({ params }), RPC_PROMPT)?.split("\n");
+
+    expect(lines?.at(-1)).toBe('Parameters: {"a":"x token=","worktree":"id:victim"}');
+  });
+
+  it("refuses to ask when a value outside a secret's own path looks like a secret", () => {
+    const params = { worktree: "Bearer abcdefghijklmnop" };
+
+    expect(promptMessage(callWith({ params }), RPC_PROMPT)).toBeUndefined();
+  });
+
+  it("refuses to ask when hiding a secret would change where the call acts", () => {
+    const params = { worktree: "id:victim", hostId: { token: "ssh:other" } };
+
+    expect(promptMessage(callWith({ params }), RPC_PROMPT)).toBeUndefined();
+  });
+
   it("shows parameters at the length and depth bounds, and refuses to ask past them", () => {
     const longest = { a: "x".repeat(MAX_PROMPT_PARAMETERS_LENGTH - '{"a":""}'.length) };
     const deepest = nested(MAX_PROMPT_PARAMETERS_DEPTH);
@@ -232,7 +276,42 @@ describe("the prompt for a runtime method", () => {
   });
 });
 
+describe("the secrets a prompt for a destructive runtime method hides", () => {
+  it("never sit on a parameter that says where the call acts", () => {
+    const destructive = CLASSIFICATION_TABLE.filter(
+      (entry) => entry.operation.startsWith("rpc:") && entry.operationClass === "destructive",
+    ).map((entry) => entry.operation.slice("rpc:".length));
+
+    const clashes = destructive.flatMap((method) => {
+      const rows = findParameterReach(method);
+      const actsAt = new Set(
+        rows
+          .filter((row) => row.kind === "selector" || row.kind === "path")
+          .map((row) => row.parameter),
+      );
+      const secretPaths = [
+        ...rows.filter((row) => row.kind === "secret").map((row) => row.parameter),
+        ...declaredPaths(method).filter((path) => isCredentialKey(leafOf(path))),
+      ];
+      return secretPaths.filter((path) => actsAt.has(path)).map((path) => `${method} ${path}`);
+    });
+
+    expect(destructive.length).toBeGreaterThan(0);
+    expect(clashes).toEqual([]);
+  });
+});
+
 describe("a confirmation of a runtime method's call", () => {
+  it("covers a secret's real value, which the prompt hides", () => {
+    const first = callWith({ params: { worktree: "id:w", options: { token: "one" } } });
+    const second = callWith({ params: { worktree: "id:w", options: { token: "two" } } });
+
+    expect(confirmationSubject(first, RPC_PROMPT)).not.toBe(
+      confirmationSubject(second, RPC_PROMPT),
+    );
+    expect(promptMessage(first, RPC_PROMPT)).toBe(promptMessage(second, RPC_PROMPT));
+  });
+
   it("is the same whatever order the keys were given in, at any depth", () => {
     const first = callWith({ params: { a: { c: 1, d: 2 }, b: 1 } });
     const second = callWith({ params: { b: 1, a: { d: 2, c: 1 } } });
@@ -272,6 +351,35 @@ function inputOf(requestState?: string) {
 }
 
 /** Parameters whose deepest value, a string, lies `depth` levels inside them. */
+/** Every property path a method's schema declares, at any depth, with `[]` for list items. */
+function declaredPaths(method: string): string[] {
+  const params = getRpcCatalog().findMethod(method)?.params;
+  return params?.kind === "schema" ? pathsIn(params.jsonSchema, "") : [];
+}
+
+/** The property paths under one schema. */
+function pathsIn(schema: unknown, prefix: string): string[] {
+  if (typeof schema !== "object" || schema === null) {
+    return [];
+  }
+  const record = schema as Record<string, unknown>;
+  const properties = Object.entries((record.properties ?? {}) as Record<string, unknown>);
+  const named = properties.flatMap(([name, child]) => {
+    const path = prefix === "" ? name : `${prefix}.${name}`;
+    return [path, ...pathsIn(child, path)];
+  });
+  const branches = [record.anyOf, record.oneOf, record.allOf]
+    .flatMap((list) => (Array.isArray(list) ? list : []))
+    .flatMap((branch) => pathsIn(branch, prefix));
+  const items = record.items === undefined ? [] : pathsIn(record.items, `${prefix}[]`);
+  return [...named, ...branches, ...items];
+}
+
+/** A path's last name, without `[]`. */
+function leafOf(path: string): string {
+  return (path.split(".").at(-1) ?? path).replaceAll("[]", "");
+}
+
 function nested(depth: number): Record<string, unknown> {
   let value: unknown = "x";
   for (let level = 0; level < depth; level += 1) {

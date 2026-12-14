@@ -5,6 +5,8 @@ import {
   MAX_RPC_PARAMS_DEPTH,
   nestsDeeperThan,
   pathSegments,
+  replaceAtPath,
+  replaceUnderKeys,
   stringsIn,
   valuesAtPath,
 } from "./rpc-parameter-walk.js";
@@ -64,6 +66,46 @@ describe("valuesAtPath", () => {
 
     expect(valuesAtPath(params, "__proto__.hostId")).toEqual(["runtime:a"]);
     expect(valuesAtPath({}, "constructor")).toEqual([]);
+  });
+});
+
+describe("replaceAtPath", () => {
+  it("replaces each value a path leads to, through lists and maps, and nothing else", () => {
+    const params = { a: [{ b: 1 }, { c: 2 }], m: { x: { k: "v" }, y: { k: "w" } }, k: "kept" };
+
+    const replaced = replaceAtPath(replaceAtPath(params, "a[].b", "R"), "m{}.k", "R");
+
+    expect(replaced).toEqual({
+      a: [{ b: "R" }, { c: 2 }],
+      m: { x: { k: "R" }, y: { k: "R" } },
+      k: "kept",
+    });
+    expect(params.a[0]).toEqual({ b: 1 });
+  });
+
+  it("looks inside a list a key segment meets, and leaves other values alone", () => {
+    expect(replaceAtPath({ a: [{ b: 1 }] }, "a.b", "R")).toEqual({ a: [{ b: "R" }] });
+    expect(replaceAtPath({ a: "text" }, "a.b", "R")).toEqual({ a: "text" });
+    expect(replaceAtPath({ a: 1 }, "z", "R")).toEqual({ a: 1 });
+  });
+
+  it("keeps a __proto__ key as an own key", () => {
+    const params = JSON.parse('{"__proto__":{"b":1}}') as Record<string, unknown>;
+
+    const replaced = replaceAtPath(params, "__proto__.b", "R") as Record<string, unknown>;
+
+    expect(Object.hasOwn(replaced, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(replaced)).toBe(Object.prototype);
+  });
+});
+
+describe("replaceUnderKeys", () => {
+  it("replaces the whole value under every picked key, at any depth and inside lists", () => {
+    const value = { token: { a: 1 }, list: [{ token: "t", keep: "k" }], keep: "k" };
+
+    const replaced = replaceUnderKeys(value, (key) => key === "token", "R");
+
+    expect(replaced).toEqual({ token: "R", list: [{ token: "R", keep: "k" }], keep: "k" });
   });
 });
 
