@@ -180,9 +180,8 @@ describe("findRpcRefusals: who the caller is", () => {
     expect(refusals("orchestration.workerList", { includeRemote: false })).toHaveLength(1);
   });
 
-  it("refuses an identity name at any depth of an unclassified method, but not an exception", () => {
-    expect(PENDING_RPC_METHODS).toContain("automation.create");
-    const claimed = refusals("automation.create", { bot: { chat: { callerSessionId: SENTINEL } } });
+  it("refuses an identity name at any depth of a method with no reach rows, but not an exception", () => {
+    const claimed = refusals("no.such.method", { bot: { chat: { callerSessionId: SENTINEL } } });
 
     expect(claimed.join(" ")).toMatch(/`callerSessionId` is refused/);
     expect(refusals("mcpServers.signIn.start", { callerLoopbackPort: 1 }).join(" ")).not.toMatch(
@@ -296,31 +295,37 @@ describe("findUnclassifiedNames", () => {
   });
 
   it("applies to a method without a class only, as the request or the checked-in table says", () => {
-    const params = { remoteBots: [{ environmentId: "e" }] };
+    const params = { selector: { targetId: "t" } };
     const request = {
       mode: "stdio" as const,
       target: createLocalTarget(),
-      operation: parseOperationAddress("rpc:bots.groups.create"),
+      operation: parseOperationAddress("rpc:automation.list"),
       tool: "orca_run_write",
       args: { kind: "rpc" as const, params },
     };
+    const accepted = { opensLocalPath: false };
 
-    expect(checkRpcCall(request, joinRefusalSentences).refusal?.reason).toBe("arguments_refused");
-    expect(checkRpcCall({ ...request, isClassified: true }, joinRefusalSentences)).toEqual({
-      opensLocalPath: false,
-    });
+    expect(
+      checkRpcCall({ ...request, isClassified: false }, joinRefusalSentences).refusal?.reason,
+    ).toBe("arguments_refused");
+    expect(checkRpcCall({ ...request, isClassified: true }, joinRefusalSentences)).toEqual(
+      accepted,
+    );
+    expect(check("no.such.method", { nested: { host: "h" } }).refusal?.detail).toContain(
+      "has no class",
+    );
     expect(
       check("git.diff", { worktree: "w", nested: { host: "h" } }).refusal?.detail,
     ).not.toContain("has no class");
   });
 });
 
-describe("every pending method's parameters, walked through its schema", () => {
+describe("every method's parameters, walked through its schema as if it had no class", () => {
   it("refuses each name the shared patterns flag, unless a reviewed exception keeps it", () => {
-    const flagged = PENDING_RPC_METHODS.flatMap((method) =>
-      schemaPathsOf(method)
-        .filter((path) => isFlaggedLeaf(method, leafOf(path)))
-        .map((path) => ({ method, path })),
+    const flagged = getRpcCatalog().methods.flatMap((method) =>
+      schemaPathsOf(method.name)
+        .filter((path) => isFlaggedLeaf(method.name, leafOf(path)))
+        .map((path) => ({ method: method.name, path })),
     );
 
     const missed = flagged.filter(({ method, path }) => !isRefusedAt(method, path));
@@ -340,11 +345,21 @@ describe("every pending method's parameters, walked through its schema", () => {
 });
 
 /**
- * Whether a call with one value at a path is refused for it: the name is refused, or the whole
- * method is (it streams, or it is refused outright).
+ * Whether a call with one value at a path, to a method treated as having no class, is refused for
+ * it: the name is refused, or the whole method is (it streams, or it is refused outright).
  */
 function isRefusedAt(method: string, path: string): boolean {
-  const refusal = check(method, paramsAt(path)).refusal;
+  const refusal = checkRpcCall(
+    {
+      mode: "stdio",
+      target: createLocalTarget(),
+      operation: parseOperationAddress(`rpc:${method}`),
+      tool: "orca_run_write",
+      args: { kind: "rpc", params: paramsAt(path) },
+      isClassified: false,
+    },
+    joinRefusalSentences,
+  ).refusal;
   if (refusal === undefined) {
     return false;
   }
