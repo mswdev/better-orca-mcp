@@ -23,7 +23,8 @@ export const NAVIGATION_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/browser-basic.ts:110; src/cli/browser/browser-nav.ts",
   }),
   entry("cli:wait", "exec", {
-    reason: "Waits on the page; --fn evaluates caller JavaScript in it (browser.wait).",
+    reason:
+      "Waits on the page; --fn evaluates caller JavaScript in it (browser.wait), which can read and clear the page's stored tokens; code the caller writes is exec.",
     source: "src/cli/specs/browser-basic.ts:122; src/cli/browser/browser-nav.ts",
   }),
 ];

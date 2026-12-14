@@ -274,3 +274,34 @@ describe("argument rules", () => {
     expect(mismatched).toEqual([]);
   });
 });
+
+describe("the line between caller code and a named removal", () => {
+  /** The class the table gives an operation address, if any. */
+  function classAt(operation: string): string | undefined {
+    return CLASSIFICATION_TABLE.find((row) => row.operation === operation)?.operationClass;
+  }
+
+  it("classes JavaScript the caller writes as exec, on both surfaces", () => {
+    const operations = ["cli:eval", "cli:wait", "rpc:browser.eval", "rpc:browser.wait"];
+
+    expect(operations.map(classAt)).toEqual(["exec", "exec", "exec", "exec"]);
+  });
+
+  it("classes a structured command that can clear or expire a sign-in as destructive", () => {
+    const operations = ["cli:exec", "cli:cookie set", "rpc:browser.exec", "rpc:browser.cookie.set"];
+
+    expect(operations.map(classAt)).toEqual([
+      "destructive",
+      "destructive",
+      "destructive",
+      "destructive",
+    ]);
+  });
+
+  it("classes a list of paused requests, whose headers carry sign-ins, as admin", () => {
+    expect([classAt("cli:intercept list"), classAt("rpc:browser.intercept.list")]).toEqual([
+      "admin",
+      "admin",
+    ]);
+  });
+});

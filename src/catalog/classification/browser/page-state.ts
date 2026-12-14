@@ -73,17 +73,22 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
       "Returns the tab's cookies, session cookies included, which are site credentials (browser.cookie.get).",
     source: "src/cli/specs/browser-advanced.ts:26; src/cli/browser/browser-cookie.ts",
   }),
-  entry("cli:cookie set", "exec", {
-    reason: "Sets a cookie the page sends; drives the browser (browser.cookie.set).",
-    source: "src/cli/specs/browser-advanced.ts:32; src/cli/browser/browser-cookie.ts",
+  entry("cli:cookie set", "destructive", {
+    reason:
+      "Sets a cookie of the tab's profile (browser.cookie.set), which can overwrite a stored sign-in; --expires takes any time from 0, and a past one deletes the cookie, as cookie delete does.",
+    source:
+      "src/cli/specs/browser-advanced.ts:32; src/cli/browser/browser-cookie.ts:16; src/main/browser/agent-browser/protocol/agent-browser-cookie-set-arguments.ts:11",
   }),
   entry("cli:eval", "exec", {
-    reason: "Runs caller JavaScript in the page (browser.eval).",
+    reason:
+      "Runs caller JavaScript in the page (browser.eval), which can read and clear the page's stored tokens and readable cookies; code the caller writes is exec.",
     source: "src/cli/specs/browser-basic.ts:116; src/cli/browser/browser-nav.ts",
   }),
-  entry("cli:exec", "exec", {
-    reason: "Runs any agent-browser command against the tab (browser.exec).",
-    source: "src/cli/specs/browser-basic.ts:266; src/cli/browser/browser-tab.ts",
+  entry("cli:exec", "destructive", {
+    reason:
+      "Runs any agent-browser command line against the tab (browser.exec); the refused list leaves `cookies` and `storage` in, so it can clear the profile's cookies and stored tokens, as cookie delete does.",
+    source:
+      "src/cli/specs/browser-basic.ts:266; src/cli/browser/browser-tab.ts; src/main/browser/agent-browser/protocol/agent-browser-passthrough-arguments.ts:126",
   }),
   entry("cli:extension list", "read", {
     reason: "Lists installed browser extensions (browser.extensionList).",
@@ -106,11 +111,11 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
     reason: "Pauses the page's matching requests (browser.intercept.enable).",
     source: "src/cli/specs/browser-advanced.ts:72; src/cli/browser/browser-capture.ts",
   }),
-  entry("cli:intercept list", "exec", {
+  entry("cli:intercept list", "admin", {
     reason:
-      "Lists paused requests (browser.intercept.list), but is not a read. Page admission wakes the page first, even with no flags: it restores a page Memory Saver freed, starts a saved serve page, or sends browser:activateView to the window, and a caller chooses the page and the moment.",
+      "Lists the page's paused requests with their headers as sent, which carry Authorization and cookie values (browser.intercept.list); page admission wakes the page first.",
     source:
-      "src/cli/specs/browser-advanced.ts:84; src/cli/browser/browser-capture.ts; src/main/runtime/browser/commands/browser-command-page-admission.ts:21-80; src/main/runtime/browser/commands/browser-command-targets.ts:53-120,153-176,239-300",
+      "src/cli/specs/browser-advanced.ts:84; src/cli/browser/browser-capture.ts; src/main/browser/cdp/debugger/cdp-debugger-events.ts:135; src/main/browser/agent-browser/agent-browser-bridge.ts:181; src/main/runtime/browser/commands/browser-command-page-admission.ts:21-80",
   }),
   entry("cli:network", "exec", {
     reason:

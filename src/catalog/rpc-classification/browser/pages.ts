@@ -102,9 +102,9 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Drops files from the host onto the page at a point, which can send them anywhere.",
     source: rpcSource("browser/browser-extras.ts:116"),
   }),
-  entry("rpc:browser.eval", "destructive", {
+  entry("rpc:browser.eval", "exec", {
     reason:
-      "Runs caller JavaScript in the page and returns its value, which can read the page's stored tokens and readable cookies, as storage.local.get does, and clear them, as storage.local.clear does.",
+      "Runs caller JavaScript in the page and returns its value, which can read the page's stored tokens and readable cookies, as storage.local.get does, and clear them, as storage.local.clear does; code the caller writes is exec.",
     source: rpcSource("browser/browser-core.ts:95"),
   }),
   entry("rpc:browser.exec", "destructive", {
@@ -454,9 +454,9 @@ export const RPC_BROWSER_PAGE_ROWS: readonly ClassificationEntry[] = [
     reason: "Sets the page's viewport size and scale.",
     source: rpcSource("browser/browser-extras.ts:60"),
   }),
-  entry("rpc:browser.wait", "destructive", {
+  entry("rpc:browser.wait", "exec", {
     reason:
-      "Waits for a page condition, including caller JavaScript (`fn`) that runs in the page as eval's does and can clear the page's stored tokens.",
+      "Waits for a page condition, including caller JavaScript (`fn`) that runs in the page as eval's does and can read and clear the page's stored tokens; code the caller writes is exec.",
     source: rpcSource(
       "browser/browser-core.ts:152",
       "src/main/browser/agent-browser/protocol/agent-browser-wait-arguments.ts:37",
