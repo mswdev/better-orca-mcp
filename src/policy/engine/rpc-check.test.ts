@@ -274,13 +274,6 @@ describe("findUnclassifiedNames", () => {
     expect(sentences.join(" ")).not.toContain(SENTINEL);
   });
 
-  it("refuses the names a method's handler reads as a caller, which the patterns miss", () => {
-    const params = { paneKey: SENTINEL, text: "hello" };
-
-    expect(findUnclassifiedNames("layout.apply", { kind: "rpc", params })).toHaveLength(1);
-    expect(findUnclassifiedNames("connector.act", { kind: "rpc", params })).toEqual([]);
-  });
-
   it("leaves to the other checks a key the identity backstop refuses, and bad shapes", () => {
     expect(findUnclassifiedNames("x.y", { kind: "rpc", params: { callerPaneKey: "p" } })).toEqual(
       [],

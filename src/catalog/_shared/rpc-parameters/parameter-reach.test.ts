@@ -48,6 +48,52 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "layout.apply command":
+    "the layout command, one object chosen by its `type`; its own parameters have rows (src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts:208-249)",
+  ...Object.fromEntries(
+    [
+      "command.file",
+      "command.view.file",
+      "command.tabs[].view.file",
+      "command.renames[].record.file",
+      "command.renames[].view.file",
+      "command.alsoIn[].renames[].record.file",
+      "command.alsoIn[].renames[].view.file",
+    ].map((path) => [
+      `layout.apply ${path}`,
+      "an editor tab's file record; its path, environment and SSH target are rows (src/shared/rpc-contract/workspace-layout/workspace-layout-editor-file-params.ts:6-16)",
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["command.renames[].record.fromFilePath", "command.alsoIn[].renames[].record.fromFilePath"].map(
+      (path) => [
+        `layout.apply ${path}`,
+        "matches the editor record kept under a renamed file's old path, to move it; Orca opens no file (src/shared/workspace-layout/editor-tabs/workspace-layout-editor-rekey.ts:125-131)",
+      ],
+    ),
+  ),
+  ...Object.fromEntries(
+    ["command.creation.forceHostRuntime", "command.tabs[].creation.forceHostRuntime"].map(
+      (path) => [
+        `layout.apply ${path}`,
+        "a switch: the tab's shell runs on this host itself rather than in its project's own runtime on this host; it names no other machine (src/main/workspaces/execution-host/local-project-runtime-resolution.ts:176-181)",
+      ],
+    ),
+  ),
+  "layout.apply command.closedPageUrl":
+    "the page a closed browser tab showed, kept so that reopening the tab loads it again; the runtime fetches nothing (src/main/runtime/session-tabs/reopen/closed-tab-reopen.ts:51-77)",
+  "layout.apply command.expected.executionHostId":
+    "a precondition: the rename is refused unless the tab's host equals it (src/shared/workspace-layout/commands/workspace-layout-tab-rename.ts:13-22)",
+  "layout.apply command.ratios[].path":
+    "a position in the pane split tree such as `first.second`, not a file path (src/shared/rpc-contract/workspace-layout/workspace-layout-ratio-params.ts:6-11)",
+  "layout.apply command.root":
+    "a pane split tree whose ratios the command sets; it names panes, not a folder (src/shared/rpc-contract/workspace-layout/workspace-layout-ratio-params.ts:26-36)",
+  "layout.apply command.records[].connectionId":
+    "a precondition: the record's agent resumes only when it equals the workspace's own connection (src/main/runtime/terminal/launch/mobile-terminal-startup.ts:74-81)",
+  "layout.apply command.records[].providerSession.key":
+    "which kind of id the provider session is, `session_id` or `conversation_id` (src/shared/workspace-session/workspace-session-sleeping-agents.ts:9-20)",
+  "layout.reportView viewByWorkspace{}.editorFiles":
+    "flags (dirty, untitled, draft version) keyed by the ids of the editor files a window shows; it names no path (src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts:35-53)",
   ...Object.fromEntries(
     ["artifacts.publish", "artifacts.share", "artifacts.update"].map((method) => [
       `${method} fileName`,

@@ -6,7 +6,11 @@ import { parseTargetName } from "../../fleet/target.js";
 import { RPC_REFUSED_METHODS } from "../_shared/rpc-backend-handling.js";
 import { getRpcCatalog } from "../_shared/rpc-catalog.js";
 import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
-import { describeMethod, parameterNotesOf } from "./method-description.js";
+import {
+  describeMethod,
+  describeUnclassifiedRefusals,
+  parameterNotesOf,
+} from "./method-description.js";
 import { CHECKED_IN_SOURCES } from "./operation-description.js";
 
 describe("describeMethod", () => {
@@ -89,14 +93,21 @@ describe("a runtime method's handling", () => {
     expect(handling?.refusedArguments[0]).toBe(`every call: ${RPC_REFUSED_METHODS[name]}`);
   });
 
-  it("says what is refused while a method has no class, with the names listed for it", () => {
-    const pending = describeMethod("layout.apply")?.backend.refusedArguments.join(" ");
+  it("says what is refused while a method has no class", () => {
+    const pending = describeMethod(PENDING_RPC_METHODS[0] ?? "")?.backend.refusedArguments.join(
+      " ",
+    );
     const classified = describeMethod("git.diff")?.backend.refusedArguments.join(" ");
 
     expect(pending).toMatch(/while the method has no class: a parameter at any depth named/);
-    expect(pending).toMatch(/`paneKey` at any depth, while the method has no class/);
-    expect(pending).toMatch(/`runtimeEnvironmentId` at any depth/);
     expect(classified).not.toMatch(/has no class/);
+  });
+
+  it("names each parameter listed for a method with no class after the pattern refusal", () => {
+    const notes = describeUnclassifiedRefusals(["paneKey"]);
+
+    expect(notes[0]).toMatch(/while the method has no class: a parameter at any depth named/);
+    expect(notes[1]).toMatch(/^`paneKey` at any depth, while the method has no class/);
   });
 
   it("says a connector method's bot chat is refused whatever its class", () => {

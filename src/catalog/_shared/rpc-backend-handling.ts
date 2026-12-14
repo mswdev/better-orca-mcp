@@ -88,6 +88,22 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
   {
     values: "every-value",
     reason:
+      "names the paired runtime environment a file an editor tab shows lives on, which every client that shows the tab reads it from",
+    source:
+      "src/shared/rpc-contract/workspace-layout/workspace-layout-editor-file-params.ts:6-16; src/shared/workspace-layout/commands/workspace-layout-owner-transitions.ts:138-143",
+    rows: [
+      ["layout.apply", "command.alsoIn[].renames[].record.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.alsoIn[].renames[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.renames[].record.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.renames[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.tabs[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.view.file.runtimeEnvironmentId"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
       "names the address of Orca's artifact service, which receives the profile's Orca cloud session token; only the address the target is set up with is used",
     source:
       "src/main/artifacts/artifact-cloud-config.ts:13-34; src/main/artifacts/artifact-cloud-request.ts:35-55",
@@ -226,6 +242,13 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
     source:
       "src/main/runtime/rpc/methods/ssh/ssh.ts:105; src/main/runtime/rpc/methods/projects/repo.ts:114",
     rows: [
+      ["layout.apply", "command.alsoIn[].renames[].record.file.externalSshTargetId"],
+      ["layout.apply", "command.alsoIn[].renames[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.file.externalSshTargetId"],
+      ["layout.apply", "command.renames[].record.file.externalSshTargetId"],
+      ["layout.apply", "command.renames[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.tabs[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.view.file.externalSshTargetId"],
       ["network.browserTunnel", "executionHost.targetId"],
       ["repo.addRemote", "remotePath"],
       ["ssh.addTarget", "target.host"],
@@ -595,13 +618,7 @@ export const RPC_UNCLASSIFIED_NAME_EXCEPTIONS: Readonly<Record<string, string>> 
  */
 export const RPC_UNCLASSIFIED_REFUSED_NAMES: Readonly<
   Record<string, { readonly names: readonly string[]; readonly source: string }>
-> = {
-  // A file view's runtime environment, and the pane a layout command acts as.
-  "layout.apply": {
-    names: ["runtimeEnvironmentId", "paneKey"],
-    source: `${RPC_METHODS_DIRECTORY}/workspace-layout/workspace-layout.ts:139`,
-  },
-};
+> = {};
 
 /** Names the identity pattern matches that, reviewed, do not claim an identity. */
 export const RPC_IDENTITY_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {

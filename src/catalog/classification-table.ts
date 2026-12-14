@@ -78,6 +78,7 @@ import { RPC_JIRA_ROWS } from "./rpc-classification/trackers/jira.js";
 import { RPC_LINEAR_ROWS } from "./rpc-classification/trackers/linear.js";
 import { RPC_SIDEBAR_INPUT_ROWS } from "./rpc-classification/workspaces/sidebar-inputs.js";
 import { RPC_WORKSPACE_CLEANUP_ROWS } from "./rpc-classification/workspaces/workspace-cleanup.js";
+import { RPC_WORKSPACE_LAYOUT_ROWS } from "./rpc-classification/workspaces/workspace-layout.js";
 import { RPC_WORKSPACE_PORT_ROWS } from "./rpc-classification/workspaces/workspace-ports.js";
 import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
 
@@ -237,6 +238,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "trackers/linear", rows: RPC_LINEAR_ROWS },
   { name: "workspaces/sidebar-inputs", rows: RPC_SIDEBAR_INPUT_ROWS },
   { name: "workspaces/workspace-cleanup", rows: RPC_WORKSPACE_CLEANUP_ROWS },
+  { name: "workspaces/workspace-layout", rows: RPC_WORKSPACE_LAYOUT_ROWS },
   { name: "workspaces/workspace-ports", rows: RPC_WORKSPACE_PORT_ROWS },
   { name: "workspaces/worktree", rows: RPC_WORKTREE_ROWS },
 ];

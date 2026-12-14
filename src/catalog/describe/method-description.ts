@@ -132,7 +132,19 @@ function unclassifiedRefusalsOf(name: string): string[] {
   if (getClassificationLookup().lookup({ surface: "rpc", name }) !== undefined) {
     return [];
   }
-  const listed = (RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? []).map(
+  return describeUnclassifiedRefusals(RPC_UNCLASSIFIED_REFUSED_NAMES[name]?.names ?? []);
+}
+
+/**
+ * The refusals for a method with no class: the names the shared patterns match, then each name
+ * listed for the method. Every method has a class at the pin, so the list is empty there; a method a
+ * later release adds may get one.
+ *
+ * @param listedNames - The names listed for the method in `RPC_UNCLASSIFIED_REFUSED_NAMES`.
+ * @returns One note per refusal, the pattern refusal first.
+ */
+export function describeUnclassifiedRefusals(listedNames: readonly string[]): string[] {
+  const listed = listedNames.map(
     (parameter) =>
       `\`${parameter}\` at any depth, while the method has no class: its handler reads it as a caller or another runtime`,
   );
