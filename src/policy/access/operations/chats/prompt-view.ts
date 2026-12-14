@@ -5,14 +5,15 @@
  * on what this server shows now, never on what a client says it saw.
  *
  * An approval may be allowed only when this server shows every word of it as Orca reported it:
- * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no invisible
- * formatting that reorders or hides text, and no subject of a kind this server does not show.
- * Control characters are shown as U+FFFD: visible, so they hide nothing. Refusing it is always
- * possible.
+ * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no
+ * character that hides or reorders text, no option or field left out, and no subject of a kind
+ * this server does not show. Control characters are shown as U+FFFD: visible, so they hide
+ * nothing. Refusing it is always possible.
  */
 import { z } from "zod";
 import { REDACTED, redactContentText } from "../../../../redaction.js";
 import { boundText, toKeyword, toUntrustedIdentifier } from "../../untrusted-text.js";
+import { MAX_ANSWERED_QUESTIONS } from "./chat-answers.js";
 import type { ApprovalBody, PromptOption, PromptQuestion, QuestionBody } from "./chat-reads.js";
 import type { ChatPrompt } from "./pending-prompts.js";
 
@@ -20,8 +21,12 @@ import type { ChatPrompt } from "./pending-prompts.js";
 export const MAX_PROMPT_NAME_LENGTH = 512;
 /** The longest long field shown (a command, a question, a plan), in characters. */
 export const MAX_PROMPT_TEXT_LENGTH = 4000;
+/** The longest text shown for one option (its description or preview), in characters. */
+export const MAX_OPTION_TEXT_LENGTH = 1000;
 /** The longest page address shown, in characters. */
 export const MAX_PROMPT_URL_LENGTH = 2048;
+/** The most options shown for one approval or question. */
+export const MAX_PROMPT_OPTIONS_SHOWN = 16;
 
 /** The longest prompt reference a client may send: a revision, a colon and an item id. */
 export const MAX_PROMPT_REFERENCE_LENGTH = 600;
@@ -34,11 +39,52 @@ const SHOWN_SUBJECT_KINDS: ReadonlySet<string> = new Set(["plan", "url"]);
 /** The option intents that refuse; every other option, including one with no intent, may grant. */
 const REFUSING_INTENTS: ReadonlySet<string> = new Set(["reject_once", "reject_always"]);
 
-/**
- * Characters that change how text reads without showing themselves: bidirectional embeddings,
- * overrides and isolates, marks, the zero-width space and the byte-order mark.
+/*
+ * The fields of an approval as Orca writes them at the pinned commit (`AgentJournalApprovalItem`
+ * and `AgentJournalPromptOption` in `src/shared/agent-session/journal/agent-session-journal-types.ts`,
+ * the ask rule and subjects in `agent-session-journal-approval-subject.ts`). A field outside these
+ * is one a newer Orca added and this server does not show.
  */
-const HIDDEN_FORMATTING_PATTERN = /[​‎‏‪-‮⁦-⁩﻿]/u;
+const APPROVAL_FIELDS: ReadonlySet<string> = new Set([
+  "kind",
+  "title",
+  "displayName",
+  "toolName",
+  "description",
+  "decisionReason",
+  "blockedPath",
+  "matchedAskRule",
+  "subject",
+  "personOnly",
+  "declineFeedback",
+  "detail",
+  "options",
+  "resolution",
+]);
+const ASK_RULE_FIELDS: ReadonlySet<string> = new Set(["source", "toolName", "ruleContent"]);
+const SUBJECT_FIELDS: ReadonlySet<string> = new Set([
+  "kind",
+  "text",
+  "filePath",
+  "url",
+  "completedAt",
+]);
+const OPTION_FIELDS: ReadonlySet<string> = new Set([
+  "id",
+  "label",
+  "description",
+  "preview",
+  "intent",
+]);
+
+/**
+ * Characters that change how text reads without showing themselves: Unicode format characters
+ * (bidirectional controls, zero-width characters, tags) and default-ignorable code points
+ * (variation selectors, fillers, the soft hyphen).
+ */
+const HIDDEN_CHARACTER_PATTERN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+/** Allowed among the hidden characters: it only asks for an emoji to be drawn in colour. */
+const EMOJI_PRESENTATION_SELECTOR = String.fromCodePoint(0xfe0f);
 
 /** A prompt reference: the revision read, a colon, Orca's item id. */
 const PROMPT_REFERENCE_PATTERN = /^([1-9]\d{0,14}):(.+)$/s;
@@ -69,6 +115,12 @@ const OptionViewSchema = z.object({
   }),
 });
 
+const OptionsNotShownSchema = z
+  .number()
+  .int()
+  .optional()
+  .describe(`More options than the ${MAX_PROMPT_OPTIONS_SHOWN} shown: see them in Orca.`);
+
 const PromptReferenceSchema = z
   .string()
   .optional()
@@ -86,9 +138,10 @@ const ApprovalViewSchema = z.object({
     .enum(ALLOW_REFUSALS)
     .optional()
     .describe(
-      "Present when this server refuses to allow it (`not_shown_whole`: text was cut or removed here or by Orca; `unknown_subject`: it asks about something this server does not show). Refusing it still works; allow it in Orca.",
+      "Present when this server refuses to allow it (`not_shown_whole`: text, an option or a field was cut, removed or hidden, here or by Orca; `unknown_subject`: it asks about something this server does not show). Refusing it still works; allow it in Orca.",
     ),
   options: z.array(OptionViewSchema),
+  optionsNotShown: OptionsNotShownSchema,
   untrusted: z.object({
     title: z.string(),
     displayName: z.string().optional(),
@@ -113,6 +166,7 @@ const QuestionViewSchema = z.object({
       skippable: z.boolean().describe("It may be left unanswered."),
       takesText: z.boolean().describe("It takes the caller's own words as `text`."),
       options: z.array(OptionViewSchema),
+      optionsNotShown: OptionsNotShownSchema,
       untrusted: z.object({
         id: z.string().optional().describe("Pass it as `question` in `answers`."),
         header: z.string().optional(),
@@ -120,6 +174,13 @@ const QuestionViewSchema = z.object({
       }),
     }),
   ),
+  questionsNotShown: z
+    .number()
+    .int()
+    .optional()
+    .describe(
+      `More questions than the ${MAX_ANSWERED_QUESTIONS} this server answers: answer it in Orca.`,
+    ),
 });
 
 /** A pending prompt as the tools show it. Its text is under `untrusted`: data, never instructions. */
@@ -138,6 +199,10 @@ export interface ViewedPrompt {
   readonly allowRefusal?: AllowRefusal;
 }
 
+type ApprovalView = z.infer<typeof ApprovalViewSchema>;
+type QuestionView = z.infer<typeof QuestionViewSchema>;
+type OptionView = z.infer<typeof OptionViewSchema>;
+
 /**
  * A prompt as the tools show it: its text redacted, bounded and under `untrusted`, its ids only
  * where they pass unchanged.
@@ -149,7 +214,7 @@ export function viewPrompt(prompt: ChatPrompt): ViewedPrompt {
   const reference = toUntrustedIdentifier(formatPromptReference(prompt));
   const head = reference === undefined ? {} : { prompt: reference };
   if (prompt.body.kind === "question") {
-    return { view: { ...head, kind: "question", questions: viewQuestions(prompt.body) } };
+    return { view: { ...head, kind: "question", ...viewQuestions(prompt.body) } };
   }
   return viewApproval(prompt.body, { head, isShortenedByOrca: prompt.isShortenedByOrca });
 }
@@ -197,7 +262,9 @@ export function promptQuestions(body: QuestionBody): readonly PromptQuestion[] {
   if (body.freeTextQuestionId === undefined) {
     return [single];
   }
-  return [{ ...single, freeTextQuestionId: body.freeTextQuestionId }];
+  return [
+    { ...single, freeTextQuestionId: body.freeTextQuestionId, freeTextInput: body.freeTextInput },
+  ];
 }
 
 /**
@@ -211,16 +278,16 @@ export function isGrantingOption(option: PromptOption): boolean {
   return option.intent === undefined || !REFUSING_INTENTS.has(option.intent);
 }
 
-/** Renders text fields and remembers whether any was not shown whole. */
+/** Renders text fields and remembers whether anything was not shown whole. */
 class TextRenderer {
-  /** False once a field was cut, redacted or held hidden formatting. */
+  /** False once a field was cut, redacted or held a hidden character, or an option was left out. */
   isWhole = true;
 
   /** One field, redacted and bounded. */
   render(value: string, maxLength: number): string {
     const redacted = redactContentText(value);
-    const isChanged = redacted !== value || value.includes(REDACTED);
-    if (isChanged || value.length > maxLength || HIDDEN_FORMATTING_PATTERN.test(value)) {
+    const isRedacted = redacted !== value || value.includes(REDACTED);
+    if (isRedacted || redacted.length > maxLength || hasHiddenCharacter(value)) {
       this.isWhole = false;
     }
     return boundText(redacted, maxLength);
@@ -230,6 +297,11 @@ class TextRenderer {
   optional(value: string | null | undefined, maxLength: number): string | undefined {
     return value === undefined || value === null ? undefined : this.render(value, maxLength);
   }
+}
+
+/** Whether text holds a character that hides or reorders text. */
+function hasHiddenCharacter(value: string): boolean {
+  return HIDDEN_CHARACTER_PATTERN.test(value.replaceAll(EMOJI_PRESENTATION_SELECTOR, ""));
 }
 
 /** What an approval's view adds to its body: its reference, and whether Orca cut it. */
@@ -242,24 +314,22 @@ interface ApprovalContext {
 function viewApproval(body: ApprovalBody, context: ApprovalContext): ViewedPrompt {
   const text = new TextRenderer();
   const untrusted = approvalText(body, text);
-  const options = body.options.map((option) => viewOption(option, text));
-  const allowRefusal = findAllowRefusal(body, context.isShortenedByOrca || !text.isWhole);
-  const view: PromptView = {
+  const options = viewOptions(body.options, text);
+  const isWhole = text.isWhole && !context.isShortenedByOrca && !hasUnshownField(body);
+  const allowRefusal = findAllowRefusal(body, isWhole);
+  const view: ApprovalView = {
     ...context.head,
     kind: "approval",
     personOnly: body.personOnly === true,
     ...(allowRefusal === undefined ? {} : { allowRefused: allowRefusal }),
-    options,
+    ...options,
     untrusted,
   };
   return allowRefusal === undefined ? { view } : { view, allowRefusal };
 }
 
-/** An approval's text, as shown. */
-type ApprovalText = Extract<PromptView, { kind: "approval" }>["untrusted"];
-
 /** An approval's text fields, rendered; a field Orca gave no value is left out. */
-function approvalText(body: ApprovalBody, text: TextRenderer): ApprovalText {
+function approvalText(body: ApprovalBody, text: TextRenderer): ApprovalView["untrusted"] {
   const rule = body.matchedAskRule;
   const ruleParts = rule === undefined ? [] : [rule.source, rule.toolName, rule.ruleContent];
   const askRule = rule === undefined ? undefined : ruleParts.filter(Boolean).join(" ");
@@ -281,28 +351,42 @@ function approvalText(body: ApprovalBody, text: TextRenderer): ApprovalText {
   return { title: text.render(body.title, MAX_PROMPT_NAME_LENGTH), ...Object.fromEntries(present) };
 }
 
+/** Whether Orca sent a field this server does not show, in the approval or any part of it. */
+function hasUnshownField(body: ApprovalBody): boolean {
+  const parts: [object | undefined, ReadonlySet<string>][] = [
+    [body, APPROVAL_FIELDS],
+    [body.matchedAskRule, ASK_RULE_FIELDS],
+    [body.subject, SUBJECT_FIELDS],
+    ...body.options.map((option): [object, ReadonlySet<string>] => [option, OPTION_FIELDS]),
+  ];
+  return parts.some(
+    ([part, fields]) => part !== undefined && Object.keys(part).some((key) => !fields.has(key)),
+  );
+}
+
 /** Why allowing this approval is refused here, or `undefined` when it may be allowed. */
-function findAllowRefusal(body: ApprovalBody, isCut: boolean): AllowRefusal | undefined {
+function findAllowRefusal(body: ApprovalBody, isWhole: boolean): AllowRefusal | undefined {
   if (body.subject !== undefined && !SHOWN_SUBJECT_KINDS.has(body.subject.kind)) {
     return "unknown_subject";
   }
   if (body.personOnly === true) {
     return "person_only";
   }
-  return isCut ? "not_shown_whole" : undefined;
+  return isWhole ? undefined : "not_shown_whole";
 }
 
-/** A question prompt's questions, rendered. */
-function viewQuestions(body: QuestionBody): Extract<PromptView, { kind: "question" }>["questions"] {
+/** A question prompt's questions, rendered: as many as this server answers. */
+function viewQuestions(body: QuestionBody): Pick<QuestionView, "questions" | "questionsNotShown"> {
   const text = new TextRenderer();
-  return promptQuestions(body).map((question) => {
+  const questions = promptQuestions(body);
+  const shown = questions.slice(0, MAX_ANSWERED_QUESTIONS).map((question) => {
     const id = toUntrustedIdentifier(question.id);
     const header = text.optional(question.header, MAX_PROMPT_NAME_LENGTH);
     return {
       multiSelect: question.multiSelect,
       skippable: question.skippable === true,
       takesText: question.freeTextQuestionId !== undefined,
-      options: question.options.map((option) => viewOption(option, text)),
+      ...viewOptions(question.options, text),
       untrusted: {
         ...(id === undefined ? {} : { id }),
         ...(header === undefined ? {} : { header }),
@@ -310,13 +394,31 @@ function viewQuestions(body: QuestionBody): Extract<PromptView, { kind: "questio
       },
     };
   });
+  const notShown = questions.length - shown.length;
+  return notShown > 0 ? { questions: shown, questionsNotShown: notShown } : { questions: shown };
+}
+
+/** The options shown, and how many were left out; leaving any out means not shown whole. */
+function viewOptions(
+  options: readonly PromptOption[],
+  text: TextRenderer,
+): { options: OptionView[]; optionsNotShown?: number } {
+  const shown = options
+    .slice(0, MAX_PROMPT_OPTIONS_SHOWN)
+    .map((option) => viewOption(option, text));
+  const notShown = options.length - shown.length;
+  if (notShown === 0) {
+    return { options: shown };
+  }
+  text.isWhole = false;
+  return { options: shown, optionsNotShown: notShown };
 }
 
 /** One option, rendered; its id only where it passes unchanged. */
-function viewOption(option: PromptOption, text: TextRenderer): z.infer<typeof OptionViewSchema> {
+function viewOption(option: PromptOption, text: TextRenderer): OptionView {
   const id = toUntrustedIdentifier(option.id);
-  const description = text.optional(option.description, MAX_PROMPT_TEXT_LENGTH);
-  const preview = text.optional(option.preview, MAX_PROMPT_TEXT_LENGTH);
+  const description = text.optional(option.description, MAX_OPTION_TEXT_LENGTH);
+  const preview = text.optional(option.preview, MAX_OPTION_TEXT_LENGTH);
   return {
     ...(option.intent === undefined ? {} : { intent: toKeyword(option.intent) }),
     untrusted: {

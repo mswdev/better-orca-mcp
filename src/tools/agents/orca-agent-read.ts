@@ -23,7 +23,12 @@ import {
   toConversation,
   toScreen,
 } from "./agent-read-content.js";
-import { PendingPromptFieldsSchema, readChatPrompts } from "./chat-prompts.js";
+import {
+  type PendingPromptFields,
+  PendingPromptFieldsSchema,
+  readChatPrompts,
+  withoutLastPrompt,
+} from "./chat-prompts.js";
 
 /** The tool's name. */
 export const ORCA_AGENT_READ_TOOL_NAME = "orca_agent_read";
@@ -129,7 +134,7 @@ async function readAgent(call: ToolCall<Input>): Promise<Output> {
       ? { screen: await readScreen(call, target, choice.terminalHandle) }
       : { conversation: await readConversation(call, target, choice.orcaSessionId) };
   const prompts = await readChatPrompts(call.caller, target, resolved);
-  return fitOutput({ ...head, ...prompts }, content, dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES);
+  return fitWithPrompts({ head, prompts, content }, dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES);
 }
 
 /** The mode to read in, why, and the agent's own id that mode takes. */
@@ -234,6 +239,29 @@ export function fitOutput(
     current = withoutOldest(current);
   }
   return { ...head, ...current };
+}
+
+/** A result's parts before fitting: its head, a chat's pending prompts, and what was read. */
+interface ReadParts {
+  readonly head: Omit<Output, "conversation" | "screen" | keyof PendingPromptFields>;
+  readonly prompts: PendingPromptFields;
+  readonly content: ReadContent;
+}
+
+/**
+ * The result within the output limit. Pending prompts come before the conversation: entries are
+ * dropped first, then prompts from the last, so a prompt is shown whole or not at all.
+ */
+function fitWithPrompts(parts: ReadParts, limitBytes: number): Output {
+  let prompts = parts.prompts;
+  let output = fitOutput({ ...parts.head, ...prompts }, parts.content, limitBytes);
+  let fewer = withoutLastPrompt(prompts);
+  while (resultBytes(toolResult(output)) > limitBytes && fewer !== undefined) {
+    prompts = fewer;
+    output = fitOutput({ ...parts.head, ...prompts }, parts.content, limitBytes);
+    fewer = withoutLastPrompt(prompts);
+  }
+  return output;
 }
 
 /** Whether there is an entry or a line left to drop. */

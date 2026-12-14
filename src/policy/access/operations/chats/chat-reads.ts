@@ -60,7 +60,11 @@ const ItemParamsSchema = z.strictObject({
 export type ChatItemParams = z.infer<typeof ItemParamsSchema>;
 
 /** One option of a prompt. `intent` is open: a newer Orca may add one. */
-const PromptOptionSchema = z.object({
+/*
+ * An approval's objects are read loose: a field this server does not know is kept, so the prompt
+ * view can tell that it is not shown whole (`prompt-view.ts`).
+ */
+const PromptOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   description: z.string().optional(),
@@ -77,7 +81,7 @@ const ResolutionSchema = z.object({ state: z.string() });
 /** How a question takes typed text, as far as the tools read it. */
 const FreeTextInputSchema = z.object({ allowEmpty: z.boolean().optional() });
 
-const ApprovalBodySchema = z.object({
+const ApprovalBodySchema = z.looseObject({
   kind: z.literal("approval"),
   title: z.string(),
   displayName: z.string().optional(),
@@ -86,11 +90,11 @@ const ApprovalBodySchema = z.object({
   decisionReason: z.string().optional(),
   blockedPath: z.string().optional(),
   matchedAskRule: z
-    .object({ source: z.string(), toolName: z.string(), ruleContent: z.string().optional() })
+    .looseObject({ source: z.string(), toolName: z.string(), ruleContent: z.string().optional() })
     .optional(),
   /** Open: `plan`, `url`, or a kind a newer Orca wrote, whose other fields are not read. */
   subject: z
-    .object({
+    .looseObject({
       kind: z.string(),
       text: z.string().optional(),
       filePath: z.string().optional(),

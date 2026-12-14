@@ -77,6 +77,33 @@ export async function readChatPrompts(
   };
 }
 
+/** Said when not even one pending prompt fits the output limit. */
+const PROMPT_TOO_LARGE_ERROR = {
+  code: "not_supported",
+  message:
+    "The chat's pending prompt is larger than this server may return (ORCA_MCP_OUTPUT_LIMIT_BYTES): answer it in Orca.",
+  retryable: false,
+} as const;
+
+/**
+ * The fields with one prompt fewer, for a result over the output limit: the last prompt shown is
+ * counted as not shown, and with none left, an error says so.
+ *
+ * @param fields - The prompt fields of a result too large to send.
+ * @returns Smaller fields, or `undefined` when there is no prompt left to drop.
+ */
+export function withoutLastPrompt(fields: PendingPromptFields): PendingPromptFields | undefined {
+  const shown = fields.pendingPrompts ?? [];
+  if (shown.length === 0) {
+    return undefined;
+  }
+  if (shown.length === 1) {
+    return { pendingPromptsError: PROMPT_TOO_LARGE_ERROR };
+  }
+  const notShown = (fields.pendingPromptsNotShown ?? 0) + 1;
+  return { pendingPrompts: shown.slice(0, -1), pendingPromptsNotShown: notShown };
+}
+
 /** Whether a read did not succeed. */
 function isRefusal(outcome: GatedOutcome<ChatPrompt | undefined>): outcome is GatedRefusal {
   return outcome.status !== "succeeded";

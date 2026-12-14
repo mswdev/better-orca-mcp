@@ -26,6 +26,7 @@ import {
 import {
   type ChatPrompt,
   type ChatScope,
+  type PendingPromptIds,
   readPendingPrompt,
   readPendingPromptIds,
 } from "../../policy/access/operations/chats/pending-prompts.js";
@@ -73,6 +74,29 @@ const PROMPT_MOVED_CODES: ReadonlySet<string> = new Set([
   "agent_session_item_revision_stale",
   "agent_session_already_resolved",
 ]);
+
+/** Said when Orca refused the answer because the prompt moved on. */
+const PROMPT_MOVED_MESSAGE =
+  "Orca refused the answer: the prompt was answered or changed meanwhile. Read it again with orca_agent_read.";
+
+/** Orca's code for an answer that does not fit the prompt as it holds it; its reason says why. */
+const OPERATION_INVALID_CODE = "agent_session_operation_invalid";
+
+/** Orca's code for an operation whose outcome it could not learn. */
+const OPERATION_UNKNOWN_CODE = "agent_session_operation_unknown";
+
+/** Orca's refusals this tool words itself, whether they come in its answer or as an error. */
+const WORDED_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  ...PROMPT_MOVED_CODES,
+  OPERATION_INVALID_CODE,
+  STRUCTURED_SESSION_UNSUPPORTED,
+]);
+
+/** Orca's refusal of an answer: its code, and for an invalid one, the reason. */
+interface OrcaRefusal {
+  readonly code: string;
+  readonly details?: { readonly reason?: string };
+}
 
 /** The tool error, and its words, for each reason Orca gives for an invalid answer. */
 const INVALID_ANSWER_REASONS: ReadonlyMap<string, { code: ToolErrorCode; message: string }> =
@@ -167,31 +191,43 @@ async function readNamedPrompt(
     );
   }
   const ids = readOrThrow(await readPendingPromptIds(caller, scope));
-  if (ids.itemIds.length === 0) {
-    throw refusal("agent_not_waiting", "The chat waits on no approval or question.");
-  }
-  const prompt = ids.itemIds.includes(named.itemId)
-    ? readOrThrow(await readPendingPrompt(caller, scope, named.itemId))
-    : undefined;
-  if (prompt === undefined) {
-    throw refusal(
-      "prompt_changed",
-      "The chat no longer waits on that prompt: it was answered or withdrawn. Read the chat again with orca_agent_read.",
-    );
-  }
+  const prompt = await readListedPrompt(caller, { scope, ids, itemId: named.itemId });
   if (prompt.revision !== named.revision) {
-    throw refusal(
+    throw notAnswered(
       "prompt_changed",
       `The prompt changed since it was read; it is now \`${formatPromptReference(prompt)}\`. Read it again with orca_agent_read before answering.`,
     );
   }
-  const answered = {
-    sessionId: scope.sessionId,
-    itemId: prompt.itemId,
-    revision: prompt.revision,
-    fence: ids.fence,
-  };
-  return { prompt, answered };
+  const { itemId, revision } = prompt;
+  return { prompt, answered: { sessionId: scope.sessionId, itemId, revision, fence: ids.fence } };
+}
+
+/** Where to read a listed prompt. */
+interface ListedPromptLookup {
+  readonly scope: ChatScope;
+  readonly ids: PendingPromptIds;
+  readonly itemId: string;
+}
+
+/** The prompt with that id, read now; refused unless the chat lists it as pending. */
+async function readListedPrompt(
+  caller: GatedCaller,
+  lookup: ListedPromptLookup,
+): Promise<ChatPrompt> {
+  const { scope, ids, itemId } = lookup;
+  if (ids.itemIds.length === 0) {
+    throw notAnswered("agent_not_waiting", "The chat waits on no approval or question.");
+  }
+  const prompt = ids.itemIds.includes(itemId)
+    ? readOrThrow(await readPendingPrompt(caller, scope, itemId))
+    : undefined;
+  if (prompt === undefined) {
+    throw notAnswered(
+      "prompt_changed",
+      "The chat no longer waits on that prompt: it was answered or withdrawn. Read the chat again with orca_agent_read.",
+    );
+  }
+  return prompt;
 }
 
 /** What the gate and the answer call need. */
@@ -247,31 +283,46 @@ function requireAccepted(outcome: GatedOutcome<MutationAnswer>): void {
   if (outcome.status !== "succeeded") {
     throw answerFailureError(outcome);
   }
-  const answer = outcome.answer;
-  if (answer.ok) {
-    return;
+  if (!outcome.answer.ok) {
+    throw refusedAnswerError(outcome.answer.refusal);
   }
-  const { code, details } = answer.refusal;
-  if (PROMPT_MOVED_CODES.has(code)) {
-    throw refusal(
-      "prompt_changed",
-      "Orca refused the answer: the prompt was answered or changed meanwhile. Read it again with orca_agent_read.",
-      code,
-    );
-  }
-  const reason = code === "agent_session_operation_invalid" ? details?.reason : undefined;
-  const mapped = reason === undefined ? undefined : INVALID_ANSWER_REASONS.get(reason);
-  if (mapped !== undefined) {
-    throw refusal(mapped.code, `Orca refused the answer: ${mapped.message}`, code);
-  }
-  throw refusal("orca_error", "Orca refused the answer.", code);
 }
 
-/** The error for an answer call that failed: refused, or with an outcome that may be unknown. */
+/**
+ * The error for Orca's refusal of the answer. Orca refuses an answer before it records it, so
+ * nothing was answered, except for an operation whose outcome Orca could not learn
+ * (`agent-session-refusal-notice.ts`: only that code is `outcomeUnknown`).
+ */
+function refusedAnswerError(refused: OrcaRefusal): ToolError {
+  const { code } = refused;
+  if (code === OPERATION_UNKNOWN_CODE) {
+    return new ToolError({
+      code: "orca_error",
+      message: `Orca could not tell whether it recorded the answer. ${UNKNOWN_ANSWER_SENTENCE}`,
+      retryable: false,
+      effect: "unknown",
+      orcaCode: code,
+    });
+  }
+  if (code === STRUCTURED_SESSION_UNSUPPORTED) {
+    return unsupportedError();
+  }
+  if (PROMPT_MOVED_CODES.has(code)) {
+    return notAnswered("prompt_changed", PROMPT_MOVED_MESSAGE, code);
+  }
+  const reason = code === OPERATION_INVALID_CODE ? refused.details?.reason : undefined;
+  const mapped = reason === undefined ? undefined : INVALID_ANSWER_REASONS.get(reason);
+  if (mapped === undefined) {
+    return notAnswered("orca_error", "Orca refused the answer.", code);
+  }
+  return notAnswered(mapped.code, `Orca refused the answer: ${mapped.message}`, code);
+}
+
+/** The error for an answer call that failed: Orca's refusal, or an outcome that may be unknown. */
 function answerFailureError(failure: GatedRefusal): ToolError {
-  const unsupported = unsupportedError(failure);
-  if (unsupported !== undefined) {
-    return unsupported;
+  const orcaCode = failure.status === "failed" ? failure.failure.orcaCode : undefined;
+  if (orcaCode !== undefined && WORDED_REFUSAL_CODES.has(orcaCode)) {
+    return refusedAnswerError({ code: orcaCode });
   }
   const error = toolErrorFromActionRefusal(failure);
   if (error.details.effect !== "unknown") {
@@ -288,19 +339,15 @@ function readOrThrow<Answer>(outcome: GatedOutcome<Answer>): Answer {
   if (outcome.status === "succeeded") {
     return outcome.answer;
   }
-  const unsupported = unsupportedError(outcome);
-  throw unsupported ?? new ToolError({ ...toolErrorFromRefusal(outcome).details, effect: "none" });
+  if (outcome.status === "failed" && outcome.failure.orcaCode === STRUCTURED_SESSION_UNSUPPORTED) {
+    throw unsupportedError();
+  }
+  throw new ToolError({ ...toolErrorFromRefusal(outcome).details, effect: "none" });
 }
 
-/** The error for a target whose Orca does not let this server reach chats, if that is the failure. */
-function unsupportedError(refusalOutcome: GatedRefusal): ToolError | undefined {
-  if (
-    refusalOutcome.status !== "failed" ||
-    refusalOutcome.failure.orcaCode !== STRUCTURED_SESSION_UNSUPPORTED
-  ) {
-    return undefined;
-  }
-  return refusal(
+/** The error for a target whose Orca does not let this server reach chats. */
+function unsupportedError(): ToolError {
+  return notAnswered(
     "not_supported",
     "The target's Orca does not let this server read or answer this chat (it may be older than this server, or the chat's agent may need a client this server is not). Answer it in Orca.",
     STRUCTURED_SESSION_UNSUPPORTED,
@@ -308,7 +355,7 @@ function unsupportedError(refusalOutcome: GatedRefusal): ToolError | undefined {
 }
 
 /** A refusal that left the prompt unanswered. */
-function refusal(code: ToolErrorCode, message: string, orcaCode?: string): ToolError {
+function notAnswered(code: ToolErrorCode, message: string, orcaCode?: string): ToolError {
   return new ToolError({
     code,
     message: `${message} ${NOT_ANSWERED}`,

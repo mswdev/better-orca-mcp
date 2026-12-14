@@ -5,11 +5,13 @@
  * goes only into a question's answer text. Nothing here calls Orca: a refusal sends nothing.
  */
 
-import type { QuestionAnswer } from "../../policy/access/operations/chats/chat-answers.js";
+import {
+  MAX_ANSWERED_QUESTIONS,
+  type QuestionAnswer,
+} from "../../policy/access/operations/chats/chat-answers.js";
 import type {
   ApprovalBody,
   PromptQuestion,
-  QuestionBody,
 } from "../../policy/access/operations/chats/chat-reads.js";
 import type { ChatPrompt } from "../../policy/access/operations/chats/pending-prompts.js";
 import {
@@ -66,8 +68,17 @@ export function planChatAnswer(
   if (prompt.body.kind === "approval") {
     return planApproval(prompt.body, answer, allowRefusal);
   }
-  const answers = answer.answers ?? singleQuestionAnswer(prompt.body, answer.option);
-  return { kind: "question", answers: planQuestions(promptQuestions(prompt.body), answers) };
+  const questions = promptQuestions(prompt.body);
+  if (questions.length > MAX_ANSWERED_QUESTIONS) {
+    throw new ToolError({
+      code: "not_supported",
+      message: `This prompt asks ${questions.length} questions; this server answers prompts of at most ${MAX_ANSWERED_QUESTIONS}. Answer it in Orca. ${NOTHING_SENT}`,
+      retryable: false,
+      effect: "none",
+    });
+  }
+  const answers = answer.answers ?? singleQuestionAnswer(questions, answer.option);
+  return { kind: "question", answers: planQuestions(questions, answers) };
 }
 
 /** An approval takes one offered option; one that grants only where this server may allow it. */
@@ -93,10 +104,9 @@ function planApproval(
 
 /** `option` alone answers a prompt that asks one question. */
 function singleQuestionAnswer(
-  body: QuestionBody,
+  questions: readonly PromptQuestion[],
   option: string | undefined,
 ): readonly ClientQuestionAnswer[] {
-  const questions = promptQuestions(body);
   if (option === undefined || questions.length !== 1) {
     throw mismatch(
       `This prompt asks ${questions.length} questions: answer it with \`answers\`, one entry per question you answer.`,
@@ -131,11 +141,12 @@ function planQuestion(
   answer: ClientQuestionAnswer | undefined,
 ): QuestionAnswer {
   const picked = answer?.options ?? [];
+  if (new Set(picked).size !== picked.length) {
+    throw mismatch("Pick each option once.");
+  }
   const optionIds = picked.map((id) => findOffered(question, id));
   const text = answer?.text;
-  if (text !== undefined && question.freeTextQuestionId === undefined) {
-    throw mismatch("A question that takes no text was given `text`; pick one of its options.");
-  }
+  requireFittingText(question, text);
   const count = optionIds.length + (text === undefined ? 0 : 1);
   if (count === 0 && question.skippable !== true) {
     throw mismatch("Every question that cannot be skipped needs an answer.");
@@ -146,6 +157,22 @@ function planQuestion(
   return text === undefined
     ? { questionId: question.id, optionIds }
     : { questionId: question.id, optionIds, other: text };
+}
+
+/**
+ * Text only for a question that takes it, and not blank unless the question allows that: Orca
+ * counts blank text as no answer (`isAgentSessionQuestionAnswered`).
+ */
+function requireFittingText(question: PromptQuestion, text: string | undefined): void {
+  if (text === undefined) {
+    return;
+  }
+  if (question.freeTextQuestionId === undefined) {
+    throw mismatch("A question that takes no text was given `text`; pick one of its options.");
+  }
+  if (text.trim().length === 0 && question.freeTextInput?.allowEmpty !== true) {
+    throw mismatch("`text` is blank, and this question takes no blank answer.");
+  }
 }
 
 /** Orca's id of an offered option, or the refusal of one the question does not offer. */
@@ -161,7 +188,7 @@ function findOffered(question: PromptQuestion, id: string): string {
 const ALLOW_REFUSAL_MESSAGES: Readonly<Record<AllowRefusal, string>> = {
   person_only: "The agent lets only a person allow this approval.",
   not_shown_whole:
-    "This server could not show all of this approval as Orca reported it (text was cut, removed or hidden), so it will not allow it.",
+    "This server could not show all of this approval as Orca reported it (text, an option or a field was cut, removed or hidden), so it will not allow it.",
   unknown_subject:
     "This approval asks about something this server does not show, so it will not allow it.",
 };
