@@ -51,9 +51,11 @@ const EMULATOR_LOGCAT_RULE: ArgumentRule = {
 
 /** Classification of `orca emulator`, one row per command path and alias. */
 export const EMULATOR_ROWS: readonly ClassificationEntry[] = [
-  entry("cli:emulator attach", "exec", {
-    reason: "Starts a device helper and attaches the device to the worktree (emulator.attach).",
-    source: "src/cli/specs/emulator.ts:18; src/cli/emulator/emulator.ts",
+  entry("cli:emulator attach", "destructive", {
+    reason:
+      "Starts a device helper and attaches the device to the worktree (emulator.attach). Switching a worktree to another device shuts its previous device down when it is not an Android device and no other worktree holds it, as `emulator.attach` does.",
+    source:
+      "src/cli/specs/emulator.ts:18; src/cli/emulator/emulator.ts:128-137; src/main/runtime/emulator/runtime-emulator-attach.ts:192-205; src/main/emulator/emulator-bridge.ts:79-83",
   }),
   entry("cli:emulator ax", "read", {
     reason: "Dumps a device's accessibility tree (emulator.ax).",
