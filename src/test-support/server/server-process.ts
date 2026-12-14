@@ -100,6 +100,8 @@ export interface HttpServer {
   readonly url: URL;
   /** Stops the server and waits for it to exit. */
   stop(): Promise<void>;
+  /** Everything the server has written to standard error so far: its log lines. */
+  logText(): string;
 }
 
 /**
@@ -137,7 +139,11 @@ export async function startHttpServer(variables: Record<string, string>): Promis
   await waitFor(async () => (stderr.includes('"msg":"better-orca-mcp ready"') ? true : undefined), {
     waitingFor: "the HTTP server's ready line",
   });
-  return { url: new URL(`http://${LOOPBACK}:${port}/mcp`), stop: () => stopChild(child) };
+  return {
+    url: new URL(`http://${LOOPBACK}:${port}/mcp`),
+    stop: () => stopChild(child),
+    logText: () => stderr,
+  };
 }
 
 /**

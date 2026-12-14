@@ -72,7 +72,7 @@ const FULL_TIER_CALLERS = [
  * no audit records.)
  */
 const EXPECTED_AUDITS: Readonly<Record<ProductService, AuditExpectation>> = {
-  product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [] },
+  product: { callers: FULL_TIER_CALLERS, forbiddenOperations: [], ranOnce: ["rpc:status.get"] },
   "product-observe": {
     callers: ["orca_targets", "orca_run_write", "orca-doctor"],
     forbiddenOperations: ["cli:agent send", "cli:orchestration send", "cli:worktree set"],
