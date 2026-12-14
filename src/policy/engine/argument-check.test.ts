@@ -9,7 +9,7 @@ import { describeDenial } from "./denial-messages.js";
 const catalog = getCliCatalog();
 
 describe("checkCallArguments", () => {
-  it("does not check an RPC operation, in either transport", () => {
+  it("checks an RPC operation's parameters with the runtime method check", () => {
     const operation = parseOperationAddress("rpc:git.diff");
     const args = { kind: "rpc", params: { path: "a.txt" } } as const;
 
@@ -22,7 +22,10 @@ describe("checkCallArguments", () => {
       catalog,
     );
 
-    expect(overHttp).toEqual({ opensLocalPath: false });
+    expect(overHttp.refusal).toEqual({
+      reason: "arguments_refused",
+      detail: "`path` is not a parameter of git.diff.",
+    });
     expect(overStdio).toEqual({ opensLocalPath: false });
   });
 

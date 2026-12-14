@@ -6,6 +6,7 @@ import {
   type RedactionLevel,
   redactContentText,
   redactLiteralValues,
+  redactLiteralValuesIn,
   redactText,
   redactValue,
   registerSecretValues,
@@ -604,6 +605,16 @@ describe("registerSecretValues", () => {
 describe("redactLiteralValues", () => {
   it("ignores empty values and never rewrites the marker", () => {
     expect(redactLiteralValues(`red ${REDACTED}`, ["", "red"])).toBe(`${REDACTED} ${REDACTED}`);
+  });
+});
+
+describe("redactLiteralValuesIn", () => {
+  it("removes a value from every string and key at any depth, and keeps other values", () => {
+    const value = { "per-call-secret": ["a per-call-secret b", { n: 1, t: true, z: null }] };
+
+    expect(redactLiteralValuesIn(value, ["per-call-secret"])).toEqual({
+      [REDACTED]: [`a ${REDACTED} b`, { n: 1, t: true, z: null }],
+    });
   });
 });
 

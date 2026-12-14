@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { BackendRouter } from "../../backend/backend.js";
-import { isOrcaBackendError, OrcaBackendError } from "../../backend/errors.js";
+import type { BackendResult, BackendRouter } from "../../backend/backend.js";
+import {
+  isOrcaBackendError,
+  OrcaBackendError,
+  type ReadonlyJsonValue,
+} from "../../backend/errors.js";
 import type { BackendArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
+import { redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
 import type { AuditEvent, AuditedCall, AuditSink } from "../audit-event.js";
 import type {
   PolicyAllowed,
@@ -17,6 +22,7 @@ import type {
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
+import { findCallSecrets } from "./rpc-check.js";
 
 /** The client-safe message when a call is refused because its decision went unrecorded. */
 export const AUDIT_UNAVAILABLE_MESSAGE =
@@ -130,8 +136,12 @@ export class AuditedPolicyGate implements PolicyGate {
     return execution;
   }
 
-  /** Routes and runs the call, turning every failure into a client-safe error. */
+  /**
+   * Routes and runs the call, turning every failure into a client-safe error. The secret values
+   * an `rpc:` call sends are removed from its answer and its error (`findCallSecrets`).
+   */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
+    const secrets = findCallSecrets(call.operation.name, call.args);
     try {
       const backend = await this.options.router.route(call.target, call.operation);
       const result = await backend.call({
@@ -140,9 +150,10 @@ export class AuditedPolicyGate implements PolicyGate {
         args: call.args,
         options: call.options,
       });
-      return { status: "succeeded", decision, result };
+      return { status: "succeeded", decision, result: withoutSecretsInResult(result, secrets) };
     } catch (error) {
-      return { status: "failed", decision, error: toBackendError(error, call) };
+      const backendError = withoutSecretsInError(toBackendError(error, call), secrets);
+      return { status: "failed", decision, error: backendError };
     }
   }
 
@@ -167,7 +178,7 @@ export class AuditedPolicyGate implements PolicyGate {
     args: BackendArgs | undefined,
   ): AuditEvent {
     const event = { kind: "decision", time: this.clock(), call: audited, decision } as const;
-    return args === undefined ? event : { ...event, args };
+    return args === undefined ? event : { ...event, args: auditedArgs(args) };
   }
 
   /**
@@ -277,6 +288,49 @@ function findCommandPathExtension(
 /** An `invalid_arguments` error raised by the gate itself. */
 function invalidArguments(call: PolicyCall, message: string): OrcaBackendError {
   return new OrcaBackendError({ code: "invalid_arguments", message, target: call.target.name });
+}
+
+/** What the audit record holds in place of each `rpc:` parameter's value. */
+export const RPC_VALUE_NOT_RECORDED = "(not recorded)";
+
+/**
+ * The arguments as the audit record holds them. A CLI call's are kept (the audit log redacts them
+ * at the strict level); an `rpc:` call's are reduced to its top-level parameter names, because a
+ * parameter's value can be a secret no redactor knows.
+ */
+function auditedArgs(args: BackendArgs): BackendArgs {
+  if (args.kind !== "rpc" || args.params === undefined) {
+    return args;
+  }
+  const names = Object.keys(args.params).map((name) => [name, RPC_VALUE_NOT_RECORDED]);
+  return { kind: "rpc", params: Object.fromEntries(names) };
+}
+
+/** A result with one call's secret values removed from its data. */
+function withoutSecretsInResult(result: BackendResult, secrets: readonly string[]): BackendResult {
+  return secrets.length === 0
+    ? result
+    : { ...result, data: redactLiteralValuesIn(result.data, secrets) };
+}
+
+/** An error with one call's secret values removed from its message and Orca's data. */
+function withoutSecretsInError(
+  error: OrcaBackendError,
+  secrets: readonly string[],
+): OrcaBackendError {
+  if (secrets.length === 0) {
+    return error;
+  }
+  const orcaData = redactLiteralValuesIn(error.orcaData, secrets) as ReadonlyJsonValue | undefined;
+  return new OrcaBackendError({
+    code: error.code,
+    message: redactLiteralValues(error.message, secrets),
+    target: error.target,
+    operation: error.operation,
+    orcaCode: error.orcaCode,
+    ...(orcaData === undefined ? {} : { orcaData }),
+    retryable: error.retryable,
+  });
 }
 
 /** Keeps a backend's own error; anything else becomes a client-safe `internal` error. */

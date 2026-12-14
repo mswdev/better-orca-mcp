@@ -16,6 +16,7 @@ describe("POLICY_DENIAL_REASONS", () => {
         "sandbox_destructive",
         "arguments_refused",
         "uncatalogued_over_http",
+        "streaming_method",
         "local_path_over_http",
         "class_limit",
       ]),

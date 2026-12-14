@@ -227,6 +227,33 @@ export function redactLiteralValues(text: string, values: readonly string[]): st
     .reduce((current, value) => replaceOutsideMarkers(current, value), text);
 }
 
+/**
+ * Replaces each literal value in every string and key of a JSON-like value, at any depth. For
+ * secrets known only for one call, such as a secret parameter's value, which must not join the
+ * registered secrets that every later output is scrubbed of.
+ *
+ * @param value - A JSON-like value: no cycles, no class instances.
+ * @param values - Literal values to remove; empty strings are ignored.
+ * @returns A copy with every value replaced by {@link REDACTED}; the input is not modified.
+ */
+export function redactLiteralValuesIn(value: unknown, values: readonly string[]): unknown {
+  if (typeof value === "string") {
+    return redactLiteralValues(value, values);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactLiteralValuesIn(item, values));
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      redactLiteralValues(key, values),
+      redactLiteralValuesIn(entry, values),
+    ]),
+  );
+}
+
 /** Replaces one value everywhere except inside {@link REDACTED} markers. */
 function replaceOutsideMarkers(text: string, value: string): string {
   return text

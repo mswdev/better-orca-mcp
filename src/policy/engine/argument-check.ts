@@ -6,6 +6,7 @@ import type { CliCommandEntry } from "../../catalog/catalog-entry.js";
 import type { CliCatalog } from "../../catalog/cli-catalog.js";
 import type { OperationClass } from "../../catalog/operation.js";
 import type { PolicyDenialReason, PolicyRequest } from "../gate.js";
+import { checkRpcCall } from "./rpc-check.js";
 
 /**
  * The gate's check of a CLI call's arguments against the pinned catalog, and of what those
@@ -73,7 +74,8 @@ interface CliScope {
  * - Over stdio, a command the catalog does not have is left to the tier matrix, where it is
  *   unclassified and needs the `full` tier.
  *
- * RPC calls and calls without arguments are not checked here.
+ * An `rpc:` call is checked by `checkRpcCall`. A CLI call without arguments is checked only for
+ * its command.
  *
  * @param request - Transport, target, operation and, when known, the arguments.
  * @param catalog - The pinned CLI catalog.
@@ -83,8 +85,8 @@ export function checkCallArguments(
   request: ArgumentCheckRequest,
   catalog: CliCatalog,
 ): ArgumentCheck {
-  if (request.operation.surface !== "cli") {
-    return ACCEPTED;
+  if (request.operation.surface === "rpc") {
+    return checkRpcCall(request, joinRefusalSentences);
   }
   const command = catalog.findCommand(request.operation.name);
   if (command === undefined && request.mode === "http") {
@@ -110,7 +112,8 @@ function checkCliArguments(scope: CliScope): ArgumentCheck {
   // A command the catalog lacks reaches this point only over stdio, where the matrix decides it.
   const errors = validation.ok ? [] : validation.errors.filter(isNotUnknownCommand);
   if (errors.length > 0) {
-    const refusal = { reason: "arguments_refused", detail: describeErrors(errors) } as const;
+    const detail = joinRefusalSentences(errors.map((error) => error.message));
+    const refusal = { reason: "arguments_refused", detail } as const;
     return { refusal, opensLocalPath: uses.length > 0 };
   }
   return { opensLocalPath: uses.length > 0 };
@@ -121,10 +124,15 @@ function isNotUnknownCommand(error: ArgumentError): boolean {
   return error.code !== "unknown_command";
 }
 
-/** The first few errors' sentences, and how many more there were. */
-function describeErrors(errors: readonly ArgumentError[]): string {
-  const described = errors.slice(0, MAX_DESCRIBED_ARGUMENT_ERRORS).map((error) => error.message);
-  const more = errors.length - described.length;
+/**
+ * The first few refusal sentences, and how many more there were.
+ *
+ * @param sentences - One sentence per refused argument, never repeating a value.
+ * @returns One detail for an `arguments_refused` denial.
+ */
+export function joinRefusalSentences(sentences: readonly string[]): string {
+  const described = sentences.slice(0, MAX_DESCRIBED_ARGUMENT_ERRORS);
+  const more = sentences.length - described.length;
   return more > 0 ? `${described.join(" ")} (${more} more.)` : described.join(" ");
 }
 
