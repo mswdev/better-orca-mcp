@@ -186,7 +186,7 @@ export const RPC_TERMINAL_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:terminal.unsubscribe", "write", {
     reason:
-      "Ends a terminal subscription by id. Orca checks the owner only when the call has a connection id: the local socket has none, so any registration in the runtime's subscription registry can be ended, as with files.unwatch. On a paired target every client of this server shares one connection.",
+      "Ends a terminal subscription by id. Orca checks the owner only when the call has a connection id: the local socket has none, so any registration in the runtime's subscription registry can be ended, as with files.unwatch.",
     source: rpcSource(
       "terminal/terminal-viewport-methods.ts:95-124",
       "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",

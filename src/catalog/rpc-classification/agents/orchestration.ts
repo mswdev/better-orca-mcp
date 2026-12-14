@@ -220,8 +220,12 @@ export const RPC_ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:orchestration.workerApprovalsUnsubscribe", "write", {
     reason:
-      "Ends the calling connection's own approvals subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("orchestration/crew-methods.ts:99"),
+      "Ends the approvals stream the caller's connection opened under the request id `subscriptionId`. Orca releases only a stream registered to that connection and request; a call with no connection id, as on the local socket, ends nothing.",
+    source: rpcSource(
+      "orchestration/crew-methods.ts:99",
+      "src/main/runtime/client/runtime-subscription-registry.ts:78-87",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
   entry("rpc:orchestration.workerAutoClose", "read", {
     reason: "Reports whether a worker's pane closes on its own.",
