@@ -1,7 +1,9 @@
+import { RPC_HOST_KEY_PATTERN } from "../../../catalog/_shared/rpc-backend-handling.js";
 import type { Target, TargetName } from "../../../fleet/target.js";
 import { assertUsableLimits } from "../../_shared/call-limits.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { assertArgsMatchOperation, type BackendRequest, type RpcArgs } from "../../request.js";
+import { pinRpcParams } from "./request-pinning.js";
 
 /** Parameters as sent to Orca: a plain object, or none. */
 export type RpcParams = Readonly<Record<string, unknown>> | undefined;
@@ -20,17 +22,21 @@ export interface CheckedCall {
 /**
  * How Orca spells an execution host that is another runtime: `runtime:<environment id>`
  * (`parseExecutionHostId` in `src/shared/execution-host/execution-host.ts`, which trims first).
+ * Any case is refused, which is stricter than Orca.
  */
-const RUNTIME_HOST_ID = /^\s*runtime:/;
-/** Keys that name an execution host: `executionHostId`, `hostId`, `worktreeHostId`, `host`, ... */
-const HOST_KEY = /host/i;
+const RUNTIME_HOST_ID = /^\s*runtime:/i;
+/**
+ * Keys that may name an execution host or a saved connection: `executionHostId`, `hostId`,
+ * `connectionId`, `host`, ...
+ */
+const HOST_KEY = RPC_HOST_KEY_PATTERN;
 /** How deep {@link namesAnotherRuntime} looks; Orca's deepest parameters (pane layouts) are far shallower. */
 export const MAX_PARAMS_DEPTH = 64;
 
 /**
  * Checks what every native request must be: an `rpc:` operation with `rpc` arguments, usable
  * limits, parameters that are a plain object or absent, and no execution host that names
- * another runtime.
+ * another runtime; then applies the backend's pins (`pinRpcParams`).
  *
  * @param request - The request.
  * @returns The method, parameters and context to send with.
@@ -54,7 +60,13 @@ export function checkRequest(request: BackendRequest): CheckedCall {
       `params must not name another runtime as an execution host or nest deeper than ${MAX_PARAMS_DEPTH} levels.`,
     );
   }
-  return { target: request.target, method: request.operation.name, params, context };
+  const method = request.operation.name;
+  return {
+    target: request.target,
+    method,
+    params: pinRpcParams({ method, params, context }),
+    context,
+  };
 }
 
 /** True for an object made by `{}` or `Object.create(null)`: not an array or class instance. */
