@@ -23,9 +23,12 @@ import {
   chatGateAnswer,
   historyAnswer,
   itemAnswer,
+  promptQuestion,
   QUESTION_ITEM_ID,
   QUESTION_REFERENCE,
   questionBody,
+  REPEATED_ID_APPROVAL_OPTIONS,
+  REPEATED_ID_QUESTION_OPTIONS,
 } from "../../test-support/gate/chat-fakes.js";
 import {
   denied,
@@ -284,6 +287,32 @@ describe("orca_agent_respond refuses a chat answer before sending it", () => {
     expect(gate.authorizations[0]?.args).toMatchObject({
       params: { answers: [{ questionId: "q1", optionIds: [] }] },
     });
+    expect(answerCalls(gate)).toEqual([]);
+  });
+
+  it("sends neither an allow nor a refusal to an approval whose options share an id", async () => {
+    const body = approvalBody({ options: REPEATED_ID_APPROVAL_OPTIONS });
+    const items = { [APPROVAL_ITEM_ID]: itemAnswer(APPROVAL_ITEM_ID, body) };
+    const gate = chatGate({ history: historyAnswer([APPROVAL_ITEM_ID]), items });
+
+    const allowed = await respond(gate, APPROVAL_ANSWER);
+    const refused = await respond(gate, { prompt: APPROVAL_REFERENCE, option: "deny" });
+
+    expect(errorOf(allowed)).toMatchObject({ code: "not_supported", effect: "none" });
+    expect(errorOf(refused)).toMatchObject({ code: "not_supported", effect: "none" });
+    expect(answerCalls(gate)).toEqual([]);
+  });
+
+  it("sends no answer to a question whose options share an id", async () => {
+    const body = questionBody({
+      questions: [promptQuestion({ options: REPEATED_ID_QUESTION_OPTIONS })],
+    });
+    const items = { [QUESTION_ITEM_ID]: itemAnswer(QUESTION_ITEM_ID, body) };
+    const gate = chatGate({ history: historyAnswer([QUESTION_ITEM_ID]), items });
+
+    const result = await respond(gate, QUESTION_ANSWER);
+
+    expect(errorOf(result)).toMatchObject({ code: "not_supported", effect: "none" });
     expect(answerCalls(gate)).toEqual([]);
   });
 

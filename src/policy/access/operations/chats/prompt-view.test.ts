@@ -4,11 +4,14 @@ import {
   approvalBody,
   promptQuestion,
   questionBody,
+  REPEATED_ID_APPROVAL_OPTIONS,
+  REPEATED_ID_QUESTION_OPTIONS,
 } from "../../../../test-support/gate/chat-fakes.js";
 import type { ApprovalBody, PromptQuestion, QuestionBody } from "./chat-reads.js";
 import type { ChatPrompt } from "./pending-prompts.js";
 import {
   formatPromptReference,
+  hasRepeatedOptionIds,
   isGrantingOption,
   MAX_PROMPT_NAME_LENGTH,
   MAX_PROMPT_OPTIONS_SHOWN,
@@ -162,6 +165,7 @@ describe("viewPrompt for an approval", () => {
       "its ask rule has such a field",
       approval({ matchedAskRule: { source: "s", toolName: "t", x: "y" } }),
     ],
+    ["two of its options share an id", approval({ options: REPEATED_ID_APPROVAL_OPTIONS })],
   ])("refuses to allow an approval when %s", (_name, prompt) => {
     const viewed = viewPrompt(prompt);
 
@@ -208,6 +212,14 @@ describe("viewPrompt for an approval", () => {
     expect(viewed.view.kind === "approval" && viewed.view.options[0]).toEqual({
       untrusted: { id: "option-0", label: "Option 0", description: "d", preview: "p" },
     });
+  });
+
+  it("shows neither option's id when two share one, and keeps the others", () => {
+    const viewed = viewPrompt(approval({ options: REPEATED_ID_APPROVAL_OPTIONS }));
+
+    const ids =
+      viewed.view.kind === "approval" ? viewed.view.options.map((o) => o.untrusted.id) : [];
+    expect(ids).toEqual([undefined, undefined, "deny"]);
   });
 
   it("leaves out an id or a reference that holds text it does not pass on", () => {
@@ -257,6 +269,19 @@ describe("viewPrompt for a question", () => {
     expect(viewed.view.kind === "question" && viewed.view.questions).toHaveLength(4);
     expect(viewed.view.kind === "question" && viewed.view.questions[0]?.skippable).toBe(false);
   });
+  it("shows neither option's id when two of a question's options share one", () => {
+    const questions = [promptQuestion({ options: REPEATED_ID_QUESTION_OPTIONS })];
+
+    const viewed = viewPrompt(question({ questions }));
+
+    const options = viewed.view.kind === "question" ? viewed.view.questions[0]?.options : [];
+    expect(options?.map((option) => option.untrusted.id)).toEqual([
+      undefined,
+      undefined,
+      "q1:choice-3",
+    ]);
+  });
+
   it("leaves out a question id that holds text it does not pass on", () => {
     const viewed = viewPrompt(question({ questions: [promptQuestion({ id: "q\u0007" })] }));
 
@@ -309,6 +334,30 @@ describe("prompt references", () => {
       expect(parsePromptReference(reference)).toBeUndefined();
     },
   );
+});
+
+describe("hasRepeatedOptionIds", () => {
+  it.each([
+    ["no options", [], false],
+    [
+      "options with their own ids",
+      [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ],
+      false,
+    ],
+    [
+      "two options with one id",
+      [
+        { id: "a", label: "A" },
+        { id: "a", label: "B" },
+      ],
+      true,
+    ],
+  ])("is %s for %s", (_name, options, expected) => {
+    expect(hasRepeatedOptionIds(options)).toBe(expected);
+  });
 });
 
 describe("isGrantingOption", () => {

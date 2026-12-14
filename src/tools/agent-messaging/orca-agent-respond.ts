@@ -150,7 +150,7 @@ const DESCRIPTION = [
   "Chat: read the pending prompt with orca_agent_read, then pass its `prompt` with `option` (an approval, or a prompt with one question) or `answers` (one per question).",
   "The answer goes only to that prompt as it was read: if it was answered or changed since, nothing is sent (prompt_changed).",
   "Answering a chat's question needs the message tier; an approval can let the agent run commands, so it needs a full tier.",
-  "This server never allows an approval it could not show whole, or one the agent lets only a person allow (person_required); refusing it still works, or answer it in Orca.",
+  "This server never allows an approval it could not show whole, or one the agent lets only a person allow (person_required); refusing it still works, or answer it in Orca. A chat prompt whose options share an id is not answered here at all (not_supported): answer it in Orca.",
   "Each chat answer gets a fresh operation id. If an answer times out it may still have landed: read the chat before answering again. Once Orca has recorded an answer this tool refuses another to the same prompt, and Orca never applies two answers to one prompt.",
   "The result says what was sent and the agent's state at one read afterwards.",
   "Mail held for the agent is released once it is idle again.",
