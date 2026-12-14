@@ -11,11 +11,10 @@ import {
 import { createLocalTarget, type Target } from "../../fleet/target.js";
 import { type AuditEvent, type AuditSink, isCallEvent } from "../audit-event.js";
 import type { ConfirmationOutcome } from "../confirmation.js";
-import type { PolicyCall } from "../gate.js";
+import { AUDIT_UNAVAILABLE_MESSAGE, type PolicyCall } from "../gate.js";
 import type { Tier } from "../tier.js";
 import { createPolicyConfig } from "./policy-config.js";
 import {
-  AUDIT_UNAVAILABLE_MESSAGE,
   AuditedPolicyGate,
   FLAG_LIKE_POSITIONAL_MESSAGE,
   INVALID_OPERATION_MESSAGE,

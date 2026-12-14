@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalTarget } from "../../fleet/target.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
-import type { PolicyGate } from "../../policy/gate.js";
+import { AUDIT_UNAVAILABLE_MESSAGE, type PolicyGate } from "../../policy/gate.js";
 import {
   DISMISS_CHAT_NOTIFICATION,
   NOTIFICATION_CHAT_FINISHED,
@@ -22,7 +22,7 @@ import {
   type JournalWorldOptions,
   STREAM_METHODS,
 } from "../../test-support/gate/stream-fakes.js";
-import { NO_JOURNAL_MESSAGE, NO_PAIRED_TARGET_MESSAGE } from "./live-reads.js";
+import { NO_JOURNAL_MESSAGE, NO_PAIRED_TARGET_MESSAGE, readRecorded } from "./live-reads.js";
 import { startLiveResourceUpdates } from "./live-resource-updates.js";
 import {
   ORCA_AGENTS_STATUS_RESOURCE,
@@ -208,6 +208,43 @@ describe("orca://notifications", () => {
     expect(await read(ORCA_NOTIFICATIONS_RESOURCE_URI)).toMatchObject({
       error: { code: "not_supported" },
     });
+  });
+});
+
+describe("live resources: a read the audit log cannot record", () => {
+  it.each([
+    [ORCA_AGENTS_STATUS_RESOURCE_URI, "agents"],
+    [ORCA_NOTIFICATIONS_RESOURCE_URI, "notifications"],
+  ])(
+    "%s answers the call's error and no content, then the content once recorded",
+    async (uri, key) => {
+      const { read, backend, audit } = await connect();
+      await read(uri);
+      backend
+        .stream("alpha", STREAM_METHODS.sessionTabs)
+        .emit({ type: "data", data: TABS_TERMINAL_AGENT });
+      backend
+        .stream("alpha", STREAM_METHODS.notifications)
+        .emit({ type: "data", data: NOTIFICATION_TERMINAL_DONE });
+      audit.isBroken = true;
+
+      const refused = await read(uri);
+      audit.isBroken = false;
+      const later = await read(uri);
+
+      expect(refused).toEqual({
+        error: { code: "internal", message: AUDIT_UNAVAILABLE_MESSAGE, retryable: false },
+      });
+      expect(later[key]).toHaveLength(1);
+    },
+  );
+
+  it("passes on any other failure of the read", async () => {
+    const result = await readRecorded(async () => {
+      throw new Error("not an audit failure");
+    }).catch((error: Error) => error.message);
+
+    expect(result).toBe("not an audit failure");
   });
 });
 

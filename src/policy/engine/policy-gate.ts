@@ -25,6 +25,8 @@ import type {
 } from "../audit-event.js";
 import type { AuthContext } from "../auth-context.js";
 import {
+  AUDIT_UNAVAILABLE_MESSAGE,
+  AuditUnavailableError,
   type PolicyAllowed,
   type PolicyCall,
   type PolicyDecision,
@@ -43,9 +45,6 @@ import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
 
-/** The client-safe message when a call is refused because its decision went unrecorded. */
-export const AUDIT_UNAVAILABLE_MESSAGE =
-  "The call was not run because the audit log could not record it.";
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
 /** The client-safe message for a positional argument Orca would read as a flag. */
@@ -189,12 +188,13 @@ export class AuditedPolicyGate implements PolicyGate {
   }
 
   /**
-   * Records one allowed read of the journal; a record that cannot be written changes nothing.
+   * Records one allowed read of the journal, before the read returns anything.
    *
    * @param record - Who read, and how many events each target and stream gave.
+   * @throws AuditUnavailableError when the audit log cannot record it, so the read returns nothing.
    */
   async recordStreamRead(record: StreamReadRecord): Promise<void> {
-    await this.recordQuietly(() => ({
+    const event: AuditEvent = {
       kind: "stream_read",
       time: this.clock(),
       readId: this.createCallId(),
@@ -202,7 +202,12 @@ export class AuditedPolicyGate implements PolicyGate {
       tool: record.tool,
       origin: record.origin,
       reads: record.reads,
-    }));
+    };
+    try {
+      await this.options.audit.record(event);
+    } catch {
+      throw new AuditUnavailableError();
+    }
   }
 
   /** Records the decision on a subscription, then dials it when allowed and recorded. */

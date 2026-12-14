@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type {
   EventJournal,
+  EventsReadRequest,
   EventsReadResult,
   StreamReport,
   TargetReport,
@@ -9,7 +10,11 @@ import { MAX_JOURNAL_CURSOR_LENGTH } from "../../events/journal-cursor.js";
 import { GAP_MESSAGES, GAP_REASONS } from "../../events/journal-types.js";
 import { MAX_TARGET_NAME_LENGTH, type Target } from "../../fleet/target.js";
 import { listVisibleTargets, UnknownTargetError } from "../../policy/access/target-resolution.js";
-import { POLICY_DENIAL_REASONS, SERVER_STREAM_NAMES } from "../../policy/gate.js";
+import {
+  AuditUnavailableError,
+  POLICY_DENIAL_REASONS,
+  SERVER_STREAM_NAMES,
+} from "../../policy/gate.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { ToolError } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
@@ -156,7 +161,7 @@ async function eventsSince(call: ToolCall<Input>): Promise<Output> {
   const visible = await listVisibleTargets(call.dependencies.targets);
   const targets = chooseTargets(visible, call.input.targets);
   const limitBytes = call.dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES;
-  const result = await journal.read({
+  const result = await readRecorded(journal, {
     caller: {
       auth: call.dependencies.auth,
       mode: call.dependencies.mode,
@@ -170,6 +175,24 @@ async function eventsSince(call: ToolCall<Input>): Promise<Output> {
     fits: (answer) => resultBytes(toolResult(toOutput(answer))) <= limitBytes,
   });
   return toOutput(result);
+}
+
+/**
+ * Reads the journal. A read the audit log could not record answers the same `internal` error a
+ * call refused for that reason gets, and nothing else: no event and no cursor.
+ */
+async function readRecorded(
+  journal: EventJournal,
+  request: EventsReadRequest,
+): Promise<EventsReadResult> {
+  try {
+    return await journal.read(request);
+  } catch (error) {
+    if (error instanceof AuditUnavailableError) {
+      throw new ToolError(error.toClientError());
+    }
+    throw error;
+  }
 }
 
 /** The journal, or the error for a server that keeps none. */

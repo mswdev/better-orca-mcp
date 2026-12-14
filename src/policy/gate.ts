@@ -182,6 +182,42 @@ export const SERVER_STREAMS: Readonly<Record<ServerStreamName, ServerStream>> = 
 };
 
 /**
+ * The client-safe message when an allowed call, or a read of the journal, is refused because the
+ * audit log could not record it.
+ */
+export const AUDIT_UNAVAILABLE_MESSAGE =
+  "The call was not run because the audit log could not record it.";
+
+/**
+ * Thrown by {@link PolicyGate.recordStreamRead} when the audit log cannot record a read of the
+ * journal. The read then returns nothing, as an allowed call is not run when its decision cannot
+ * be recorded; clients see the same `internal` error a call gets, with
+ * {@link AUDIT_UNAVAILABLE_MESSAGE}.
+ */
+export class AuditUnavailableError extends Error {
+  /** The code clients see. */
+  readonly code = "internal";
+
+  constructor() {
+    super(AUDIT_UNAVAILABLE_MESSAGE);
+    this.name = "AuditUnavailableError";
+  }
+
+  /**
+   * The error as a client sees it.
+   *
+   * @returns The code, the message, and that calling again unchanged may not succeed.
+   */
+  toClientError(): {
+    readonly code: "internal";
+    readonly message: string;
+    readonly retryable: false;
+  } {
+    return { code: this.code, message: this.message, retryable: false };
+  }
+}
+
+/**
  * The client id the server's own subscriptions are authorized and audited under. The principal
  * is at the `observe` tier, whatever its clients' tiers, so only a `read` stream opens.
  */
@@ -313,9 +349,13 @@ export interface PolicyGate {
 
   /**
    * Records one allowed read of the journal: who, which targets and streams, and how many events.
-   * A record that cannot be written is logged by the sink and does not fail the read.
+   * The read returns nothing until this resolves: a read hands the caller what the server
+   * collected, so, like an allowed call whose decision cannot be recorded, a read the audit log
+   * cannot record is refused. (A denial's record stays quiet, as it does for a call.)
    *
    * @param record - The read.
+   * @throws AuditUnavailableError when the audit log cannot record it; the read must then return
+   *   no event, status or notification, and no cursor.
    */
   recordStreamRead(record: StreamReadRecord): Promise<void>;
 }

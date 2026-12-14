@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createLocalTarget } from "../../fleet/target.js";
+import { AUDIT_UNAVAILABLE_MESSAGE } from "../../policy/gate.js";
 import { NOTIFICATION_TERMINAL_DONE } from "../../test-support/events/stream-fixtures.js";
 import { FakeTargetRegistry, pairedTarget } from "../../test-support/gate/gate-fakes.js";
 import {
@@ -151,6 +152,28 @@ describe("orca_events_since", () => {
         message: expect.stringContaining("ended"),
       }),
     ]);
+  });
+
+  it("answers a read the audit log cannot record with the call's error and nothing else", async () => {
+    const { call, backend, audit } = await connect();
+    const first = outputOf(await call({ targets: ["alpha"] }));
+    backend
+      .stream("alpha", STREAM_METHODS.notifications)
+      .emit({ type: "data", data: NOTIFICATION_TERMINAL_DONE });
+    audit.isBroken = true;
+
+    const refused = await call({ targets: ["alpha"], cursor: first.cursor });
+    audit.isBroken = false;
+    const later = outputOf(await call({ targets: ["alpha"], cursor: first.cursor }));
+
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent).toBeUndefined();
+    expect(errorOf(refused)).toEqual({
+      code: "internal",
+      message: AUDIT_UNAVAILABLE_MESSAGE,
+      retryable: false,
+    });
+    expect(later.events).toEqual([expect.objectContaining({ kind: "notification" })]);
   });
 
   it("refuses a forged cursor as an argument error", async () => {

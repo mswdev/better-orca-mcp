@@ -5,6 +5,7 @@
 import type { EventJournal, ViewReadRequest } from "../../events/event-journal.js";
 import type { Target } from "../../fleet/target.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
+import { AuditUnavailableError } from "../../policy/gate.js";
 import type { ResourceRead } from "../_shared/define-resource.js";
 import type { ResourceDependencies } from "../_shared/resource-context.js";
 
@@ -18,7 +19,8 @@ export const NO_PAIRED_TARGET_MESSAGE =
 /** A live resource's body when it cannot be read: the error, in a tool's words. */
 export interface LiveReadError {
   readonly error: {
-    readonly code: "not_supported";
+    /** `not_supported` when nothing here can be read; `internal` when the read went unrecorded. */
+    readonly code: "not_supported" | "internal";
     readonly message: string;
     readonly retryable: false;
   };
@@ -70,8 +72,30 @@ export async function prepareLiveRead(read: ResourceRead): Promise<LiveRead | Li
   return { journal: dependencies.journal, request: { caller: streamCaller, targets } };
 }
 
+/**
+ * Reads the journal for a live resource. A read the audit log could not record becomes the same
+ * error body a call refused for that reason gets, with no content.
+ *
+ * @param read - The journal read, which records itself before it returns.
+ * @returns What the journal read, or the error body.
+ */
+export async function readRecorded<Result>(
+  read: () => Promise<Result>,
+): Promise<Result | LiveReadError> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof AuditUnavailableError) {
+      return { error: error.toClientError() };
+    }
+    throw error;
+  }
+}
+
 /** Whether a prepared read is the error body. */
-export function isLiveReadError(value: LiveRead | LiveReadError): value is LiveReadError {
+export function isLiveReadError<Value extends object>(
+  value: Value | LiveReadError,
+): value is LiveReadError {
   return "error" in value;
 }
 

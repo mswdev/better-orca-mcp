@@ -6,7 +6,7 @@
 import type { AgentStatusItem } from "../../events/agent-status-view.js";
 import { defineResource, type ResourceRead } from "../_shared/define-resource.js";
 import { fitItems } from "../_shared/fit-items.js";
-import { hasPairedTarget, isLiveReadError, prepareLiveRead } from "./live-reads.js";
+import { hasPairedTarget, isLiveReadError, prepareLiveRead, readRecorded } from "./live-reads.js";
 
 /** The resource's URI. It names no target: one body covers every target the caller may use. */
 export const ORCA_AGENTS_STATUS_RESOURCE_URI = "orca://agents/status";
@@ -38,7 +38,10 @@ async function readAgentStatus(read: ResourceRead): Promise<Record<string, unkno
   if (isLiveReadError(prepared)) {
     return { ...prepared };
   }
-  const result = await prepared.journal.readAgentStatus(prepared.request);
+  const result = await readRecorded(() => prepared.journal.readAgentStatus(prepared.request));
+  if (isLiveReadError(result)) {
+    return { ...result };
+  }
   return fitItems<AgentStatusItem>({
     items: result.agents,
     limitBytes: read.dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES,

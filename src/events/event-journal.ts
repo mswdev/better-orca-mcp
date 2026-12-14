@@ -172,7 +172,9 @@ interface PreparedRead {
  *
  * It reaches Orca only by opening and reopening subscriptions through the policy gate's seam, and
  * only when a read asks: no timer in it calls anything. Every read is authorized for its caller,
- * target by target and stream by stream, before any event is returned, and recorded.
+ * target by target and stream by stream, and recorded in the audit log before anything is
+ * returned: a read the audit log cannot record returns nothing. A read changes no reader's
+ * position (that is the cursor it returns), so a refused read skips no event.
  */
 export class EventJournal {
   private readonly store: JournalStore;
@@ -210,6 +212,8 @@ export class EventJournal {
    * @param request - The caller, the targets, the cursor and the limit.
    * @returns Events oldest first, gaps, a cursor, whether more remain, and each target's state.
    * @throws CursorError when the cursor is malformed or forged.
+   * @throws AuditUnavailableError when the audit log cannot record the read: nothing is returned,
+   *   not even a cursor, so the same cursor reads the same events later.
    */
   async read(request: EventsReadRequest): Promise<EventsReadResult> {
     const cursor = readJournalCursor(request.cursor, this.store);
@@ -250,6 +254,7 @@ export class EventJournal {
    *
    * @param request - The caller and the targets.
    * @returns The agents and each target's state.
+   * @throws AuditUnavailableError when the audit log cannot record the read.
    */
   async readAgentStatus(request: ViewReadRequest): Promise<AgentStatusResult> {
     const prepared = await this.prepare(request, STATUS_STREAMS);
@@ -269,6 +274,7 @@ export class EventJournal {
    *
    * @param request - The caller and the targets.
    * @returns The notifications and each target's state.
+   * @throws AuditUnavailableError when the audit log cannot record the read.
    */
   async readNotifications(request: ViewReadRequest): Promise<NotificationsResult> {
     const prepared = await this.prepare(request, NOTIFICATION_STREAMS);
@@ -389,7 +395,11 @@ export class EventJournal {
     return shown.slice(-MAX_RECENT_NOTIFICATIONS);
   }
 
-  /** Records an allowed read; a failure to record does not fail it. */
+  /**
+   * Records an allowed read; called before the read returns anything.
+   *
+   * @throws AuditUnavailableError when the audit log cannot record it.
+   */
   private async record(caller: StreamCaller, reads: readonly StreamReadCount[]): Promise<void> {
     await this.options.gate.recordStreamRead({
       auth: caller.auth,

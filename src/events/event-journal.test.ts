@@ -4,7 +4,7 @@ import { OrcaBackendError } from "../backend/errors.js";
 import { createLocalTarget, type Target } from "../fleet/target.js";
 import { CursorError } from "../policy/access/item-pages.js";
 import { isCallEvent } from "../policy/audit-event.js";
-import type { PolicyGate } from "../policy/gate.js";
+import { AuditUnavailableError, type PolicyGate } from "../policy/gate.js";
 import {
   DISMISS_CHAT_NOTIFICATION,
   NOTIFICATION_CHAT_FINISHED,
@@ -466,6 +466,45 @@ describe("EventJournal: authorization and audit", () => {
       ]),
     });
     expect(JSON.stringify(built.audit.events)).not.toContain("hello terminal");
+  });
+
+  it("returns nothing from a read the audit log cannot record, and the same events later", async () => {
+    const built = world();
+    const first = await read(built.journal);
+    emit(built, NOTIFICATIONS, NOTIFICATION_TERMINAL_DONE);
+    const subscriptions = built.backend.streams.length;
+    built.audit.isBroken = true;
+
+    const refused = read(built.journal, first.cursor);
+    await expect(refused).rejects.toBeInstanceOf(AuditUnavailableError);
+    built.audit.isBroken = false;
+    const later = await read(built.journal, first.cursor);
+
+    expect(later.events).toEqual([
+      expect.objectContaining({ stream: "notifications", kind: "notification" }),
+    ]);
+    expect(built.backend.streams).toHaveLength(subscriptions);
+    expect(later.targets[0]?.streams.every((stream) => stream.state === "live")).toBe(true);
+  });
+
+  it("returns no agent or notification from a view read the audit log cannot record", async () => {
+    const built = world();
+    await read(built.journal);
+    emit(built, TABS, TABS_TERMINAL_AGENT);
+    emit(built, NOTIFICATIONS, NOTIFICATION_TERMINAL_DONE);
+    built.audit.isBroken = true;
+    const request = { caller: OBSERVER, targets: [ALPHA] };
+
+    await expect(built.journal.readAgentStatus(request)).rejects.toBeInstanceOf(
+      AuditUnavailableError,
+    );
+    await expect(built.journal.readNotifications(request)).rejects.toBeInstanceOf(
+      AuditUnavailableError,
+    );
+    built.audit.isBroken = false;
+
+    expect((await built.journal.readAgentStatus(request)).agents).toHaveLength(1);
+    expect((await built.journal.readNotifications(request)).notifications).toHaveLength(1);
   });
 
   it("logs a stream the policy refuses to open once, however many targets refuse it", async () => {

@@ -6,7 +6,7 @@
 import type { JournalEvent } from "../../events/journal-types.js";
 import { defineResource, type ResourceRead } from "../_shared/define-resource.js";
 import { fitItems } from "../_shared/fit-items.js";
-import { hasPairedTarget, isLiveReadError, prepareLiveRead } from "./live-reads.js";
+import { hasPairedTarget, isLiveReadError, prepareLiveRead, readRecorded } from "./live-reads.js";
 
 /** The resource's URI. It names no target: one body covers every target the caller may use. */
 export const ORCA_NOTIFICATIONS_RESOURCE_URI = "orca://notifications";
@@ -37,7 +37,10 @@ async function readNotifications(read: ResourceRead): Promise<Record<string, unk
   if (isLiveReadError(prepared)) {
     return { ...prepared };
   }
-  const result = await prepared.journal.readNotifications(prepared.request);
+  const result = await readRecorded(() => prepared.journal.readNotifications(prepared.request));
+  if (isLiveReadError(result)) {
+    return { ...result };
+  }
   const newestFirst = [...result.notifications].reverse();
   return fitItems<JournalEvent>({
     items: newestFirst,

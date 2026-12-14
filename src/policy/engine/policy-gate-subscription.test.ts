@@ -17,6 +17,8 @@ import {
 } from "../../test-support/gate/stream-fakes.js";
 import type { AuditSubscriptionEvent } from "../audit-event.js";
 import {
+  AUDIT_UNAVAILABLE_MESSAGE,
+  AuditUnavailableError,
   SERVER_STREAM_NAMES,
   SERVER_STREAMS,
   type ServerStreamEvent,
@@ -440,13 +442,27 @@ describe("AuditedPolicyGate.recordStreamRead", () => {
     ]);
   });
 
-  it("does not fail the read when the record cannot be written", async () => {
+  it("refuses the read when the record cannot be written, as a call is refused", async () => {
     const { gate } = buildStreamGate({ audit: new RecordingAuditSink(true) });
     const auth = { scheme: "stdio", clientId: "stdio", tier: "full" } as const;
 
-    await expect(
-      gate.recordStreamRead({ auth, tool: "orca_events_since", origin: "tool", reads: [] }),
-    ).resolves.toBeUndefined();
+    const recording = gate.recordStreamRead({
+      auth,
+      tool: "orca_events_since",
+      origin: "tool",
+      reads: [],
+    });
+
+    await expect(recording).rejects.toBeInstanceOf(AuditUnavailableError);
+    await expect(recording).rejects.toThrow(AUDIT_UNAVAILABLE_MESSAGE);
+  });
+
+  it("gives clients the audit-unavailable error a call gives", () => {
+    expect(new AuditUnavailableError().toClientError()).toEqual({
+      code: "internal",
+      message: AUDIT_UNAVAILABLE_MESSAGE,
+      retryable: false,
+    });
   });
 });
 
