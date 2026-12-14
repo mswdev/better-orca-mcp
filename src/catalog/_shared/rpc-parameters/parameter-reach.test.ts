@@ -48,6 +48,12 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    ["artifacts.publish", "artifacts.share", "artifacts.update"].map((method) => [
+      `${method} fileName`,
+      "the name the artifact service records and shows; Orca sends it with the content and opens no file (src/main/artifacts/artifact-cloud-request.ts:17-24)",
+    ]),
+  ),
   "network.browserTunnel authorityRuntimeId":
     "an identity check: Orca refuses the call unless it equals this runtime's own id (src/main/runtime/rpc/methods/browser/browser-network-tunnel.ts:67-69)",
   "network.browserTunnel executionHost.runtimeId":

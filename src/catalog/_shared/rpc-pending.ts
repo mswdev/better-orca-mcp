@@ -10,13 +10,6 @@
 
 /** Unclassified runtime method names, sorted. */
 export const PENDING_RPC_METHODS: readonly string[] = [
-  "artifacts.delete",
-  "artifacts.getPublishedLink",
-  "artifacts.list",
-  "artifacts.publish",
-  "artifacts.share",
-  "artifacts.unshare",
-  "artifacts.update",
   "botShare.provisionPhone",
   "botShare.revokePhone",
   "clipboard.abortImageUpload",

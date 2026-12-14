@@ -17,7 +17,8 @@ export const RPC_SENDER_LABEL = "better-orca-mcp";
  * Which values of a selector that reaches another machine name another Orca runtime, which this
  * server refuses because only the backend chooses the runtime a call reaches:
  *
- * - `every-value`: every value names a paired server, a paired computer or another Orca server.
+ * - `every-value`: every value names a paired server, a paired computer or another Orca server,
+ *   or an Orca service address that would receive the target's own credentials.
  * - `runtime-host-id`: a value that, once trimmed, starts with `runtime:` (any case) names another
  *   runtime; `local`, `ssh:<id>` and a bare SSH target id name this target or one of its SSH hosts.
  * - `none`: no value names another runtime; it names something the target itself manages.
@@ -82,6 +83,22 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["bots.groups.create", "remoteBots[].environmentId"],
       ["bots.groups.update", "remoteBots[].environmentId"],
       ["bots.takeOver", "takeOver.workspace.environment"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names the address of Orca's artifact service, which receives the profile's Orca cloud session token; only the address the target is set up with is used",
+    source:
+      "src/main/artifacts/artifact-cloud-config.ts:13-34; src/main/artifacts/artifact-cloud-request.ts:35-55",
+    rows: [
+      ["artifacts.delete", "apiUrl"],
+      ["artifacts.getPublishedLink", "apiUrl"],
+      ["artifacts.list", "apiUrl"],
+      ["artifacts.publish", "apiUrl"],
+      ["artifacts.share", "apiUrl"],
+      ["artifacts.unshare", "apiUrl"],
+      ["artifacts.update", "apiUrl"],
     ],
   },
   {

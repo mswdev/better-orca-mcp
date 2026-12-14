@@ -13,7 +13,7 @@
  * Every row's `source` is relative to the Orca repository.
  *
  * This file is the composition root of the reach table: a family whose rows no longer fit beside
- * it lives in a child directory (`accounts/`, `automations/`, `bots/`, `connectors/`, `host-capabilities/`, `managed-servers/`, `mcp-servers/`,
+ * it lives in a child directory (`accounts/`, `artifacts/`, `automations/`, `bots/`, `connectors/`, `host-capabilities/`, `managed-servers/`, `mcp-servers/`,
  * `notifications/`,
  * `orca-account/`,
  * `orcad/`, `pairing/`, `plugins/`, `skills/`, `ui/`, `workspace-ports/`), and this is the one file here that imports from those children. A family file never
@@ -22,6 +22,7 @@
  */
 
 import { RPC_ACCOUNT_PARAMETER_REACH } from "./accounts/reach-accounts.js";
+import { RPC_ARTIFACT_PARAMETER_REACH } from "./artifacts/reach-artifacts.js";
 import { RPC_AUTOMATION_PARAMETER_REACH } from "./automations/reach-automations.js";
 import { RPC_BOT_PARAMETER_REACH } from "./bots/reach-bots.js";
 import { RPC_CONNECTOR_PARAMETER_REACH } from "./connectors/reach-connectors.js";
@@ -76,6 +77,7 @@ export const RPC_PARAMETER_REACH: readonly RpcParameterReach[] = [
   ...RPC_BROWSER_PARAMETER_REACH,
   ...RPC_BOT_PARAMETER_REACH,
   ...RPC_ACCOUNT_PARAMETER_REACH,
+  ...RPC_ARTIFACT_PARAMETER_REACH,
   ...RPC_PLUGIN_PARAMETER_REACH,
   ...RPC_MCP_SERVER_PARAMETER_REACH,
   ...RPC_MANAGED_SERVER_PARAMETER_REACH,

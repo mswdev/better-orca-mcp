@@ -29,6 +29,7 @@ import { WORKTREE_ROWS } from "./classification/workspaces/worktree.js";
 import type { ClassificationEntry } from "./classification-row.js";
 import { RPC_ACCOUNT_ROWS } from "./rpc-classification/accounts/accounts.js";
 import { RPC_ANTIGRAVITY_ACCOUNT_ROWS } from "./rpc-classification/accounts/antigravity-accounts.js";
+import { RPC_ARTIFACT_ROWS } from "./rpc-classification/accounts/artifacts.js";
 import { RPC_ORCA_ACCOUNT_ROWS } from "./rpc-classification/accounts/orca-account.js";
 import { RPC_USAGE_CREDENTIAL_ROWS } from "./rpc-classification/accounts/usage-credentials.js";
 import { RPC_AGENT_ROWS } from "./rpc-classification/agents/agent.js";
@@ -187,6 +188,7 @@ export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
 export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "accounts/accounts", rows: RPC_ACCOUNT_ROWS },
   { name: "accounts/antigravity-accounts", rows: RPC_ANTIGRAVITY_ACCOUNT_ROWS },
+  { name: "accounts/artifacts", rows: RPC_ARTIFACT_ROWS },
   { name: "accounts/orca-account", rows: RPC_ORCA_ACCOUNT_ROWS },
   { name: "accounts/usage-credentials", rows: RPC_USAGE_CREDENTIAL_ROWS },
   { name: "agents/agent", rows: RPC_AGENT_ROWS },
