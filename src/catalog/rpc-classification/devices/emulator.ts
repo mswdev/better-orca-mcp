@@ -13,8 +13,13 @@ export const RPC_EMULATOR_ROWS: readonly ClassificationEntry[] = [
     source: rpcSource("emulator/emulator.ts:135"),
   }),
   entry("rpc:emulator.ax", "read", {
-    reason: "Returns a device's accessibility tree.",
-    source: rpcSource("emulator/emulator.ts:170"),
+    reason:
+      "Returns a device's accessibility tree; it never starts or boots a device. On Android, uiautomator writes the dump to the fixed scratch file /sdcard/window_dump.xml on the device before Orca reads it back; nothing else changes.",
+    source: rpcSource(
+      "emulator/emulator.ts:170",
+      "src/main/emulator/emulator-bridge.ts:199,292-310",
+      "src/main/emulator/android/android-capability-operations.ts:10,63",
+    ),
   }),
   entry("rpc:emulator.button", "exec", {
     reason: "Presses a hardware button on the device.",
