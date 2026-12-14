@@ -34,6 +34,7 @@ import { RPC_USAGE_CREDENTIAL_ROWS } from "./rpc-classification/accounts/usage-c
 import { RPC_AGENT_ROWS } from "./rpc-classification/agents/agent.js";
 import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-session.js";
 import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
+import { RPC_MANAGED_RUNTIME_ROWS } from "./rpc-classification/agents/managed-runtime.js";
 import { RPC_ORCHESTRATION_ROWS } from "./rpc-classification/agents/orchestration.js";
 import { RPC_SESSION_TABS_ROWS } from "./rpc-classification/agents/session-tabs.js";
 import { RPC_AUTOMATION_ROWS } from "./rpc-classification/bots/automations.js";
@@ -51,6 +52,7 @@ import { RPC_EMULATOR_ROWS } from "./rpc-classification/devices/emulator.js";
 import { RPC_FILES_ROWS } from "./rpc-classification/files/files.js";
 import { RPC_GOOGLE_ROWS } from "./rpc-classification/google/google.js";
 import { RPC_HOST_ROWS } from "./rpc-classification/host/host-capabilities.js";
+import { RPC_MANAGED_SERVER_ROWS } from "./rpc-classification/host/managed-server.js";
 import { RPC_ORCAD_ROWS } from "./rpc-classification/host/orcad.js";
 import { RPC_PAIRING_ROWS } from "./rpc-classification/host/pairing.js";
 import { RPC_SETTINGS_ROWS } from "./rpc-classification/host/settings.js";
@@ -188,6 +190,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "agents/agent", rows: RPC_AGENT_ROWS },
   { name: "agents/agent-session", rows: RPC_AGENT_SESSION_ROWS },
   { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },
+  { name: "agents/managed-runtime", rows: RPC_MANAGED_RUNTIME_ROWS },
   { name: "agents/orchestration", rows: RPC_ORCHESTRATION_ROWS },
   { name: "agents/session-tabs", rows: RPC_SESSION_TABS_ROWS },
   { name: "bots/automations", rows: RPC_AUTOMATION_ROWS },
@@ -205,6 +208,7 @@ export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
   { name: "files/files", rows: RPC_FILES_ROWS },
   { name: "google/google", rows: RPC_GOOGLE_ROWS },
   { name: "host/host-capabilities", rows: RPC_HOST_ROWS },
+  { name: "host/managed-server", rows: RPC_MANAGED_SERVER_ROWS },
   { name: "host/orcad", rows: RPC_ORCAD_ROWS },
   { name: "host/pairing", rows: RPC_PAIRING_ROWS },
   { name: "host/settings", rows: RPC_SETTINGS_ROWS },
