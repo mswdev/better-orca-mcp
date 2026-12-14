@@ -2,7 +2,7 @@ import {
   type BackendSetParameter,
   isRefusedValue,
   RPC_BACKEND_SET_PARAMETERS,
-  RPC_PAIRING_MATERIAL_METHODS,
+  RPC_REFUSED_METHODS,
   RPC_REFUSED_VALUES,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
@@ -25,8 +25,9 @@ export interface PinnedRequest {
 }
 
 /**
- * Refuses a method no call of which this server sends: one that ends a subscription, and one that
- * hands out pairing material (`RPC_PAIRING_MATERIAL_METHODS`), which the policy gate refuses first.
+ * Refuses a method no call of which this server sends: one that ends a subscription, and one the
+ * policy gate refuses whole (`RPC_REFUSED_METHODS`: pairing material, a webhook's key, and methods
+ * that act as the caller), which the gate refuses first.
  */
 function refuseWholeMethod(method: string, context: TargetContext): void {
   if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, method)) {
@@ -36,25 +37,26 @@ function refuseWholeMethod(method: string, context: TargetContext): void {
       `${method} ends a subscription; this server manages its own.`,
     );
   }
-  if (Object.hasOwn(RPC_PAIRING_MATERIAL_METHODS, method)) {
+  if (Object.hasOwn(RPC_REFUSED_METHODS, method)) {
     throw callError(
       context,
       "not_supported",
-      `${method} returns pairing material; pair a target with the operator command instead.`,
+      `${method} is refused by this server: ${RPC_REFUSED_METHODS[method]}.`,
     );
   }
 }
 
 /**
- * Refuses a method that ends a subscription or hands out pairing material, what only the backend sets, every top-level selector
- * whose every value names another runtime, and refused values; then sets what the backend sets.
+ * Refuses a method that ends a subscription or that the gate refuses whole, what only the backend
+ * sets, every top-level selector whose every value names another runtime, and refused values; then
+ * sets what the backend sets.
  * The backend's own subscriptions end when their sockets close (`NativeSubscription.close`), never
  * through a call, so this refusal never stands in their way.
  *
  * @param request - The method, the caller's parameters and the call's context.
  * @returns The parameters to send.
- * @throws OrcaBackendError `not_supported` for a method that ends a subscription or hands out
- *   pairing material;
+ * @throws OrcaBackendError `not_supported` for a method that ends a subscription or that the
+ *   gate refuses whole;
  *   `invalid_arguments` naming the parameter, never its value.
  */
 export function pinRpcParams(request: PinnedRequest): RpcParams {
