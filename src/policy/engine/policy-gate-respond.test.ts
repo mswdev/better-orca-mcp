@@ -13,7 +13,8 @@ import { AuditedPolicyGate } from "./policy-gate.js";
 /**
  * Answering a chat's prompt, through the real gate over the checked-in classification: a question
  * answered with offered options and text is `message`, one that attaches a file is `write`, and an
- * approval is `exec`, at every tier and over both transports.
+ * approval is `exec`, at every tier and over both transports. Only orca_agent_respond may answer an
+ * approval; every other tool is refused it as `tool_only_method`, in every tier.
  */
 
 /** An audit sink that keeps every event. */
