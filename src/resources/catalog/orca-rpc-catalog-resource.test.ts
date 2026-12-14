@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
+import { PENDING_RPC_METHODS } from "../../catalog/_shared/rpc-pending.js";
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import { FakePolicyGate, FakeTargetRegistry } from "../../test-support/gate/gate-fakes.js";
 import {
@@ -11,8 +12,8 @@ import {
   ORCA_RPC_CATALOG_RESOURCE_URI,
 } from "./orca-rpc-catalog-resource.js";
 
-/** A limit large enough for the whole listing. */
-const WHOLE_LISTING_BYTES = 4 * 1024 * 1024;
+/** The server's default output limit (`ORCA_MCP_OUTPUT_LIMIT_BYTES`). */
+const DEFAULT_OUTPUT_LIMIT_BYTES = 65_536;
 /** A limit that holds only part of it. */
 const PART_LISTING_BYTES = 16 * 1024;
 
@@ -34,26 +35,37 @@ async function readMethods(limitBytes: number) {
   }
 }
 
+/** Every name a listing holds, across its groups. */
+function namesIn(body: Record<string, unknown>): string[] {
+  return Object.values(body.methodsByClass as Record<string, string[]>).flat();
+}
+
 describe("orca://catalog/rpc", () => {
-  it("lists every runtime method with its class, and the Orca release", async () => {
-    const body = await readMethods(WHOLE_LISTING_BYTES);
+  it("lists every runtime method by name and class at the default output limit", async () => {
+    const body = await readMethods(DEFAULT_OUTPUT_LIMIT_BYTES);
+    const groups = body.methodsByClass as Record<string, string[]>;
 
     expect(body.orcaRelease).toBe(getCliCatalog().document.orca.version);
-    expect(body.methods).toHaveLength(getRpcCatalog().methods.length);
-    expect(body.methods).toContainEqual({
-      operation: "rpc:git.diff",
-      summary: expect.any(String),
-      operationClass: "read",
-    });
+    expect(namesIn(body).sort()).toEqual(
+      getRpcCatalog()
+        .methods.map((method) => method.name)
+        .sort(),
+    );
+    expect(groups.read).toContain("git.diff");
+    expect(groups.unclassified).toHaveLength(PENDING_RPC_METHODS.length);
+    expect(Object.keys(groups)).toEqual(
+      ["read", "message", "write", "exec", "destructive", "admin", "self", "unclassified"].filter(
+        (group) => groups[group] !== undefined,
+      ),
+    );
+    expect(body.seeAlso).toMatch(/orca_search .*orca_describe/);
     expect(body.omittedCount).toBeUndefined();
   });
 
-  it("counts the methods it leaves out to stay within the output limit", async () => {
+  it("counts the methods it leaves out to stay within a smaller output limit", async () => {
     const body = await readMethods(PART_LISTING_BYTES);
 
     expect(body.omittedCount).toBeGreaterThan(0);
-    expect((body.methods as unknown[]).length + Number(body.omittedCount)).toBe(
-      getRpcCatalog().methods.length,
-    );
+    expect(namesIn(body).length + Number(body.omittedCount)).toBe(getRpcCatalog().methods.length);
   });
 });

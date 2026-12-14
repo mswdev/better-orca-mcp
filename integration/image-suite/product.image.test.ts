@@ -166,7 +166,7 @@ describe("the product image at its default tier", () => {
 
   it("lists, describes and runs a runtime method, served by the native backend", async () => {
     const listed = (await session.readResource("orca://catalog/rpc")) as {
-      methods: { operation: string }[];
+      methodsByClass: Record<string, string[]>;
     };
     const found = await call<{ commands: { operation: string }[] }>(session, "orca_search", {
       query: "status",
@@ -180,9 +180,10 @@ describe("the product image at its default tier", () => {
       { target: HARNESS_ENVIRONMENT_NAME, operation: METHOD_OPERATION },
     );
 
-    // The listing is cut to the output limit, so it need not reach this method.
-    expect(listed.methods.length).toBeGreaterThan(0);
-    expect(listed.methods.every((method) => method.operation.startsWith("rpc:"))).toBe(true);
+    // Every name fits the default output limit, so the listing reaches this method.
+    expect(Object.values(listed.methodsByClass).flat()).toContain(
+      METHOD_OPERATION.slice("rpc:".length),
+    );
     expect(found.commands.length).toBeGreaterThan(0);
     expect(found.commands.every((command) => command.operation.startsWith("rpc:"))).toBe(true);
     expect(described).toMatchObject({ operation: METHOD_OPERATION, operationClass: "read" });

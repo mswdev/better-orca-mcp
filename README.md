@@ -341,7 +341,7 @@ All four are JSON. The first two are read through the policy gate like the tools
 - **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out).
 - **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
 - **`orca://catalog/cli`**: every Orca CLI command this server knows, in name order, with its summary and class: the listing `orca_search` pages through, without hidden or refused commands, within `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`omittedCount` says how many were left out). It reaches no Orca.
-- **`orca://catalog/rpc`**: every Orca runtime method this server knows, in name order, with its class and the reason for it: the listing `orca_search` gives with `surface: "rpc"`, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`. It reaches no Orca.
+- **`orca://catalog/rpc`**: every Orca runtime method this server knows, by name, grouped by class (and `unclassified`), all within the default `ORCA_MCP_OUTPUT_LIMIT_BYTES`; a smaller limit keeps the first and counts the rest in `omittedCount`. `orca_search` with `surface: "rpc"` gives each method's summary and the reason for its class, and `orca_describe` its parameters. It reaches no Orca.
 
 ## Prompts
 

@@ -60,7 +60,7 @@ function report() {
     `${JSON.stringify({
       describedOperation: described?.operation,
       describedSchema: described?.method?.params?.kind,
-      listedMethods: listing.methods?.length ?? 0,
+      listedMethods: Object.values(listing.methodsByClass ?? {}).flat().length,
       callError: called?.error?.code,
       callIsError: answers.get(4)?.isError === true,
       auditKinds: calls.map((line) => line.event ?? line.kind),

@@ -6,6 +6,7 @@
  */
 import type { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getRpcCatalog } from "../catalog/_shared/rpc-catalog.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../test-support/orca-cli.js";
 import {
@@ -92,13 +93,14 @@ describe("over stdio from the real entry point, at the observe tier", () => {
     );
   });
 
-  it("orca://catalog/rpc lists runtime methods, as many as fit", async () => {
+  it("orca://catalog/rpc lists every runtime method by class", async () => {
     const { body } = await readResource(server.client, RPC_CATALOG_URI);
 
-    const { methods } = body as { methods: { operation: string }[] };
+    const { methodsByClass } = body as { methodsByClass: Record<string, string[]> };
     expect(body).toMatchObject({ orcaRelease: PINNED_VERSION });
-    expect(methods.length).toBeGreaterThan(0);
-    expect(methods.every((method) => method.operation.startsWith("rpc:"))).toBe(true);
+    expect(body).not.toHaveProperty("omittedCount");
+    expect(methodsByClass.read).toContain("git.diff");
+    expect(Object.values(methodsByClass).flat()).toHaveLength(getRpcCatalog().methods.length);
   });
 
   it("orca://targets gives what orca_targets gives: harness healthy, local unreachable", async () => {
