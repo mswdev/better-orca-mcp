@@ -3,6 +3,8 @@ import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget } from "../../fleet/target.js";
+import { redactLogLine } from "../../logging.js";
+import { buildAuditRecord } from "../../policy/audit/audit-record.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
@@ -173,6 +175,30 @@ describe("orca_run_read", () => {
       kind: "rpc",
       params: { worktree: "id:wt-1", filePath: "a.ts", staged: false },
     });
+  });
+
+  it("answers rpc:ui.get with no session token in the answer, the audit record or a log line", async () => {
+    const token = "session-sentinel-4d7e";
+    const link = `https://search.example.com/search?token=${token}&q=orca`;
+    const world = buildWorld(() => ({
+      browserKagiSessionLink: link,
+      recent: [link],
+      note: `Saved ${link} for later.`,
+    }));
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      operation: "rpc:ui.get",
+      params: {},
+    });
+    const records = world.events.map(buildAuditRecord);
+    const logLines = records.map((record) => redactLogLine(JSON.stringify(record)));
+
+    expect(result.structuredContent).toMatchObject({ operation: "rpc:ui.get", backend: "native" });
+    expect(JSON.stringify(result.structuredContent)).toContain("search?token=[redacted]&q=orca");
+    expect(JSON.stringify(result)).not.toContain(token);
+    expect(JSON.stringify(records)).not.toContain(token);
+    expect(logLines.join("")).not.toContain(token);
   });
 
   it("keeps a __proto__ parameter as the key it is, so the gate refuses it as undeclared", async () => {
