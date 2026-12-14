@@ -378,6 +378,8 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
     "stored review state keyed by file; nothing is opened",
   "worktree.set mobileDiffReview.files{}.oldPath":
     "stored review data that names a file; nothing is opened",
+  "sidebarInputs.read pageToken":
+    "a page cursor the feed issued; an unknown one only restarts the read from the beginning (src/main/runtime/sidebar-inputs/feed/sidebar-inputs-feed.ts:128-129)",
   "skills.delete target.projectRuntime.repair.preferredRuntime.distro":
     "a repair-required project runtime is refused before its distro is used (src/main/skills/discovery/skill-discovery-target.ts:64-68)",
   "skills.discover projectRuntime.repair.preferredRuntime.distro":
