@@ -1,6 +1,13 @@
 import { redactValue } from "../../redaction.js";
-import type { AuditDecisionEvent, AuditEvent, AuditOutcomeEvent } from "../audit-event.js";
+import type {
+  AuditDecisionEvent,
+  AuditEvent,
+  AuditOutcomeEvent,
+  AuditStreamReadEvent,
+  AuditSubscriptionEvent,
+} from "../audit-event.js";
 import type { AuthContext } from "../auth-context.js";
+import { type PolicyDecision, SERVER_PRINCIPAL_ID, SERVER_STREAMS } from "../gate.js";
 import { limitStrings, limitStructure } from "./bounded-value.js";
 
 /**
@@ -13,6 +20,14 @@ import { limitStrings, limitStructure } from "./bounded-value.js";
  * `denied`), `reason` (denied) or `confirmedByHuman` (allowed), and `args` when the decision had
  * them (a denial at a pre-check may come before the arguments are known). An outcome adds
  * `outcome` (`succeeded` or `failed`), `durationMs` and, when it failed, `errorCode`.
+ *
+ * The server's own subscriptions write `subscription` records instead: `time`, `event`,
+ * `subscriptionId`, `client` (the server itself: `id` `better-orca-mcp`, `scheme` `server`),
+ * `origin` (`server`), `target`, `operation` and `phase` (`opening`, `refused`, `failed` or
+ * `ended`), with `class` and `decision` (and `reason` when refused) for the first two, `endedBy`
+ * for `ended`, and `errorCode` for a failure. A read of the journal writes a `stream_read` record:
+ * `time`, `event`, `readId`, `client`, `tool`, `origin` and `reads`, one entry per target and
+ * stream read with its `operation` and `events` (how many). Neither ever holds an event's content.
  */
 export type AuditRecord = Readonly<Record<string, unknown>>;
 
@@ -26,15 +41,25 @@ export type AuditRecord = Readonly<Record<string, unknown>>;
  * @throws RangeError when the event's time is not a valid date.
  */
 export function buildAuditRecord(event: AuditEvent): AuditRecord {
-  const raw = {
-    ...commonFields(event),
-    ...(event.kind === "decision" ? decisionFields(event) : outcomeFields(event)),
-  };
-  return limitStrings(redactValue(limitStructure(raw))) as AuditRecord;
+  return limitStrings(redactValue(limitStructure(rawFields(event)))) as AuditRecord;
 }
 
-/** Fields every record has. */
-function commonFields(event: AuditEvent): Record<string, unknown> {
+/** The record's fields, before bounding and redaction. */
+function rawFields(event: AuditEvent): Record<string, unknown> {
+  switch (event.kind) {
+    case "decision":
+      return { ...commonFields(event), ...decisionFields(event) };
+    case "outcome":
+      return { ...commonFields(event), ...outcomeFields(event) };
+    case "subscription":
+      return subscriptionFields(event);
+    case "stream_read":
+      return streamReadFields(event);
+  }
+}
+
+/** Fields every record of a client's call has. */
+function commonFields(event: AuditDecisionEvent | AuditOutcomeEvent): Record<string, unknown> {
   const { call } = event;
   return {
     time: new Date(event.time).toISOString(),
@@ -77,5 +102,51 @@ function outcomeFields(event: AuditOutcomeEvent): Record<string, unknown> {
     outcome: event.outcome,
     durationMs: event.durationMs,
     ...(event.errorCode === undefined ? {} : { errorCode: event.errorCode }),
+  };
+}
+
+/** How the server's own principal appears as a record's client. */
+const SERVER_CLIENT = { id: SERVER_PRINCIPAL_ID, scheme: "server" } as const;
+
+/** One step in the life of one of the server's own subscriptions. */
+function subscriptionFields(event: AuditSubscriptionEvent): Record<string, unknown> {
+  return {
+    time: new Date(event.time).toISOString(),
+    event: event.kind,
+    subscriptionId: event.subscriptionId,
+    client: SERVER_CLIENT,
+    origin: "server",
+    target: event.target,
+    operation: `${event.operation.surface}:${event.operation.name}`,
+    phase: event.phase,
+    ...(event.decision === undefined ? {} : subscriptionDecisionFields(event.decision)),
+    ...(event.endedBy === undefined ? {} : { endedBy: event.endedBy }),
+    ...(event.errorCode === undefined ? {} : { errorCode: event.errorCode }),
+  };
+}
+
+/** The class and the decision on opening a subscription, and why it was refused. */
+function subscriptionDecisionFields(decision: PolicyDecision): Record<string, unknown> {
+  return {
+    class: decision.operationClass ?? null,
+    decision: decision.allowed ? "allowed" : "denied",
+    ...(decision.allowed ? {} : { reason: decision.reason }),
+  };
+}
+
+/** One read of the journal: who, and how many events each target and stream gave. */
+function streamReadFields(event: AuditStreamReadEvent): Record<string, unknown> {
+  return {
+    time: new Date(event.time).toISOString(),
+    event: event.kind,
+    readId: event.readId,
+    client: clientFields(event.auth),
+    tool: event.tool,
+    origin: event.origin,
+    reads: event.reads.map((read) => {
+      const { operation } = SERVER_STREAMS[read.stream];
+      const address = `${operation.surface}:${operation.name}`;
+      return { target: read.target, operation: address, events: read.eventCount };
+    }),
   };
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { AuditDecisionEvent, AuditEvent } from "../../policy/audit-event.js";
+import { type AuditDecisionEvent, type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import {
   FakePolicyGate,
   FakeTargetRegistry,
@@ -166,8 +166,14 @@ describe("orca_execute running a script", () => {
         ["alpha", false],
       ]);
       expect(new Set(decided.map((event) => event.call.callId)).size).toBe(3);
-      expect(world.audit.every((event) => event.call.tool === ORCA_EXECUTE_TOOL_NAME)).toBe(true);
-      expect(world.audit.every((event) => event.call.origin === "sandbox")).toBe(true);
+      expect(
+        world.audit
+          .filter(isCallEvent)
+          .every((event) => event.call.tool === ORCA_EXECUTE_TOOL_NAME),
+      ).toBe(true);
+      expect(
+        world.audit.filter(isCallEvent).every((event) => event.call.origin === "sandbox"),
+      ).toBe(true);
     },
     TEST_TIMEOUT_MS,
   );

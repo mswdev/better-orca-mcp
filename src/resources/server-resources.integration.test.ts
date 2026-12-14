@@ -43,7 +43,7 @@ async function readResource(client: Client, uri: string) {
   return { body: JSON.parse(text) as Record<string, unknown>, text };
 }
 
-/** Every resource is listed. */
+/** Every resource is listed: the live ones too, as the harness target is a paired one. */
 async function expectEveryResourceListed(client: Client): Promise<void> {
   const { resources } = await client.listResources();
   expect(resources.map((resource) => resource.uri)).toEqual([
@@ -51,6 +51,8 @@ async function expectEveryResourceListed(client: Client): Promise<void> {
     DOCTOR_URI,
     CATALOG_URI,
     RPC_CATALOG_URI,
+    "orca://agents/status",
+    "orca://notifications",
   ]);
 }
 

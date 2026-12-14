@@ -97,7 +97,13 @@ function compose(logger: Logger = pino({ level: "silent" })) {
     env: loadEnv({ variables: {} }),
     logger,
     changes: events.publisher,
-    gate: { authorize: unused, execute: unused },
+    gate: {
+      authorize: unused,
+      execute: unused,
+      openServerSubscription: unused,
+      authorizeStreamRead: unused,
+      recordStreamRead: unused,
+    },
     targets: { list: unused, get: unused },
   };
   const createServer: CallerServerFactory = (caller) =>

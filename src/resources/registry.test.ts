@@ -5,6 +5,8 @@ import { loadEnv } from "../config/env.js";
 import { ORCA_CATALOG_RESOURCE } from "./catalog/orca-catalog-resource.js";
 import { ORCA_RPC_CATALOG_RESOURCE } from "./catalog/orca-rpc-catalog-resource.js";
 import { ORCA_DOCTOR_RESOURCE } from "./doctor/orca-doctor-resource.js";
+import { ORCA_AGENTS_STATUS_RESOURCE } from "./live/orca-agents-status-resource.js";
+import { ORCA_NOTIFICATIONS_RESOURCE } from "./live/orca-notifications-resource.js";
 import {
   RESOURCE_REGISTRATIONS,
   type ResourceDependencies,
@@ -19,7 +21,13 @@ function createFakeResourceDependencies(): ResourceDependencies {
     throw new Error("registration must not call this");
   };
   return {
-    gate: { authorize: unused, execute: unused },
+    gate: {
+      authorize: unused,
+      execute: unused,
+      openServerSubscription: unused,
+      authorizeStreamRead: unused,
+      recordStreamRead: unused,
+    },
     targets: { list: unused, get: unused },
     auth: { scheme: "stdio", clientId: "stdio", tier: "full" },
     mode: "stdio",
@@ -44,7 +52,7 @@ describe("registerResources", () => {
     expect(calls).toEqual(["first", "second"]);
   });
 
-  it("registers orca://targets, orca://doctor, orca://catalog/cli and orca://catalog/rpc by default, calling nothing", () => {
+  it("registers orca://targets, orca://doctor, the catalogs and the live resources by default, calling nothing", () => {
     const server = new McpServer({ name: "test", version: "0.0.0" });
 
     registerResources(server, createFakeResourceDependencies());
@@ -54,6 +62,8 @@ describe("registerResources", () => {
       ORCA_DOCTOR_RESOURCE,
       ORCA_CATALOG_RESOURCE,
       ORCA_RPC_CATALOG_RESOURCE,
+      ORCA_AGENTS_STATUS_RESOURCE,
+      ORCA_NOTIFICATIONS_RESOURCE,
     ]);
   });
 });

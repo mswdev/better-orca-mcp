@@ -33,6 +33,7 @@ const TOOLS = [
   "orca_fleet_status",
   "orca_agent_list",
   "orca_agent_read",
+  "orca_events_since",
   "orca_session_search",
   "orca_agent_send",
   "orca_agent_wait",
@@ -44,7 +45,15 @@ const TOOLS = [
   "orca_run_write",
   "orca_execute",
 ];
-const RESOURCES = ["orca://targets", "orca://doctor", "orca://catalog/cli", "orca://catalog/rpc"];
+/** The live resources are listed too: the product is paired with the harness server. */
+const RESOURCES = [
+  "orca://targets",
+  "orca://doctor",
+  "orca://catalog/cli",
+  "orca://catalog/rpc",
+  "orca://agents/status",
+  "orca://notifications",
+];
 /** A read no curated tool calls. */
 const LIST_OPERATION = "cli:worktree list";
 /** A runtime method the suite runs once; the host checks its one decision and one outcome. */

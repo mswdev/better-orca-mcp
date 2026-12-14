@@ -185,7 +185,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 
 | Tier | Allows | Tools and resources it opens in this version |
 |------|--------|-------|
-| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
+| `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_events_since`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
 | `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, `orca_agent_respond` for a chat's question, and `orca_run_write` and a script's calls for `message` |
 | `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond` for a terminal agent and a chat's approval, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
 | `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation, and every runtime method, including the 487 with no class yet; over stdio also `self` calls and commands the catalog does not have |
@@ -247,7 +247,7 @@ On `local`, a method runs over the runtime's own socket, found from the Orca dat
 
 ## Audit log
 
-With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records a command's arguments, bounded in size and with secrets redacted, and a runtime method's parameter names only, never their values; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory.
+With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records a command's arguments, bounded in size and with secrets redacted, and a runtime method's parameter names only, never their values; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory. The server's own live subscriptions write a `subscription` record when one opens (or is refused) and when it ends, and each read of what they delivered writes a `stream_read` record with the caller and the number of events per target and stream; neither records content. An allowed call runs, and a read of what the subscriptions delivered returns anything, only once its record is written: when the audit log cannot take it, the client gets an `internal` error and nothing else.
 
 ## Tools
 
@@ -272,6 +272,10 @@ Lists coding agents on one target or every target, chats and terminal agents ali
 ### `orca_agent_read`
 
 Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen. A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`. For a chat waiting for a person, `pendingPrompts` shows up to 4 of the approvals and questions its agent waits on, each with the `prompt` reference and the option and question ids `orca_agent_respond` takes, its text under `untrusted`, redacted and bounded. An approval this server will not allow says why in `allowRefused`. When the prompts cannot be read, or do not fit the output limit, `pendingPromptsError` says so and the conversation is still shown.
+
+### `orca_events_since`
+
+Returns what happened on paired targets since a `cursor`: agent status changes, terminal tab changes and notifications, as the server's own live subscriptions delivered them (see [Live events](#live-events)). Name `targets` (every paired target by default) and a `limit` (default 100, at most 1,000). The first call, without a cursor, returns no events and a cursor for now; pass each answer's `cursor` to the next call, and `more: true` says there is more to read at once. `gaps` says where events may be missing (the stream reconnected, the runtime restarted, the stream ended, old events were dropped, or the cursor is from before this server started), and each target reports its streams' states. `local` has no live events and is listed `unavailable`; with no paired target the tool answers `not_supported`. A read never calls Orca once a target is watched.
 
 ### `orca_session_search`
 
@@ -348,12 +352,26 @@ Each call to Orca also keeps to `ORCA_MCP_CALL_TIMEOUT_MS` and never runs past t
 
 ## Resources
 
-All four are JSON. The first two are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
+All six are JSON. `orca://targets`, `orca://doctor` and the two live resources are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
 
 - **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out).
 - **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
 - **`orca://catalog/cli`**: every Orca CLI command this server knows, in name order, with its summary and class: the listing `orca_search` pages through, without hidden or refused commands, within `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`omittedCount` says how many were left out). It reaches no Orca.
 - **`orca://catalog/rpc`**: every Orca runtime method this server knows, by name, grouped by class (and `unclassified`), all within the default `ORCA_MCP_OUTPUT_LIMIT_BYTES`; a smaller limit keeps the first and counts the rest in `omittedCount`. `orca_search` with `surface: "rpc"` gives each method's summary and the reason for its class, and `orca_describe` its parameters. It reaches no Orca.
+- **`orca://agents/status`**: every agent's latest status on the paired targets, chats and terminal agents alike, from the live subscriptions, with each target's stream states. Listed only while a paired target exists.
+- **`orca://notifications`**: the notifications each paired target still shows (at most the last 50 per target), newest last. Listed only while a paired target exists.
+
+A client on protocol `2026-07-28` that listens to one of the live resources (`subscriptions/listen`) is told when it changes, at most once a second. Reading one starts watching the paired targets.
+
+## Live events
+
+The server keeps its own subscriptions to three Orca streams on each paired target it is asked about: chat status (`agentSession.subscribeStatus`), terminal tabs and their agents (`session.tabs.subscribeAll`) and notifications (`notifications.subscribe`). What arrives is kept in memory, and `orca_events_since` and the live resources read it from there, so a read does not call Orca. A client never opens a subscription or names a stream: the policy gate keeps refusing streaming methods to clients.
+
+- **Watching starts on demand.** The first read that names a paired target starts watching it, and the server keeps watching it until it shuts down. At most `ORCA_MCP_EVENTS_MAX_TARGETS` targets (default 32) are watched; a read of another is answered with `watch_limit` for that target.
+- **Each stream opens as the server.** The server opens a stream as its own principal at the `observe` tier, so only a stream the catalog classes `read` opens; one with no class yet is refused, logged once, and reported in the target's stream states. Each opening and each end is a `subscription` record in the audit log, never with content.
+- **Each read is authorized for its caller.** A caller sees only the targets and streams its tier, `ORCA_MCP_TARGETS` and the operator's deny patterns permit, and each read is a `stream_read` record in the audit log with counts only. A read the audit log cannot record returns nothing, with the same `internal` error a call gets when its decision cannot be recorded.
+- **Bounded.** Each target keeps at most `ORCA_MCP_EVENTS_PER_TARGET` events (default 1,000) and `ORCA_MCP_EVENTS_BYTES_PER_TARGET` bytes (default 1 MiB), dropping the oldest first, and one event is cut to `ORCA_MCP_EVENT_MAX_BYTES` (default 16 KiB). Text from a target is under `untrusted`, with secrets removed and a length bound.
+- **Retried, never polled.** A stream that ended is opened again on a later read, at most once every `ORCA_MCP_EVENTS_RETRY_MS` (default 60 seconds). No timer in the server calls Orca for events. A stream Orca refuses to this server for good is reported `unsupported` and not retried.
 
 ## Prompts
 

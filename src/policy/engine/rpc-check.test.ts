@@ -14,6 +14,7 @@ import type { TransportMode } from "../tier.js";
 import { joinRefusalSentences } from "./argument-check.js";
 import {
   checkRpcCall,
+  checkRpcStream,
   declaredParameterNames,
   findCallSecrets,
   findRpcRefusals,
@@ -516,5 +517,59 @@ describe("findToolOnlyRefusal", () => {
     expect(bare.refusal?.reason).toBe("tool_only_method");
     expect(odd.refusal?.reason).toBe("tool_only_method");
     expect(allowed).toEqual({ opensLocalPath: false });
+  });
+});
+
+describe("checkRpcStream", () => {
+  /** Checks one stream as the server's own. */
+  function checkStream(
+    method: string,
+    mode: TransportMode = "http",
+    params?: Record<string, unknown>,
+  ) {
+    return checkRpcStream(
+      {
+        mode,
+        target: createLocalTarget(),
+        tool: "orca_events_since",
+        operation: parseOperationAddress(`rpc:${method}`),
+        args: { kind: "rpc", params },
+      },
+      joinRefusalSentences,
+    );
+  }
+
+  it("accepts a catalogued streaming method that a call would refuse", () => {
+    expect(checkStream("session.tabs.subscribeAll")).toEqual({ opensLocalPath: false });
+    expect(check("session.tabs.subscribeAll").refusal?.reason).toBe("streaming_method");
+  });
+
+  it("still refuses a method that ends a subscription", () => {
+    expect(checkStream("notifications.unsubscribe").refusal?.reason).toBe("subscription_method");
+  });
+
+  it("still refuses an uncatalogued method over HTTP", () => {
+    expect(checkStream("no.such").refusal?.reason).toBe("uncatalogued_over_http");
+  });
+
+  it("applies the parameter rules to the stream's parameters", () => {
+    const refusal = checkStream("session.tabs.subscribeAll", "stdio", { hostId: SENTINEL });
+
+    expect(refusal.refusal?.reason).toBe("arguments_refused");
+    expect(refusal.refusal?.detail).not.toContain(SENTINEL);
+  });
+
+  it("refuses a method one tool alone may call to any other tool, so a stream is no way round it", () => {
+    const request = {
+      mode: "http" as const,
+      target: createLocalTarget(),
+      operation: parseOperationAddress("rpc:agentSession.respondToApproval"),
+    };
+
+    const other = checkRpcStream({ ...request, tool: "orca_events_since" }, joinRefusalSentences);
+    const own = checkRpcStream({ ...request, tool: "orca_agent_respond" }, joinRefusalSentences);
+
+    expect(other.refusal?.reason).toBe("tool_only_method");
+    expect(own).toEqual({ opensLocalPath: false });
   });
 });

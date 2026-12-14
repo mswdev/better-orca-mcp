@@ -4,7 +4,13 @@ import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
 import { redactLogLine } from "../../logging.js";
-import type { AuditDecisionEvent, AuditedCall, AuditOutcomeEvent } from "../audit-event.js";
+import type {
+  AuditDecisionEvent,
+  AuditedCall,
+  AuditOutcomeEvent,
+  AuditStreamReadEvent,
+  AuditSubscriptionEvent,
+} from "../audit-event.js";
 import { buildAuditRecord } from "./audit-record.js";
 import { MAX_AUDIT_STRING_LENGTH } from "./bounded-value.js";
 
@@ -187,5 +193,98 @@ describe("buildAuditRecord: the strict redactor leaves the record's own fields a
     const record = buildAuditRecord(decisionEvent({ call }));
 
     expect(record).toMatchObject({ callId, tool, operation, target: "build-server" });
+  });
+});
+
+const STREAM_TARGET = parseTargetName("build-server");
+
+function subscriptionEvent(
+  overrides: Partial<AuditSubscriptionEvent> = {},
+): AuditSubscriptionEvent {
+  return {
+    kind: "subscription",
+    time: TIME,
+    subscriptionId: "sub-1",
+    target: STREAM_TARGET,
+    operation: parseOperationAddress("rpc:session.tabs.subscribeAll"),
+    phase: "opening",
+    decision: { allowed: true, operationClass: "read", confirmedByHuman: false },
+    ...overrides,
+  };
+}
+
+describe("buildAuditRecord for the server's own subscriptions", () => {
+  it("names the server as the client of an allowed opening", () => {
+    const record = buildAuditRecord(subscriptionEvent());
+
+    expect(record).toEqual({
+      time: "2026-01-02T03:04:05.006Z",
+      event: "subscription",
+      subscriptionId: "sub-1",
+      client: { id: "better-orca-mcp", scheme: "server" },
+      origin: "server",
+      target: "build-server",
+      operation: "rpc:session.tabs.subscribeAll",
+      phase: "opening",
+      class: "read",
+      decision: "allowed",
+    });
+  });
+
+  it("records a refusal with its reason, and an unclassified stream's class as null", () => {
+    const decision = { allowed: false, reason: "unclassified", message: "No." } as const;
+
+    const record = buildAuditRecord(subscriptionEvent({ phase: "refused", decision }));
+
+    expect(record).toMatchObject({ phase: "refused", class: null, decision: "denied" });
+    expect(record.reason).toBe("unclassified");
+  });
+
+  it("records how a subscription ended, and the code of a failure", () => {
+    const ended = { phase: "ended", decision: undefined, endedBy: "failed" } as const;
+
+    const record = buildAuditRecord(
+      subscriptionEvent({ ...ended, errorCode: "target_unreachable" }),
+    );
+
+    expect(record).toMatchObject({
+      phase: "ended",
+      endedBy: "failed",
+      errorCode: "target_unreachable",
+    });
+    expect(record).not.toHaveProperty("decision");
+    expect(record).not.toHaveProperty("class");
+  });
+});
+
+describe("buildAuditRecord for a read of the journal", () => {
+  it("records who read, which targets and streams, and how many events", () => {
+    const event: AuditStreamReadEvent = {
+      kind: "stream_read",
+      time: TIME,
+      readId: "read-1",
+      auth: { scheme: "bearer", clientId: "client-1", tier: "observe" },
+      tool: "orca_events_since",
+      origin: "tool",
+      reads: [
+        { target: STREAM_TARGET, stream: "sessionTabs", eventCount: 3 },
+        { target: STREAM_TARGET, stream: "notifications", eventCount: 0 },
+      ],
+    };
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toEqual({
+      time: "2026-01-02T03:04:05.006Z",
+      event: "stream_read",
+      readId: "read-1",
+      client: { id: "client-1", scheme: "bearer" },
+      tool: "orca_events_since",
+      origin: "tool",
+      reads: [
+        { target: "build-server", operation: "rpc:session.tabs.subscribeAll", events: 3 },
+        { target: "build-server", operation: "rpc:notifications.subscribe", events: 0 },
+      ],
+    });
   });
 });

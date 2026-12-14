@@ -1,37 +1,69 @@
 import { randomUUID } from "node:crypto";
-import type { BackendResult, BackendRouter } from "../../backend/backend.js";
+import type {
+  BackendResult,
+  BackendRouter,
+  BackendSubscription,
+  BackendSubscriptionEvent,
+} from "../../backend/backend.js";
 import {
   isOrcaBackendError,
   OrcaBackendError,
   type ReadonlyJsonValue,
 } from "../../backend/errors.js";
-import type { BackendArgs } from "../../backend/request.js";
+import { isRuntimeChangedNotice } from "../../backend/native/backend/native-subscription.js";
+import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
 import { redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
-import type { AuditEvent, AuditedCall, AuditSink } from "../audit-event.js";
 import type {
-  PolicyAllowed,
-  PolicyCall,
-  PolicyDecision,
-  PolicyExecution,
-  PolicyGate,
-  PolicyQuery,
-  PolicyRequest,
+  AuditEvent,
+  AuditedCall,
+  AuditSink,
+  AuditSubscriptionEvent,
+  SubscriptionEnding,
+} from "../audit-event.js";
+import type { AuthContext } from "../auth-context.js";
+import {
+  AUDIT_UNAVAILABLE_MESSAGE,
+  AuditUnavailableError,
+  type PolicyAllowed,
+  type PolicyCall,
+  type PolicyDecision,
+  type PolicyExecution,
+  type PolicyGate,
+  type PolicyQuery,
+  type PolicyRequest,
+  SERVER_PRINCIPAL_ID,
+  SERVER_STREAMS,
+  type ServerSubscriptionOpening,
+  type ServerSubscriptionRequest,
+  type StreamReadQuery,
+  type StreamReadRecord,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
 
-/** The client-safe message when a call is refused because its decision went unrecorded. */
-export const AUDIT_UNAVAILABLE_MESSAGE =
-  "The call was not run because the audit log could not record it.";
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
 /** The client-safe message for a positional argument Orca would read as a flag. */
 export const FLAG_LIKE_POSITIONAL_MESSAGE =
   'A positional argument may not start with "--", because Orca would read it as a flag; pass flags as flags.';
+
+/**
+ * The server's own principal, which its subscriptions are authorized as: the `observe` tier,
+ * whatever its clients' tiers, so only a `read` stream ever opens. Its scheme is never recorded:
+ * a subscription's audit record names the server as its client.
+ */
+export const SERVER_PRINCIPAL: AuthContext = {
+  scheme: "none",
+  clientId: SERVER_PRINCIPAL_ID,
+  tier: "observe",
+};
+
+/** The name a server subscription's decision is made under, in place of a tool's. */
+export const SERVER_SUBSCRIPTION_TOOL = "live-events";
 
 /** Everything the gate needs, injected so tests can pass hand-written fakes. */
 export interface PolicyGateOptions extends AuthorizeDependencies {
@@ -47,6 +79,16 @@ export interface PolicyGateOptions extends AuthorizeDependencies {
 
 /** Every execution except a denial: a call that ran, or one that failed. */
 type FinishedExecution = Exclude<PolicyExecution, { readonly status: "denied" }>;
+
+/** One server subscription as the gate audits it, and as the backend is asked for it. */
+interface SubscriptionScope {
+  readonly request: ServerSubscriptionRequest;
+  readonly policyRequest: PolicyRequest & { readonly args: RpcArgs };
+  readonly subscriptionId: string;
+}
+
+/** What the record of a step after the decision adds. */
+type SubscriptionStep = Pick<AuditSubscriptionEvent, "phase" | "endedBy" | "errorCode">;
 
 /**
  * The policy gate: the single path from tools, resources, prompts and sandbox scripts to Orca.
@@ -102,6 +144,172 @@ export class AuditedPolicyGate implements PolicyGate {
     } catch {
       return this.failUnexpectedly(call);
     }
+  }
+
+  /**
+   * Opens one stream of the fixed table for the server's own journal. Never rejects.
+   *
+   * @param request - The stream's name, a target, the transport and the event sink.
+   * @returns `opened`, `refused` or `failed`.
+   */
+  async openServerSubscription(
+    request: ServerSubscriptionRequest,
+  ): Promise<ServerSubscriptionOpening> {
+    const scope = this.describeSubscription(request);
+    try {
+      return await this.openDecided(
+        scope,
+        await authorize(scope.policyRequest, this.options, "stream"),
+      );
+    } catch {
+      // Built without reading the request, because what broke may be the request itself.
+      const error = new OrcaBackendError({ code: "internal" });
+      await this.recordQuietly(() =>
+        this.subscriptionStep(scope, { phase: "failed", errorCode: error.code }),
+      );
+      return { status: "failed", error };
+    }
+  }
+
+  /**
+   * Decides whether a caller may read one stream's events from the journal. Calls no backend.
+   *
+   * @param query - Caller, transport, origin, target and stream.
+   * @returns The decision; a denial is recorded.
+   */
+  async authorizeStreamRead(query: StreamReadQuery): Promise<PolicyDecision> {
+    const request = streamPolicyRequest(query, query.auth);
+    const decision = await authorize(request, this.options, "stream");
+    if (!decision.allowed) {
+      const audited = this.describeCall(request);
+      await this.recordQuietly(() => this.decisionEvent(audited, decision, request.args));
+    }
+    return decision;
+  }
+
+  /**
+   * Records one allowed read of the journal, before the read returns anything.
+   *
+   * @param record - Who read, and how many events each target and stream gave.
+   * @throws AuditUnavailableError when the audit log cannot record it, so the read returns nothing.
+   */
+  async recordStreamRead(record: StreamReadRecord): Promise<void> {
+    const event: AuditEvent = {
+      kind: "stream_read",
+      time: this.clock(),
+      readId: this.createCallId(),
+      auth: record.auth,
+      tool: record.tool,
+      origin: record.origin,
+      reads: record.reads,
+    };
+    try {
+      await this.options.audit.record(event);
+    } catch {
+      throw new AuditUnavailableError();
+    }
+  }
+
+  /** Records the decision on a subscription, then dials it when allowed and recorded. */
+  private async openDecided(
+    scope: SubscriptionScope,
+    decision: PolicyDecision,
+  ): Promise<ServerSubscriptionOpening> {
+    if (!decision.allowed) {
+      await this.recordQuietly(() => this.subscriptionDecision(scope, "refused", decision));
+      return { status: "refused", decision };
+    }
+    try {
+      await this.options.audit.record(this.subscriptionDecision(scope, "opening", decision));
+    } catch {
+      const message = AUDIT_UNAVAILABLE_MESSAGE;
+      const error = new OrcaBackendError({
+        code: "internal",
+        message,
+        target: scope.request.target.name,
+      });
+      return { status: "failed", error };
+    }
+    return this.subscribeAllowed(scope);
+  }
+
+  /**
+   * Routes and subscribes. The subscription's end is recorded once, whichever comes first: Orca
+   * ending it, its failure, or this server closing it. The `opening` record was written before
+   * the dial, so it always comes first.
+   */
+  private async subscribeAllowed(scope: SubscriptionScope): Promise<ServerSubscriptionOpening> {
+    const recordEnd = this.endRecorder(scope);
+    const { request, policyRequest } = scope;
+    try {
+      const backend = await this.options.router.route(request.target, policyRequest.operation);
+      if (backend.subscribe === undefined) {
+        throw new OrcaBackendError({ code: "not_supported", target: request.target.name });
+      }
+      const onEvent = auditedEvents(scope, recordEnd);
+      const backendRequest = {
+        target: request.target,
+        operation: policyRequest.operation,
+        args: policyRequest.args,
+      };
+      const subscription = await backend.subscribe(backendRequest, onEvent);
+      return { status: "opened", subscription: closingRecorded(subscription, recordEnd) };
+    } catch (error) {
+      const backendError = toSubscriptionError(error, request);
+      recordEnd({ phase: "failed", errorCode: backendError.code });
+      return { status: "failed", error: backendError };
+    }
+  }
+
+  /** Records a subscription's last step once; later calls do nothing. */
+  private endRecorder(scope: SubscriptionScope): (step: SubscriptionStep) => void {
+    let isRecorded = false;
+    return (step) => {
+      if (isRecorded) {
+        return;
+      }
+      isRecorded = true;
+      void this.recordQuietly(() => this.subscriptionStep(scope, step));
+    };
+  }
+
+  /** The decision record of a subscription: `opening` when allowed, `refused` when not. */
+  private subscriptionDecision(
+    scope: SubscriptionScope,
+    phase: "opening" | "refused",
+    decision: PolicyDecision,
+  ): AuditSubscriptionEvent {
+    return { ...this.subscriptionStep(scope, { phase }), decision };
+  }
+
+  /** A record of one step of a subscription. */
+  private subscriptionStep(
+    scope: SubscriptionScope,
+    step: SubscriptionStep,
+  ): AuditSubscriptionEvent {
+    return {
+      kind: "subscription",
+      time: this.clock(),
+      subscriptionId: scope.subscriptionId,
+      target: scope.request.target.name,
+      operation: scope.policyRequest.operation,
+      ...step,
+    };
+  }
+
+  /** The subscription as the gate decides on it: the server's principal, the table's stream. */
+  private describeSubscription(request: ServerSubscriptionRequest): SubscriptionScope {
+    const policyRequest = streamPolicyRequest(
+      {
+        stream: request.stream,
+        mode: request.mode,
+        tool: SERVER_SUBSCRIPTION_TOOL,
+        origin: "server",
+        target: request.target,
+      },
+      SERVER_PRINCIPAL,
+    );
+    return { request, policyRequest, subscriptionId: this.createCallId() };
   }
 
   /** Every step of one call, in order. */
@@ -234,6 +442,78 @@ export class AuditedPolicyGate implements PolicyGate {
     await this.recordQuietly(() => this.outcomeEvent(this.describeCall(call), failure, 0));
     return failure;
   }
+}
+
+/**
+ * The request the gate decides a stream on: the stream's address and exact parameters from the
+ * fixed table, and nothing else from the query, so a field the type leaves out (a confirm
+ * function, a class limit) cannot ride along.
+ */
+function streamPolicyRequest(
+  query: Omit<StreamReadQuery, "auth">,
+  auth: AuthContext,
+): PolicyRequest & { readonly args: RpcArgs } {
+  const { operation, params } = SERVER_STREAMS[query.stream];
+  return {
+    auth,
+    mode: query.mode,
+    tool: query.tool,
+    origin: query.origin,
+    target: query.target,
+    operation,
+    args: { kind: "rpc", params },
+  };
+}
+
+/**
+ * The event sink the backend is given: passes each event on, with the credentials the method's
+ * answer holds under ordinary keys removed and the backend's runtime notice turned into a
+ * `runtime_changed` event, and records the end on a final event.
+ */
+function auditedEvents(
+  scope: SubscriptionScope,
+  recordEnd: (step: SubscriptionStep) => void,
+): (event: BackendSubscriptionEvent) => void {
+  const method = scope.policyRequest.operation.name;
+  return (event) => {
+    if (event.type === "data" && isRuntimeChangedNotice(event.data)) {
+      scope.request.onEvent({ type: "runtime_changed" });
+      return;
+    }
+    if (event.type === "data") {
+      scope.request.onEvent({ type: "data", data: removeAnswerSecrets(method, event.data) });
+      return;
+    }
+    recordEnd(endStep(event));
+    scope.request.onEvent(event);
+  };
+}
+
+/** The record of a final event: Orca ended the stream, or it failed. */
+function endStep(event: Exclude<BackendSubscriptionEvent, { type: "data" }>): SubscriptionStep {
+  const endedBy: SubscriptionEnding = event.type === "end" ? "orca_ended" : "failed";
+  const errorCode = event.type === "error" ? event.error.code : undefined;
+  return { phase: "ended", endedBy, ...(errorCode === undefined ? {} : { errorCode }) };
+}
+
+/** The handle the caller is given: closing it also records the end, unless it already ended. */
+function closingRecorded(
+  subscription: BackendSubscription,
+  recordEnd: (step: SubscriptionStep) => void,
+): BackendSubscription {
+  return {
+    close: async () => {
+      await subscription.close();
+      recordEnd({ phase: "ended", endedBy: "closed" });
+    },
+  };
+}
+
+/** Keeps a backend's own error; anything else becomes a client-safe `internal` error. */
+function toSubscriptionError(error: unknown, request: ServerSubscriptionRequest): OrcaBackendError {
+  return isOrcaBackendError(error)
+    ? error
+    : new OrcaBackendError({ code: "internal", target: request.target.name });
 }
 
 /**

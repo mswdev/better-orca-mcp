@@ -41,6 +41,15 @@ const UNUSED_GATE: PolicyGate = {
   execute: async () => {
     throw new Error("registration must not execute");
   },
+  openServerSubscription: async () => {
+    throw new Error("registration must not subscribe");
+  },
+  authorizeStreamRead: async () => {
+    throw new Error("registration must not authorize a read");
+  },
+  recordStreamRead: async () => {
+    throw new Error("registration must not record a read");
+  },
 };
 
 /** A target registry with no targets. */
@@ -110,6 +119,7 @@ const READ_ONLY_TOOL_NAMES = [
   "orca_fleet_status",
   "orca_agent_list",
   "orca_agent_read",
+  "orca_events_since",
   "orca_session_search",
   "orca_agent_wait",
   "orca_search",
@@ -126,6 +136,7 @@ const PRODUCT_TOOL_NAMES = [
   "orca_fleet_status",
   "orca_agent_list",
   "orca_agent_read",
+  "orca_events_since",
   "orca_session_search",
   "orca_agent_send",
   "orca_agent_wait",

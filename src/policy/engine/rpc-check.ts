@@ -66,19 +66,62 @@ export function checkRpcCall(
   catalog: RpcCatalog = getRpcCatalog(),
 ): ArgumentCheck {
   const method = catalog.findMethod(request.operation.name);
+  const refusal =
+    findMethodRefusal(request, method) ??
+    (method?.streaming === true ? { reason: "streaming_method" as const } : undefined) ??
+    findToolOnlyRefusal(request);
+  if (refusal !== undefined) {
+    return { refusal, opensLocalPath: false };
+  }
+  return checkRpcParameters(request, method, describe);
+}
+
+/**
+ * Checks a stream the server itself holds (`PolicyGate.openServerSubscription`) or whose events a
+ * caller reads from the server's journal (`PolicyGate.authorizeStreamRead`): exactly as
+ * {@link checkRpcCall}, except that the method streaming is not refused, because no caller calls
+ * it. A method that ends a subscription is still refused, and so are an uncatalogued one over
+ * HTTP and a method one tool alone may call ({@link findToolOnlyRefusal}), so a stream is never a
+ * way round that rule; the parameter rules apply to the stream's fixed parameters.
+ *
+ * @param request - Transport, operation and the stream's parameters.
+ * @param describe - Joins refusal sentences into one detail.
+ * @param catalog - The pinned method catalog; the checked-in one by default.
+ * @returns The refusal, if any.
+ */
+export function checkRpcStream(
+  request: ArgumentCheckRequest,
+  describe: (sentences: readonly string[]) => string,
+  catalog: RpcCatalog = getRpcCatalog(),
+): ArgumentCheck {
+  const method = catalog.findMethod(request.operation.name);
+  const refusal = findMethodRefusal(request, method) ?? findToolOnlyRefusal(request);
+  if (refusal !== undefined) {
+    return { refusal, opensLocalPath: false };
+  }
+  return checkRpcParameters(request, method, describe);
+}
+
+/** The refusals of the method itself: uncatalogued over HTTP, or one that ends a subscription. */
+function findMethodRefusal(
+  request: ArgumentCheckRequest,
+  method: RpcMethodEntry | undefined,
+): ArgumentRefusal | undefined {
   if (method === undefined && request.mode === "http") {
-    return { refusal: { reason: "uncatalogued_over_http" }, opensLocalPath: false };
+    return { reason: "uncatalogued_over_http" };
   }
   if (Object.hasOwn(RPC_SUBSCRIPTION_ENDING_METHODS, request.operation.name)) {
-    return { refusal: { reason: "subscription_method" }, opensLocalPath: false };
+    return { reason: "subscription_method" };
   }
-  if (method?.streaming === true) {
-    return { refusal: { reason: "streaming_method" }, opensLocalPath: false };
-  }
-  const toolOnly = findToolOnlyRefusal(request);
-  if (toolOnly !== undefined) {
-    return { refusal: toolOnly, opensLocalPath: false };
-  }
+  return undefined;
+}
+
+/** The parameter rules, and the name backstops of a method with no class. */
+function checkRpcParameters(
+  request: ArgumentCheckRequest,
+  method: RpcMethodEntry | undefined,
+  describe: (sentences: readonly string[]) => string,
+): ArgumentCheck {
   const args: RpcArgs | undefined = request.args?.kind === "rpc" ? request.args : undefined;
   const sentences = [
     ...findRpcRefusals(request.operation.name, method, args),

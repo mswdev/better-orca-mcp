@@ -20,6 +20,10 @@ import type {
   PolicyExecution,
   PolicyGate,
   PolicyQuery,
+  ServerSubscriptionOpening,
+  ServerSubscriptionRequest,
+  StreamReadQuery,
+  StreamReadRecord,
 } from "../../policy/gate.js";
 import type { Tier } from "../../policy/tier.js";
 
@@ -116,6 +120,22 @@ export class FakePolicyGate implements PolicyGate {
     this.calls.push(call);
     return this.answer(call);
   }
+
+  /** Opens nothing: the tools these fakes serve never subscribe. */
+  async openServerSubscription(
+    request: ServerSubscriptionRequest,
+  ): Promise<ServerSubscriptionOpening> {
+    const error = new OrcaBackendError({ code: "not_supported", target: request.target.name });
+    return { status: "failed", error };
+  }
+
+  /** Allows every read. */
+  async authorizeStreamRead(_query: StreamReadQuery): Promise<PolicyDecision> {
+    return ALLOWED;
+  }
+
+  /** Records nothing. */
+  async recordStreamRead(_record: StreamReadRecord): Promise<void> {}
 }
 
 /**

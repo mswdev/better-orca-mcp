@@ -37,6 +37,7 @@ const TOOL_NAMES = [
   "orca_fleet_status",
   "orca_agent_list",
   "orca_agent_read",
+  "orca_events_since",
   "orca_session_search",
   "orca_agent_send",
   "orca_agent_wait",

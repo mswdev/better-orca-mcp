@@ -7,6 +7,7 @@ import { Client, type ClientOptions, type ElicitResult } from "@modelcontextprot
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
+import type { EventJournal } from "../../events/event-journal.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import type { Tier, TransportMode } from "../../policy/tier.js";
@@ -39,6 +40,8 @@ export interface ToolServerSetup {
    * prompts it was asked are kept in `ToolClient.prompts`. Without it the client cannot prompt.
    */
   readonly elicitation?: ElicitationAnswer;
+  /** The live-event journal the server reads; none by default. */
+  readonly journal?: EventJournal;
 }
 
 /** How a test client answers a prompt: from its message. */
@@ -87,6 +90,7 @@ export async function connectToolClient(setup: ToolServerSetup): Promise<ToolCli
     changes: events.publisher,
     gate: setup.gate,
     targets: setup.targets,
+    ...(setup.journal === undefined ? {} : { journal: setup.journal }),
   };
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const handle = startStdioTransport({

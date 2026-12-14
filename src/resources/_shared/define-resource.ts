@@ -8,7 +8,11 @@
  * `policy/access` helper built on them) with `read.caller`, never through a backend.
  */
 import { randomUUID } from "node:crypto";
-import type { McpServer } from "@modelcontextprotocol/server";
+import {
+  type ListResourcesResult,
+  type McpServer,
+  ResourceTemplate,
+} from "@modelcontextprotocol/server";
 import type { GatedCaller } from "../../policy/access/gated-call.js";
 import { TargetListingError } from "../../policy/access/target-resolution.js";
 import { toErrorMessage } from "../../policy/access/untrusted-text.js";
@@ -44,6 +48,13 @@ export interface ResourceDefinition {
   readonly description: string;
   /** Builds the body. Called on every read; never at registration. */
   readonly read: (read: ResourceRead) => Promise<Record<string, unknown>>;
+  /**
+   * Whether `resources/list` shows the resource; always, when absent. A resource with a condition
+   * is registered as a template whose URI has no variable, because the SDK lists a template's
+   * resources by calling it, so it also appears in `resources/templates/list`. It can be read
+   * either way. A condition that fails counts as false.
+   */
+  readonly isListed?: (dependencies: ResourceDependencies) => Promise<boolean>;
 }
 
 /**
@@ -59,20 +70,41 @@ export interface ResourceDefinition {
  */
 export function defineResource(definition: ResourceDefinition): ResourceRegistration {
   return (server: McpServer, dependencies: ResourceDependencies) => {
-    server.registerResource(
-      definition.name,
-      definition.uri,
-      {
-        title: definition.title,
-        description: definition.description,
-        mimeType: RESOURCE_MIME_TYPE,
-      },
-      async (_uri, context) => {
-        const text = await readBody(definition, dependencies, context.mcpReq.signal);
-        return { contents: [{ uri: definition.uri, mimeType: RESOURCE_MIME_TYPE, text }] };
-      },
+    const metadata = {
+      title: definition.title,
+      description: definition.description,
+      mimeType: RESOURCE_MIME_TYPE,
+    };
+    const read = async (signal: AbortSignal) => {
+      const text = await readBody(definition, dependencies, signal);
+      return { contents: [{ uri: definition.uri, mimeType: RESOURCE_MIME_TYPE, text }] };
+    };
+    const { isListed } = definition;
+    if (isListed === undefined) {
+      server.registerResource(definition.name, definition.uri, metadata, (_uri, context) =>
+        read(context.mcpReq.signal),
+      );
+      return;
+    }
+    const list = () => listedResources(definition, () => isListed(dependencies));
+    const template = new ResourceTemplate(definition.uri, { list });
+    server.registerResource(definition.name, template, metadata, (_uri, _variables, context) =>
+      read(context.mcpReq.signal),
     );
   };
+}
+
+/** The resource as `resources/list` shows it, or nothing when its condition is false or fails. */
+async function listedResources(
+  definition: ResourceDefinition,
+  isListed: () => Promise<boolean>,
+): Promise<ListResourcesResult> {
+  const isShown = await isListed().catch(() => false);
+  if (!isShown) {
+    return { resources: [] };
+  }
+  const { name, uri, title, description } = definition;
+  return { resources: [{ name, uri, title, description, mimeType: RESOURCE_MIME_TYPE }] };
 }
 
 /** The body as JSON text; a failure becomes an `error` body. Never throws. */

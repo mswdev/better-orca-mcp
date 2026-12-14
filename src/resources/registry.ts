@@ -3,6 +3,8 @@ import type { ResourceDependencies, ResourceRegistration } from "./_shared/resou
 import { ORCA_CATALOG_RESOURCE } from "./catalog/orca-catalog-resource.js";
 import { ORCA_RPC_CATALOG_RESOURCE } from "./catalog/orca-rpc-catalog-resource.js";
 import { ORCA_DOCTOR_RESOURCE } from "./doctor/orca-doctor-resource.js";
+import { ORCA_AGENTS_STATUS_RESOURCE } from "./live/orca-agents-status-resource.js";
+import { ORCA_NOTIFICATIONS_RESOURCE } from "./live/orca-notifications-resource.js";
 import { ORCA_TARGETS_RESOURCE } from "./targets/orca-targets-resource.js";
 
 export type {
@@ -10,6 +12,7 @@ export type {
   ResourceDependencies,
   ResourceRegistration,
 } from "./_shared/resource-context.js";
+export { startLiveResourceUpdates } from "./live/live-resource-updates.js";
 
 /** Every resource, in registration order. */
 export const RESOURCE_REGISTRATIONS: readonly ResourceRegistration[] = [
@@ -17,6 +20,8 @@ export const RESOURCE_REGISTRATIONS: readonly ResourceRegistration[] = [
   ORCA_DOCTOR_RESOURCE,
   ORCA_CATALOG_RESOURCE,
   ORCA_RPC_CATALOG_RESOURCE,
+  ORCA_AGENTS_STATUS_RESOURCE,
+  ORCA_NOTIFICATIONS_RESOURCE,
 ];
 
 /**
