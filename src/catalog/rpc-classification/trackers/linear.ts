@@ -68,11 +68,12 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.getIssue", "admin", {
     reason:
-      "Shows a Linear issue with signed links to the images in its description, bearer links that work for an hour.",
+      "Hands out credentials: reads the issue with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the description and its media list. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature.",
     source: rpcSource(
       "integrations/linear/linear.ts:109",
+      "src/main/linear/accounts/linear-account-client.ts:44,88-98",
       "src/main/linear/issues/linear-issue-lookups.ts:74",
-      "src/main/linear/issues/linear-description-images.ts:12",
+      "src/main/linear/issues/linear-description-images.ts:34",
     ),
   }),
   entry("rpc:linear.getProject", "read", {
@@ -91,18 +92,24 @@ export const RPC_LINEAR_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:linear.issueComments", "admin", {
     reason:
-      "Lists a Linear issue's comments, asked for with signed file links, bearer links that work for an hour.",
+      "Hands out credentials: reads the issue's comments with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the comments. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature.",
     source: rpcSource(
       "integrations/linear/linear.ts:133",
+      "src/main/linear/accounts/linear-account-client.ts:44,88-98",
       "src/main/linear/issues/linear-issue-comments.ts:265",
     ),
   }),
   entry("rpc:linear.issueContext", "admin", {
     reason:
-      "Reads a Linear issue's context, asked for with signed file links, bearer links that work for an hour; for the current issue it may also fill in the worktree's link record. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
+      "Hands out credentials: reads the issue's context with a client that asks Linear for public file addresses that work for an hour without Linear's sign-in, and returns them in the description and its media list, and in comments and sub-issues when asked for; for the current issue it may also fill in the worktree's link record. It can return to read only with proof, from a real answer, that the server's redactor removes the address's signature. `terminalHandle` can name any terminal, so the current issue can be any worktree's.",
     source: rpcSource(
       "integrations/linear/linear-agent-access.ts:62",
-      "src/main/linear/issues/context/issue-context-resolution.ts:204",
+      "src/main/linear/accounts/linear-account-client.ts:44,88-98",
+      "src/main/linear/issues/context/issue-context-resolution.ts:196-215",
+      "src/main/linear/issues/context/read-issue-context.ts:109-137",
+      "src/main/linear/issues/context/issue-context-sections.ts:131",
+      "src/main/linear/issues/context/issue-context-children.ts:50",
+      "src/main/linear/issues/linear-description-images.ts:34",
     ),
   }),
   entry("rpc:linear.issueCreate", "write", {
