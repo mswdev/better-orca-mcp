@@ -48,6 +48,8 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "desktopBrowserBridge.result error.code":
+    "the error code of a failed browser command, passed to the agent that sent it (src/main/runtime/desktop-browser-bridge/desktop-browser-bridge-registry.ts:240-242)",
   "layout.apply command":
     "the layout command, one object chosen by its `type`; its own parameters have rows (src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts:208-249)",
   ...Object.fromEntries(
