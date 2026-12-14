@@ -77,7 +77,10 @@ import { RPC_WORKTREE_ROWS } from "./rpc-classification/workspaces/worktree.js";
  *   kind of value it must have (`--to` a terminal handle), and the stricter class of every other
  *   call (one that interrupts, names a lifecycle type, a payload, a file, a sender or another
  *   machine, uses a flag Orca adds later, or whose arguments are not known). `classifyCall`
- *   applies it.
+ *   applies it. A runtime method's `message` row names parameter paths instead of flags: the
+ *   paths that do no more than deliver the caller's answer, each with its reason, and the stricter
+ *   class of a call that passes any other path or whose parameters are not known
+ *   (`classifyRpcCall` applies it).
  * - `destructive`: no way back: what it removes, ends or sends cannot be restored or recalled. That
  *   includes any command that removes a stored sign-in, credential, token or saved data, whatever
  *   else it does: only a person can sign in again, and lost data cannot be brought back.

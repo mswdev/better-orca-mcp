@@ -8,7 +8,12 @@ import {
   TARGET_SELECTION_FLAG_NAMES,
 } from "../../catalog/backend-handling.js";
 import type { CliCommandEntry, CliFlag } from "../../catalog/catalog-entry.js";
-import type { ArgumentRule, RuleFlag } from "../../catalog/classification-row.js";
+import type {
+  ArgumentRule,
+  ParameterRule,
+  RuleFlag,
+  RuleParameter,
+} from "../../catalog/classification-row.js";
 import type { MethodDescription } from "../../catalog/describe/method-description.js";
 import type { OperationDescription } from "../../catalog/describe/operation-description.js";
 import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
@@ -22,6 +27,11 @@ const RuleFlagSchema = z.object({
   name: z.string(),
   reason: z.string(),
   plainValue: z.string().optional().describe("The flag is plain only with one value of this kind."),
+});
+
+const RuleParameterSchema = z.object({
+  path: z.string().describe("Property names joined by `.`, with `[]` for each element of a list."),
+  reason: z.string(),
 });
 
 const FlagSchema = z.object({
@@ -71,10 +81,19 @@ export const DescriptionOutputSchema = z.object({
       plainFlags: z.array(RuleFlagSchema),
       otherFlags: z.array(RuleFlagSchema),
       otherwise: z.enum(OPERATION_CLASSES),
+      parameters: z
+        .object({
+          plainPaths: z.array(RuleParameterSchema),
+          otherPaths: z.array(RuleParameterSchema),
+        })
+        .optional()
+        .describe(
+          "For an rpc: method: a call keeps `operationClass` only if `params` is one JSON object and every value in it sits at one of `plainPaths`; any other call, or one whose params are absent, has the class `otherwise`.",
+        ),
     })
     .nullable()
     .describe(
-      "When set, a call keeps `operationClass` only if every flag it passes is plain; any other call has the class `otherwise`. Each flag that raises the class also carries `stricterClass` in `flags`.",
+      "When set, a call keeps `operationClass` only if every flag it passes is plain (for an rpc: method, every parameter path, under `parameters`); any other call has the class `otherwise`. Each flag that raises the class also carries `stricterClass` in `flags`.",
     ),
   curated: z.boolean().describe("True when one of this server's own tools calls it."),
   server: z.object({
@@ -268,6 +287,21 @@ function toRuleOutput(rule: ArgumentRule | undefined): DescriptionOutput["argume
     plainFlags: rule.plainFlags.map(toRuleFlagOutput),
     otherFlags: rule.otherFlags.map(toRuleFlagOutput),
     otherwise: rule.otherwise,
+    ...(rule.parameters === undefined
+      ? {}
+      : { parameters: toParameterRuleOutput(rule.parameters) }),
+  };
+}
+
+/** A runtime method's parameter paths, plain and not. */
+function toParameterRuleOutput(parameters: ParameterRule): {
+  plainPaths: RuleParameter[];
+  otherPaths: RuleParameter[];
+} {
+  const copy = ({ path, reason }: RuleParameter): RuleParameter => ({ path, reason });
+  return {
+    plainPaths: parameters.plainPaths.map(copy),
+    otherPaths: parameters.otherPaths.map(copy),
   };
 }
 

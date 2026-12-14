@@ -221,7 +221,7 @@ export function describeMethod(
     requested: canonical,
     operationClass: row?.operationClass,
     classReason: row?.reason,
-    argumentRule: undefined,
+    argumentRule: row?.argumentRule,
     curated: isCurated(sources, canonical),
     command: undefined,
     preParserEntryPoint: undefined,

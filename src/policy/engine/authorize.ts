@@ -1,5 +1,6 @@
 import type { BackendArgs } from "../../backend/request.js";
 import { type CallArguments, classifyCall } from "../../catalog/arguments/call-class.js";
+import { classifyRpcCall } from "../../catalog/arguments/parameter-rule.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { type CliCatalog, getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
@@ -89,7 +90,8 @@ const UNCONFIRMED_REASONS: Readonly<
  *
  * The class of the call is the operation's checked-in class, or the stricter class its argument
  * rule names when the call uses a flag that is not plain, when its positionals cannot be mapped,
- * or when its arguments are not known (`classifyCall`). A call that opens a path on this machine
+ * or when its arguments are not known (`classifyCall`); for a runtime method, when it passes a
+ * parameter outside the rule's plain paths or its parameters are not known (`classifyRpcCall`). A call that opens a path on this machine
  * (over stdio, on the `local` target: anywhere else it is refused) is raised to at least `exec`.
  * The decision carries the class applied, so the audit record shows it. Nothing the caller sends
  * counts as a confirmation, and nothing it sends can lower a class: arguments are read only to
@@ -141,14 +143,25 @@ function isClassifiedMethod(
   return operation.surface === "rpc" ? lookup.lookup(operation) !== undefined : undefined;
 }
 
-/** The class of the call: by operation and argument rule, raised when it opens a local path. */
+/**
+ * The class of the call: by operation and argument rule (a runtime method's by its parameters,
+ * `classifyRpcCall`), raised when it opens a local path.
+ */
 function classOfCall(
   request: AuthorizeRequest,
   sources: { readonly lookup: ClassificationLookup; readonly catalog: CliCatalog },
   check: ArgumentCheck,
 ): OperationClass | undefined {
-  const callClass = classifyCall(request.operation, callArgumentsOf(request.args), sources);
+  const callClass =
+    request.operation.surface === "rpc"
+      ? classifyRpcCall(request.operation, rpcParamsOf(request.args), sources.lookup)
+      : classifyCall(request.operation, callArgumentsOf(request.args), sources);
   return check.opensLocalPath ? classWithLocalPathFloor(callClass) : callClass;
+}
+
+/** A runtime-method call's parameters, or `undefined` when they are not known. */
+function rpcParamsOf(args: BackendArgs | undefined): unknown {
+  return args?.kind === "rpc" ? args.params : undefined;
 }
 
 /** What the operator's refusals are read from. */
