@@ -104,6 +104,9 @@ describe("the classification table's file structure", () => {
   it("has family files to check", () => {
     expect(typeScriptFiles(join(CATALOG_DIRECTORY, "classification")).length).toBeGreaterThan(1);
     expect(typeScriptFiles(join(CATALOG_DIRECTORY, "_shared/rpc-parameters/bots")).length).toBe(1);
+    expect(typeScriptFiles(join(CATALOG_DIRECTORY, "_shared/rpc-parameters/accounts")).length).toBe(
+      1,
+    );
   });
 
   it("lets only the aggregator import family files, and no family file import another", () => {

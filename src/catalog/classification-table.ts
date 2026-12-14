@@ -27,6 +27,9 @@ import { REPO_ROWS } from "./classification/workspaces/repo.js";
 import { WORKSPACE_ROWS } from "./classification/workspaces/workspace.js";
 import { WORKTREE_ROWS } from "./classification/workspaces/worktree.js";
 import type { ClassificationEntry } from "./classification-row.js";
+import { RPC_ACCOUNT_ROWS } from "./rpc-classification/accounts/accounts.js";
+import { RPC_ANTIGRAVITY_ACCOUNT_ROWS } from "./rpc-classification/accounts/antigravity-accounts.js";
+import { RPC_USAGE_CREDENTIAL_ROWS } from "./rpc-classification/accounts/usage-credentials.js";
 import { RPC_AGENT_ROWS } from "./rpc-classification/agents/agent.js";
 import { RPC_AGENT_SESSION_ROWS } from "./rpc-classification/agents/agent-session.js";
 import { RPC_AI_VAULT_ROWS } from "./rpc-classification/agents/ai-vault.js";
@@ -160,6 +163,9 @@ export const CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
  * `_shared/rpc-pending.ts` until its family lands.
  */
 export const RPC_CLASSIFICATION_FAMILIES: readonly ClassificationFamily[] = [
+  { name: "accounts/accounts", rows: RPC_ACCOUNT_ROWS },
+  { name: "accounts/antigravity-accounts", rows: RPC_ANTIGRAVITY_ACCOUNT_ROWS },
+  { name: "accounts/usage-credentials", rows: RPC_USAGE_CREDENTIAL_ROWS },
   { name: "agents/agent", rows: RPC_AGENT_ROWS },
   { name: "agents/agent-session", rows: RPC_AGENT_SESSION_ROWS },
   { name: "agents/ai-vault", rows: RPC_AI_VAULT_ROWS },

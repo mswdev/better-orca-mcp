@@ -48,6 +48,10 @@ const CANDIDATE_NAMES = [
  * Each is `method parameter`, with why.
  */
 const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
+  "accounts.addClaudeFromConfigDir configDir":
+    "accepted and unused: the handler refuses every call (src/main/runtime/rpc/methods/accounts/accounts.ts:238)",
+  "accounts.addClaudeFromConfigDir wslDistro":
+    "accepted and unused: the handler refuses every call (src/main/runtime/rpc/methods/accounts/accounts.ts:238)",
   "agentSession.find range.from": "the start of the transcript range searched; it names no caller",
   "bots.items.add callerSessionId":
     "must equal the session Orca resolved at dispatch for the call (`orchestrationCaller`, src/main/runtime/rpc/core.ts:201); a different value is refused (src/main/runtime/rpc/methods/bots-items-write-support.ts:40-45)",
@@ -360,6 +364,7 @@ const REVIEWED_NOT_REACHING: Readonly<Record<string, string>> = {
  * `read`.
  */
 const REVIEWED_READ_SWITCHES: Readonly<Record<string, readonly string[]>> = {
+  "accounts.list": ["refreshUsage", "refreshStaleUsage", "refreshProvider"],
   "agent.list": ["state"],
   "agentSession.find": ["firstOnly", "foldSearchVariants"],
   "agentSession.history": ["direction"],
