@@ -27,6 +27,15 @@ function stricterFlags(output: DescriptionOutput): string[] {
 }
 
 describe("toDescriptionOutput", () => {
+  it("says why a command refused on every call is refused, and what to use instead", () => {
+    const approve = toDescriptionOutput(described("orchestration approve"));
+    const deny = toDescriptionOutput(described("orchestration deny"));
+
+    expect(approve.server).toMatchObject({ alwaysRefused: true, addedFlags: [] });
+    expect(approve.server.refusal).toContain("only through orca_agent_respond");
+    expect(deny.server).toMatchObject({ alwaysRefused: false, refusal: null });
+  });
+
   it("gives null class, reason and rule for an unclassified command", () => {
     const sources = { catalog: getCliCatalog(), table: [], curated: [] };
     const description = describeOperation({ surface: "cli", name: "worktree list" }, sources);

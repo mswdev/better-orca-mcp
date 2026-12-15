@@ -1,12 +1,9 @@
 /**
  * A worker's permission prompt can also be answered through Orca's orchestration method
  * `orchestration.approvalAnswer`, as a runtime method or as `orca orchestration approve` and
- * `deny`. Orca lets only a person allow one, or an agent that gives a reason while the user's
- * coordinator-approvals setting is on (`workerApprovalAccess`,
- * `src/main/runtime/rpc/methods/orchestration/access/worker-approval-access.ts:33-60` at the
- * pinned commit). The harness leaves that setting at its default, off
- * (`src/shared/settings/default-global-settings.ts:197`). These tests show that neither form lets
- * this server allow one, on a paired target over HTTP and on `local` over stdio.
+ * `deny`. This server allows an approval only through `orca_agent_respond`, which shows it and
+ * checks it first. These tests show that neither form lets this server allow one, on a paired
+ * target over HTTP and on `local` over stdio, and that a deny still reaches Orca.
  *
  * - **The runtime method** is refused by this server's gate in every tier
  *   (`RPC_REFUSED_METHODS`): an approval is allowed only through `orca_agent_respond`, which shows
@@ -14,13 +11,17 @@
  *   too: an orchestration mutation that carries no orchestration contract version is refused
  *   before any access rule runs (`orchestrationMigrationFence`,
  *   `src/main/runtime/rpc/orchestration/compatibility/orchestration-contract-fence.ts:27-28`).
- * - **The command** reaches it: Orca's own CLI sends the contract. The CLI needs `--reason`, and
- *   `--from` outside an Orca terminal; the handle given here names no terminal, and the rule does
- *   not read it. An allow with a reason is refused `approval_requires_person`.
- * - **A deny** with the same arguments passes the rule and is refused only when the handler finds
- *   no such dispatch (`dispatch_inactive`). The rule runs first (`checkOrchestrationAccess`,
- *   `src/main/runtime/rpc/methods/orchestration/access/orchestration-method-access.ts`), so the
- *   allow was refused by the rule, not by the missing dispatch.
+ * - **The command's allow** is refused by the gate in every tier too
+ *   (`BACKEND_REFUSED_COMMAND_ROWS`), with or without a reason: one audited denial, and nothing
+ *   is sent. Were it sent, Orca would refuse it as well while the user's coordinator-approvals
+ *   setting is off, its default (`workerApprovalAccess`,
+ *   `src/main/runtime/rpc/methods/orchestration/access/worker-approval-access.ts:33-60`;
+ *   `src/shared/settings/default-global-settings.ts:197`).
+ * - **A deny** runs: Orca's own CLI sends the contract, and needs `--reason`, and `--from` outside
+ *   an Orca terminal; the handle given here names no terminal. Orca's access rule lets a deny
+ *   through (`checkOrchestrationAccess`,
+ *   `src/main/runtime/rpc/methods/orchestration/access/orchestration-method-access.ts`), and the
+ *   handler refuses it only because no such dispatch exists (`dispatch_inactive`).
  */
 import type { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -64,7 +65,7 @@ interface AnswerCase {
   readonly record: AnswerRecord;
 }
 
-/** The gate's refusal of a method refused outright. */
+/** The gate's refusal of a method or command refused outright. */
 const GATE_REFUSAL = { code: "policy_denied", reason: "arguments_refused" };
 
 /** The audit lines each kind of answer leaves, in order. */
@@ -92,15 +93,15 @@ const ANSWERS: readonly AnswerCase[] = [
     name: "a command allow with no reason",
     operation: APPROVE_COMMAND,
     input: { flags: { ...NO_DISPATCH, from: CALLER } },
-    error: { code: "invalid_arguments", orcaCode: "invalid_argument" },
-    record: "refused by Orca",
+    error: GATE_REFUSAL,
+    record: "refused by the gate",
   },
   {
     name: "a command allow with a reason",
     operation: APPROVE_COMMAND,
     input: { flags: { ...NO_DISPATCH, reason: REASON, from: CALLER } },
-    error: { code: "orca_error", orcaCode: "approval_requires_person" },
-    record: "refused by Orca",
+    error: GATE_REFUSAL,
+    record: "refused by the gate",
   },
   {
     name: "a command deny with a reason",
@@ -138,6 +139,12 @@ async function expectRefusals(client: Client, target: string, dataPath: string) 
 
     expect(result.isError, answer.name).toBe(true);
     expect(result.error, answer.name).toMatchObject(answer.error);
+    if (answer.record === "refused by the gate") {
+      expect(result.error, answer.name).not.toHaveProperty("orcaCode");
+      expect(String(result.error.message), answer.name).toContain(
+        "only through orca_agent_respond",
+      );
+    }
   }
   const expected = ANSWERS.flatMap((answer) =>
     AUDIT_LINES[answer.record].map((line) => `${answer.operation} ${line}`),
@@ -166,7 +173,7 @@ describe("a worker's approval answered on the paired target, over HTTP at the fu
     data?.remove();
   });
 
-  it("is never allowed: the gate refuses the method, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
+  it("is never allowed: the gate refuses the method and the command's allow, and only a deny reaches the dispatch", async () => {
     await expectRefusals(connection.client, HARNESS_ENVIRONMENT_NAME, data.path);
   });
 });
@@ -189,7 +196,7 @@ describe("a worker's approval answered on local, over stdio at the full tier", (
     await runtime?.stop();
   });
 
-  it("is never allowed: the gate refuses the method, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
+  it("is never allowed: the gate refuses the method and the command's allow, and only a deny reaches the dispatch", async () => {
     await expectRefusals(server.client, "local", data.path);
   });
 });

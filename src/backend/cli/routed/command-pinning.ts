@@ -10,6 +10,7 @@ import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
 import type { CliFlags } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
+import { dispatchedCommandOf, REFUSED_COMMANDS } from "./refused-commands.js";
 
 /**
  * The per-command pinning table: command options that would reach past the chosen target, or
@@ -174,6 +175,16 @@ const PINNING_ROWS: readonly PinningRow[] = [
     source: "src/cli/index.ts:15,27; src/cli/cli-main.ts:66-73",
     // These run before Orca's parser: no --json envelope and no --environment routing.
     pin: () => refuse("not_supported", "This command bypasses Orca's command parser."),
+  })),
+  // Refused whole, but only when Orca would dispatch the command itself: a longer path under it,
+  // such as `serve service install`, shares its candidates and is not refused here.
+  ...REFUSED_COMMANDS.map((row) => ({
+    command: row.command,
+    source: row.source,
+    pin: (input: PinningInput) =>
+      dispatchedCommandOf(input.candidates) === row.command
+        ? refuse("not_supported", row.message)
+        : KEEP,
   })),
   // The debugging address carries the token that controls the browser.
   ...CLI_REFUSED_FLAG_VALUES.map((rule) => ({

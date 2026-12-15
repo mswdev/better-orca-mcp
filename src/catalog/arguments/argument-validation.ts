@@ -1,6 +1,6 @@
 import type { TargetKind } from "../../fleet/target.js";
 import {
-  BACKEND_REFUSED_COMMANDS,
+  findBackendRefusal,
   isBackendOwnedFlag,
   TARGET_SELECTION_FLAG_NAMES,
 } from "../backend-handling.js";
@@ -155,11 +155,6 @@ const UNKNOWN_COMMAND: ArgumentError = {
   code: "unknown_command",
   message: "The pinned catalog has no such command.",
 };
-/** The refusal for a command the backend always refuses. */
-const ALWAYS_REFUSED: ArgumentError = {
-  code: "always_refused",
-  message: "Orca runs this command outside its argument parser; the backend refuses it.",
-};
 /** The refusal for a command whose arguments go to another program unparsed. */
 const NOT_VALIDATABLE: ArgumentError = {
   code: "not_validatable",
@@ -169,8 +164,10 @@ const NOT_VALIDATABLE: ArgumentError = {
 /** The command a name resolves to, or the refusal of the whole call before its arguments. */
 function resolveCommand(catalog: CliCatalog, name: string): CliCommandEntry | ArgumentError {
   const command = catalog.findCommand(name);
-  if (BACKEND_REFUSED_COMMANDS.includes(command?.name ?? name)) {
-    return ALWAYS_REFUSED;
+  // The refusal says why and what to use instead (`BACKEND_REFUSED_COMMAND_ROWS`).
+  const refusal = findBackendRefusal(command?.name ?? name);
+  if (refusal !== undefined) {
+    return { code: "always_refused", message: refusal };
   }
   if (!command) {
     return UNKNOWN_COMMAND;

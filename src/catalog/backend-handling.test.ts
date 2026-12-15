@@ -113,8 +113,11 @@ describe("describeBackendHandling", () => {
   });
 
   it("matches the backend on which commands take a caller's --from", () => {
-    const takingFrom = NAMES.filter((name) =>
-      catalog.findCommand(name)?.flags.some((flag) => flag.name === "from"),
+    // A command refused on every call is refused with or without --from.
+    const takingFrom = NAMES.filter(
+      (name) =>
+        !BACKEND_REFUSED_COMMANDS.includes(name) &&
+        catalog.findCommand(name)?.flags.some((flag) => flag.name === "from"),
     );
 
     const mismatched = takingFrom.filter(

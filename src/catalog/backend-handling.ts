@@ -12,12 +12,68 @@ import type { OperationClass } from "./operation.js";
  * `BACKEND_OWNED_FLAGS` in `src/backend/cli/argument-rendering.ts`.
  */
 
-/** Commands the backend always refuses: Orca runs them before its argument parser. */
-export const BACKEND_REFUSED_COMMANDS: readonly string[] = [
-  "agent-teams-tmux",
-  "claude-teams",
-  "mcp stdio-bridge",
+/** A command the backend refuses on every call, whatever its arguments. */
+export interface BackendRefusedCommand {
+  /** The canonical command path, or a pre-parser entry point. */
+  readonly command: string;
+  /** Why, and what to use instead, as the policy gate and `orca_describe` state it. */
+  readonly refusal: string;
+  /** Where Orca does what makes it refused, at the pinned commit. */
+  readonly source: string;
+}
+
+/** Why the backend refuses the entry points Orca runs before its argument parser. */
+const PRE_PARSER_REFUSAL =
+  "Orca runs this command outside its argument parser; the backend refuses it.";
+/** Where Orca branches to them before parsing. */
+const PRE_PARSER_SOURCE = "src/cli/index.ts:15,27; src/cli/cli-main.ts:66-73";
+
+/**
+ * Commands the backend refuses on every call. Only the command itself is refused: a longer path
+ * under it, such as `pair devices` or `serve service install`, is another command with its own
+ * handling.
+ */
+export const BACKEND_REFUSED_COMMAND_ROWS: readonly BackendRefusedCommand[] = [
+  { command: "agent-teams-tmux", refusal: PRE_PARSER_REFUSAL, source: PRE_PARSER_SOURCE },
+  { command: "claude-teams", refusal: PRE_PARSER_REFUSAL, source: PRE_PARSER_SOURCE },
+  { command: "mcp stdio-bridge", refusal: PRE_PARSER_REFUSAL, source: PRE_PARSER_SOURCE },
+  {
+    command: "orchestration approve",
+    refusal:
+      "This server allows an approval only through orca_agent_respond, which shows the approval and checks it; refusing a worker's prompt stays possible with `cli:orchestration deny`.",
+    source:
+      "src/cli/specs/orchestration-worker-specs.ts:107-119; src/main/runtime/rpc/methods/orchestration/access/worker-approval-access.ts:33-60",
+  },
+  {
+    command: "pair",
+    refusal:
+      "It mints a pairing offer whose code this server never shows, so the offer would stay live with nobody able to use it. Run `orca pair` on that machine itself; pair devices and pair revoke still run here.",
+    source:
+      "src/cli/specs/pair.ts:6-36; src/cli/server/pair.ts:87-113; src/main/runtime/rpc/methods/pairing/pairing.ts:49",
+  },
+  {
+    command: "serve",
+    refusal:
+      "It starts an Orca server in the foreground, which a call with a time limit cannot keep running, and unless --no-pairing it mints a pairing offer whose link this server never shows. Run `orca serve`, and `orca serve --reclaim-stale-lock`, on that machine itself; the serve subcommands, such as serve service install, still run here.",
+    source:
+      "src/cli/specs/serve.ts:6,29,35-39; src/cli/runtime/commands/cli-lifecycle-handlers.ts:90-110,114,143-157; src/main/server/serve-pairing-readiness.ts:19-30",
+  },
 ];
+
+/** The command paths of {@link BACKEND_REFUSED_COMMAND_ROWS}. */
+export const BACKEND_REFUSED_COMMANDS: readonly string[] = BACKEND_REFUSED_COMMAND_ROWS.map(
+  (row) => row.command,
+);
+
+/**
+ * Why the backend refuses every call of a command, and what to use instead.
+ *
+ * @param command - A canonical command path or pre-parser entry point.
+ * @returns The refusal, or undefined when the command is not refused whole.
+ */
+export function findBackendRefusal(command: string): string | undefined {
+  return BACKEND_REFUSED_COMMAND_ROWS.find((row) => row.command === command)?.refusal;
+}
 
 /** Flags only the backend chooses: they pick a runtime, a profile or an execution host. */
 export const TARGET_SELECTION_FLAG_NAMES: readonly string[] = [
@@ -136,6 +192,11 @@ const PARENT_PINNED_COMMANDS: readonly string[] = ["worktree create", "worktree 
 export interface BackendHandling {
   /** True when every call is refused. */
   readonly alwaysRefused: boolean;
+  /**
+   * For a command refused on every call: why, and what to use instead. A runtime method states its
+   * whole-call refusal in {@link BackendHandling.refusedArguments} instead.
+   */
+  readonly refusal?: string;
   /** True when calls to a paired target are refused, because the command acts on this machine. */
   readonly refusedOnPairedTargets: boolean;
   /** Arguments the backend refuses for this command, in words. */
@@ -195,10 +256,13 @@ export function describeBackendHandling(
   operationClass: OperationClass | undefined,
   hasPinnedFileFlag: boolean,
 ): BackendHandling {
+  const refusal = findBackendRefusal(command);
   return {
-    alwaysRefused: BACKEND_REFUSED_COMMANDS.includes(command),
+    alwaysRefused: refusal !== undefined,
+    ...(refusal === undefined ? {} : { refusal }),
     refusedOnPairedTargets: operationClass === ACTS_ON_THIS_MACHINE,
     refusedArguments: refusedArgumentsOf(command, hasPinnedFileFlag),
-    addedFlags: addedFlagsOf(command),
+    // A refused command is never sent, so nothing is added to it.
+    addedFlags: refusal === undefined ? addedFlagsOf(command) : [],
   };
 }

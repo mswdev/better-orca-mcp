@@ -126,9 +126,6 @@ const STATUS_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "
 /** `workspace cleanup preview` takes no flags of its own; any flag a later Orca adds is not trusted. */
 const CLEANUP_PREVIEW_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
 
-/** `workspace cleanup report` takes no flags of its own; any flag a later Orca adds is not trusted. */
-const CLEANUP_REPORT_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
-
 /** Classification of workspace files, references, cleanup, ports, search and status, one row per command path and alias. */
 export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:file diff", "write", {
@@ -146,8 +143,9 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:ports", "read", {
     reason:
-      "Lists the listening ports Orca detected for a workspace (workspacePorts.scanHost only reads).",
-    source: "src/cli/specs/ports.ts:6; src/cli/workspace-ports/ports.ts",
+      "Lists the ports listening where a workspace runs, a host Orca resolves itself from the workspace (worktree.show, then workspacePorts.scanHost); --all prints every workspace's ports from the same scan. The scan refreshes data Orca derives itself: a workspace's port no longer listening loses the address its terminal output advertised, for every client of the host, until new output brings it back. The caller picks the workspace, not what is evicted, so it stays read.",
+    source:
+      "src/cli/specs/ports.ts:6; src/cli/workspace-ports/ports.ts:120-140,166-176; src/main/runtime/workspaces/ports/runtime-workspace-port-operations.ts:30-35; src/main/ports/local-workspace-port-scanner.ts:83-86; src/main/ports/advertised-url-reconciliation.ts:43-77",
     argumentRule: PORTS_RULE,
   }),
   entry("cli:reference add", "write", {
@@ -176,7 +174,8 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/reference.ts:30; src/cli/references/reference.ts (alias of reference remove)",
   }),
   entry("cli:search", "read", {
-    reason: "Searches indexed session text; --fresh only waits for the index.",
+    reason:
+      "Searches indexed session text (aiVault.searchSessions); --fresh first starts a full reindex, so it is write.",
     source: "src/cli/specs/search.ts:7",
     argumentRule: SEARCH_RULE,
   }),
@@ -192,10 +191,11 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/workspace-cleanup.ts:9; src/cli/workspaces/workspace-cleanup.ts; src/cli/workspaces/workspace-cleanup.ts:55",
     argumentRule: CLEANUP_PREVIEW_RULE,
   }),
-  entry("cli:workspace cleanup report", "read", {
-    reason: "Shows past cleanup runs and the next due time (workspaceCleanup.report).",
-    source: "src/cli/specs/workspace-cleanup.ts:33; src/cli/workspaces/workspace-cleanup.ts",
-    argumentRule: CLEANUP_REPORT_RULE,
+  entry("cli:workspace cleanup report", "write", {
+    reason:
+      "Shows past cleanup runs and the next due time (workspaceCleanup.report). Asked while a cleanup runs, it records that the run was reported running, which makes Orca send the run's finish notice when it ends, even for a run it would not otherwise announce.",
+    source:
+      "src/cli/specs/workspace-cleanup.ts:33; src/cli/workspaces/workspace-cleanup.ts:82-88; src/main/runtime/rpc/methods/workspaces/workspace-cleanup-runner-methods.ts:77-81; src/main/workspaces/cleanup/workspace-cleanup-runner.ts:155-160,316-325",
   }),
   entry("cli:workspace cleanup run", "destructive", {
     reason:

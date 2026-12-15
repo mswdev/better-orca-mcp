@@ -76,6 +76,22 @@ describe("orca_search", () => {
     expect(operationsOf(all)).toContain("cli:claude-teams");
   });
 
+  it("says why a refused command is refused and what to use instead, and nothing on another", async () => {
+    const server = setup();
+
+    const result = await callToolOnce(server, "orca_search", {
+      query: "pair a phone",
+      includeRefused: true,
+    });
+
+    const commands = (result.structuredContent?.commands ?? []) as Record<string, unknown>[];
+    const pair = commands.find((command) => command.operation === "cli:pair");
+    const devices = commands.find((command) => command.operation === "cli:pair devices");
+    expect(pair?.refusal).toContain("Run `orca pair` on that machine itself");
+    expect(devices).toBeDefined();
+    expect(devices).not.toHaveProperty("refusal");
+  });
+
   it("leaves out runtime methods unless asked", async () => {
     const server = setup();
     const query = { query: "git diff", limit: MAX_SEARCH_LIMIT };
