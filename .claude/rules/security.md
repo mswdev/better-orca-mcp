@@ -30,7 +30,7 @@ Every change must keep these true. A pull request that weakens one is rejected.
      - Every string under a credential-named key is replaced. Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are not credential keys. At the content level `attachmentId` and `connectionIncarnation` are ordinary ids; compatibility evidence is still replaced whole.
    - **A budget for one call** (`redaction/call-budget.ts`), counted before any rule runs:
      - at both levels at most 1,048,576 rows (`ROW_BUDGET`): every row of every string, split at the same breaks and counted from the same list, keys included, and every other item, array and object;
-     - at the strict level also at most 4,194,304 characters (`STRICT_CHARACTER_BUDGET`).
+     - at the strict level also at most 4,194,304 characters (`STRICT_CHARACTER_BUDGET`); a content-level call counts characters only when its caller sets a character budget of its own (`contentCharacters`).
 
      A call over either is withheld whole, never returned in part. A text becomes `[withheld: too many rows to check for secrets]` (`WITHHELD`) or `[withheld: too long to check for secrets]` (`WITHHELD_TOO_LONG`). A list of lines keeps its length, with the marker first and empty lines after it. An array becomes `[marker]` and an object `{ "withheld": marker }`. Neither marker is `[redacted]`, so a reader can tell "too much to check" from "a secret was here". What each caller shows:
      - an answer, typed or untyped: an `unexpected_answer` failure that says why (`withheldAnswer` in `src/policy/access/gated-call.ts`);
