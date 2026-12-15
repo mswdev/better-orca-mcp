@@ -10,7 +10,7 @@
  *   npm run image:smoke -- --phase=1    phase 1 only
  */
 import { readBuildInputs } from "../build-inputs.js";
-import { buildImage, hostPlatform } from "./image.js";
+import { buildImage, checkArchitecture, hostPlatform } from "./image.js";
 import { runPhaseThree } from "./oauth/phase-3.js";
 import { runPhaseOne } from "./phase-1.js";
 import { runPhaseTwo } from "./phase-2.js";
@@ -40,6 +40,7 @@ async function buildAndCheck(run: SmokeRun, isPhaseOneOnly: boolean): Promise<vo
     buildImage(run, inputs, platform);
     return `${Math.round((Date.now() - started) / MILLISECONDS_PER_SECOND)} s`;
   });
+  await check(`the image is for ${platform}`, () => checkArchitecture(run, platform));
   await runPhaseOne({ run, inputs });
   if (!isPhaseOneOnly) {
     await runPhaseTwo(run);

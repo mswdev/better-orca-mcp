@@ -3,7 +3,7 @@
  */
 import { type BuildInputs, buildArguments, REPOSITORY_ROOT } from "../build-inputs.js";
 import { type DockerOptions, type DockerResult, dockerOutput, runDocker } from "./docker-cli.js";
-import { SmokeFailure, tailLines } from "./report.js";
+import { expectThat, SmokeFailure, tailLines } from "./report.js";
 import type { SmokeRun } from "./resources.js";
 
 /** A cold build downloads the Orca tarball and npm packages. */
@@ -82,6 +82,24 @@ export function buildImage(run: SmokeRun, inputs: BuildInputs, platform: string)
 export function inspectImage(run: SmokeRun): ImageDetails {
   const [details] = JSON.parse(dockerOutput(["image", "inspect", run.imageTag])) as ImageDetails[];
   return details;
+}
+
+/**
+ * Fails unless the built image is for the platform it was built for, so a run on an arm64 host
+ * cannot pass by checking an amd64 image, or the other way round.
+ *
+ * @param run - The smoke run whose image is checked.
+ * @param platform - The platform it was built for, as `linux/<architecture>`.
+ * @returns The image's architecture.
+ * @throws SmokeFailure when the image is for another architecture.
+ */
+export function checkArchitecture(run: SmokeRun, platform: string): string {
+  const { Architecture } = inspectImage(run);
+  expectThat(
+    `linux/${Architecture}` === platform,
+    `the image is for ${Architecture}, not ${platform}`,
+  );
+  return Architecture;
 }
 
 /**
