@@ -1,4 +1,9 @@
-import { FAKE_OFFERS, fakePairingCode, fakePairingLink } from "./fake-offers.js";
+import {
+  FAKE_OFFERS,
+  FOREIGN_CHARACTER_OFFERS,
+  fakePairingCode,
+  fakePairingLink,
+} from "./fake-offers.js";
 import { FAKE_QR_UTF8_ROWS } from "./fake-qr.js";
 
 /**
@@ -126,8 +131,8 @@ const MOST_CHARACTERS_AFTER_JSON_START = 20;
 const THRESHOLD_RUN_LENGTHS = [10, 11, 12, 13, 14];
 
 /** The fake pairing codes and links whose pieces the generator cuts. */
-const CODES = FAKE_OFFERS.map(fakePairingCode);
-const LINKS = FAKE_OFFERS.map(fakePairingLink);
+const CODES = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS].map(fakePairingCode);
+const LINKS = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS].map(fakePairingLink);
 
 /** Makes one fragment of a string. */
 type FragmentMaker = (random: RandomSource) => string;

@@ -11,8 +11,8 @@ import { REDACTED } from "./marker.js";
  * it, whatever that word is, and a row that starts inside a removed piece takes the last word of
  * the row before. A row that starts with an `orca://` link (raw or percent-encoded) does not reach
  * back: the start of a link is certain. Each rule looks at one break at a time and only at what
- * the row's own redaction removed, so a removal made here never spreads further, and the work is
- * linear in the size of the rows.
+ * the row's redaction removed (its own patterns, and the rules for narrow rows and cut secrets),
+ * so a removal made here never spreads further, and the work is linear in the size of the rows.
  */
 
 /**
@@ -122,7 +122,7 @@ function replaceCovered(row: string, joined: JoinedRows, index: number): string 
  * redaction removed text from its start (not an `orca://` link), the run the row before ends with
  * is removed. Whitespace at the break is kept.
  *
- * @param inputs - The rows before their own redaction.
+ * @param inputs - The rows before any rule removed anything from them.
  * @param outputs - The same rows after it, one for one.
  * @returns A copy of `outputs` with the removals carried across row breaks.
  */

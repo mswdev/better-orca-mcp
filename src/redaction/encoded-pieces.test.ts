@@ -1,13 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { FAKE_OFFERS, fakePairingCode } from "../test-support/redaction/fake-offers.js";
+import {
+  FAKE_OFFERS,
+  FOREIGN_CHARACTER_OFFERS,
+  fakePairingCode,
+} from "../test-support/redaction/fake-offers.js";
 import {
   findPieceCharacters,
+  holdsEncodedOfferPiece,
   isEncodedOfferPiece,
   MAX_PIECE_LENGTH,
   MIN_PIECE_LENGTH,
 } from "./encoded-pieces.js";
 
 const CODE = fakePairingCode(FAKE_OFFERS[0]);
+
+/** Runs no rule may take for a piece of a pairing code. */
+const NOT_PIECES: readonly (readonly [string, string])[] = [
+  ["a sha256 in hex", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"],
+  ["a sha256 in base64", "n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"],
+  ["a UUID's last group", "c15b0f00a08c"],
+  ["an ed25519 key's body", "AAAAC3NzaC1lZDI1NTE5AAAAIGZha2Uta2V5LWZvci10ZXN0cy1vbmx5LTAx"],
+  ["a camel-case name", "registerSecretValues"],
+];
+
+/** The length of the pieces the glue table cuts: a piece a snippet or a wrapped row might show. */
+const GLUED_PIECE_LENGTH = 40;
+/** The farthest start in a code the glue table cuts a piece at. */
+const GLUED_PIECE_LAST_START = 340;
 
 describe("isEncodedOfferPiece", () => {
   it.each([0, 1, 2, 3])(
@@ -41,16 +60,97 @@ describe("isEncodedOfferPiece", () => {
     expect(isEncodedOfferPiece(run)).toBe(true);
   });
 
-  it.each([
-    ["a sha256 in hex", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"],
-    ["a sha256 in base64", "n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"],
-    ["a UUID's last group", "c15b0f00a08c"],
-    ["an ed25519 key's body", "AAAAC3NzaC1lZDI1NTE5AAAAIGZha2Uta2V5LWZvci10ZXN0cy1vbmx5LTAx"],
-    ["a camel-case name", "registerSecretValues"],
-  ])("leaves %s", (_name, run) => {
+  it.each(NOT_PIECES)("leaves %s", (_name, run) => {
     expect(isEncodedOfferPiece(run)).toBe(false);
   });
 });
+
+describe("holdsEncodedOfferPiece", () => {
+  /** The pieces of every clean fake code the glue table cuts. */
+  const pieces = FAKE_OFFERS.flatMap((offer) => {
+    const code = fakePairingCode(offer);
+    const starts = Math.min(GLUED_PIECE_LAST_START, code.length - GLUED_PIECE_LENGTH);
+    return Array.from({ length: starts + 1 }, (_unused, start) =>
+      code.slice(start, start + GLUED_PIECE_LENGTH),
+    );
+  });
+
+  it("finds a whole piece", () => {
+    expect(holdsEncodedOfferPiece(CODE.slice(40, 80))).toBe(true);
+  });
+
+  it.each(["x", "ab", "0123", "Waiting"])(
+    "finds every 40-character piece with '%s' glued before or after it",
+    (glue) => {
+      const kept = pieces.filter(
+        (piece) =>
+          !holdsEncodedOfferPiece(`${glue}${piece}`) || !holdsEncodedOfferPiece(`${piece}${glue}`),
+      );
+
+      expect(kept).toEqual([]);
+    },
+  );
+
+  it.each(["AA", "AAAA", "NCAA", "xAAy"])(
+    "finds every 40-character piece with '%s', twelve zero bits, glued before or after it",
+    (glue) => {
+      const kept = pieces.filter(
+        (piece) =>
+          !holdsEncodedOfferPiece(`${glue}${piece}`) || !holdsEncodedOfferPiece(`${piece}${glue}`),
+      );
+
+      expect(kept).toEqual([]);
+    },
+  );
+
+  it("finds a piece that holds a field name with a long word glued to it", () => {
+    const keyStart = characterOf('"deviceToken"');
+    const piece = CODE.slice(keyStart, keyStart + 60);
+
+    expect(holdsEncodedOfferPiece(`WaitingForThePairing${piece}`)).toBe(true);
+  });
+
+  it("keeps a piece with 12 or more characters glued to it that holds no field name (a named hole)", () => {
+    const tokenStart = characterOf(String(FAKE_OFFERS[0].offer.deviceToken));
+    const piece = CODE.slice(tokenStart + 2, tokenStart + 2 + GLUED_PIECE_LENGTH);
+
+    expect(holdsEncodedOfferPiece(piece)).toBe(true);
+    expect(holdsEncodedOfferPiece(`WaitingForIt${piece}`)).toBe(false);
+    expect(holdsEncodedOfferPiece(`WaitingForThePairing${piece}`)).toBe(false);
+    expect(holdsEncodedOfferPiece(`${piece}WaitingForThePairing`)).toBe(false);
+  });
+
+  it.each(FOREIGN_CHARACTER_OFFERS)(
+    "finds a cut of $name that runs past its foreign character",
+    (offer) => {
+      const code = fakePairingCode(offer);
+      const foreign = JSON.stringify(offer.offer).search(/[?~@]/);
+      const cut = code.slice(Math.floor((foreign * 8) / 6) - 20);
+
+      expect(isEncodedOfferPiece(cut)).toBe(false);
+      expect(holdsEncodedOfferPiece(cut)).toBe(true);
+    },
+  );
+
+  it("leaves base64 of a line whose long stretch is neither nearly the whole run nor holds a field name", () => {
+    const line = 'import { x } from "../../test-support/redaction/fake-offers.js";';
+
+    expect(holdsEncodedOfferPiece(Buffer.from(line).toString("base64"))).toBe(false);
+  });
+
+  it.each(NOT_PIECES)("leaves %s", (_name, run) => {
+    expect(holdsEncodedOfferPiece(run)).toBe(false);
+  });
+
+  it("leaves a run longer than any code could be", () => {
+    expect(holdsEncodedOfferPiece(`${"QUFB".repeat(MAX_PIECE_LENGTH / 4)}x`)).toBe(false);
+  });
+});
+
+/** The first character of {@link CODE} that holds only bits of a text in the first offer's JSON. */
+function characterOf(text: string): number {
+  return Math.ceil((JSON.stringify(FAKE_OFFERS[0].offer).indexOf(text) * 8) / 6);
+}
 
 describe("findPieceCharacters", () => {
   /** The marked characters of a run, as text. */

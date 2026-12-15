@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { FAKE_OFFERS, fakePairingCode, fakePairingLink, wrapRows } from "./fake-offers.js";
+import {
+  FAKE_OFFERS,
+  FOREIGN_CHARACTER_OFFERS,
+  fakePairingCode,
+  fakePairingLink,
+  wrapRows,
+} from "./fake-offers.js";
 import { FAKE_QR_UTF8_ROWS } from "./fake-qr.js";
 
 /**
@@ -100,6 +106,19 @@ export const MUST_GO: readonly (readonly [string, string, string])[] = [
   ],
   ["a whole pairing link", `pair: ${fakePairingLink(FAKE_OFFERS[0])}`, "orca://pair"],
   ["a piece of a pairing code", `…${fakePairingCode(FAKE_OFFERS[1]).slice(77, 140)}…`, "C"],
+  [
+    "a piece of a code with a word glued to it",
+    `Waiting${fakePairingCode(FAKE_OFFERS[2]).slice(300, 340)} done`,
+    fakePairingCode(FAKE_OFFERS[2]).slice(310, 322),
+  ],
+  ...FOREIGN_CHARACTER_OFFERS.flatMap((offer): (readonly [string, string, string])[] => [
+    [`a whole link of ${offer.name}`, `pair: ${fakePairingLink(offer)}`, "orca://pair"],
+    [
+      `the rest of a link of ${offer.name}, cut just before its foreign character`,
+      `…${fakePairingCode(offer).slice(50)}`,
+      fakePairingCode(offer).slice(60, 72),
+    ],
+  ]),
   ["a row of a QR code", FAKE_QR_UTF8_ROWS[3], "█"],
   // Space-free base64 of text made of the offer's characters reads as a piece of a code: removed
   // too, on purpose (see the redactor's documentation).
@@ -112,9 +131,12 @@ const MANY_ROWS = 10_000;
 /** One mebibyte, the size of most large inputs. */
 const ONE_MEBIBYTE = 1_048_576;
 
+/** The offers whose links {@link SHORT_ROWS} wraps. */
+const SHORT_ROW_OFFERS = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS];
+
 /** Ten thousand short rows: a wrapped link, a QR code and output, over and over. */
 export const SHORT_ROWS: readonly string[] = Array.from({ length: MANY_ROWS }, (_unused, index) => {
-  const link = wrapRows(fakePairingLink(FAKE_OFFERS[index % FAKE_OFFERS.length]), 40);
+  const link = wrapRows(fakePairingLink(SHORT_ROW_OFFERS[index % SHORT_ROW_OFFERS.length]), 40);
   const pool = [...link, ...FAKE_QR_UTF8_ROWS.slice(0, 4), `line ${index} of output`];
   return pool[index % pool.length];
 });

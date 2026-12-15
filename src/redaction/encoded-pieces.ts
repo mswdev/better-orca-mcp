@@ -21,6 +21,26 @@
  * a key, an integrity string) and ordinary words almost never decode that way at any alignment:
  * each random byte has a 76 in 256 chance, and a piece of the shortest judged length decodes to at
  * least 8 bytes.
+ *
+ * A run is not always only a piece. An operator may advertise an endpoint holding characters
+ * outside the set (`?`, `&`, `~`, `@` and others `new URL` keeps), and text may be glued to a piece
+ * with no break, such as a word printed straight after a code. Then no alignment decodes the whole
+ * run to offer characters, but the same argument holds inside a stretch of the run: a cut cannot
+ * spoil the bytes between two characters outside the set. So {@link holdsEncodedOfferPiece} also
+ * removes a run that, at one alignment, decodes to a stretch of at least {@link MIN_STRETCH_BYTES}
+ * consecutive offer characters, when the stretch is nearly the whole run (fewer than
+ * {@link MIN_PIECE_LENGTH} characters of the run lie outside it: a piece with a little text glued to
+ * it) or holds one of the offer's compound field names ({@link OFFER_KEY_NAMES}). A stretch alone
+ * is not enough: base64 of ordinary text (a source file, a README, JSON) decodes to long stretches
+ * of the same characters, and most such files would be removed whole.
+ *
+ * What it still keeps, and the tests pin as kept:
+ *
+ * - a piece with 12 or more characters glued to it that holds no field name;
+ * - a cut that holds a character outside the set and too little either side of it to judge: the
+ *   endpoint and at most one character of the device token;
+ * - cuts around a paired device id that holds characters outside the set every few characters
+ *   (the schema allows any 128 characters; Orca mints a UUID), which hold no device token.
  */
 
 /**
@@ -44,6 +64,53 @@ const OFFER_CHARACTERS =
 
 /** How many byte values there are. */
 const BYTE_VALUES = 256;
+
+/**
+ * The fewest consecutive offer characters that make a run hold a piece of a pairing code when the
+ * run is not one whole piece. A random byte is an offer character with probability 76/256, so a
+ * random run holds such a stretch at one position and alignment with probability about 2e-13. Over
+ * 100,000 each of commit hashes, UUIDs, npm integrity strings and base64url ids, base64 of 1 MiB of
+ * random bytes, and every run in this repository's and Orca's source, 24 finds no stretch that 20
+ * does not, and 16 finds one in a page token holding a 19-byte id. 24 bytes take 32 characters, so
+ * a 40-character piece holds one at every alignment.
+ */
+export const MIN_STRETCH_BYTES = 24;
+
+/**
+ * Every field name of a pairing offer at the pin, at any depth: the offer
+ * (`createPairingOfferSchema` in `src/shared/remote-runtime/pairing/mobile-relay-pairing-offer.ts`),
+ * its relay block (`PAIRING_RELAY_OFFER_FIELDS` and `inviteExpiresAt`, same file), its host
+ * descriptor (`RuntimeHostDescriptorSchema` in
+ * `src/shared/remote-runtime/host-status/runtime-host-descriptor.ts`) and a relay endpoint's reach
+ * (`RuntimeRelayReachSchema` in `src/shared/remote-runtime/pairing/runtime-relay-endpoint.ts`). The
+ * integration harness fails when the real offer has a field this list lacks.
+ */
+export const OFFER_FIELD_NAMES: readonly string[] = [
+  "v",
+  "endpoint",
+  "deviceToken",
+  "publicKeyB64",
+  "pairedDeviceId",
+  "scope",
+  "relay",
+  "hostDescriptor",
+  "directorUrl",
+  "cellUrl",
+  "assignmentEpoch",
+  "relayHostId",
+  "inviteToken",
+  "e2eeFraming",
+  "inviteExpiresAt",
+  "installationId",
+  "machineBinding",
+];
+
+/**
+ * The field names a stretch is matched against: the compound ones (`deviceToken` … `cellUrl`, the
+ * shortest at 7 characters). `v`, `endpoint`, `scope` and `relay` are ordinary words that base64 of
+ * any text may hold, and a cut that holds only them holds no credential.
+ */
+const OFFER_KEY_NAMES = OFFER_FIELD_NAMES.filter((name) => /[A-Z]/.test(name));
 
 /** For each byte value, whether it is one of {@link OFFER_CHARACTERS}. */
 const IS_OFFER_BYTE: readonly boolean[] = Array.from({ length: BYTE_VALUES }, (_unused, byte) =>
@@ -77,17 +144,79 @@ const ALIGNMENTS: readonly Alignment[] = [
  * @example isEncodedOfferPiece("ZXZpY2VUb2tlbiI6") // true: it decodes to `eviceToken":`
  */
 export function isEncodedOfferPiece(run: string): boolean {
+  return judgesAsPiece(run, false);
+}
+
+/**
+ * Whether a run of base64 or base64url characters holds a piece of a pairing code: it is one whole
+ * ({@link isEncodedOfferPiece}), or at one alignment it decodes to a stretch of at least
+ * {@link MIN_STRETCH_BYTES} offer characters that is nearly the whole run or holds one of the
+ * offer's compound field names (see the module documentation). Linear in the run's length, and it
+ * decodes the run once per alignment, as {@link isEncodedOfferPiece} does.
+ *
+ * @param run - Base64 or base64url characters only.
+ * @returns True when the run must be removed.
+ * @example holdsEncodedOfferPiece(`Waiting${code.slice(40, 80)}`) // true for a fake code's piece
+ */
+export function holdsEncodedOfferPiece(run: string): boolean {
+  return judgesAsPiece(run, true);
+}
+
+/** Whether a run is a piece of a code whole, or, when `findsStretch`, holds one (see above). */
+function judgesAsPiece(run: string, findsStretch: boolean): boolean {
   if (run.length < MIN_PIECE_LENGTH || run.length > MAX_PIECE_LENGTH) {
     return false;
   }
-  return ALIGNMENTS.some((alignment) => decodesToOfferText(run, alignment));
+  return ALIGNMENTS.some((alignment) => {
+    // Node's base64 decoder reads both alphabets, needs no padding, and keeps only whole bytes.
+    const bytes = Buffer.from(alignment.padding + run, "base64");
+    return findsStretch
+      ? holdsPieceStretch(run, bytes, alignment)
+      : bytes.subarray(alignment.spoiledBytes).every((byte) => IS_OFFER_BYTE[byte]);
+  });
 }
 
-/** Whether every whole byte of the run, decoded at one alignment, is an offer character. */
-function decodesToOfferText(run: string, alignment: Alignment): boolean {
-  // Node's base64 decoder reads both alphabets, needs no padding, and keeps only whole bytes.
-  const bytes = Buffer.from(alignment.padding + run, "base64").subarray(alignment.spoiledBytes);
-  return bytes.every((byte) => IS_OFFER_BYTE[byte]);
+/**
+ * Whether the bytes a run decodes to at one alignment are all offer characters, or hold a stretch
+ * of at least {@link MIN_STRETCH_BYTES} of them that marks a piece ({@link marksPiece}).
+ */
+function holdsPieceStretch(run: string, bytes: Uint8Array, alignment: Alignment): boolean {
+  let first = alignment.spoiledBytes;
+  for (let index = first; index < bytes.length; index += 1) {
+    if (IS_OFFER_BYTE[bytes[index]]) {
+      continue;
+    }
+    if (marksPiece(run, bytes, { first, end: index, alignment })) {
+      return true;
+    }
+    first = index + 1;
+  }
+  const isWhole = first === alignment.spoiledBytes;
+  return isWhole || marksPiece(run, bytes, { first, end: bytes.length, alignment });
+}
+
+/** A stretch of decoded bytes, `[first, end)`, at one alignment. */
+interface Stretch {
+  readonly first: number;
+  readonly end: number;
+  readonly alignment: Alignment;
+}
+
+/**
+ * Whether a stretch of offer characters marks a piece of a pairing code: it is at least
+ * {@link MIN_STRETCH_BYTES} long, and fewer than {@link MIN_PIECE_LENGTH} of the run's characters
+ * lie outside it, or it holds one of the {@link OFFER_KEY_NAMES}.
+ */
+function marksPiece(run: string, bytes: Uint8Array, stretch: Stretch): boolean {
+  if (stretch.end - stretch.first < MIN_STRETCH_BYTES) {
+    return false;
+  }
+  const range = toCharacterRange(stretch.first, stretch.end, stretch.alignment);
+  if (run.length - (range.end - range.start) < MIN_PIECE_LENGTH) {
+    return true;
+  }
+  const text = Buffer.from(bytes.subarray(stretch.first, stretch.end)).toString("latin1");
+  return OFFER_KEY_NAMES.some((name) => text.includes(name));
 }
 
 /** The fewest whole bytes a run of {@link MIN_PIECE_LENGTH} characters decodes to, at any alignment. */

@@ -7,7 +7,10 @@
  * (`src/shared/remote-runtime/pairing/mobile-relay-pairing-offer.ts`); the code is the offer's
  * JSON as unpadded base64url and the link is `orca://pair?code=<code>` (`encodePairingOffer` in
  * `src/shared/remote-runtime/pairing/pairing.ts`); a device token is 24 random bytes as hex
- * (`src/main/runtime/rpc/server/pairing/device-credential.ts`).
+ * (`src/main/runtime/rpc/server/pairing/device-credential.ts`); the schema lets a paired device id
+ * be any text of up to 128 characters (line 83 of `mobile-relay-pairing-offer.ts`), though Orca
+ * mints a UUID (`src/main/runtime/rpc/server/pairing/mobile-pairing-offer-mint.ts:120`), and an
+ * endpoint be any web socket address `new URL` reads, so it may hold `?`, `~` or `@`.
  */
 
 /** How long a piece of a code must be to count as kept, as the redaction tests assert it. */
@@ -21,6 +24,13 @@ const FAKE_PUBLIC_KEY = Buffer.from("FAKE public key, never a real 1.").toString
 const FAKE_INVITE = Buffer.from("FAKE relay invite, never real 01").toString("base64url");
 /** A fake machine binding: 32 bytes of text, as base64url (43 characters). */
 const FAKE_BINDING = Buffer.from("FAKE machine binding, not real 1").toString("base64url");
+
+/** The longest paired device id the offer schema takes. */
+const PAIRED_DEVICE_ID_MAX_LENGTH = 128;
+/** A fake paired device id of the longest length, of characters a UUID could hold. */
+const FAKE_LONGEST_DEVICE_ID = "fa4e0000-"
+  .repeat(PAIRED_DEVICE_ID_MAX_LENGTH)
+  .slice(0, PAIRED_DEVICE_ID_MAX_LENGTH);
 
 /** A relay block, as a mobile offer carries it. */
 const FAKE_RELAY = {
@@ -87,7 +97,86 @@ export const FAKE_OFFERS: readonly FakeOffer[] = [
     name: "a mobile offer with a relay endpoint",
     offer: { ...withEndpoint(FAKE_RELAY_ENDPOINT), scope: "mobile" },
   },
+  {
+    name: "a runtime offer with a paired device id of the longest length",
+    offer: {
+      ...withEndpoint("ws://192.0.2.10:6768"),
+      pairedDeviceId: FAKE_LONGEST_DEVICE_ID,
+      scope: "runtime",
+    },
+  },
 ];
+
+/**
+ * Offers whose endpoint holds a character outside the set a pairing offer's JSON otherwise holds
+ * (`OFFER_CHARACTERS` in `src/redaction/encoded-pieces.ts`). A cut that holds that character is
+ * no whole piece, so the redactor removes it only for what it holds on either side: see
+ * {@link FOREIGN_OFFER_REMOVED_CUT_LENGTH}.
+ */
+export const FOREIGN_CHARACTER_OFFERS: readonly FakeOffer[] = [
+  {
+    name: "a runtime offer whose endpoint has a query",
+    offer: { ...withEndpoint("wss://orca.example.com/rt?via=edge"), scope: "runtime" },
+  },
+  {
+    name: "a runtime offer whose endpoint path has a tilde",
+    offer: { ...withEndpoint("wss://orca.example.com/~orca/"), scope: "runtime" },
+  },
+  {
+    name: "a runtime offer whose endpoint path has an at sign",
+    offer: { ...withEndpoint("wss://orca.example.com/@orca/rt"), scope: "runtime" },
+  },
+];
+
+/**
+ * The shortest cut of a {@link FOREIGN_CHARACTER_OFFERS} code the redactor removes wherever it is
+ * cut, measured over every cut. A shorter cut is kept only when it holds the foreign character and
+ * neither side of it is long enough to judge: such a cut holds the endpoint and at most one
+ * character of the device token.
+ */
+export const FOREIGN_OFFER_REMOVED_CUT_LENGTH = 92;
+
+/** A paired device id the schema takes but Orca never mints: `~`, `@` and `!` every few bytes. */
+const HOSTILE_DEVICE_ID = "fa4e~0@1!"
+  .repeat(PAIRED_DEVICE_ID_MAX_LENGTH)
+  .slice(0, PAIRED_DEVICE_ID_MAX_LENGTH);
+
+/**
+ * An offer whose paired device id holds characters outside the offer's set every few characters:
+ * the redactor keeps some cuts around it (a hole the README names), none of which holds the device
+ * token.
+ */
+export const HOSTILE_DEVICE_ID_OFFER: FakeOffer = {
+  name: "a runtime offer whose paired device id holds a character outside the set every few bytes",
+  offer: {
+    ...withEndpoint("ws://192.0.2.10:6768"),
+    pairedDeviceId: HOSTILE_DEVICE_ID,
+    scope: "runtime",
+  },
+};
+
+/** Bits one base64 character carries. */
+const BITS_PER_CHARACTER = 6;
+/** Bits in one byte. */
+const BITS_PER_BYTE = 8;
+
+/**
+ * How many characters of the offer's device token a cut of its code holds whole: the bytes of the
+ * offer's JSON whose every bit lies inside the cut.
+ *
+ * @param offer - A fake offer.
+ * @param start - Where the cut starts in the code.
+ * @param end - Where it ends, exclusive.
+ * @returns How many device-token characters the cut decodes to.
+ */
+export function deviceTokenCharactersIn(offer: FakeOffer, start: number, end: number): number {
+  const json = JSON.stringify(offer.offer);
+  const tokenStart = json.indexOf(String(offer.offer.deviceToken));
+  const tokenEnd = tokenStart + String(offer.offer.deviceToken).length;
+  const firstByte = Math.ceil((start * BITS_PER_CHARACTER) / BITS_PER_BYTE);
+  const endByte = Math.floor((end * BITS_PER_CHARACTER) / BITS_PER_BYTE);
+  return Math.max(0, Math.min(endByte, tokenEnd) - Math.max(firstByte, tokenStart));
+}
 
 /** The common fields with an endpoint, in Orca's order. */
 function withEndpoint(endpoint: string): Record<string, unknown> {

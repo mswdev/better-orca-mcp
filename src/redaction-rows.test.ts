@@ -3,6 +3,7 @@ import {
   clearSecretValues,
   MIN_REGISTERED_SECRET_LENGTH,
   REDACTED,
+  type RedactionLevel,
   redactContentText,
   redactLines,
   redactText,
@@ -10,10 +11,15 @@ import {
   registerSecretValues,
 } from "./redaction.js";
 import {
+  deviceTokenCharactersIn,
   FAKE_OFFERS,
+  type FakeOffer,
+  FOREIGN_CHARACTER_OFFERS,
+  FOREIGN_OFFER_REMOVED_CUT_LENGTH,
   fakePairingCode,
   fakePairingLink,
   findKeptPiece,
+  HOSTILE_DEVICE_ID_OFFER,
   KEPT_PIECE_LENGTH,
   wrapRows,
 } from "./test-support/redaction/fake-offers.js";
@@ -28,6 +34,89 @@ const LEVELS = ["strict", "content"] as const;
  * shared CI runner under coverage, so the 5 s default is too tight.
  */
 const EVERY_CUT_TIMEOUT_MS = 30_000;
+
+/**
+ * Every offer the redactor must remove from a wrapped screen. Not {@link HOSTILE_DEVICE_ID_OFFER}:
+ * rows of its device id are kept, a named hole pinned below.
+ */
+const EVERY_OFFER: readonly FakeOffer[] = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS];
+
+/**
+ * Prefix and suffix cuts are wrapped at every width, for every this-many-th length: a prime, so
+ * the lengths fall at every place in a base64 group. Every length is too slow for a unit test.
+ */
+const WRAPPED_CUT_LENGTH_STEP = 29;
+
+/**
+ * The longest cut of a {@link FOREIGN_CHARACTER_OFFERS} code each level keeps: pinned, so a change
+ * that moves this named hole shows here. The strict level's patterns take one more.
+ */
+const FOREIGN_LONGEST_KEPT_CUT: Readonly<Record<RedactionLevel, number>> = {
+  strict: FOREIGN_OFFER_REMOVED_CUT_LENGTH - 2,
+  content: FOREIGN_OFFER_REMOVED_CUT_LENGTH - 1,
+};
+
+/**
+ * The most device-token characters a kept cut of a {@link FOREIGN_CHARACTER_OFFERS} code holds: the
+ * token follows the endpoint, so a cut that judges too little of the endpoint can reach into it.
+ */
+const MOST_TOKEN_CHARACTERS_KEPT_BESIDE_A_FOREIGN_ONE = 1;
+
+/** The longest cut of {@link HOSTILE_DEVICE_ID_OFFER}'s code the redactor keeps: pinned, as above. */
+const HOSTILE_LONGEST_KEPT_CUT = 224;
+
+/** One cut of a code: `[start, end)`. */
+type Cut = readonly [number, number];
+
+/**
+ * Every cut of a code at least `shortest` characters long that a level keeps. Each start's cuts are
+ * redacted together, a space apart: the same runs, far fewer calls.
+ */
+function keptCuts(code: string, shortest: number, level: RedactionLevel): Cut[] {
+  const kept: Cut[] = [];
+  for (let start = 0; start + shortest <= code.length; start += 1) {
+    const cuts: string[] = [];
+    for (let end = start + shortest; end <= code.length; end += 1) {
+      cuts.push(code.slice(start, end));
+    }
+    const redacted = redactLines([cuts.join(" ")], level)[0].split(" ");
+    kept.push(...keptOf(redacted, start, shortest));
+  }
+  return kept;
+}
+
+/** The cuts from one start that a redaction did not replace with the marker. */
+function keptOf(redacted: readonly string[], start: number, shortest: number): Cut[] {
+  return redacted.flatMap((cut, index): Cut[] =>
+    cut === REDACTED ? [] : [[start, start + shortest + index]],
+  );
+}
+
+/** The longest of some cuts, 0 for none. */
+function longestOf(cuts: readonly Cut[]): number {
+  return Math.max(0, ...cuts.map(([start, end]) => end - start));
+}
+
+/** The prefix and suffix cuts of a code at least `shortest` long, every step-th length. */
+function prefixAndSuffixCuts(code: string, shortest: number): string[] {
+  const cuts: string[] = [];
+  for (let length = shortest; length <= code.length; length += WRAPPED_CUT_LENGTH_STEP) {
+    cuts.push(code.slice(0, length), code.slice(code.length - length));
+  }
+  return cuts;
+}
+
+/** Whether a level keeps a piece of a code from any cut wrapped at any width from 1 to 300. */
+function keepsWrappedCut(cuts: readonly string[], code: string, level: RedactionLevel): string[] {
+  const failures: string[] = [];
+  for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
+    const kept = cuts.filter((cut) =>
+      findKeptPiece(redactLines(wrapRows(cut, width), level), code),
+    );
+    failures.push(...kept.map((cut) => `${cut.length} characters at width ${width}`));
+  }
+  return failures;
+}
 
 /** Base64url JSON, as Orca's page cursors are encoded. */
 function base64urlJson(value: unknown): string {
@@ -57,7 +146,7 @@ function rowsFromInsideCode(rows: readonly string[], codeStart: number, width: n
   return rows.filter((_row, index) => index * width >= codeStart);
 }
 
-describe.each(FAKE_OFFERS)("$name, wrapped by a screen", (fake) => {
+describe.each(EVERY_OFFER)("$name, wrapped by a screen", (fake) => {
   const code = fakePairingCode(fake);
   const text = `Pair with: ${fakePairingLink(fake)} to pair`;
   const codeStart = text.indexOf(code);
@@ -103,21 +192,20 @@ describe.each(FAKE_OFFERS)("$name, wrapped by a screen", (fake) => {
 describe.each(FAKE_OFFERS)("$name, cut at both ends", (fake) => {
   const code = fakePairingCode(fake);
 
-  it(
-    "removes every cut of 12 characters or more at the content level",
-    () => {
-      // Each start's cuts are redacted together, a space apart: the same runs, far fewer calls.
-      for (let start = 0; start + KEPT_PIECE_LENGTH <= code.length; start += 1) {
-        const cuts: string[] = [];
-        for (let end = start + KEPT_PIECE_LENGTH; end <= code.length; end += 1) {
-          cuts.push(code.slice(start, end));
-        }
-        const redacted = redactContentText(cuts.join(" ")).split(" ");
-        expect(
-          redacted.every((cut) => cut === REDACTED),
-          `cuts from ${start}`,
-        ).toBe(true);
-      }
+  it.each(LEVELS)(
+    "removes every cut of 12 characters or more at the %s level",
+    (level) => {
+      expect(keptCuts(code, KEPT_PIECE_LENGTH, level)).toEqual([]);
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
+
+  it.each(LEVELS)(
+    "removes every prefix and suffix cut wrapped at every width, at the %s level",
+    (level) => {
+      const cuts = prefixAndSuffixCuts(code, KEPT_PIECE_LENGTH);
+
+      expect(keepsWrappedCut(cuts, code, level)).toEqual([]);
     },
     EVERY_CUT_TIMEOUT_MS,
   );
@@ -127,6 +215,76 @@ describe.each(FAKE_OFFERS)("$name, cut at both ends", (fake) => {
     for (const line of [`snippet …${cut}… more`, `"${cut}"`, `x=${cut}&y=1`, `[${cut}]`]) {
       expect(findKeptPiece([redactText(line), redactContentText(line)], code)).toBeUndefined();
     }
+  });
+});
+
+describe.each(FOREIGN_CHARACTER_OFFERS)("$name, cut at both ends", (fake) => {
+  const code = fakePairingCode(fake);
+
+  it.each(LEVELS)(
+    "removes every cut of the stated length or more, and keeps at most one device-token character, at the %s level",
+    (level) => {
+      const kept = keptCuts(code, KEPT_PIECE_LENGTH, level);
+
+      expect(longestOf(kept)).toBeLessThan(FOREIGN_OFFER_REMOVED_CUT_LENGTH);
+      expect(
+        Math.max(...kept.map(([start, end]) => deviceTokenCharactersIn(fake, start, end))),
+      ).toBeLessThanOrEqual(1);
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
+
+  it.each(LEVELS)(
+    "removes every prefix and suffix cut of the stated length wrapped at every width, at the %s level",
+    (level) => {
+      const cuts = prefixAndSuffixCuts(code, FOREIGN_OFFER_REMOVED_CUT_LENGTH);
+
+      expect(keepsWrappedCut(cuts, code, level)).toEqual([]);
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
+});
+
+describe("what the redactor still keeps of a pairing code (named holes, pinned)", () => {
+  it.each(LEVELS)(
+    "keeps a cut just shorter than the stated length around a foreign character, holding at most one device-token character, at the %s level",
+    (level) => {
+      const keptByOffer = FOREIGN_CHARACTER_OFFERS.map((fake) => ({
+        fake,
+        kept: keptCuts(fakePairingCode(fake), KEPT_PIECE_LENGTH, level),
+      }));
+      const tokenCharacters = keptByOffer.flatMap(({ fake, kept }) =>
+        kept.map(([start, end]) => deviceTokenCharactersIn(fake, start, end)),
+      );
+
+      expect(longestOf(keptByOffer.flatMap(({ kept }) => kept))).toBe(
+        FOREIGN_LONGEST_KEPT_CUT[level],
+      );
+      expect(Math.max(0, ...tokenCharacters)).toBe(MOST_TOKEN_CHARACTERS_KEPT_BESIDE_A_FOREIGN_ONE);
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
+
+  it.each(LEVELS)(
+    "keeps cuts around a hostile paired device id, none holding a device-token character, at the %s level",
+    (level) => {
+      const kept = keptCuts(fakePairingCode(HOSTILE_DEVICE_ID_OFFER), KEPT_PIECE_LENGTH, level);
+
+      expect(longestOf(kept)).toBe(HOSTILE_LONGEST_KEPT_CUT);
+      expect(
+        kept.filter(
+          ([start, end]) => deviceTokenCharactersIn(HOSTILE_DEVICE_ID_OFFER, start, end) > 0,
+        ),
+      ).toEqual([]);
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
+
+  it.each(LEVELS)("keeps a piece with a 20-character word glued to it at the %s level", (level) => {
+    const code = fakePairingCode(FAKE_OFFERS[0]);
+    const piece = code.slice(100, 140);
+
+    expect(redactLines([`WaitingForThePairing${piece}`], level)[0]).toContain(piece);
   });
 });
 
