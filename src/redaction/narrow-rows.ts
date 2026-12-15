@@ -20,8 +20,8 @@ import { REDACTED } from "./marker.js";
 const RUN_CHARACTER = "[A-Za-z0-9+/_-]";
 /** A row that is wholly one run, too short to be judged on its own. */
 const NARROW_RUN_ROW = new RegExp(`^${RUN_CHARACTER}{1,${MIN_PIECE_LENGTH - 1}}$`);
-/** The run a row ends with. */
-const TRAILING_RUN = new RegExp(`${RUN_CHARACTER}+$`);
+/** One character of a run. */
+const IS_RUN_CHARACTER = new RegExp(`^${RUN_CHARACTER}$`);
 /** The run a row starts with. */
 const LEADING_RUN = new RegExp(`^${RUN_CHARACTER}+`);
 
@@ -43,7 +43,10 @@ interface Segment {
 
 /** Replaces one part of a row with the marker. */
 const PART_REMOVERS: Readonly<Record<Part, (row: string) => string>> = {
-  trailing: (row) => row.replace(TRAILING_RUN, REDACTED),
+  trailing: (row) => {
+    const start = trailingRunStart(row);
+    return start === row.length ? row : `${row.slice(0, start)}${REDACTED}`;
+  },
   whole: () => REDACTED,
   leading: (row) => row.replace(LEADING_RUN, REDACTED),
 };
@@ -119,9 +122,9 @@ function removeChainPieces(rows: readonly string[], result: string[], chain: Cha
  */
 function chainSegments(rows: readonly string[], chain: Chain): Segment[] {
   const segments: Segment[] = [];
-  const before = wrapsIntoChain(rows, chain) ? TRAILING_RUN.exec(rows[chain.first - 1]) : null;
-  if (before !== null) {
-    segments.push({ row: chain.first - 1, part: "trailing", text: before[0] });
+  const before = wrapsIntoChain(rows, chain) ? trailingRun(rows[chain.first - 1]) : "";
+  if (before.length > 0) {
+    segments.push({ row: chain.first - 1, part: "trailing", text: before });
   }
   for (let row = chain.first; row < chain.end; row += 1) {
     segments.push({ row, part: "whole", text: rows[row] });
@@ -141,4 +144,21 @@ function wrapsIntoChain(rows: readonly string[], chain: Chain): boolean {
   }
   const before = rows[chain.first - 1];
   return !NARROW_RUN_ROW.test(before) && before.length >= rows[chain.first].length;
+}
+
+/** The run a row ends with, or an empty string. */
+function trailingRun(row: string): string {
+  return row.slice(trailingRunStart(row));
+}
+
+/**
+ * Where the run a row ends with starts, found by walking back from the end. A pattern anchored only
+ * at the end (`[...]+$`) would try every start in a long run and take quadratic time.
+ */
+function trailingRunStart(row: string): number {
+  let start = row.length;
+  while (start > 0 && IS_RUN_CHARACTER.test(row.charAt(start - 1))) {
+    start -= 1;
+  }
+  return start;
 }

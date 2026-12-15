@@ -72,6 +72,16 @@ describe("removePiecesAcrossNarrowRows", () => {
     expect(removePiecesAcrossNarrowRows(rows).at(-1)).toBe("Waiting for");
   });
 
+  it("removes a long row of the code that two chains both reach", () => {
+    const rows = [
+      ...wrapRows(CODE.slice(0, 40), NARROW_WIDTH),
+      CODE.slice(40, 56),
+      ...wrapRows(CODE.slice(56, 96), NARROW_WIDTH),
+    ];
+
+    expect(removePiecesAcrossNarrowRows(rows).every((row) => row === REDACTED)).toBe(true);
+  });
+
   it("leaves rows with no narrow row in them", () => {
     const rows = ["Pair with this code:", "done"];
 

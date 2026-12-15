@@ -162,6 +162,18 @@ describe("redaction time on rows", () => {
     ],
     ["10,000 short rows in one string", shortRows.join("\n")],
     ["1 MiB of one-character rows", "a\nb ".repeat(ONE_MEBIBYTE / 4)],
+    [
+      "a 1 MiB run that stops short of its row's end, then a narrow row",
+      `${"A".repeat(ONE_MEBIBYTE)}=\nok`,
+    ],
+    [
+      "1 MiB of 11-character base64 rows, one long chain",
+      (
+        fixedBytes((ONE_MEBIBYTE * 3) / 4)
+          .toString("base64url")
+          .match(/.{1,11}/g) ?? []
+      ).join("\n"),
+    ],
   ])("redacts %s within the CPU-time limit at both levels", (_name, text) => {
     for (const level of ["strict", "content"] as const) {
       const before = process.threadCpuUsage();
