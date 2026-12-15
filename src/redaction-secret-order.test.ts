@@ -268,4 +268,16 @@ describe("what stays beside a removed piece, kept on purpose", () => {
 
     expect(shown).toEqual(Array(LEVELS.length).fill([`see ${left}${REDACTED}${right} end`]));
   });
+
+  it("keeps a longer base64 run beside a secret's base64 when the rules keep it as a run of its own", () => {
+    // Base64 JSON with no credential key, such as a page cursor, is kept in a tool result at any
+    // length; the strict level removes all base64 JSON.
+    registerSecretValues([UNPADDED_SECRET]);
+    const cursor = Buffer.from('{"offset":120,"sort":"date","q":"x"}').toString("base64");
+    const text = `see ${cursor}${Buffer.from(UNPADDED_SECRET).toString("base64")} end`;
+
+    const shown = LEVELS.map((level) => redactLines([text], level));
+
+    expect(shown).toEqual([[`see ${REDACTED}${REDACTED} end`], [`see ${cursor}${REDACTED} end`]]);
+  });
 });
