@@ -3,6 +3,7 @@ import { OrcaBackendError } from "../../backend/errors.js";
 import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
 import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { type AuditDecisionEvent, type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
+import { REDACTION_BUDGET, redactValue } from "../../redaction.js";
 import { SERVER_SCRIPT_SLOTS } from "../../sandbox/engine/script-slots.js";
 import { MAX_CONCURRENT_SCRIPTS } from "../../sandbox/limits.js";
 import {
@@ -74,6 +75,29 @@ describe("orca_execute and a pairing link on a screen", () => {
       const returned = output?.untrusted.result as string[] | undefined;
       expect(returned?.at(-1)).toBe("[redacted] done");
       expect(findKeptPiece([JSON.stringify(output)], fakePairingCode(fake))).toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("orca_execute and an answer withheld for its rows", () => {
+  it(
+    "throws the code's fixed words to the script instead of handing it the stand-in",
+    async () => {
+      const small = { ...REDACTION_BUDGET, rows: 3 };
+      const world = await connect({
+        answer: () => redactValue({ worktrees: ["a", "b", "c"] }, "content", small),
+      });
+      const script = `
+        try { return await orca.run("alpha", "cli:worktree list"); }
+        catch (error) { return { code: error.code, message: error.message }; }`;
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.untrusted.result).toEqual({
+        code: "unexpected_answer",
+        message: GATED_FAILURE_WORDS.unexpected_answer,
+      });
     },
     TEST_TIMEOUT_MS,
   );

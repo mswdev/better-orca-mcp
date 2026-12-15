@@ -13,6 +13,7 @@ import {
 import type { BackendCallOptions, CliArgs } from "../../backend/request.js";
 import { formatOperationAddress, type OperationAddress } from "../../catalog/operation.js";
 import type { Target, TargetName } from "../../fleet/target.js";
+import { isWithheldValue, ROW_BUDGET } from "../../redaction.js";
 import type { AuthContext } from "../auth-context.js";
 import type { PolicyDenialReason, PolicyExecution, PolicyGate, RequestOrigin } from "../gate.js";
 import type { TransportMode } from "../tier.js";
@@ -69,7 +70,7 @@ export type GatedFailureCode = OrcaBackendErrorCode | "unexpected_answer";
 export const GATED_FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = {
   ...DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
   unexpected_answer:
-    "Orca answered in a form this server does not read, or with more than it reads at once; the call ran.",
+    "Orca answered in a form this server does not read, with more than it reads at once, or with more rows than it checks for secrets; the call ran.",
 };
 
 /** A failed call, safe to show to a client. */
@@ -187,7 +188,8 @@ export interface ExecutionScope<Answer> {
  *
  * @param execution - What the gate did with the call.
  * @param scope - The target and the operation the call was for.
- * @returns The outcome; an answer the schema does not read, or one cut short, is `unexpected_answer`.
+ * @returns The outcome; an answer the schema does not read, one cut short, or one withheld for its
+ *   rows, is `unexpected_answer`.
  */
 export function toGatedOutcome<Answer>(
   execution: PolicyExecution,
@@ -215,6 +217,9 @@ function readAnswer<Answer>(
     const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;
     return { status: "failed", target, failure: unexpectedAnswer(operation, message) };
   }
+  if (isWithheldValue(result.data)) {
+    return { status: "failed", target, failure: withheldAnswer(operation) };
+  }
   const parsed = scope.operation.answer.safeParse(result.data);
   if (!parsed.success) {
     const message = `Orca answered ${formatOperationAddress(operation)} in a form this server does not read; the target's Orca may be a different version from the one this server was built for.`;
@@ -240,6 +245,24 @@ export function fromBackendError(error: OrcaBackendError): GatedFailure {
     ...(client.orcaCode === undefined ? {} : { orcaCode: client.orcaCode }),
     ...(client.untrusted === undefined ? {} : { untrustedMessage: client.untrusted.message }),
   };
+}
+
+/**
+ * The failure for an answer the redactor withheld whole because it has more rows than it checks
+ * for secrets (`ROW_BUDGET` in `redaction.ts`): the answer is this server's to refuse, not Orca's,
+ * so a caller is never handed the stand-in as Orca's value. The call ran, so the words say that a
+ * call that changes something has taken effect. Typed and untyped calls both use it.
+ *
+ * @param operation - The operation whose answer was withheld.
+ * @returns An `unexpected_answer` failure that says what happened and what to ask for instead.
+ */
+export function withheldAnswer(operation: OperationAddress): GatedFailure {
+  const message =
+    `Orca ran ${formatOperationAddress(operation)}, but its answer has more rows than this ` +
+    `server checks for secrets (${ROW_BUDGET.toLocaleString("en-US")}), so it was withheld. Ask ` +
+    "for less: a narrower path, a limit or a page. If the call changes something, it has taken " +
+    "effect: check before you retry it.";
+  return unexpectedAnswer(operation, message);
 }
 
 /** An answer this server cannot read. Retrying the same call would get the same answer. */

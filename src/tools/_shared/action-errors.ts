@@ -12,7 +12,8 @@ import { type ActionEffect, ToolError, toolErrorFromRefusal } from "./tool-error
 /**
  * Failure codes after which the action may have happened: the call was cut off (`timeout`,
  * `cancelled`), the connection was lost while it ran (`target_unreachable`), Orca answered in a
- * form this server cannot read although it reported success (`unexpected_answer`), or something
+ * form this server cannot read, or with more than it reads or checks for secrets, although it
+ * reported success (`unexpected_answer`), or something
  * unexpected went wrong in between (`internal`).
  */
 const OUTCOME_UNKNOWN_CODES: ReadonlySet<string> = new Set([

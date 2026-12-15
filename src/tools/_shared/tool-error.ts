@@ -36,7 +36,8 @@ import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../policy/gat
  * - `agent_not_installed`: the agent CLI is not installed on the target;
  * - `model_not_available`: the agent offers no such model, or the model no such effort;
  * - `invalid_arguments`: the arguments break the tool's rules;
- * - `unexpected_answer`: Orca answered in a form this server does not read;
+ * - `unexpected_answer`: Orca answered in a form this server does not read, with more than it
+ *   reads at once, or with more rows than it checks for secrets;
  * - every `OrcaBackendError` code (`target_unreachable`, `timeout`, `orca_error`, ...), and
  *   `internal` for anything unexpected.
  */
