@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createLocalTarget, createPairedTarget } from "../../../fleet/target.js";
 import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../../test-support/cli-fakes.js";
+import { MAX_ANSWER_BYTES, REPLY_TOO_LARGE_CODE } from "../../_shared/answer-limits.js";
 import { MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "../../_shared/call-limits.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
 import { OrcaBackendError } from "../../errors.js";
@@ -103,6 +104,17 @@ describe("CliBackend", () => {
     expect(Buffer.byteLength(pages[0] ?? "")).toBeLessThanOrEqual(DEFAULTS.outputLimitBytes);
     expect(JSON.parse(pages.join(""))).toEqual({ tail });
     expect(runner.invocations).toHaveLength(1);
+  });
+
+  it("refuses a result over the answer limit once redacted, and keeps no page of it", async () => {
+    const cursors: string[] = [];
+    const pages = new OutputPageStore({ createCursor: () => `cursor-${cursors.push("kept")}` });
+    const runner = new FakeCommandRunner().answer({ result: "x".repeat(MAX_ANSWER_BYTES) });
+
+    const error = await failureOf(backendWith(runner, pages), request());
+
+    expect(error).toMatchObject({ code: "internal", orcaCode: REPLY_TOO_LARGE_CODE });
+    expect(cursors).toEqual([]);
   });
 
   it("honours a request's output limit", async () => {

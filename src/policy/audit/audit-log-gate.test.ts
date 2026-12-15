@@ -165,6 +165,7 @@ describe.each(FILE_ERRORS)("the policy gate when the audit file fails with %s", 
     const { audit, logger } = auditLogOn(failingFileSystem(code, 1));
 
     const execution = await gateOver(backend, audit).execute(worktreeList());
+    await audit.close();
 
     expect(execution.status).toBe("succeeded");
     expect(backend.requests).toHaveLength(1);
@@ -205,5 +206,63 @@ describe.each(FILE_ERRORS)("the policy gate when the audit file fails with %s", 
     });
 
     await expect(recording).rejects.toBeInstanceOf(AuditUnavailableError);
+  });
+});
+
+/** A filesystem that keeps every appended line, each append finishing on a later turn. */
+function slowRecordingFileSystem(lines: string[]): RotatingFileSystem {
+  return {
+    ...failingFileSystem("ENOSPC", Number.POSITIVE_INFINITY),
+    appendFile: async (_path, text) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      lines.push(text);
+    },
+  };
+}
+
+/** The `event` field of each audit line. */
+function eventsOf(lines: readonly string[]): string[] {
+  return lines.map((line) => (JSON.parse(line) as { event: string }).event);
+}
+
+describe("the policy gate over an audit file that is slow to write", () => {
+  it("runs a call only once its decision is on disk", async () => {
+    const lines: string[] = [];
+    const seenWhenCalled: string[][] = [];
+    const backend = new FakeBackend(() => {
+      seenWhenCalled.push(eventsOf(lines));
+      return { worktrees: [] };
+    });
+    const { audit } = auditLogOn(slowRecordingFileSystem(lines));
+
+    await gateOver(backend, audit).execute(worktreeList());
+
+    expect(seenWhenCalled).toEqual([["decision"]]);
+  });
+
+  it("writes each call's outcome after its decision and before the next call's decision", async () => {
+    const lines: string[] = [];
+    const backend = new FakeBackend(() => ({ worktrees: [] }));
+    const { audit } = auditLogOn(slowRecordingFileSystem(lines));
+    const gate = gateOver(backend, audit);
+
+    await gate.execute(worktreeList());
+    await gate.execute(worktreeList());
+    await audit.close();
+
+    expect(eventsOf(lines)).toEqual(["decision", "outcome", "decision", "outcome"]);
+  });
+
+  it("returns a call's result before its outcome is on disk", async () => {
+    const lines: string[] = [];
+    const backend = new FakeBackend(() => ({ worktrees: [] }));
+    const { audit } = auditLogOn(slowRecordingFileSystem(lines));
+
+    const execution = await gateOver(backend, audit).execute(worktreeList());
+
+    expect(execution.status).toBe("succeeded");
+    expect(eventsOf(lines)).toEqual(["decision"]);
+    await audit.close();
+    expect(eventsOf(lines)).toEqual(["decision", "outcome"]);
   });
 });

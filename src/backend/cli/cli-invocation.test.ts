@@ -3,6 +3,12 @@ import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { loadCliFixture, replayingProcessRunner } from "../../test-support/cli-fakes.js";
 import { holdingScript } from "../../test-support/processes/process-scripts.js";
+import {
+  ANSWER_TEXT_LIMITS,
+  ANSWER_TOO_LARGE_MESSAGE,
+  REPLY_TOO_LARGE_CODE,
+} from "../_shared/answer-limits.js";
+import { AnswerSlots, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
@@ -29,7 +35,7 @@ const INVOCATION: CliInvocation = {
 };
 
 /** An invoker over a fake process runner. */
-function invokerWith(runProcess: ProcessRunner, limit = 1): CliInvoker {
+function invokerWith(runProcess: ProcessRunner, limit = 1, answerSlots?: AnswerSlots): CliInvoker {
   return new CliInvoker({
     executable: "/path/to/orca-ide",
     environment: { PATH: "/usr/bin" },
@@ -37,7 +43,13 @@ function invokerWith(runProcess: ProcessRunner, limit = 1): CliInvoker {
     limiter: new ConcurrencyLimiter(limit),
     longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(limit)),
     runProcess,
+    ...(answerSlots === undefined ? {} : { answerSlots }),
   });
+}
+
+/** A runner whose process printed the text and exited. */
+function printing(stdout: string): ProcessRunner {
+  return async () => ({ outcome: "exited", exitCode: 0, stdout, stderr: "" });
 }
 
 /** Slots per target in the long-wait tests: two for waits, one kept for ordinary calls. */
@@ -352,4 +364,98 @@ describe("CliInvoker with real processes", () => {
     const bound = SHORT_TIMEOUT_MS + KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS + SCHEDULING_SLACK_MS;
     expect(performance.now() - started).toBeLessThan(bound);
   }, 15_000);
+});
+
+describe("CliInvoker with an answer too large to read", () => {
+  const tooLarge = {
+    code: "internal",
+    orcaCode: REPLY_TOO_LARGE_CODE,
+    message: ANSWER_TOO_LARGE_MESSAGE,
+    target: INVOCATION.context.target,
+    operation: INVOCATION.context.operation,
+  };
+
+  it("refuses output past the cap, saying the call ran", async () => {
+    const error = await failureOf(invokerWith(endingWith("output_overflow")));
+
+    expect(error).toMatchObject(tooLarge);
+  });
+
+  it("refuses an answer with more values than the budget, before parsing it", async () => {
+    const values = "0,".repeat(ANSWER_TEXT_LIMITS.maxTokens);
+    const stdout = `{"ok":true,"result":[${values}0]}`;
+
+    const error = await failureOf(invokerWith(printing(stdout)));
+
+    expect(error).toMatchObject(tooLarge);
+  });
+
+  it("refuses an answer nested deeper than the budget", async () => {
+    const depth = ANSWER_TEXT_LIMITS.maxDepth;
+    const stdout = `{"ok":true,"result":${"[".repeat(depth)}${"]".repeat(depth)}}`;
+
+    const error = await failureOf(invokerWith(printing(stdout)));
+
+    expect(error).toMatchObject(tooLarge);
+  });
+
+  it("refuses a string with more line breaks than the budget", async () => {
+    const rows = "\\n".repeat(ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks);
+    const stdout = `{"ok":true,"result":"${rows}"}`;
+
+    const error = await failureOf(invokerWith(printing(stdout)));
+
+    expect(error).toMatchObject(tooLarge);
+  });
+
+  it("reads an answer of one long string", async () => {
+    const text = "x".repeat(FREE_ANSWER_BYTES * 2);
+    const stdout = JSON.stringify({ ok: true, result: { text } });
+
+    const outcome = await invokerWith(printing(stdout)).invoke(INVOCATION);
+
+    expect(outcome.result).toEqual({ text });
+  });
+});
+
+describe("CliInvoker with the server's slots for large answers", () => {
+  it(`lets output past ${FREE_ANSWER_BYTES} bytes be read only while the call holds a slot`, async () => {
+    const admitted: string[] = [];
+    const releases = new Map<string, () => void>();
+    const runner: ProcessRunner = async (request) => {
+      await request.largeOutput?.admit();
+      const name = request.args[0] ?? "";
+      admitted.push(name);
+      await new Promise<void>((resolve) => releases.set(name, resolve));
+      return { outcome: "exited", exitCode: 0, stdout: '{"ok":true,"result":{}}', stderr: "" };
+    };
+    const invoker = invokerWith(runner, 2, new AnswerSlots(1));
+
+    const first = invoker.invoke(ordinary("first"));
+    const second = invoker.invoke(ordinary("second"));
+    await new Promise((resolve) => setImmediate(resolve));
+    const admittedWhileFirstHeld = [...admitted];
+    releases.get("first")?.();
+    await first;
+    await new Promise((resolve) => setImmediate(resolve));
+    releases.get("second")?.();
+    await second;
+
+    expect(admittedWhileFirstHeld).toEqual(["first"]);
+    expect(admitted).toEqual(["first", "second"]);
+  });
+
+  it("frees the slot of a call that failed", async () => {
+    const slots = new AnswerSlots(1);
+    const runner: ProcessRunner = async (request) => {
+      await request.largeOutput?.admit();
+      return { outcome: "exited", exitCode: 0, stdout: "not json", stderr: "" };
+    };
+    const invoker = invokerWith(runner, 1, slots);
+    await failureOf(invoker);
+
+    const free = await slots.hold();
+
+    expect(free).toBeTypeOf("function");
+  });
 });

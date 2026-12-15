@@ -17,6 +17,14 @@ export const MAX_ORCA_DATA_BYTES = 4096;
 export const MAX_ORCA_MESSAGE_LENGTH = 1000;
 
 /**
+ * The longest serialized Orca error data that is redacted whole. Only {@link MAX_ORCA_DATA_BYTES}
+ * of it are passed on, and redacting much longer data holds the event loop for about a second and
+ * a redacted copy of it: 16 MiB of web addresses with a token took 0.9 s and 205 MB of heap.
+ * Longer data keeps only its retry-safety keys, which are cut out before anything is redacted.
+ */
+export const MAX_REDACTED_ORCA_DATA_LENGTH = 64 * 1024;
+
+/**
  * What an Orca error code may look like to be passed on: a lower-case word of letters, digits and
  * underscores, at most 48 characters. A runtime may answer any string as its code (`code:
  * z.string()` in `src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts` at the pinned commit), so
@@ -88,7 +96,8 @@ export function boundedOrcaCode(code: string | undefined): string | undefined {
 
 /**
  * Orca's error data, redacted at the content level, without {@link DROPPED_DATA_KEYS}, and cut
- * to the retry-safety keys when its serialized size is over {@link MAX_ORCA_DATA_BYTES}.
+ * to the retry-safety keys when its serialized size is over {@link MAX_ORCA_DATA_BYTES}. Data
+ * longer than {@link MAX_REDACTED_ORCA_DATA_LENGTH} is cut to those keys before it is redacted.
  *
  * @param data - Orca's error data.
  * @returns The bounded data, or `undefined` when there was none.
@@ -96,6 +105,12 @@ export function boundedOrcaCode(code: string | undefined): string | undefined {
 export function boundedOrcaData(data: unknown): ReadonlyJsonValue | undefined {
   if (data === undefined) {
     return undefined;
+  }
+  if (JSON.stringify(data).length > MAX_REDACTED_ORCA_DATA_LENGTH) {
+    return redactValue(
+      retrySafetySubset(data as ReadonlyJsonValue),
+      "content",
+    ) as ReadonlyJsonValue;
   }
   const redacted = withoutDroppedKeys(redactValue(data, "content") as ReadonlyJsonValue);
   if (Buffer.byteLength(JSON.stringify(redacted)) <= MAX_ORCA_DATA_BYTES) {

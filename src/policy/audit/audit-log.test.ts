@@ -208,8 +208,10 @@ describe("AuditLog", () => {
 
     it.each(BEST_EFFORT_EVENTS)("still counts %s as recorded", async (_label, event) => {
       const logger = new RecordingLogger();
+      const log = new AuditLog(logger, failingFile(fileError(code)));
 
-      await new AuditLog(logger, failingFile(fileError(code))).record(event);
+      await log.record(event);
+      await log.close();
 
       expect(logger.infos).toHaveLength(1);
       expect(logger.errors).toEqual([
@@ -227,8 +229,10 @@ describe("AuditLog", () => {
     ["a thrown value that is not an error", "odd"],
   ])("logs %s as unknown", async (_label, thrown) => {
     const logger = new RecordingLogger();
+    const log = new AuditLog(logger, failingFile(thrown));
 
-    await new AuditLog(logger, failingFile(thrown)).record(OUTCOME);
+    await log.record(OUTCOME);
+    await log.close();
 
     expect(logger.errors[0]?.fields).toEqual({ auditFileError: "unknown", auditKind: "outcome" });
   });
@@ -253,6 +257,92 @@ describe("AuditLog", () => {
       "stderr closed",
     );
     expect(lines).toEqual([]);
+  });
+});
+
+/** An audit file whose appends finish only when the test lets them, first first. */
+class HeldFile {
+  /** Every line appended so far, in order, written or not. */
+  readonly lines: string[] = [];
+  /** The lines whose append has finished. */
+  readonly written: string[] = [];
+  private readonly finishes: (() => void)[] = [];
+
+  async append(text: string): Promise<void> {
+    this.lines.push(text);
+    await new Promise<void>((resolve) => this.finishes.push(resolve));
+    this.written.push(text);
+  }
+
+  async close(): Promise<void> {}
+
+  /** Lets the oldest held append finish. */
+  finishNext(): void {
+    this.finishes.shift()?.();
+  }
+}
+
+/** The `event` field of each JSON line. */
+function eventsOf(lines: readonly string[]): string[] {
+  return lines.map((line) => (JSON.parse(line) as { event: string }).event);
+}
+
+/** True once the promise has settled, checked after pending callbacks have run. */
+async function hasSettled(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  void promise.then(() => {
+    settled = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  return settled;
+}
+
+describe("AuditLog with a file that is slow to write", () => {
+  it("resolves a call's outcome once it is queued, before the file has it", async () => {
+    const file = new HeldFile();
+    const log = new AuditLog(new RecordingLogger(), file);
+
+    const recording = log.record(OUTCOME);
+
+    expect(await hasSettled(recording)).toBe(true);
+    expect(file.written).toEqual([]);
+  });
+
+  it("resolves a decision only once the file has it", async () => {
+    const file = new HeldFile();
+    const log = new AuditLog(new RecordingLogger(), file);
+
+    const recording = log.record(EVENT);
+
+    expect(await hasSettled(recording)).toBe(false);
+    file.finishNext();
+    expect(await hasSettled(recording)).toBe(true);
+  });
+
+  it("appends the lines in the order they were recorded", async () => {
+    const file = new HeldFile();
+    const log = new AuditLog(new RecordingLogger(), file);
+
+    void log.record(EVENT);
+    void log.record(OUTCOME);
+    void log.record(DENIAL);
+
+    expect(eventsOf(file.lines)).toEqual(["decision", "outcome", "decision"]);
+  });
+
+  it("writes every queued outcome before it closes", async () => {
+    const file = new HeldFile();
+    const log = new AuditLog(new RecordingLogger(), file);
+    await log.record(OUTCOME);
+    await log.record(OUTCOME);
+
+    const closing = log.close();
+
+    expect(await hasSettled(closing)).toBe(false);
+    file.finishNext();
+    file.finishNext();
+    await closing;
+    expect(file.written).toHaveLength(2);
   });
 });
 

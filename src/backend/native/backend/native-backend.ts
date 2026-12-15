@@ -1,4 +1,5 @@
 import type { PairedTarget, Target } from "../../../fleet/target.js";
+import type { AnswerSlots } from "../../_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
@@ -56,6 +57,8 @@ export interface NativeBackendOptions {
   readonly warn?: (message: string) => void;
   /** Subscription bounds; {@link DEFAULT_SUBSCRIPTION_LIMITS} by default. */
   readonly subscriptionLimits?: SubscriptionLimits;
+  /** The server's slots for large answers, shared with the CLI backend; its own by default. */
+  readonly answerSlots?: AnswerSlots;
 }
 
 /** A deadline's inputs. */
@@ -91,7 +94,7 @@ export class NativeBackend implements OrcaBackend {
   constructor(private readonly options: NativeBackendOptions) {
     this.client = options.client ?? VENDORED_ORCA_CLIENT;
     this.limiter = new ConcurrencyLimiter(options.dialConcurrency);
-    this.stagedReplies = new StagedReplyLimits();
+    this.stagedReplies = new StagedReplyLimits(undefined, options.answerSlots);
     const warn = options.warn ?? ignore;
     this.connections = new PairedConnections(this.client, options.orcaUserDataPath, warn);
     this.results = new CallResults(options.pages ?? new OutputPageStore());

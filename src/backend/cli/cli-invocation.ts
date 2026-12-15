@@ -1,4 +1,6 @@
 import { redactValue } from "../../redaction.js";
+import { answerTooLargeError, countAnswer, MAX_ANSWER_BYTES } from "../_shared/answer-limits.js";
+import { AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../_shared/error-shaping.js";
 import type { OrcaBackendError } from "../errors.js";
@@ -15,10 +17,10 @@ import {
 } from "./process-runner.js";
 
 /**
- * The most stdout one CLI run may print before it is stopped. It sits well above the largest
- * configurable output limit (16 MiB), so it only guards memory against a runaway process.
+ * The most stdout one CLI run may print before it is stopped and its answer refused: the most one
+ * answer may be (`MAX_ANSWER_BYTES`).
  */
-export const MAX_CLI_STDOUT_BYTES = 64 * 1024 * 1024;
+export const MAX_CLI_STDOUT_BYTES = MAX_ANSWER_BYTES;
 
 /** One CLI run, fully rendered. */
 export interface CliInvocation {
@@ -71,18 +73,19 @@ export interface CliInvokerOptions {
   readonly longWaitLimiter: ConcurrencyLimiter;
   /** Runs one process; {@link runProcess} in production. */
   readonly runProcess: ProcessRunner;
+  /** The server's slots for large answers, shared with the native backend; its own by default. */
+  readonly answerSlots?: AnswerSlots;
 }
+
+/** Runs that never produced an envelope, other than output too long to read. */
+type ProcessFailureOutcome = Exclude<ProcessOutcome, "exited" | "output_overflow">;
 
 /** Messages for runs that never produced an envelope. Never include raw output. */
 const PROCESS_FAILURES: Readonly<
-  Record<Exclude<ProcessOutcome, "exited">, { code: OrcaBackendError["code"]; message: string }>
+  Record<ProcessFailureOutcome, { code: OrcaBackendError["code"]; message: string }>
 > = {
   timed_out: { code: "timeout", message: "The Orca CLI did not finish in time." },
   cancelled: { code: "cancelled", message: "The call to Orca was cancelled." },
-  output_overflow: {
-    code: "internal",
-    message: "The Orca CLI printed more output than this server accepts.",
-  },
   spawn_failed: {
     code: "backend_unavailable",
     message: "The Orca CLI could not be started; check ORCA_CLI_PATH.",
@@ -92,38 +95,42 @@ const PROCESS_FAILURES: Readonly<
 /**
  * Runs the Orca CLI: waits for a slot, spawns it with the allow-listed environment, parses the
  * envelope, redacts the result and maps every failure to an `OrcaBackendError`.
+ *
+ * An answer is bounded before it is parsed. Output past {@link FREE_ANSWER_BYTES} is read only
+ * while the run holds one of the server's slots for large answers (`AnswerSlots`), kept until the
+ * answer is parsed and redacted; output past {@link MAX_CLI_STDOUT_BYTES} stops the run; and an
+ * answer with more structural tokens or line breaks, or deeper nesting, than `ANSWER_TEXT_LIMITS`
+ * allows is refused without being parsed (`countAnswer`). Each refusal is `answerTooLargeError`:
+ * the call ran, and its answer was not read.
  */
 export class CliInvoker implements CliCommandRunner {
+  private readonly answerSlots: AnswerSlots;
+
   /**
-   * @param options - Program, environment, directory, concurrency and process runner.
+   * @param options - Program, environment, directory, concurrency, process runner and slots.
    */
-  constructor(private readonly options: CliInvokerOptions) {}
+  constructor(private readonly options: CliInvokerOptions) {
+    this.answerSlots = options.answerSlots ?? new AnswerSlots();
+  }
 
   /** {@inheritDoc CliCommandRunner.invoke} */
   async invoke(invocation: CliInvocation): Promise<CliInvocationResult> {
-    const run = await this.runQueued(invocation);
-    if (run.outcome !== "exited") {
-      const failure = PROCESS_FAILURES[run.outcome];
-      throw callError(invocation.context, failure.code, failure.message);
+    const ticket = new AnswerTicket(this.answerSlots);
+    try {
+      const run = await this.runQueued(invocation, ticket);
+      return readAnswer(run, invocation.context);
+    } finally {
+      ticket.finish();
     }
-    const envelope = parseCliEnvelope(run);
-    if (envelope.kind === "failure") {
-      throw mapCliFailure(envelope, invocation.context);
-    }
-    if (envelope.kind === "malformed") {
-      const message = `The Orca CLI printed no JSON envelope (exit ${run.exitCode ?? "signal"}).`;
-      throw callError(invocation.context, "internal", message);
-    }
-    return {
-      result: redactValue(envelope.result, "content"),
-      ...(envelope.runtimeId === undefined ? {} : { runtimeId: envelope.runtimeId }),
-    };
   }
 
   /** Waits for a slot, then runs the process. */
-  private async runQueued(invocation: CliInvocation): Promise<ProcessRunResult> {
+  private async runQueued(
+    invocation: CliInvocation,
+    ticket: AnswerTicket,
+  ): Promise<ProcessRunResult> {
     try {
-      return await this.runInSlot(invocation);
+      return await this.runInSlot(invocation, ticket);
     } catch (error) {
       if (error instanceof QueueWaitAbortedError) {
         return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
@@ -136,17 +143,21 @@ export class CliInvoker implements CliCommandRunner {
    * Runs the process in one of the target's slots. A long wait first takes a long-wait slot and
    * only then queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once.
    */
-  private runInSlot(invocation: CliInvocation): Promise<ProcessRunResult> {
+  private runInSlot(invocation: CliInvocation, ticket: AnswerTicket): Promise<ProcessRunResult> {
     const { queueKey, signal } = invocation;
-    const inSlot = () => this.options.limiter.run(queueKey, () => this.spawn(invocation), signal);
+    const spawn = () => this.spawn(invocation, ticket);
+    const inSlot = () => this.options.limiter.run(queueKey, spawn, signal);
     if (invocation.isLongWait !== true) {
       return inSlot();
     }
     return this.options.longWaitLimiter.run(queueKey, inSlot, signal);
   }
 
-  /** Starts the process with this invoker's program, environment and directory. */
-  private spawn(invocation: CliInvocation): Promise<ProcessRunResult> {
+  /**
+   * Starts the process with this invoker's program, environment and directory. Its output past
+   * {@link FREE_ANSWER_BYTES} waits for the ticket's slot.
+   */
+  private spawn(invocation: CliInvocation, ticket: AnswerTicket): Promise<ProcessRunResult> {
     return this.options.runProcess({
       executable: this.options.executable,
       args: invocation.argv,
@@ -154,9 +165,48 @@ export class CliInvoker implements CliCommandRunner {
       workingDirectory: this.options.workingDirectory,
       timeoutMs: invocation.timeoutMs,
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
+      largeOutput: { freeBytes: FREE_ANSWER_BYTES, admit: () => ticket.admit() },
       ...(invocation.signal === undefined ? {} : { signal: invocation.signal }),
     });
   }
+}
+
+/**
+ * Reads a finished run's answer: refuses one too large to read, then parses the envelope and
+ * redacts the result.
+ *
+ * @throws OrcaBackendError for a run that failed, an answer too large, Orca's own failure, or
+ *   output that is no envelope.
+ */
+function readAnswer(run: ProcessRunResult, context: CallContext): CliInvocationResult {
+  if (run.outcome !== "exited") {
+    throw processFailure(run.outcome, context);
+  }
+  countAnswer(run.stdout, context);
+  const envelope = parseCliEnvelope(run);
+  if (envelope.kind === "failure") {
+    throw mapCliFailure(envelope, context);
+  }
+  if (envelope.kind === "malformed") {
+    const message = `The Orca CLI printed no JSON envelope (exit ${run.exitCode ?? "signal"}).`;
+    throw callError(context, "internal", message);
+  }
+  return {
+    result: redactValue(envelope.result, "content"),
+    ...(envelope.runtimeId === undefined ? {} : { runtimeId: envelope.runtimeId }),
+  };
+}
+
+/** The error for a run that ended without an envelope to read. */
+function processFailure(
+  outcome: Exclude<ProcessOutcome, "exited">,
+  context: CallContext,
+): OrcaBackendError {
+  if (outcome === "output_overflow") {
+    return answerTooLargeError(context);
+  }
+  const failure = PROCESS_FAILURES[outcome];
+  return callError(context, failure.code, failure.message);
 }
 
 /** The configuration a production {@link CliInvoker} is built from. */
@@ -169,6 +219,8 @@ export interface CliInvokerConfiguration {
   readonly concurrency: number;
   /** The server's environment, `process.env` by default. */
   readonly variables?: Readonly<Record<string, string | undefined>>;
+  /** The server's slots for large answers; a set of its own by default. */
+  readonly answerSlots?: AnswerSlots;
 }
 
 /**
@@ -191,5 +243,6 @@ export function createCliInvoker(configuration: CliInvokerConfiguration): CliInv
     limiter: new ConcurrencyLimiter(configuration.concurrency),
     longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(configuration.concurrency)),
     runProcess,
+    ...(configuration.answerSlots === undefined ? {} : { answerSlots: configuration.answerSlots }),
   });
 }

@@ -44,6 +44,22 @@ export interface ProcessRunRequest {
   readonly signal?: AbortSignal;
   /** Stop the process when stdout grows past this many bytes. */
   readonly maxStdoutBytes: number;
+  /** When set, stdout past a size is read only once the server has a slot for it. */
+  readonly largeOutput?: LargeOutputAdmission;
+}
+
+/**
+ * How a run's output past a size waits for one of the server's slots for large answers. Reading
+ * pauses while it waits, so the process blocks on a full pipe and holds no more of this server's
+ * memory; its deadline and abort signal still stop it. Node reads a child's pipes again once the
+ * child exits, so what a run reads without a slot is at most the free size, one chunk, and what
+ * the pipe held when the process exited.
+ */
+export interface LargeOutputAdmission {
+  /** Output up to this many bytes needs no slot. */
+  readonly freeBytes: number;
+  /** Resolves once the run may read on. Never rejects. */
+  readonly admit: () => Promise<void>;
 }
 
 /** What a run produced. Output is raw: redact before it leaves the backend. */
@@ -128,7 +144,8 @@ function groupOf(child: CliChild, send: SignalSender | undefined): ProcessTree {
 /** Collects one stream's bytes up to a limit. */
 class ByteCollector {
   private readonly chunks: Buffer[] = [];
-  private size = 0;
+  /** The bytes kept so far. */
+  size = 0;
 
   /**
    * @param limit - The most bytes to keep.
@@ -165,6 +182,8 @@ class ProcessRun {
   readonly finished: Promise<ProcessRunResult>;
   private outcome: ProcessOutcome = "exited";
   private hasExited = false;
+  /** True once the run has asked for a slot for large output; it asks at most once. */
+  private hasAskedForSlot = false;
   private isTerminating = false;
   private isSettled = false;
   private exitCode: number | null = null;
@@ -196,11 +215,7 @@ class ProcessRun {
 
   /** Wires output, limits and the end of the process. */
   private watch(): void {
-    this.child.stdout.on("data", (chunk: Buffer) => {
-      if (!this.stdout.add(chunk)) {
-        this.stop("output_overflow");
-      }
-    });
+    this.child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     this.child.stderr.on("data", (chunk: Buffer) => this.stderr.add(chunk));
     this.timers.push(setTimeout(() => this.stop("timed_out"), this.request.timeoutMs));
     this.request.signal?.addEventListener("abort", this.onAbort, { once: true });
@@ -209,6 +224,32 @@ class ProcessRun {
     this.child.on("error", () => {});
     this.child.on("exit", (exitCode: number | null) => this.onExit(exitCode));
     this.child.on("close", (exitCode: number | null) => this.settle(exitCode));
+  }
+
+  /** Keeps a chunk of stdout; past the free size, pauses until the run has a slot. */
+  private onStdout(chunk: Buffer): void {
+    if (!this.stdout.add(chunk)) {
+      this.stop("output_overflow");
+      return;
+    }
+    const admission = this.request.largeOutput;
+    if (
+      admission === undefined ||
+      this.hasAskedForSlot ||
+      this.stdout.size <= admission.freeBytes
+    ) {
+      return;
+    }
+    this.hasAskedForSlot = true;
+    this.child.stdout.pause();
+    void admission.admit().then(() => this.onAdmitted());
+  }
+
+  /** The run has its slot: read on, unless it has settled meanwhile. */
+  private onAdmitted(): void {
+    if (!this.isSettled) {
+      this.child.stdout.resume();
+    }
   }
 
   /**

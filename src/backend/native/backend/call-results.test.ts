@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../../redaction.js";
+import {
+  ANSWER_TEXT_LIMITS,
+  ANSWER_TOO_LARGE_MESSAGE,
+  MAX_ANSWER_BYTES,
+  REPLY_TOO_LARGE_CODE,
+} from "../../_shared/answer-limits.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
 import { type CallInProgress, CallResults } from "./call-results.js";
 
@@ -68,5 +74,39 @@ describe("CallResults", () => {
     expect(() => results.storedPage("no-such-cursor", call(64))).toThrow(
       expect.objectContaining({ code: "invalid_arguments", target: "harness" }),
     );
+  });
+});
+
+/** The line breaks an answer may hold, as one string, which counts as no token. */
+const LINE_BREAK_BUDGET = ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks;
+
+/** A web address whose token the content level replaces with a longer marker. */
+const LINK_WITH_TOKEN = "http://a?token=x ";
+
+describe("CallResults with an answer too large to read", () => {
+  const tooLarge = expect.objectContaining({
+    code: "internal",
+    orcaCode: REPLY_TOO_LARGE_CODE,
+    message: ANSWER_TOO_LARGE_MESSAGE,
+  });
+
+  it.each([
+    ["is over the byte limit", { text: "x".repeat(MAX_ANSWER_BYTES) }],
+    ["has more line breaks than the budget", "\n".repeat(LINE_BREAK_BUDGET + 1)],
+    [
+      "has more values than the budget",
+      Array.from({ length: ANSWER_TEXT_LIMITS.maxTokens + 2 }, () => 0),
+    ],
+  ])("refuses one that %s, before redacting it", (_label, value) => {
+    const results = new CallResults(new OutputPageStore());
+
+    expect(() => results.result(value, call(MAX_ANSWER_BYTES), "runtime-a")).toThrow(tooLarge);
+  });
+
+  it("refuses one that redaction lengthens past the byte limit", () => {
+    const links = LINK_WITH_TOKEN.repeat(Math.floor(MAX_ANSWER_BYTES / LINK_WITH_TOKEN.length) - 1);
+    const results = new CallResults(new OutputPageStore());
+
+    expect(() => results.result(links, call(MAX_ANSWER_BYTES), "runtime-a")).toThrow(tooLarge);
   });
 });

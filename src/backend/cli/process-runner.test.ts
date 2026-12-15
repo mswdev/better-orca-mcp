@@ -14,6 +14,7 @@ import {
 import { RunningProcesses } from "./process-groups.js";
 import {
   KILL_GRACE_PERIOD_MS,
+  type LargeOutputAdmission,
   PIPE_DRAIN_MS,
   type ProcessHost,
   type ProcessRunRequest,
@@ -201,6 +202,107 @@ describe("runProcess", () => {
     const result = await runProcess(request);
 
     expect(result.outcome).toBe("spawn_failed");
+  });
+});
+
+/** Writes 2000 bytes, then 2000 more a little later, then exits. */
+const WRITES_TWICE_THEN_EXITS =
+  "process.stdout.write('x'.repeat(2000)); setTimeout(() => process.stdout.write('y'.repeat(2000)), 50)";
+
+/** An admission whose slot the test hands over, and which counts how often it was asked. */
+class HeldAdmission {
+  asked = 0;
+  private grant: () => void = () => undefined;
+  private readonly granted = new Promise<void>((resolve) => {
+    this.grant = resolve;
+  });
+
+  /** The run's admission: output past `freeBytes` waits for {@link admitNow}. */
+  admission(freeBytes: number): LargeOutputAdmission {
+    return {
+      freeBytes,
+      admit: () => {
+        this.asked += 1;
+        return this.granted;
+      },
+    };
+  }
+
+  /** Hands the slot over. */
+  admitNow(): void {
+    this.grant();
+  }
+}
+
+describe("runProcess with a slot for large output", () => {
+  it("reads output past the free size only once admitted, and keeps all of it", async () => {
+    const held = new HeldAdmission();
+    const request = nodeScript("process.stdout.write('x'.repeat(300000))", {
+      largeOutput: held.admission(1000),
+    });
+
+    const running = runProcess(request);
+    await waitFor(async () => (held.asked > 0 ? true : undefined), {
+      waitingFor: "the run to ask for a slot",
+      timeoutMs: LONG_TEST_MS,
+      intervalMs: 10,
+    });
+    held.admitNow();
+    const result = await running;
+
+    expect(result.outcome).toBe("exited");
+    expect(result.stdout.length).toBe(300000);
+    expect(held.asked).toBe(1);
+  });
+
+  it("never asks for a slot for output within the free size", async () => {
+    const held = new HeldAdmission();
+    const request = nodeScript("process.stdout.write('small')", {
+      largeOutput: held.admission(1000),
+    });
+
+    const result = await runProcess(request);
+
+    expect(result).toMatchObject({ outcome: "exited", stdout: "small" });
+    expect(held.asked).toBe(0);
+  });
+
+  it("settles a run whose output was all read before its slot came", async () => {
+    const held = new HeldAdmission();
+    const request = nodeScript("process.stdout.write('x'.repeat(2000))", {
+      largeOutput: held.admission(10),
+    });
+
+    const result = await runProcess(request);
+    held.admitNow();
+
+    expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(result.stdout.length).toBe(2000);
+    expect(held.asked).toBe(1);
+  });
+
+  it("reads what the pipe held once a process exits while it waits for a slot", async () => {
+    const held = new HeldAdmission();
+    const request = nodeScript(WRITES_TWICE_THEN_EXITS, { largeOutput: held.admission(10) });
+
+    const result = await runProcess(request);
+
+    expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(result.stdout.length).toBe(4000);
+    expect(held.asked).toBe(1);
+  });
+
+  it("stops at its deadline a process still blocked on a full pipe while it waits", async () => {
+    const held = new HeldAdmission();
+    const request = nodeScript("process.stdout.write('x'.repeat(4 * 1024 * 1024))", {
+      largeOutput: held.admission(10),
+      timeoutMs: SHORT_TIMEOUT_MS,
+    });
+
+    const { result, elapsedMs } = await timed(request);
+
+    expect(result.outcome).toBe("timed_out");
+    expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
   });
 });
 

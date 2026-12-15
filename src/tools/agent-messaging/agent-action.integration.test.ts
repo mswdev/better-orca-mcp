@@ -419,7 +419,7 @@ describe.each([
       ACTION_OPERATIONS.includes(operation),
     );
     const refused = refusedOperations(server.dataPath);
-    // Each allowed call writes a decision and an outcome record; only the distinct ones matter.
+    // Only which operations the gate allowed matters, not how many calls made each.
     expect([...new Set(acted)]).toEqual(tier === "observe" ? [] : ["cli:orchestration send"]);
     // Each refusal is audited, at the tool's pre-check, with the arguments given.
     expect(refused).toContain("cli:terminal send");

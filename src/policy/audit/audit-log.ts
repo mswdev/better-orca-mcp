@@ -115,8 +115,23 @@ export function isGatingEvent(event: AuditEvent): boolean {
  *   it is in the structured log; a file failure is logged by its code and the server keeps going,
  *   because the action was refused or has already run.
  * - Without a file, the structured log is the only copy.
+ *
+ * When `record` resolves:
+ * - A call's outcome is queued for the file and `record` resolves at once: the call has already
+ *   run, and its result does not wait for the disk. Lines reach the file in the order `record`
+ *   was called, so an outcome is written after the decision before it and before the next
+ *   decision. If the process dies before the queue is written, a queued outcome can be missing.
+ * - Every other record resolves once it is in the file, as before: an allowed call's decision is
+ *   on disk before the call runs.
+ * - The queue stays small: each line is bounded (`buildAuditRecord`), a call queues one outcome
+ *   when it ends, and no call runs before its own decision is written, after every outcome queued
+ *   before it. So the queue holds at most one outcome for each call that ran at the same time.
+ * - {@link AuditLog.close} writes every queued outcome.
  */
 export class AuditLog implements AuditSink {
+  /** The queued outcome lines: settles once each is written, or its failure logged. */
+  private queuedOutcomes: Promise<void> = Promise.resolve();
+
   /**
    * @param logger - The structured logger.
    * @param file - The audit file, when a data directory is configured.
@@ -130,8 +145,8 @@ export class AuditLog implements AuditSink {
    * Records one event.
    *
    * @param event - The event, with raw arguments; they are redacted and bounded here.
-   * @returns Resolves once the record is in the structured log and, for a record that gates an
-   *   action, in the file.
+   * @returns Resolves once the record is in the structured log and, for an outcome, queued for
+   *   the file; for any other record, once it is in the file too.
    * @throws Error when the record could not be built or logged, or when it gates an action and
    *   the file could not take it ({@link AUDIT_FILE_REFUSAL_MESSAGE}).
    */
@@ -141,21 +156,36 @@ export class AuditLog implements AuditSink {
     if (this.file === undefined) {
       return;
     }
-    try {
-      await this.file.append(`${JSON.stringify(record)}\n`);
-    } catch (error) {
-      this.handleFileFailure(event, error);
+    // The append starts here, before anything is awaited, so lines keep the order of the calls.
+    const written = this.append(this.file, event, `${JSON.stringify(record)}\n`);
+    if (event.kind !== "outcome") {
+      return written;
     }
+    const queued = this.queuedOutcomes;
+    this.queuedOutcomes = queued.then(() => written);
   }
 
   /**
-   * Closes the audit log at shutdown: waits for every file write already started. Records that
-   * arrive later still reach the structured log and the file.
+   * Closes the audit log at shutdown: writes every queued outcome and waits for every file write
+   * already started. Records that arrive later still reach the structured log and the file.
    *
    * @returns Resolves once the file has no write in flight.
    */
   async close(): Promise<void> {
+    await this.queuedOutcomes;
     await this.file?.close();
+  }
+
+  /**
+   * Appends one line. A failure is logged; it rejects only for a record that gates an action, so
+   * a queued outcome never rejects.
+   */
+  private async append(file: AuditFileWriter, event: AuditEvent, line: string): Promise<void> {
+    try {
+      await file.append(line);
+    } catch (error) {
+      this.handleFileFailure(event, error);
+    }
   }
 
   /**

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseTargetName, type TargetName } from "../../fleet/target.js";
 import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake-orca-client.js";
 import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
+import { MAX_ANSWER_BYTES, PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
+import { LARGE_ANSWER_SLOTS } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { CallDeadline } from "./call-deadline.js";
 import {
@@ -9,11 +11,14 @@ import {
   STRUCTURED_SESSION_CAPABILITY,
 } from "./client-capabilities.js";
 import { StagedReplyTooLargeError } from "./native-errors.js";
-import type { RuntimeRpcResponse } from "./orca-client.js";
+import {
+  RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
+  type RuntimeRpcResponse,
+  type RuntimeRpcSuccess,
+} from "./orca-client.js";
 import {
   MAX_STAGED_REPLY_LENGTH,
   PairedRuntimeChannel,
-  STAGED_READS_PER_SERVER,
   STAGED_READS_PER_TARGET,
   StagedReplyLimits,
 } from "./paired-channel.js";
@@ -289,7 +294,7 @@ describe("PairedRuntimeChannel: staged answers read at once", () => {
     await expect(Promise.all(sends)).resolves.toHaveLength(3);
   });
 
-  it(`reads at most ${STAGED_READS_PER_SERVER} staged answers at once across targets`, async () => {
+  it(`reads at most ${LARGE_ANSWER_SLOTS} staged answers at once across targets`, async () => {
     const held = new HeldParts(new StagedReplyServer(answerOfLength(100), 1));
     const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
     const limiter = new ConcurrencyLimiter(8);
@@ -302,9 +307,67 @@ describe("PairedRuntimeChannel: staged answers read at once", () => {
     await held.releaseUntilSettled(sends);
 
     deadline.dispose();
-    expect(held.most).toBe(STAGED_READS_PER_SERVER);
+    expect(held.most).toBe(LARGE_ANSWER_SLOTS);
   });
 });
+
+describe("PairedRuntimeChannel counting a staged answer before it parses it", () => {
+  /** Sends one call whose answer is staged in two parts. */
+  async function sendStaged(whole: RuntimeRpcSuccess<unknown>): Promise<unknown> {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(whole, 2);
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer();
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    try {
+      return await channelWith(client).send("files.list", {}, deadline);
+    } finally {
+      deadline.dispose();
+    }
+  }
+
+  it.each([
+    [
+      "more tokens than Orca's clients parse",
+      Array.from({ length: PAIRED_ANSWER_TEXT_LIMITS.maxTokens }, () => 0),
+    ],
+    [
+      "a deeper nesting than Orca's clients parse",
+      nestedArrays(PAIRED_ANSWER_TEXT_LIMITS.maxDepth),
+    ],
+    [
+      "more line breaks than this server reads",
+      "\n".repeat(PAIRED_ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks),
+    ],
+  ])("refuses an answer with %s as too large", async (_label, result) => {
+    const sending = sendStaged(okReply(result));
+
+    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+  });
+
+  it("keeps Orca's own error for a staged answer that is not JSON", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === RUNTIME_RPC_READ_STAGED_REPLY_METHOD
+        ? okReply({ text: "not json" })
+        : failedReply("reply_staged", "staged", { replyId: "staged-1", length: 8 });
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client).send("files.list", {}, deadline);
+
+    await expect(sending).rejects.toMatchObject({ code: "invalid_runtime_response" });
+    deadline.dispose();
+  });
+});
+
+/** Arrays nested `depth` deep. */
+function nestedArrays(depth: number): unknown {
+  let value: unknown = [];
+  for (let level = 1; level < depth; level += 1) {
+    value = [value];
+  }
+  return value;
+}
 
 describe("StagedReplyLimits", () => {
   it("gives up waiting for a slot when the signal aborts", async () => {
@@ -321,8 +384,9 @@ describe("StagedReplyLimits", () => {
 });
 
 describe("MAX_STAGED_REPLY_LENGTH", () => {
-  it("is 20 Mi characters, the limit a backend's staged reads keep to", () => {
-    expect(MAX_STAGED_REPLY_LENGTH).toBe(20 * MEBI);
+  it("is 16 Mi characters, the limit a backend's staged reads keep to", () => {
+    expect(MAX_STAGED_REPLY_LENGTH).toBe(16 * MEBI);
+    expect(MAX_STAGED_REPLY_LENGTH).toBe(MAX_ANSWER_BYTES);
     expect(new StagedReplyLimits().maxLength).toBe(MAX_STAGED_REPLY_LENGTH);
   });
 });
