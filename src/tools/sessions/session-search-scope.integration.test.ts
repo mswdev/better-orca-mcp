@@ -1,8 +1,8 @@
 /**
  * Container integration test for session search's scope, against the real Orca server: a search
  * at scope `conversation` never matches the identifier index, a search with scope `all` does and
- * needs a tier that may write, and a page cursor the client rewrote cannot reach the identifier
- * index at scope `conversation`.
+ * needs a tier that may write, a page cursor the client rewrote cannot reach the identifier
+ * index at scope `conversation`, and Orca's timing figure never reaches a client.
  *
  * Two stub sessions share a word; one also holds a camel-case word whose middle part only the
  * identifier index holds. Tool output is not tested: Orca does not index it at the pinned commit
@@ -403,6 +403,23 @@ describe("session search's scope against the real Orca", () => {
 
     expect(titlesOf(typed)).toEqual([linkPrompt]);
     expect(snippetsOf(typed)).toBe("");
+  });
+
+  it("never shows Orca's timing figure, at observe through orca_run_read", async () => {
+    const result = await observe.client.callTool({
+      name: "orca_run_read",
+      arguments: {
+        target: HARNESS_ENVIRONMENT_NAME,
+        operation: "cli:search",
+        flags: { query: shared, scope: "conversation" },
+      },
+    });
+
+    const answer = (result.structuredContent as { untrusted: Record<string, unknown> }).untrusted;
+    expect(answer).toHaveProperty("hits");
+    expect(answer).toHaveProperty("page");
+    expect(answer).toHaveProperty("truncated");
+    expect(answer).not.toHaveProperty("durationMs");
   });
 
   it("refuses a search without a scope, or with all, at observe", async () => {
