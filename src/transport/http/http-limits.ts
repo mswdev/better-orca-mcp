@@ -7,9 +7,11 @@ import type { ServerOptions } from "node:http";
  * tool call, a `subscriptions/listen` stream), and `server.timeout`, which would end a connection
  * that is merely quiet, stays at Node's 0 (off). Node checks the two request limits every
  * `checkIntervalMs`, so a connection over one closes within that interval after it.
- * `keepAliveTimeout`, the idle time between an answer and the next request, stays at Node's 5
- * seconds: already short enough that an idle connection frees its place quickly, and long enough
- * that a client's next call reuses its connection.
+ * The idle time between an answer and the next request stays at Node's defaults:
+ * `keepAliveTimeout` (5 seconds) plus `keepAliveTimeoutBuffer` (1 second), which Node adds to it
+ * (`server.keepAliveTimeoutBuffer` in Node's `http` documentation, from v24.6.0), so an idle
+ * connection closes about 6 seconds after its last answer: already short enough that it frees its
+ * place quickly, and long enough that a client's next call reuses its connection.
  */
 
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -36,9 +38,14 @@ export const MAX_CALL_CONNECTIONS = 256;
 
 /** The HTTP server's limits on connections and on requests that have not arrived whole. */
 export interface HttpLimits {
-  /** From a request's first byte until its headers are complete; then `408` and a close. */
+  /**
+   * From the moment the connection is accepted, or a later request on it begins, until that
+   * request's headers are complete; then `408` and a close. A connection that never sends a byte
+   * is closed too: Node starts the clock when it accepts the connection, for exactly that case
+   * (`src/node_http_parser.cc`).
+   */
   readonly headersTimeoutMs: number;
-  /** From a request's first byte until its body is complete; then `408` and a close. */
+  /** As {@link HttpLimits.headersTimeoutMs}, until the request's body is complete. */
   readonly requestTimeoutMs: number;
   /** How often Node checks the two request limits. */
   readonly checkIntervalMs: number;

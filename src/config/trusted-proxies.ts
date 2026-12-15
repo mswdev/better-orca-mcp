@@ -1,4 +1,4 @@
-import { isIPv4, isIPv6 } from "node:net";
+import { BlockList, isIPv4, isIPv6 } from "node:net";
 import type { z } from "zod";
 import { NO_ENTRIES_MESSAGE, parseCommaList } from "./env-fields.js";
 
@@ -40,10 +40,33 @@ const ZONE_SEPARATOR = "%";
 const GROUP_SEPARATOR = ":";
 const COMPRESSION = "::";
 const DECIMAL_DIGITS = /^\d{1,3}$/;
+/** The first address of the IPv4-mapped block, `::ffff:0:0/96`. */
+const FIRST_MAPPED_ADDRESS = "::ffff:0.0.0.0";
+
+/**
+ * The widest IPv4 range trusted, as a prefix length: a /8, the size of 10.0.0.0/8, the widest
+ * private IPv4 block (RFC 1918). Anything wider spans networks no one operator's proxies sit in,
+ * and two /1 ranges together would trust every client, so that any client could choose its own
+ * source.
+ */
+export const WIDEST_IPV4_PROXY_PREFIX = 8;
+
+/**
+ * The widest IPv6 range trusted, as a prefix length: a /16. A site's network, and its private
+ * (unique local) prefix, is a /48 (RFC 4193); a /16 already holds 2^32 of them. Wider ranges, such
+ * as ::/1 and 8000::/1 together, would trust every client.
+ */
+export const WIDEST_IPV6_PROXY_PREFIX = 16;
+
+/** The bits of an address and the widest range trusted, by family. */
+const PREFIX_LIMITS = {
+  ipv4: { bits: IPV4_BITS, widest: WIDEST_IPV4_PROXY_PREFIX },
+  ipv6: { bits: IPV6_BITS, widest: WIDEST_IPV6_PROXY_PREFIX },
+} as const;
 
 /** Why an entry is refused; the message never repeats the entry. */
 const ENTRY_MESSAGE =
-  "each entry must be an IPv4 or IPv6 address, or a CIDR range such as 192.0.2.0/24 or 2001:db8::/32, with a prefix above 0; write IPv4 addresses in dotted form, with no zone index";
+  "each entry must be an IPv4 or IPv6 address, or a CIDR range such as 192.0.2.0/24 or 2001:db8::/32, no wider than /8 for IPv4 or /16 for IPv6; write IPv4 addresses in dotted form, never inside IPv6 (an IPv6 range may not hold ::ffff:0:0/96), with no zone index";
 
 /**
  * Parses `MCP_HTTP_TRUSTED_PROXIES`.
@@ -72,12 +95,13 @@ export function parseTrustedProxies(
 }
 
 /**
- * Parses one entry. Refused: a prefix of 0, which would trust every address so that any client
- * could choose its own source; a zone index; and IPv4 written inside IPv6, which the server
- * compares as IPv4.
+ * Parses one entry. Refused: a range wider than {@link WIDEST_IPV4_PROXY_PREFIX} or
+ * {@link WIDEST_IPV6_PROXY_PREFIX}, which would trust clients far outside the operator's network;
+ * a zone index; and IPv4 written inside IPv6, which the server compares as IPv4, including an IPv6
+ * range that holds IPv4-mapped addresses (`::/16` would trust every IPv4 client).
  *
  * @param entry - `address` or `address/prefix`.
- * @returns The range, or `undefined` when the entry is not one.
+ * @returns The range, or `undefined` when the entry is not one or is too wide.
  */
 export function parseTrustedProxyRange(entry: string): TrustedProxyRange | undefined {
   const [network = "", prefixText, extra] = entry.split(PREFIX_SEPARATOR);
@@ -85,9 +109,25 @@ export function parseTrustedProxyRange(entry: string): TrustedProxyRange | undef
   if (parsed === undefined || extra !== undefined || isIPv4(network) !== isIPv4(parsed.address)) {
     return undefined;
   }
-  const bits = parsed.family === "ipv4" ? IPV4_BITS : IPV6_BITS;
-  const prefix = prefixText === undefined ? bits : parsePrefix(prefixText, bits);
-  return prefix === undefined ? undefined : { network, prefix, family: parsed.family };
+  const limits = PREFIX_LIMITS[parsed.family];
+  const prefix = prefixText === undefined ? limits.bits : parsePrefix(prefixText, limits);
+  if (prefix === undefined) {
+    return undefined;
+  }
+  const range: TrustedProxyRange = { network, prefix, family: parsed.family };
+  return range.family === "ipv6" && holdsMappedAddresses(range) ? undefined : range;
+}
+
+/**
+ * Whether an IPv6 range holds IPv4-mapped addresses. `BlockList` checks an IPv4 peer against an
+ * IPv6 range through its mapped form, so such a range trusts IPv4 peers. A range of prefix 96 or
+ * less that holds one mapped address holds them all; a narrower one inside the block has a mapped
+ * network address, which is refused before this.
+ */
+function holdsMappedAddresses(range: TrustedProxyRange): boolean {
+  const list = new BlockList();
+  list.addSubnet(range.network, range.prefix, range.family);
+  return list.check(FIRST_MAPPED_ADDRESS, "ipv6");
 }
 
 /**
@@ -150,11 +190,14 @@ function mappedIPv4(groups: readonly number[]): string | undefined {
   return bytes.join(".");
 }
 
-/** A prefix length from 1 to the family's bits, in plain decimal. */
-function parsePrefix(text: string, bits: number): number | undefined {
+/** A prefix length from the family's widest allowed to its bits, in plain decimal. */
+function parsePrefix(
+  text: string,
+  limits: { readonly bits: number; readonly widest: number },
+): number | undefined {
   if (!DECIMAL_DIGITS.test(text)) {
     return undefined;
   }
   const prefix = Number(text);
-  return prefix >= 1 && prefix <= bits ? prefix : undefined;
+  return prefix >= limits.widest && prefix <= limits.bits ? prefix : undefined;
 }

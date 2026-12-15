@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { NO_ENTRIES_MESSAGE } from "./env-fields.js";
-import { parseIpAddress, parseTrustedProxies, parseTrustedProxyRange } from "./trusted-proxies.js";
+import {
+  parseIpAddress,
+  parseTrustedProxies,
+  parseTrustedProxyRange,
+  WIDEST_IPV4_PROXY_PREFIX,
+  WIDEST_IPV6_PROXY_PREFIX,
+} from "./trusted-proxies.js";
 
 /** The setting's schema, as the environment schema declares it. */
 const SETTING = z
@@ -55,8 +61,27 @@ describe("parseTrustedProxyRange", () => {
     ["a zone index", "fe80::1%eth0"],
     ["IPv4 written inside IPv6", "::ffff:192.0.2.10"],
     ["an empty address", "/24"],
+    ["an IPv4 range wider than /8", "10.0.0.0/7"],
+    ["the first of two IPv4 /1 ranges that together trust every client", "0.0.0.0/1"],
+    ["the second of them", "128.0.0.0/1"],
+    ["an IPv6 range wider than /16", "2001::/15"],
+    ["the first of two IPv6 /1 ranges that together trust every client", "::/1"],
+    ["the second of them", "8000::/1"],
+    ["an IPv6 range that holds every IPv4-mapped address", "::/16"],
+    ["the widest IPv6 range holding the mapped block alone", "::/80"],
+    ["a range just below the mapped block", "0:0:0:0:0:fffe::/79"],
+    ["the mapped block itself", "::ffff:0:0/96"],
   ])("refuses %s", (_label, entry) => {
     expect(parseTrustedProxyRange(entry)).toBeUndefined();
+  });
+
+  it.each([
+    [`10.0.0.0/${WIDEST_IPV4_PROXY_PREFIX}`, WIDEST_IPV4_PROXY_PREFIX],
+    [`2001::/${WIDEST_IPV6_PROXY_PREFIX}`, WIDEST_IPV6_PROXY_PREFIX],
+    ["::/81", 81],
+    ["64:ff9b::/96", 96],
+  ])("accepts %s, as wide as allowed or beside the mapped block", (entry, prefix) => {
+    expect(parseTrustedProxyRange(entry)?.prefix).toBe(prefix);
   });
 
   it("keeps the address as written, host bits and all", () => {

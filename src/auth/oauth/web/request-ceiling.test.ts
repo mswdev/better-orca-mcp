@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  ClientSourceResolver,
+  RequestSourceContext,
+} from "../../../transport/http/client-source.js";
+import {
   CEILING_WINDOW_MS,
+  ceilingForCurrentSource,
   MAX_COUNTED_SOURCES,
   RequestCeiling,
   SourceCeiling,
@@ -35,6 +40,23 @@ describe("RequestCeiling", () => {
 
   it("uses the real clock by default", () => {
     expect(new RequestCeiling(1).tryTake()).toBe(true);
+  });
+
+  it("tells whether it has room without counting, until the window ends", () => {
+    let now = 0;
+    const ceiling = new RequestCeiling(LIMIT, () => now);
+    ceiling.tryTake();
+    ceiling.tryTake();
+
+    const withOneLeft = [ceiling.hasRoom(), ceiling.hasRoom()];
+    ceiling.tryTake();
+    const full = ceiling.hasRoom();
+    now = CEILING_WINDOW_MS;
+    const afterEnd = ceiling.hasRoom();
+
+    expect(withOneLeft).toEqual([true, true]);
+    expect(full).toBe(false);
+    expect(afterEnd).toBe(true);
   });
 });
 
@@ -129,7 +151,78 @@ describe("SourceCeiling", () => {
     });
   });
 
+  describe("taken apart", () => {
+    it("counts a source's slot alone, which stays spent", () => {
+      const ceiling = new SourceCeiling(LIMITS, () => 0);
+
+      const taken = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
+      const combined = ceiling.tryTake("a");
+
+      expect(taken).toEqual([undefined, undefined, "source"]);
+      expect(combined).toBe("source");
+    });
+
+    it("refuses a source's slot, counting nothing, while the server-wide window is full", () => {
+      let time = 0;
+      const ceiling = new SourceCeiling(LIMITS, () => time);
+      [1, 2, 3].map(() => ceiling.tryTakeServer());
+
+      const whileFull = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
+      time += CEILING_WINDOW_MS;
+      const afterwards = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
+
+      expect(whileFull).toEqual(["server", "server", "server"]);
+      expect(afterwards).toEqual([undefined, undefined, "source"]);
+    });
+
+    it("takes nothing server-wide for a source's slot", () => {
+      const ceiling = new SourceCeiling(LIMITS, () => 0);
+      ceiling.tryTakeSource("a");
+      ceiling.tryTakeSource("b");
+
+      const serverWide = [1, 2, 3, 4].map(() => ceiling.tryTakeServer());
+
+      expect(serverWide).toEqual([true, true, true, false]);
+    });
+
+    it("shares the server-wide window with whole takes", () => {
+      const ceiling = new SourceCeiling(LIMITS, () => 0);
+      ceiling.tryTakeServer();
+      ceiling.tryTakeServer();
+      ceiling.tryTakeServer();
+
+      expect(ceiling.tryTake("a")).toBe("server");
+    });
+  });
+
   it("uses the real clock by default", () => {
     expect(new SourceCeiling(LIMITS).tryTake("a")).toBeUndefined();
+  });
+});
+
+describe("ceilingForCurrentSource", () => {
+  const LIMITS = { perSource: 2, perServer: 10 };
+
+  it("counts each take against the source the context gives", () => {
+    let source = "a";
+    const ceiling = ceilingForCurrentSource(new SourceCeiling(LIMITS, () => 0), () => source);
+
+    const fromA = [1, 2, 3].map(() => ceiling.tryTake());
+    source = "b";
+    const fromB = ceiling.tryTake();
+
+    expect(fromA).toEqual([true, true, false]);
+    expect(fromB).toBe(true);
+  });
+
+  it("counts takes outside any request under one shared key, so they are never unlimited", () => {
+    const context = new RequestSourceContext(new ClientSourceResolver());
+    const ceiling = ceilingForCurrentSource(new SourceCeiling(LIMITS, () => 0), () =>
+      context.sourceOfCurrentRequest(),
+    );
+
+    const taken = [1, 2, 3].map(() => ceiling.tryTake());
+
+    expect(taken).toEqual([true, true, false]);
   });
 });

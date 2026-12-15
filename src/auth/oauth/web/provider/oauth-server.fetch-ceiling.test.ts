@@ -31,7 +31,7 @@ const MILLISECONDS_PER_SECOND = 1000;
 const ONE_MINUTE_MS = 60 * MILLISECONDS_PER_SECOND;
 /** How long the library keeps a fetched document. */
 const DOCUMENT_CACHE_MS = MIN_DOCUMENT_CACHE_SECONDS * MILLISECONDS_PER_SECOND;
-/** Distinct addresses the flood's authorizations come from, so no one address's ceiling holds. */
+/** Distinct addresses a flood's requests come from, so no one address's ceiling holds. */
 const FLOOD_ADDRESSES = 256;
 const servers: OAuthTestServer[] = [];
 let floodAddress = 0;
@@ -123,16 +123,24 @@ const authorize: ClientRequest = (origin, clientId) =>
   });
 
 const exchangeCode: ClientRequest = (origin, clientId) =>
-  postForm(`${origin}${OAUTH_PATHS.token}`, {
-    grant_type: "authorization_code",
-    code: "fake-code",
-    redirect_uri: LOCAL_REDIRECT_URI,
-    code_verifier: pkcePair().verifier,
-    client_id: clientId,
-  });
+  postForm(
+    `${origin}${OAUTH_PATHS.token}`,
+    {
+      grant_type: "authorization_code",
+      code: "fake-code",
+      redirect_uri: LOCAL_REDIRECT_URI,
+      code_verifier: pkcePair().verifier,
+      client_id: clientId,
+    },
+    { "x-forwarded-for": nextFloodAddress() },
+  );
 
 const revoke: ClientRequest = (origin, clientId) =>
-  postForm(`${origin}${OAUTH_PATHS.revocation}`, { token: "fake-token", client_id: clientId });
+  postForm(
+    `${origin}${OAUTH_PATHS.revocation}`,
+    { token: "fake-token", client_id: clientId },
+    { "x-forwarded-for": nextFloodAddress() },
+  );
 
 const PATHS: readonly [string, ClientRequest][] = [
   ["authorization", authorize],

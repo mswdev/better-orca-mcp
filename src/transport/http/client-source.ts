@@ -1,10 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
-import { BlockList, SocketAddress } from "node:net";
+import { BlockList, isIP } from "node:net";
 import {
   type ParsedAddress,
   parseIpAddress,
   type TrustedProxyRange,
 } from "../../config/trusted-proxies.js";
+import type { HttpRoute, HttpRouteHandler } from "../routes.js";
 
 /**
  * Which source a request came from, as the sign-in limits count it. The source is the
@@ -24,12 +26,23 @@ import {
 /** The key of a request whose peer address is unknown (its socket has already closed). */
 export const UNKNOWN_SOURCE = "unknown";
 
+/**
+ * The source of work that no request is being handled for. It is one shared key, so such work is
+ * counted under a source's ceiling like any other, never left uncounted.
+ */
+export const NO_REQUEST_SOURCE = UNKNOWN_SOURCE;
+
 /** The header each proxy appends the address it received the request from to. */
 const FORWARDED_FOR_HEADER = "x-forwarded-for";
 const LIST_SEPARATOR = ",";
 const IPV6_NETWORK_GROUPS = 4;
 const HEX = 16;
 const IPV6_NETWORK_SUFFIX = "::/64";
+/** `a.b.c.d:port`, an IPv4 address with a port: digits and dots, one colon, a decimal port. */
+const IPV4_WITH_PORT = /^([\d.]+):(\d{1,5})$/;
+/** `[v6]:port`, an IPv6 address in brackets with a port. */
+const IPV6_WITH_PORT = /^\[([^\]]+)\]:(\d{1,5})$/;
+const MAX_PORT = 65_535;
 
 /** Decides the source of a request; one per server, built from `MCP_HTTP_TRUSTED_PROXIES`. */
 export class ClientSourceResolver {
@@ -94,19 +107,70 @@ function forwardedFor(request: IncomingMessage): string {
 }
 
 /**
- * One `X-Forwarded-For` entry: an address, or an address with a port as some proxies write it
- * (`192.0.2.1:4711`, `[2001:db8::1]:4711`).
+ * The source of the request being handled, for code that runs on its behalf but is not handed the
+ * request: the OAuth library's client metadata document fetches, which may start at any route
+ * that looks a client up.
+ */
+export class RequestSourceContext {
+  private readonly current = new AsyncLocalStorage<string>();
+
+  /**
+   * @param resolver - Decides each request's source.
+   */
+  constructor(private readonly resolver: ClientSourceResolver) {}
+
+  /**
+   * Wraps routes so that everything their handlers run knows the request's source. The source is
+   * read before the handler runs, so before anything removes the forwarding headers.
+   *
+   * @param routes - The routes.
+   * @returns The same routes with wrapped handlers.
+   */
+  wrapRoutes(routes: readonly HttpRoute[]): HttpRoute[] {
+    return routes.map((route) => ({ ...route, handler: this.wrap(route.handler) }));
+  }
+
+  /**
+   * The source of the request being handled.
+   *
+   * @returns Its key, or {@link NO_REQUEST_SOURCE} outside any wrapped handler.
+   */
+  sourceOfCurrentRequest(): string {
+    return this.current.getStore() ?? NO_REQUEST_SOURCE;
+  }
+
+  /** One handler, run with its request's source. */
+  private wrap(handler: HttpRouteHandler): HttpRouteHandler {
+    return (request, response) =>
+      this.current.run(this.resolver.sourceOf(request), () => handler(request, response));
+  }
+}
+
+/**
+ * One `X-Forwarded-For` entry, in a form a proxy writes: a plain IPv4 or IPv6 address,
+ * `a.b.c.d:port` or `[v6]:port`, with the address part one that Node's own `isIP` accepts. Any
+ * other spelling is refused, so that `127.1`, `0x7f.0.0.1`, `2130706433`, `01.2.3.4` or
+ * `user@192.0.2.1` cannot stand for a trusted proxy's address.
  *
  * @param hop - The trimmed entry.
- * @returns The address, or `undefined` when the entry is empty or not an address.
+ * @returns The address, or `undefined` when the entry is empty or not in one of those forms.
+ * @example
+ * parseForwardedHop("[2001:db8::1]:4711"); // the IPv6 address 2001:db8::1
+ * parseForwardedHop("127.1"); // undefined
  */
 export function parseForwardedHop(hop: string): ParsedAddress | undefined {
-  const plain = parseIpAddress(hop);
-  if (plain !== undefined || hop.length === 0) {
-    return plain;
+  const address = addressPartOf(hop);
+  return address !== undefined && isIP(address) !== 0 ? parseIpAddress(address) : undefined;
+}
+
+/** The address part of an entry with a port, or the whole entry; `undefined` for a bad port. */
+function addressPartOf(hop: string): string | undefined {
+  const withPort = IPV4_WITH_PORT.exec(hop) ?? IPV6_WITH_PORT.exec(hop);
+  if (withPort === null) {
+    return hop;
   }
-  const withPort = SocketAddress.parse(hop);
-  return withPort === undefined ? undefined : parseIpAddress(withPort.address);
+  const [, address, port] = withPort;
+  return Number(port) <= MAX_PORT ? address : undefined;
 }
 
 /**

@@ -223,7 +223,7 @@ describe("the ceiling on new authorizations", () => {
   const STRANGER = "203.0.113.7";
   const OPERATOR = "192.0.2.20";
 
-  it("refuses one address past its own ceiling for the rest of the minute; others still start", async () => {
+  it("refuses one address past its own ceiling until its window ends; others still start", async () => {
     let time = Date.now();
     const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
 
@@ -243,7 +243,7 @@ describe("the ceiling on new authorizations", () => {
     expect(afterWindow.page?.status).toBe(200);
   });
 
-  it("refuses everyone past the server-wide ceiling for the rest of the minute", async () => {
+  it("refuses everyone past the server-wide ceiling until its window ends", async () => {
     let time = Date.now();
     const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
 
@@ -388,6 +388,41 @@ describe("the handler", () => {
     await failingHandler()(request, response.asServerResponse());
 
     expect(response.statusCode).toBe(400);
+  });
+
+  it("refuses on this server a known client whose lookup outlasted the last server-wide slot", async () => {
+    let finishLookups = () => {};
+    const lookupsWait = new Promise<void>((resolve) => {
+      finishLookups = resolve;
+    });
+    const provider = {
+      Client: { find: async () => lookupsWait.then(() => ({ scope: undefined })) },
+    } as unknown as Provider;
+    const ceiling = new SourceCeiling({ perSource: 1, perServer: 1 }, Date.now);
+    const handler = createAuthorizationHandler({
+      provider,
+      forward: async () => undefined,
+      redirects: new RedirectAllowList(),
+      ceiling,
+      sourceOf: (request) => String(request.headers["x-forwarded-for"]),
+      serverTier: "full",
+      origin: new URL("http://127.0.0.1:1"),
+    });
+    const target = "/oauth/authorize?client_id=known&redirect_uri=http://localhost/callback";
+    const responses = [new FakeResponse(), new FakeResponse()];
+
+    const both = responses.map((response, index) =>
+      handler(
+        fakeRequest(target, { "x-forwarded-for": `192.0.2.${index + 1}` }),
+        response.asServerResponse(),
+      ),
+    );
+    finishLookups();
+    await Promise.all(both);
+
+    expect(responses[0]?.statusCode).not.toBe(429);
+    expect(responses[1]?.statusCode).toBe(429);
+    expect(responses[1]?.body).toContain("started on this server");
   });
 
   it("refuses a resume step without a target", async () => {

@@ -191,6 +191,16 @@ describe("startHttpTransport: limits on what a client holds open", () => {
     expect(result.closedAfterMs).toBeLessThan(SHORT_LIMITS.headersTimeoutMs + CLOSE_SLACK_MS);
   });
 
+  it("closes a connection that sends nothing within the header limit", async () => {
+    const { port } = await start(SHORT_LIMITS);
+
+    const result = await exchange(port);
+
+    expect(result.data).toMatch(/^HTTP\/1\.1 408 /);
+    expect(result.closedAfterMs).toBeGreaterThanOrEqual(SHORT_LIMITS.headersTimeoutMs);
+    expect(result.closedAfterMs).toBeLessThan(SHORT_LIMITS.headersTimeoutMs + CLOSE_SLACK_MS);
+  });
+
   it("closes an OAuth form post whose body never ends within the request limit", async () => {
     const { port } = await start(SHORT_LIMITS);
 

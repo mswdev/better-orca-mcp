@@ -3,11 +3,13 @@
  * (each stores a pending interaction) and client registrations. The stores of those records are
  * bounded and evict their oldest record when full, so an unbounded flood could evict the
  * operator's own sign-in while it is in progress. Under the server-wide ceiling a flood cannot
- * fill either store within a sign-in's lifetime; it only refuses new requests while it lasts.
- * New authorizations also have a ceiling per source, below the server-wide one, so that one
- * source cannot fill the server-wide ceiling alone. A third ceiling bounds the client metadata
- * documents this server fetches.
+ * fill either store within a sign-in's lifetime; it refuses new requests for as long as it is
+ * kept up, a window at a time. A third ceiling bounds the client metadata documents this server
+ * fetches. Each of the three also has a ceiling per source, below the server-wide one, so that
+ * one source cannot fill the server-wide ceiling alone.
  */
+
+import type { FetchCeiling } from "./document-fetches.js";
 
 /**
  * New authorizations allowed per window, for every source together. With the interaction
@@ -18,15 +20,18 @@ export const MAX_NEW_AUTHORIZATIONS_PER_MINUTE = 30;
 
 /**
  * New authorizations allowed per window from one source. A person opens one sign-in at a time;
- * this leaves room for a few retries, and it takes at least ten sources to fill the server-wide
- * ceiling.
+ * this leaves room for a few retries, and it takes at least ten sources, each naming a client the
+ * server knows, to fill the server-wide ceiling.
  */
 export const MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE = 3;
 
 /**
- * Sources whose windows are counted at once. A source is added only when a request passes both
- * ceilings, so at most {@link MAX_NEW_AUTHORIZATIONS_PER_MINUTE} are added per window and this
- * bound is not reached in use; past it, every source not counted already shares one window.
+ * Sources whose windows are counted at once, in each ceiling. A source is added by the first
+ * request it is counted for: for new authorizations, any request whose redirect URI is allowed,
+ * before its client is known. So a stranger with this many addresses, sending one request a
+ * minute from each, can fill the table; past it, every source not counted already shares one
+ * window, which a few more requests fill. That costs far more addresses than filling the
+ * server-wide ceiling with a client the server knows.
  */
 export const MAX_COUNTED_SOURCES = 1024;
 
@@ -37,12 +42,25 @@ export const SHARED_SOURCE_KEY = "*";
 export const MAX_NEW_REGISTRATIONS_PER_MINUTE = 8;
 
 /**
+ * New client registrations allowed per window from one source. A client registers once before
+ * its first sign-in; it takes at least three sources to fill the server-wide ceiling.
+ */
+export const MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE = 3;
+
+/**
  * Client metadata documents fetched per window, for every client together. A document is fetched
  * when a request names a client whose document is not cached: on authorization, but also on the
  * token and revocation endpoints, which have no ceiling of their own. Counting fetches, not
  * requests, leaves clients whose documents are cached untouched by a flood.
  */
 export const MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE = 10;
+
+/**
+ * Client metadata documents fetched per window on behalf of one source. Without it, one source
+ * naming a new document address at the token endpoint ten times a minute kept every client whose
+ * document is not cached from signing in; it now takes at least four sources.
+ */
+export const MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE = 3;
 
 /** The length of one window. */
 export const CEILING_WINDOW_MS = 60_000;
@@ -82,6 +100,15 @@ export class RequestCeiling {
     this.taken += 1;
     return true;
   }
+
+  /**
+   * Tells whether a request would be counted now, without counting it.
+   *
+   * @returns True when the window has room or has ended.
+   */
+  hasRoom(): boolean {
+    return this.now() - this.windowStart >= CEILING_WINDOW_MS || this.taken < this.limit;
+  }
 }
 
 /** One source's window: when it started and how many requests it let through. */
@@ -96,9 +123,10 @@ export type CeilingRefusal = "source" | "server";
 /**
  * A ceiling per source under a server-wide {@link RequestCeiling}. A request refused by its
  * source's ceiling takes nothing from the server-wide one, so one source cannot use up what
- * every other source shares. The table of sources is bounded by {@link MAX_COUNTED_SOURCES}:
- * when it is full of windows that have not ended, a new source is counted in one shared window,
- * which only refuses sooner, never later.
+ * every other source shares. The two can also be taken apart, at different steps of one request
+ * ({@link SourceCeiling.tryTakeSource}, {@link SourceCeiling.tryTakeServer}). The table of
+ * sources is bounded by {@link MAX_COUNTED_SOURCES}: when it is full of windows that have not
+ * ended, a new source is counted in one shared window, which only refuses sooner, never later.
  */
 export class SourceCeiling {
   private readonly windows = new Map<string, SourceWindow>();
@@ -131,9 +159,49 @@ export class SourceCeiling {
     if (!this.server.tryTake()) {
       return "server";
     }
+    this.count(key, window);
+    return undefined;
+  }
+
+  /**
+   * Counts one request against its source's ceiling only, for a request that takes the
+   * server-wide slot at a later step ({@link SourceCeiling.tryTakeServer}). A request is refused,
+   * with nothing counted, when the server-wide window is already full, so that retrying while
+   * someone else holds the server-wide ceiling does not use up the source's own. The slot it does
+   * take stays spent whatever the request does next.
+   *
+   * @param source - The source's key (`ClientSourceResolver.sourceOf`).
+   * @returns `undefined` when the source's slot was taken; otherwise which ceiling refused it.
+   */
+  tryTakeSource(source: string): CeilingRefusal | undefined {
+    if (!this.server.hasRoom()) {
+      return "server";
+    }
+    const now = this.now();
+    const key = this.keyFor(source, now);
+    const window = this.currentWindow(key, now);
+    if (window.taken >= this.limits.perSource) {
+      return "source";
+    }
+    this.count(key, window);
+    return undefined;
+  }
+
+  /**
+   * Counts one request against the server-wide ceiling only, for a request whose source's slot
+   * was taken at an earlier step ({@link SourceCeiling.tryTakeSource}). It can be full here only
+   * when other requests filled it while this one looked its client up.
+   *
+   * @returns True when the server-wide window had room; false when it is full.
+   */
+  tryTakeServer(): boolean {
+    return this.server.tryTake();
+  }
+
+  /** Records one request in a source's window. */
+  private count(key: string, window: SourceWindow): void {
     window.taken += 1;
     this.windows.set(key, window);
-    return undefined;
   }
 
   /** The source's own key, or the shared one when the table is full of live windows. */
@@ -156,4 +224,21 @@ export class SourceCeiling {
       ? { start: now, taken: 0 }
       : window;
   }
+}
+
+/**
+ * A {@link SourceCeiling} for code that is not handed its request, such as the OAuth library's
+ * document fetches: each take is counted against the source the caller's context gives, which
+ * is one shared key when no request is being handled, never no key at all.
+ *
+ * @param ceiling - The ceiling, per source and server-wide.
+ * @param currentSource - The source of the request being handled
+ *   (`RequestSourceContext.sourceOfCurrentRequest`).
+ * @returns The ceiling, taken as a whole for the current source.
+ */
+export function ceilingForCurrentSource(
+  ceiling: SourceCeiling,
+  currentSource: () => string,
+): FetchCeiling {
+  return { tryTake: () => ceiling.tryTake(currentSource()) === undefined };
 }

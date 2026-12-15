@@ -180,6 +180,9 @@ describe("loadEnv field parsing", () => {
     ["ORCA_MCP_DATA_DIR", "relative/data"],
     ["ORCA_CLI_PATH", "orca"],
     ["MCP_OAUTH_REDIRECT_URIS", "https://client.example.com/callback,not a url"],
+    ["MCP_HTTP_TRUSTED_PROXIES", "0.0.0.0/1,128.0.0.0/1"],
+    ["MCP_HTTP_TRUSTED_PROXIES", "::/1,8000::/1"],
+    ["MCP_HTTP_TRUSTED_PROXIES", "::/16"],
   ])("rejects %s=%s", (variable, value) => {
     expect(() => load({ [variable]: value })).toThrow(new RegExp(variable));
   });

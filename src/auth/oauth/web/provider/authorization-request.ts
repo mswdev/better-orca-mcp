@@ -14,13 +14,18 @@ import { messagePage } from "./interaction-page.js";
  *
  * 1. its redirect URI is on the operator's allow-list (the library checks it only against the
  *    client's own list);
- * 2. the ceilings on new authorizations, for the request's source and server-wide, have room, so
- *    a flood cannot evict a sign-in in progress or make the server fetch metadata documents
- *    without end, and one source cannot use up the server-wide ceiling alone;
+ * 2. its source's ceiling on new authorizations has room, and the server-wide one is not already
+ *    full (a request refused then spends nothing, so retrying while someone holds the
+ *    server-wide ceiling does not use up the source's own). The source's slot pays for the client
+ *    lookup, which may fetch a metadata document, and stays spent whatever follows;
  * 3. the client is known: a registered client, or a metadata document from an allowed host;
  * 4. it asks for at least one tier the operator could give it. A client that asks for none (or
  *    only `offline_access`) is given every tier it may have, so that the page always offers a
- *    choice and the token always names a tier.
+ *    choice and the token always names a tier;
+ * 5. the server-wide ceiling on new authorizations has room, so that a flood cannot evict a
+ *    sign-in in progress. Only a request that has passed every other check takes a slot here, so
+ *    a stranger who names no client the server knows cannot hold the server-wide ceiling: they
+ *    use up only their own sources' windows.
  *
  * The resume step, where the browser returns after the page, is passed on only for a sign-in the
  * page has decided.
@@ -28,6 +33,14 @@ import { messagePage } from "./interaction-page.js";
 
 const HTTP_BAD_REQUEST = 400;
 const HTTP_TOO_MANY_REQUESTS = 429;
+
+/** Why a sign-in is refused by a ceiling: the source's own, or the server-wide one. */
+const CEILING_MESSAGES = {
+  source:
+    "Too many sign-ins were started from your address in the last minute. Start again from your client in a minute. If this keeps happening, others at your address, or behind the same proxy, are starting sign-ins too.",
+  server:
+    "Too many sign-ins were started on this server in the last minute. Start again from your client in a minute. If this keeps happening, someone is starting sign-ins faster than this server allows, and new sign-ins stay refused for as long as they keep it up; clients already signed in keep working.",
+} as const;
 
 /** What the checks need. */
 export interface AuthorizationCheckOptions {
@@ -37,7 +50,7 @@ export interface AuthorizationCheckOptions {
   readonly forward: HttpRouteHandler;
   /** The operator's redirect allow-list. */
   readonly redirects: RedirectAllowList;
-  /** The ceilings on new authorizations, per source and server-wide. */
+  /** The ceilings on new authorizations, per source and server-wide, taken at separate steps. */
   readonly ceiling: SourceCeiling;
   /** The source a request came from (`ClientSourceResolver.sourceOf`). */
   readonly sourceOf: (request: IncomingMessage) => string;
@@ -56,8 +69,11 @@ interface AuthorizationRequest {
   readonly source: string;
 }
 
+/** A refusal page. */
+type Refusal = { readonly refusal: HtmlPage };
+
 /** A refusal page, or the query to hand on. */
-type Decision = { readonly refusal: HtmlPage } | { readonly query: URLSearchParams };
+type Decision = Refusal | { readonly query: URLSearchParams };
 
 /**
  * Builds the handler of `GET /oauth/authorize`.
@@ -118,7 +134,22 @@ async function decide(
   if (entryRefusal !== undefined) {
     return entryRefusal;
   }
-  const offerable = await offerableTierScopes(query.get("client_id"), options);
+  const client = await checkClient(query.get("client_id"), options);
+  if ("refusal" in client) {
+    return client;
+  }
+  if (!options.ceiling.tryTakeServer()) {
+    return refuse(HTTP_TOO_MANY_REQUESTS, "Too many sign-ins", CEILING_MESSAGES.server);
+  }
+  return { query: withTierRequested(query, client.offerable) };
+}
+
+/** The tier scopes to offer the client, or a refusal when it is unknown or may have no tier. */
+async function checkClient(
+  clientId: string | null,
+  options: AuthorizationCheckOptions,
+): Promise<Refusal | { readonly offerable: string[] }> {
+  const offerable = await offerableTierScopes(clientId, options);
   if (offerable === undefined) {
     return refuse(
       HTTP_BAD_REQUEST,
@@ -133,12 +164,12 @@ async function decide(
       "This client may not be given any tier on this server.",
     );
   }
-  return { query: withTierRequested(query, offerable) };
+  return { offerable };
 }
 
 /**
- * The checks that need no lookup: the redirect URI, then the ceilings, which are taken only by a
- * request whose redirect URI is allowed. `undefined` to go on.
+ * The checks before the lookup: the redirect URI, then the source's ceiling, which is taken only
+ * by a request whose redirect URI is allowed. `undefined` to go on.
  */
 function checkEntry(
   { redirectUri, source }: { readonly redirectUri: string | null; readonly source: string },
@@ -151,14 +182,9 @@ function checkEntry(
       "This client asked to return to an address that this server does not allow.",
     );
   }
-  const refusal = options.ceiling.tryTake(source);
+  const refusal = options.ceiling.tryTakeSource(source);
   if (refusal !== undefined) {
-    const where = refusal === "source" ? "from your address" : "on this server";
-    return refuse(
-      HTTP_TOO_MANY_REQUESTS,
-      "Too many sign-ins",
-      `Too many sign-ins were started ${where} in the last minute. Wait a minute and start again from your client.`,
-    );
+    return refuse(HTTP_TOO_MANY_REQUESTS, "Too many sign-ins", CEILING_MESSAGES[refusal]);
   }
   return undefined;
 }
@@ -211,6 +237,6 @@ function withTierRequested(query: URLSearchParams, offerable: readonly string[])
 }
 
 /** A refusal page. */
-function refuse(status: number, title: string, message: string): Decision {
+function refuse(status: number, title: string, message: string): Refusal {
   return { refusal: messagePage(status, title, message) };
 }

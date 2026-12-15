@@ -1,9 +1,9 @@
 import type { Configuration } from "oidc-provider";
 
 /**
- * How the OAuth library fetches client metadata documents: under a ceiling for the whole server,
- * with the last good answer for each document kept so that a client already known keeps working
- * while the ceiling is full.
+ * How the OAuth library fetches client metadata documents: under a ceiling, per source and for
+ * the whole server, with the last good answer for each document kept so that a client already
+ * known keeps working while the ceiling is full.
  */
 
 const BYTES_PER_KIBIBYTE = 1024;
@@ -28,7 +28,7 @@ export const MAX_REMEMBERED_DOCUMENT_AGE_MS = HOURS_PER_DAY * MILLISECONDS_PER_H
 /** The function the library fetches client metadata documents with. */
 export type DocumentFetch = NonNullable<Configuration["fetch"]>;
 
-/** A ceiling the fetches take from (`RequestCeiling`). */
+/** A ceiling the fetches take from (`ceilingForCurrentSource`). */
 export interface FetchCeiling {
   /** Takes one slot; false when the window is full. */
   tryTake(): boolean;

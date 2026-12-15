@@ -27,6 +27,7 @@ import {
 import {
   FAKE_BEARER_TOKEN,
   FAKE_OPERATOR_PASSWORD,
+  LOOPBACK_PROXY,
   type OAuthTestServer,
   type OAuthTestServerOptions,
   startOAuthTestServer,
@@ -39,7 +40,11 @@ import {
 import { openTemporaryOAuthStore } from "../../../../test-support/oauth-storage.js";
 import { loadOrCreateOAuthKeys } from "../../oauth-keys.js";
 import { MODEL_STORAGE_RULES } from "../../storage-limits.js";
-import { MAX_NEW_REGISTRATIONS_PER_MINUTE } from "../request-ceiling.js";
+import {
+  CEILING_WINDOW_MS,
+  MAX_NEW_REGISTRATIONS_PER_MINUTE,
+  MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE,
+} from "../request-ceiling.js";
 import { createOAuthServer, reportLibraryEvents } from "./oauth-server.js";
 import { GRANT_TTL_SECONDS } from "./provider-configuration.js";
 
@@ -552,25 +557,62 @@ describe("the hosted callback", () => {
 });
 
 describe("registration", () => {
-  it("is refused past its own ceiling for the rest of the minute", async () => {
-    const time = Date.now();
-    const server = await start({ dynamicRegistration: true, now: () => time });
+  /** Registers a client from an address a trusted proxy forwards; returns the response. */
+  function registerFrom(server: OAuthTestServer, address: string): Promise<Response> {
+    return fetch(`${server.origin}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": address },
+      body: JSON.stringify({
+        redirect_uris: [LOCAL_REDIRECT_URI],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+  }
+
+  it("is refused past its server-wide ceiling until the window ends, from any address", async () => {
+    let time = Date.now();
+    const server = await start({
+      dynamicRegistration: true,
+      now: () => time,
+      trustedProxies: LOOPBACK_PROXY,
+    });
     const statuses: number[] = [];
 
     for (let count = 0; count <= MAX_NEW_REGISTRATIONS_PER_MINUTE; count += 1) {
-      const response = await fetch(`${server.origin}/oauth/register`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          redirect_uris: [LOCAL_REDIRECT_URI],
-          token_endpoint_auth_method: "none",
-        }),
-      });
-      statuses.push(response.status);
+      statuses.push((await registerFrom(server, `198.51.100.${count}`)).status);
     }
+    const refused = await registerFrom(server, "192.0.2.20");
+    time += CEILING_WINDOW_MS;
+    const afterWindow = await registerFrom(server, "192.0.2.20");
 
     expect(statuses.slice(0, -1).every((status) => status === 201)).toBe(true);
     expect(statuses.at(-1)).toBe(429);
+    expect(((await refused.json()) as { error_description: string }).error_description).toContain(
+      "on this server",
+    );
+    expect(afterWindow.status).toBe(201);
+  });
+
+  it("is refused past one address's own ceiling, taking nothing from the others", async () => {
+    const time = Date.now();
+    const server = await start({
+      dynamicRegistration: true,
+      now: () => time,
+      trustedProxies: LOOPBACK_PROXY,
+    });
+    const statuses: number[] = [];
+
+    for (let count = 0; count <= MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE; count += 1) {
+      statuses.push((await registerFrom(server, "203.0.113.7")).status);
+    }
+    const refused = await registerFrom(server, "203.0.113.7");
+    const other = await registerFrom(server, "192.0.2.20");
+
+    expect(statuses.at(-1)).toBe(429);
+    expect(((await refused.json()) as { error_description: string }).error_description).toContain(
+      "from your address",
+    );
+    expect(other.status).toBe(201);
   });
 });
 

@@ -1,9 +1,13 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import type { TrustedProxyRange } from "../../config/trusted-proxies.js";
+import { FakeResponse, fakeRequest } from "../../test-support/oauth/fake-http.js";
+import type { HttpRoute } from "../routes.js";
 import {
   ClientSourceResolver,
+  NO_REQUEST_SOURCE,
   parseForwardedHop,
+  RequestSourceContext,
   sourceKey,
   UNKNOWN_SOURCE,
 } from "./client-source.js";
@@ -104,12 +108,92 @@ describe("ClientSourceResolver", () => {
 });
 
 describe("parseForwardedHop", () => {
-  it.each([["unknown"], [""], ["proxy.example.com:80"], ["[2001:db8::1"], ["192.0.2.1:port"]])(
-    "refuses %j",
+  it.each([
+    ["192.0.2.1", { family: "ipv4", address: "192.0.2.1" }],
+    ["2001:db8::1", { family: "ipv6", address: "2001:db8::1" }],
+    ["192.0.2.1:4711", { family: "ipv4", address: "192.0.2.1" }],
+    ["[2001:db8::1]:4711", { family: "ipv6", address: "2001:db8::1" }],
+    ["[::ffff:192.0.2.1]:80", { family: "ipv4", address: "192.0.2.1" }],
+    ["fe80::1%eth0", { family: "ipv6", address: "fe80::1" }],
+  ])("reads %j, a form a proxy writes", (hop, expected) => {
+    expect(parseForwardedHop(hop)).toMatchObject(expected);
+  });
+
+  it.each([
+    ["unknown"],
+    [""],
+    ["proxy.example.com:80"],
+    ["[2001:db8::1"],
+    ["192.0.2.1:port"],
+    ["192.0.2.1:99999"],
+    ["192.0.2.1:"],
+    ["[2001:db8::1]"],
+    ["[2001:db8::1]:"],
+    ["192.0.2.1%eth0"],
+  ])("refuses %j", (hop) => {
+    expect(parseForwardedHop(hop)).toBeUndefined();
+  });
+
+  it.each([
+    ["0x7f.1"],
+    ["127.1"],
+    ["2130706433"],
+    ["01.2.3.4"],
+    ["user@1.2.3.4"],
+    ["0xc0.0.2.1"],
+    ["0xc0.0.2.1:80"],
+    ["[127.1]:80"],
+  ])(
+    "refuses %j, an obsolete spelling of an IPv4 address that the URL parser would read",
     (hop) => {
       expect(parseForwardedHop(hop)).toBeUndefined();
     },
   );
+});
+
+describe("ClientSourceResolver with an obsolete spelling of a trusted proxy", () => {
+  it("stops at the last trusted address instead of reading the hop as the trusted proxy", () => {
+    const resolver = new ClientSourceResolver([PROXY, INNER_PROXIES]);
+    // 0xc6.51.100.4 is 198.51.100.4, a trusted inner proxy, to the URL parser only.
+    const chain = `${CLIENT}, 0xc6.51.100.4`;
+
+    expect(resolver.sourceOf(requestFrom(PROXY.network, chain))).toBe(PROXY.network);
+  });
+});
+
+describe("RequestSourceContext", () => {
+  const resolver = new ClientSourceResolver([PROXY]);
+
+  /** A route whose handler records the source it runs under, after an await. */
+  function recordingRoute(context: RequestSourceContext, seen: string[]): HttpRoute {
+    return {
+      method: "GET",
+      path: "/oauth/token",
+      handler: async () => {
+        await Promise.resolve();
+        seen.push(context.sourceOfCurrentRequest());
+      },
+    };
+  }
+
+  it("gives a wrapped handler, and all it awaits, its request's source", async () => {
+    const context = new RequestSourceContext(resolver);
+    const seen: string[] = [];
+    const [route] = context.wrapRoutes([recordingRoute(context, seen)]);
+    const request = fakeRequest("/oauth/token", { "x-forwarded-for": CLIENT });
+    request.socket = { remoteAddress: PROXY.network } as typeof request.socket;
+
+    await route?.handler(request, new FakeResponse().asServerResponse());
+
+    expect(seen).toEqual([CLIENT]);
+    expect(route?.path).toBe("/oauth/token");
+  });
+
+  it("gives work outside any request one shared key, never none", () => {
+    const context = new RequestSourceContext(resolver);
+
+    expect(context.sourceOfCurrentRequest()).toBe(NO_REQUEST_SOURCE);
+  });
 });
 
 describe("sourceKey", () => {
