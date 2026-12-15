@@ -26,7 +26,14 @@ describe("linesOverBudget", () => {
     ["no lines", [], 0, undefined],
     ["three lines over two", ["a", "b", "c"], 2, WITHHELD],
     ["CRLF, one break", ["a\r\nb"], 2, undefined],
-    ["a lone carriage return, no break", ["a\rb"], 1, undefined],
+    ["a lone carriage return, a break", ["a\rb"], 1, WITHHELD],
+    ["a vertical tab, a break", ["a\vb"], 1, WITHHELD],
+    ["a form feed, a break", ["a\fb"], 1, WITHHELD],
+    ["a next line, a break", ["a\u0085b"], 1, WITHHELD],
+    ["a line separator, a break", ["a\u2028b"], 1, WITHHELD],
+    ["a paragraph separator, a break", ["a\u2029b"], 1, WITHHELD],
+    ["LF CR, two breaks", ["a\n\rb"], 2, WITHHELD],
+    ["a tab, no break", ["a\tb"], 1, undefined],
   ] as const)("counts %s", (_name, lines, rows, expected) => {
     expect(linesOverBudget(lines, rowsOnly(rows))).toBe(expected);
   });
@@ -96,12 +103,51 @@ describe("valueOverBudget", () => {
     expect(valueOverBudget({ items }, rowsOnly(2))).toBe(WITHHELD);
   });
 
+  it("never puts more items on its stack than the row budget, however the arrays nest", () => {
+    const pushes = { count: 0 };
+    const value = arraysEndingInArrays(NESTED_LEVELS, ITEMS_PER_LEVEL, pushes);
+
+    const marker = valueOverBudget(value, rowsOnly(NESTED_ROW_BUDGET));
+
+    expect(marker).toBe(WITHHELD);
+    expect(pushes.count).toBeLessThanOrEqual(NESTED_ROW_BUDGET);
+  });
+
   it("stops at the first string past the character budget", () => {
     const value = [unreadableObject(), "abcd"];
 
     expect(valueOverBudget(value, charactersOnly(3))).toBe(WITHHELD_TOO_LONG);
   });
 });
+
+/** Levels of the nested input, its items at each level, and a budget each level alone fits. */
+const NESTED_LEVELS = 10;
+const ITEMS_PER_LEVEL = 30;
+const NESTED_ROW_BUDGET = 100;
+
+/**
+ * Arrays that each end in the next: every level has `items` items, the last of them the next level.
+ * Every item a walk reads from an array counts once in `pushes`: a walk reads an item to push it.
+ */
+function arraysEndingInArrays(levels: number, items: number, pushes: { count: number }): unknown[] {
+  let value: unknown[] = [];
+  for (let level = 0; level < levels; level += 1) {
+    value = countingReads([...new Array<number>(items - 1).fill(0), value], pushes);
+  }
+  return value;
+}
+
+/** An array that counts each read of one of its items. */
+function countingReads(items: unknown[], reads: { count: number }): unknown[] {
+  return new Proxy(items, {
+    get(target, property, receiver) {
+      if (typeof property === "string" && /^\d+$/.test(property)) {
+        reads.count += 1;
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+}
 
 /** Lines followed by two that throw when read: a count that reads them has not stopped in time. */
 function unreadableAfter(readable: readonly string[]): string[] {

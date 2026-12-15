@@ -9,8 +9,8 @@
  * - it reports status in its own terminal (an idle or working title, and OSC 7501), which is the
  *   separate record Orca's mail delivery reads;
  * - it writes a Claude-style transcript, which `agent read` and session search read;
- * - it prints every byte typed into it as one base64 line, so a test reads the exact input
- *   through `terminal read`, and no screen heuristic of Orca's ever sees that text.
+ * - it prints every byte typed into it as one line of base64 in short groups, so a test reads the
+ *   exact input through `terminal read`, and no screen heuristic of Orca's ever sees that text.
  *
  * One directive prints text on the screen as it is: the redaction tests use it to put a fake
  * pairing link on a real Orca screen.
@@ -65,12 +65,22 @@ const DIRECTIVES = {
 /** Lines this stub prints start with this, so tests can tell them from anything else. */
 const OUTPUT_PREFIX = "[stub-agent]";
 /**
- * Goes in front of every record's text before it is encoded. `~` is not a character of a pairing
- * offer, so the record's base64 never reads as a piece of a pairing code to the shared redactor
- * (`src/redaction/encoded-pieces.ts`), which a test's own CLI reads run through. Kept equal to
- * `STUB_RECORD_GUARD` in `src/test-support/agents/stub-records.ts`.
+ * Goes in front of every record's text before it is encoded, so a record that starts with `~`
+ * reads back whole. Kept equal to `STUB_RECORD_GUARD` in `src/test-support/agents/stub-records.ts`.
  */
 const RECORD_GUARD = "~";
+/**
+ * A record's base64 is printed in groups of this many characters, joined by
+ * {@link RECORD_GROUP_SEPARATOR}. The shared redactor, which a test's own CLI reads run through,
+ * never judges a run of base64 shorter than 12 characters (`src/redaction/encoded-pieces.ts`), so
+ * a record can never read as a piece of a pairing code, whatever text it holds. Kept equal to the
+ * constants of the same names in `src/test-support/agents/stub-records.ts`.
+ */
+const RECORD_GROUP_LENGTH = 8;
+/** Joins a record's groups: a character no base64 run holds, which no redaction rule joins across. */
+const RECORD_GROUP_SEPARATOR = ".";
+/** One group of a record's base64. */
+const RECORD_GROUP = new RegExp(`.{1,${RECORD_GROUP_LENGTH}}`, "g");
 /** Orca's hook endpoint for Claude (`src/shared/agent-hook-listener/source-routing.ts`). */
 const HOOK_PATH = "/hook/claude";
 const HOOK_HOST = "127.0.0.1";
@@ -227,10 +237,11 @@ function showState(state: StubState): void {
   process.stdout.write(`${title}${programStatus}`);
 }
 
-/** Prints one record line: a label and the exact text, after the guard, as base64. */
+/** Prints one record line: a label and the exact text, after the guard, as grouped base64. */
 function printRecord(label: string, text: string): void {
   const encoded = Buffer.from(`${RECORD_GUARD}${text}`, "utf8").toString("base64");
-  process.stdout.write(`${OUTPUT_PREFIX} ${label} ${encoded}\r\n`);
+  const grouped = (encoded.match(RECORD_GROUP) ?? []).join(RECORD_GROUP_SEPARATOR);
+  process.stdout.write(`${OUTPUT_PREFIX} ${label} ${grouped}\r\n`);
 }
 
 /** Ends the current turn with a reply, the way Claude's Stop hook reports it. */

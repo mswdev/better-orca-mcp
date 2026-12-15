@@ -5,7 +5,8 @@ import { FAKE_REGISTERED_SECRETS } from "./random-text.js";
 /**
  * TEST SUPPORT ONLY: the largest inputs the server can hand the redactor, built as `JSON.parse`
  * would give them. Each cap on what reaches the redactor gets the shapes densest in rows it allows,
- * counting the bytes each row costs in JSON (a line feed in a string is the two bytes `\n`), and
+ * counting the bytes each row costs in JSON (a line feed in a string is the two bytes `\n`; each
+ * other row break the redactor splits at gets its own shape at its own cost), and
  * the shapes that fill it with exactly as many rows as the row budget allows, of the costliest
  * kinds. One row dense with removals is tried at the content level at the sizes an answer can
  * have, and the strict level gets its own shapes at its character budget. Every value is fake and
@@ -33,12 +34,13 @@ export type BoundsLevel = "content" | "strict";
 const BOTH_LEVELS: readonly BoundsLevel[] = ["content", "strict"];
 
 /**
- * The caps: this server's limit on a CLI call's output (`MAX_CLI_STDOUT_BYTES`), a native answer
- * staged in parts (`MAX_STAGED_REPLY_LENGTH`), and one frame of a stream.
+ * The caps: this server's limit on one answer, from the CLI or a runtime (`MAX_ANSWER_BYTES` and
+ * `MAX_STAGED_REPLY_LENGTH`, 16 MiB and 16 Mi characters), and one frame of a stream; and 64 MiB,
+ * four times past every cap, so the redactor's own bounds do not lean on the backends' caps.
  */
 export const INPUT_CAPS: readonly InputCap[] = [
-  { name: "64 MiB of CLI output", size: 64 * MEBI, canParseNestedArrays: false },
-  { name: "20 Mi characters of a native answer", size: 20 * MEBI, canParseNestedArrays: true },
+  { name: "64 MiB, past every cap", size: 64 * MEBI, canParseNestedArrays: false },
+  { name: "16 MiB of an answer", size: 16 * MEBI, canParseNestedArrays: true },
   { name: "an 8 MiB frame", size: 8 * MEBI, canParseNestedArrays: true },
 ];
 
@@ -69,6 +71,24 @@ function arrayOf(count: number, make: () => unknown): unknown[] {
 }
 
 /**
+ * The row breaks other than a line feed, each with the fewest bytes it costs in a JSON string:
+ * `\r` and `\f` have two-character escapes, a vertical tab must be escaped as `\u000b`, and the
+ * others may be sent raw in UTF-8 (two bytes for U+0085, three for U+2028 and U+2029). So 16 MiB
+ * of answer holds about 5.6 million line separators: the row budget is their only bound.
+ */
+const OTHER_ROW_BREAKS: ReadonlyArray<readonly [name: string, rowBreak: string, bytes: number]> = [
+  ["carriage returns", "\r", 2],
+  ["vertical tabs", "\v", 6],
+  ["form feeds", "\f", 2],
+  ["next-line characters", "\u0085", 2],
+  ["line separators", "\u2028", 3],
+  ["paragraph separators", "\u2029", 3],
+];
+
+/** Every row break the redactor splits at, `\r\n` as one. */
+const EVERY_ROW_BREAK = ["\n", "\r\n", ...OTHER_ROW_BREAKS.map(([, rowBreak]) => rowBreak)];
+
+/**
  * The shapes densest in rows that a cap allows, by the bytes one row costs in JSON. Most hold more
  * rows than the budget, so they are withheld after a count; rows of 11 or 12 characters in an
  * 8 MiB frame fit within it and are redacted.
@@ -79,6 +99,10 @@ function arrayOf(count: number, make: () => unknown): unknown[] {
 export function densestShapes(cap: InputCap): BoundsInput[] {
   const shapes: ReadonlyArray<readonly [string, () => unknown]> = [
     ["only line feeds", () => ({ note: "\n".repeat(fits(cap, 2)) })],
+    ...OTHER_ROW_BREAKS.map(
+      ([name, rowBreak, bytes]) =>
+        [`only ${name}`, () => ({ note: rowBreak.repeat(fits(cap, bytes)) })] as const,
+    ),
     ["rows of 'a'", () => ({ note: "a\n".repeat(fits(cap, 3)) })],
     ["CRLF rows", () => ({ note: "\r\n".repeat(fits(cap, 4)) })],
     ["rows of 11 characters", () => ({ note: "abcdefghijk\n".repeat(fits(cap, 13)) })],
@@ -87,9 +111,29 @@ export function densestShapes(cap: InputCap): BoundsInput[] {
     ["empty strings in an array", () => arrayOf(fits(cap, 3), () => "")],
     ["one-character strings in an array", () => arrayOf(fits(cap, 4), () => "a")],
     ["numbers in an array", () => new Array(fits(cap, 2)).fill(0)],
+    ["arrays of a million numbers, each ending in the next", () => arraysEndingInArrays(cap)],
     ...nestedArrayShapes(cap),
   ];
   return shapes.map(([name, build]) => atBothLevels(`${cap.name}: ${name}`, build));
+}
+
+/** The items of each level of {@link arraysEndingInArrays}: one level alone fits the budget. */
+const NESTED_LEVEL_ITEMS = 1_000_000;
+
+/**
+ * Arrays of numbers that each end in the next, as many levels as the cap holds: a count that read
+ * each item only when it reached it would hold every level's items on its stack at once.
+ */
+function arraysEndingInArrays(cap: InputCap): unknown[] {
+  const levels = Math.floor(fits(cap, 2) / NESTED_LEVEL_ITEMS);
+  let value: unknown[] = [];
+  for (let level = 0; level < levels; level += 1) {
+    // Built at its final length: a push would grow each level's store by half as much again.
+    const items: unknown[] = new Array(NESTED_LEVEL_ITEMS).fill(0);
+    items[NESTED_LEVEL_ITEMS - 1] = value;
+    value = items;
+  }
+  return value;
 }
 
 /** Small arrays in an array, where `JSON.parse` can build them at all. */
@@ -201,8 +245,19 @@ export function strictShapes(): BoundsInput[] {
       }),
     ],
     ["rows of 2 characters at the row budget", () => budgetRowsOf("ab")],
-    ["a registered secret cut one character a row", () => secretCutEveryCharacter()],
+    ["a registered secret cut one character a row", () => secretCutEveryCharacter(["\n"])],
+    [
+      "a registered secret cut one character a row, by every kind of row break in turn",
+      () => secretCutEveryCharacter(EVERY_ROW_BREAK),
+    ],
     ["a key and a value per row", () => keyedRows()],
+    ...['"', "'"].map(
+      (quote) =>
+        [
+          `a credential's ${quote}-quoted value left open over every other row break in turn`,
+          () => openQuotedValueOverRowBreaks(quote),
+        ] as const,
+    ),
   ];
   const within: BoundsInput[] = shapes.map(([name, build]) => ({
     name: `the strict budget: ${name}`,
@@ -242,7 +297,11 @@ export function budgetFillingShapes(cap: InputCap): BoundsInput[] {
   const shapes: Array<readonly [string, () => unknown]> = [
     [`rows of ${width} base64 characters`, () => budgetRowsOf(base64Run(width))],
     ["a key and a value per row", () => keyedRows()],
-    ["a registered secret cut one character a row", () => secretCutEveryCharacter()],
+    ["a registered secret cut one character a row", () => secretCutEveryCharacter(["\n"])],
+    [
+      "a registered secret cut one character a row, by every kind of row break in turn",
+      () => secretCutEveryCharacter(EVERY_ROW_BREAK),
+    ],
   ];
   if (width > NARROW_WIDTH) {
     shapes.push([
@@ -266,16 +325,36 @@ function budgetRowsOf(row: string): { note: string } {
 
 /**
  * An object whose note holds a registered secret over and over, one character a row, as many rows
- * as the budget allows: every row is part of a secret that row breaks cut.
+ * as the budget allows: every row is part of a secret that row breaks cut. The breaks are taken in
+ * turn from `rowBreaks`.
  */
-function secretCutEveryCharacter(): { note: string } {
+function secretCutEveryCharacter(rowBreaks: readonly string[]): { note: string } {
   const secret = FAKE_REGISTERED_SECRETS[0];
   const objectAndKeyRows = 2;
   const rows = Array.from(
     { length: ROW_BUDGET - objectAndKeyRows },
     (_unused, index) => secret[index % secret.length],
   );
-  return { note: rows.join("\n") };
+  return {
+    note: rows
+      .map((row, index) => (index === 0 ? row : `${rowBreaks[index % rowBreaks.length]}${row}`))
+      .join(""),
+  };
+}
+
+/**
+ * An object whose note opens a credential's quoted value and never closes it, then holds every row
+ * break but a line feed in turn, as many rows as the budget allows. The strict level reads such a
+ * value across rows before it splits them, and must read it once, not once for each break.
+ */
+function openQuotedValueOverRowBreaks(quote: string): { note: string } {
+  const objectKeyAndFirstRows = 3;
+  const rowBreaks = OTHER_ROW_BREAKS.map(([, rowBreak]) => rowBreak);
+  const breaks = Array.from(
+    { length: ROW_BUDGET - objectKeyAndFirstRows },
+    (_unused, index) => rowBreaks[index % rowBreaks.length],
+  );
+  return { note: `token=${quote}${breaks.join("")}` };
 }
 
 /** An object with as many one-row keys and values as the budget allows: two calls per entry. */

@@ -668,6 +668,15 @@ describe("registerSecretValues", () => {
     expect(redactText("fake-secret-longer")).toBe(REDACTED);
   });
 
+  it("registers a value with a lone surrogate, and every other value of the same call", () => {
+    const lone = "\ud800fake-lone-surrogate-secret";
+
+    const tooShort = registerSecretValues([lone, FAKE_PASSWORD]);
+
+    expect(tooShort).toBe(0);
+    expect(redactText(`a ${lone} b ${FAKE_PASSWORD} c`)).toBe(`a ${REDACTED} b ${REDACTED} c`);
+  });
+
   it("is undone by clearSecretValues", () => {
     registerSecretValues([FAKE_PASSWORD]);
     clearSecretValues();

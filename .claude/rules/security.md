@@ -22,13 +22,23 @@ Every change must keep these true. A pull request that weakens one is rejected.
      It is for result payloads that carry observed content or values a client sends back, such as Orca's base64 JSON page cursors, which it must not rewrite.
    - **Strict level** (`redactText`, and `redactValue` by default). It adds key-value, flag, header and bearer heuristics and removes all base64 JSON. It is for logs, errors, audit records and diagnostics.
    - **Both levels:**
-     - Text is read as rows: a string splits at its line breaks, and the strings of an array (and `redactLines`) are consecutive rows. A list of rows is never redacted one element at a time.
+     - Text is read as rows: a string splits at its line breaks (`\n`, `\r\n` (one break), a lone `\r`, vertical tab, form feed, U+0085, U+2028 and U+2029: Unicode's mandatory breaks, one list in `redaction/row-breaks.ts`), and the strings of an array (and `redactLines`) are consecutive rows. A list of rows is never redacted one element at a time.
+     - Registered secrets go first: whole, in each written form and cut by row breaks, before any other rule reads the text (`removeSecretsFromRows` in `redaction/row-breaks.ts`), so no rule can take part of one and leave the rest.
      - Each row also loses any base64 run of 12 or more characters that is a piece of a pairing code (`redaction/encoded-pieces.ts`), and any row of a QR code drawn in text (`redaction/qr-rows.ts`).
      - A removal that reaches a row's edge takes the neighbouring word across the row break, and a registered secret that row breaks cut goes from every row it touches (`redaction/row-breaks.ts`).
      - Rows too narrow to hold a 12-character piece that look wrapped are read as one run, and any piece of a pairing code in it goes from every row it touches (`redaction/narrow-rows.ts`).
      - Every string under a credential-named key is replaced. Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are not credential keys. At the content level `attachmentId` and `connectionIncarnation` are ordinary ids; compatibility evidence is still replaced whole.
+   - **A budget for one call** (`redaction/call-budget.ts`), counted before any rule runs:
+     - at both levels at most 1,048,576 rows (`ROW_BUDGET`): every row of every string, split at the same breaks and counted from the same list, keys included, and every other item, array and object;
+     - at the strict level also at most 4,194,304 characters (`STRICT_CHARACTER_BUDGET`).
+
+     A call over either is withheld whole, never returned in part. A text becomes `[withheld: too many rows to check for secrets]` (`WITHHELD`) or `[withheld: too long to check for secrets]` (`WITHHELD_TOO_LONG`). A list of lines keeps its length, with the marker first and empty lines after it. An array becomes `[marker]` and an object `{ "withheld": marker }`. Neither marker is `[redacted]`, so a reader can tell "too much to check" from "a secret was here". What each caller shows:
+     - an answer, typed or untyped: an `unexpected_answer` failure that says why (`withheldAnswer` in `src/policy/access/gated-call.ts`);
+     - an Orca error message: this server's sentence for the code, with the marker as Orca's words;
+     - a stream frame: an event of unknown kind.
+   - **Field by field:** an audit record and a log line are redacted one field at a time (`redactFieldByField`). In an audit record each CLI flag and each RPC parameter is a field of its own; a CLI call's positionals stay one list. So a field over the budget withholds only itself, and what this server wrote about the call stays. Below the budget the output is the same as one call over the whole object.
    - **Literal secrets** known at startup or pairing are added with `registerSecretValues`, which refuses values under 12 characters (`MIN_REGISTERED_SECRET_LENGTH`).
-   - **The logger** runs the strict level over every line.
+   - **The logger** runs the strict level over every line, field by field.
    - **The policy gate** also removes, for one `rpc:` call only, the secret values the call sends (`findCallSecrets`) and the credentials its method's answer holds under ordinary keys (`RPC_ANSWER_SECRET_PATHS`).
 
    Never write a second redactor in `src/`. (The integration harness's shell script keeps its own small filter, because it runs outside Node.)

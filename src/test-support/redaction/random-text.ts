@@ -1,8 +1,13 @@
-import { FAKE_OFFERS, fakePairingCode, fakePairingLink } from "./fake-offers.js";
+import {
+  FAKE_OFFERS,
+  FOREIGN_CHARACTER_OFFERS,
+  fakePairingCode,
+  fakePairingLink,
+} from "./fake-offers.js";
 import { FAKE_QR_UTF8_ROWS } from "./fake-qr.js";
 
 /**
- * Seeded random text for comparing two redactors: prose, base64 runs of every length from 1 to
+ * Seeded random text for property tests of the redactor: prose, base64 runs of every length from 1 to
  * {@link LONGEST_RUN}, base64 JSON with and without credentials, runs around `eyJ`, pieces of
  * fake pairing codes, percent escapes, separators, web addresses, flags and registered secrets,
  * glued together or apart. Every value is fake.
@@ -14,7 +19,7 @@ export type RandomSource = () => number;
 /** The longest base64 run the generator writes on its own. */
 export const LONGEST_RUN = 200;
 
-/** Literal secrets the comparison registers in both redactors, all 12 characters or more. */
+/** Literal secrets a property test registers, all 12 characters or more. */
 export const FAKE_REGISTERED_SECRETS: readonly string[] = [
   "fake-registered-secret-0001",
   "RmFrZVJlZ2lzdGVyZWRTZWNyZXQ",
@@ -126,8 +131,8 @@ const MOST_CHARACTERS_AFTER_JSON_START = 20;
 const THRESHOLD_RUN_LENGTHS = [10, 11, 12, 13, 14];
 
 /** The fake pairing codes and links whose pieces the generator cuts. */
-const CODES = FAKE_OFFERS.map(fakePairingCode);
-const LINKS = FAKE_OFFERS.map(fakePairingLink);
+const CODES = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS].map(fakePairingCode);
+const LINKS = [...FAKE_OFFERS, ...FOREIGN_CHARACTER_OFFERS].map(fakePairingLink);
 
 /** Makes one fragment of a string. */
 type FragmentMaker = (random: RandomSource) => string;

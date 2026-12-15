@@ -33,8 +33,8 @@ const NUMBERED_PATTERNS: ReadonlyArray<{ kind: string; pattern: RegExp }> = [
 ];
 const ISO_TIME_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
 const LINE_BREAK = "\n";
-/** A stub record line: prefix, label and base64 payload (`stub-records.ts`). */
-const STUB_RECORD_PATTERN = /^\[stub-agent\] (\w+)(?: ([A-Za-z0-9+/=]*))?$/;
+/** A stub record line: prefix, label and base64 payload, in groups or not (`stub-records.ts`). */
+const STUB_RECORD_PATTERN = /^\[stub-agent\] (\w+)(?: ([A-Za-z0-9+/=.]*))?$/;
 
 /** Gives each distinct value of a kind the next number, the first time it is seen. */
 class PlaceholderTable {

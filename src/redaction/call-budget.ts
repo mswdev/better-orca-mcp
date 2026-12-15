@@ -7,8 +7,8 @@
  * across rows with no bound on how far: a chain of narrow rows (`narrow-rows.ts`) goes on for as
  * long as the rows stay narrow, and a registered secret cut by row breaks spans as many rows as it
  * has characters (`row-breaks.ts`). So the rows cannot be redacted in windows of fixed size with
- * the same result. Every string is one row, plus one for each line feed in it, whether it is a
- * value or an object's key; every other item, and every array and object, is one row too, since
+ * the same result. Every string is one row, plus one for each row break in it (`row-breaks.ts`, the
+ * breaks the redactor splits at), whether it is a value or an object's key; every other item, and every array and object, is one row too, since
  * walking and copying it costs a step and a slot.
  *
  * Characters, at the strict level only. Its key-value, flag and header rules remove a value with a
@@ -16,13 +16,14 @@
  * ends a 560 MiB heap at 16 to 20 Mi characters. The strict level reads errors, log lines, audit
  * records and confirmations, which are short by nature. Every string and key counts its length.
  *
- * Counting reads each string's line feeds with `indexOf` and stops as soon as either count passes
- * its budget: it takes about 25 ms on a 64 MiB text, and about 140 ms on an object with half a
- * million keys.
+ * Counting reads each string's row breaks with the redactor's own pattern (`countRows`) and stops
+ * as soon as either count passes its budget: it takes about 35 ms on a 64 MiB text, whichever
+ * break fills it, and about 110 ms on an object with half a million keys.
  *
  * The figures here were measured on Node 24 (the image's, and the one CI runs) and on Node 26,
  * under a 560 MiB heap; a later Node may move them.
  */
+import { countRows } from "./row-breaks.js";
 
 /**
  * The most rows one call redacts. An honest answer from Orca at the pin holds far fewer: a
@@ -81,9 +82,6 @@ export interface CallBudget {
   readonly characters: number;
 }
 
-/** Where a text breaks into rows, as the redactor splits it. */
-const ROW_BREAK = "\n";
-
 /**
  * Why a list of lines, read as consecutive rows, is over a budget.
  *
@@ -105,7 +103,9 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
 /**
  * Why a JSON-like value is over a budget, counting every string and key by its rows and length
  * and every other item as one row (see the module documentation). Walks the value once, with its
- * own stack rather than recursion, and stops as soon as a count passes its budget.
+ * own stack rather than recursion, and stops as soon as a count passes its budget. Each item is
+ * charged its first row when it goes on the stack, so the stack never holds more items than the
+ * row budget, whatever the value's shape.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param budget - The call's limits.
@@ -113,10 +113,7 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
  */
 export function valueOverBudget(value: unknown, budget: CallBudget): string | undefined {
   const meter = new CallMeter(budget);
-  const pending: unknown[] = [value];
-  while (pending.length > 0 && !meter.isOver()) {
-    meter.addItem(pending.pop(), pending);
-  }
+  meter.addValue(value);
   return meter.withheldMarker();
 }
 
@@ -124,6 +121,13 @@ export function valueOverBudget(value: unknown, budget: CallBudget): string | un
 class CallMeter {
   private rows = 0;
   private characters = 0;
+  /**
+   * The items of a value still to read, each already charged one row. Every item is a row at
+   * least, so charging it when it is pushed keeps the stack within the row budget: an array that
+   * ends in another large array, level after level, is over the budget before its levels fill the
+   * stack, where counting each item only when it is read let every level's items wait at once.
+   */
+  private readonly pending: unknown[] = [];
 
   constructor(private readonly budget: CallBudget) {}
 
@@ -142,66 +146,55 @@ class CallMeter {
 
   /** Counts one text: its rows, up to one past the room left, and its length. */
   addText(text: string): void {
-    this.rows += rowsOf(text, this.budget.rows - this.rows + 1);
+    this.rows += countRows(text, this.budget.rows - this.rows + 1);
     this.characters += text.length;
   }
 
-  /** Counts one item of a value and pushes its children onto `pending`. */
-  addItem(item: unknown, pending: unknown[]): void {
-    if (typeof item === "string") {
-      this.addText(item);
-    } else if (Array.isArray(item)) {
-      this.addArray(item, pending);
-    } else if (item !== null && typeof item === "object") {
-      this.addObject(item, pending);
-    } else {
-      this.rows += 1;
+  /** Counts a whole value, item by item, until it is read or a count passes its budget. */
+  addValue(value: unknown): void {
+    this.rows += 1;
+    this.pending.push(value);
+    while (this.pending.length > 0 && !this.isOver()) {
+      this.addPendingItem(this.pending.pop());
     }
   }
 
-  /** Counts an array and pushes its items. */
-  private addArray(items: readonly unknown[], pending: unknown[]): void {
-    this.addContainer(items.length);
+  /** Counts an item whose first row was charged when it was pushed, and pushes its children. */
+  private addPendingItem(item: unknown): void {
+    if (typeof item === "string") {
+      this.rows -= 1;
+      this.addText(item);
+    } else if (Array.isArray(item)) {
+      this.addArray(item);
+    } else if (item !== null && typeof item === "object") {
+      this.addObject(item);
+    }
+  }
+
+  /**
+   * Charges an array's items a row each and pushes them. One with more items than rows are left
+   * is over at once, before any item is read.
+   */
+  private addArray(items: readonly unknown[]): void {
+    this.rows += items.length;
     if (this.isOver()) {
       return;
     }
     for (const item of items) {
-      pending.push(item);
+      this.pending.push(item);
     }
   }
 
-  /** Counts an object and its keys, and pushes its values. */
-  private addObject(object: object, pending: unknown[]): void {
+  /** Charges an object's values a row each, counts its keys, and pushes its values. */
+  private addObject(object: object): void {
     const keys = Object.keys(object);
-    this.addContainer(keys.length);
+    this.rows += keys.length;
     for (const key of keys) {
       if (this.isOver()) {
         return;
       }
       this.addText(key);
-      pending.push((object as Record<string, unknown>)[key]);
+      this.pending.push((object as Record<string, unknown>)[key]);
     }
   }
-
-  /**
-   * Counts an array or object as a row. One with more children than rows are left is over at
-   * once, before any child is read: every child is a row at least.
-   */
-  private addContainer(children: number): void {
-    this.rows += 1;
-    if (children > this.budget.rows - this.rows) {
-      this.rows = this.budget.rows + 1;
-    }
-  }
-}
-
-/** The rows of one text, counted up to `limit` at most: one, and one more per line feed. */
-function rowsOf(text: string, limit: number): number {
-  let rows = 1;
-  let breakAt = text.indexOf(ROW_BREAK);
-  while (breakAt !== -1 && rows < limit) {
-    rows += 1;
-    breakAt = text.indexOf(ROW_BREAK, breakAt + 1);
-  }
-  return rows;
 }

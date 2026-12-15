@@ -11,9 +11,85 @@ import { REDACTED } from "./marker.js";
  * it, whatever that word is, and a row that starts inside a removed piece takes the last word of
  * the row before. A row that starts with an `orca://` link (raw or percent-encoded) does not reach
  * back: the start of a link is certain. Each rule looks at one break at a time and only at what
- * the row's own redaction removed, so a removal made here never spreads further, and the work is
- * linear in the size of the rows.
+ * the redaction removed (the registered secrets, the row's own patterns and the rule for narrow
+ * rows), so a removal made here never spreads further, and the work is linear in the size of the
+ * rows.
  */
+
+/**
+ * The row breaks other than a line feed, as the inside of a pattern's character class (see
+ * {@link ROW_BREAK_SOURCE}): carriage return, vertical tab, form feed, next line, line separator
+ * and paragraph separator. A pattern that must tell them from a line feed builds its class from
+ * this, so the list stays in one place.
+ */
+export const BREAKS_BESIDE_LINE_FEED = String.raw`\r\v\f\u0085\u2028\u2029`;
+
+/**
+ * Every row break, as a pattern's source: Unicode's mandatory line breaks (UAX #14 classes BK, CR,
+ * LF and NL), with `\r\n` one break. Line feed ends a row everywhere. A screen read's rows come
+ * from the terminal, where vertical tab, form feed and next line already start a new row, but a
+ * transcript or a tool's raw output can hold any of them, and a viewer shows each as a line end.
+ * Orca's stream read keeps a lone carriage return (`normalizeTerminalChunk` in
+ * `src/main/runtime/terminal/output/terminal-ansi-normalization.ts` at the pinned commit), and the
+ * line and paragraph separators pass every source unchanged.
+ */
+const ROW_BREAK_SOURCE = `\\r\\n|[\\n${BREAKS_BESIDE_LINE_FEED}]`;
+
+/** One row break, captured: splitting a text at it gives its rows and the breaks between them. */
+const CAPTURED_ROW_BREAK = new RegExp(`(${ROW_BREAK_SOURCE})`);
+
+/** Every row break, for counting them. */
+const ROW_BREAKS = new RegExp(ROW_BREAK_SOURCE, "g");
+
+/** A text cut into rows, with the break that ended each row but the last. */
+export interface RowsOfText {
+  readonly rows: readonly string[];
+  readonly breaks: readonly string[];
+}
+
+/**
+ * Cuts a text into rows at every row break (see the module's breaks above): the one place the
+ * redactor decides where a row ends, beside {@link countRows}, which the call budget counts with.
+ *
+ * @param text - Any text.
+ * @returns Its rows, and the breaks between them, one fewer.
+ * @example splitRows("a\r\nb\u2028c") // { rows: ["a", "b", "c"], breaks: ["\r\n", "\u2028"] }
+ */
+export function splitRows(text: string): RowsOfText {
+  const parts = text.split(CAPTURED_ROW_BREAK);
+  return {
+    rows: parts.filter((_part, index) => index % 2 === 0),
+    breaks: parts.filter((_part, index) => index % 2 === 1),
+  };
+}
+
+/**
+ * Joins rows with the breaks that were between them: the inverse of {@link splitRows}.
+ *
+ * @param rows - Rows, in order.
+ * @param breaks - The break after each row but the last.
+ * @returns The text.
+ */
+export function rejoinRows(rows: readonly string[], breaks: readonly string[]): string {
+  return rows.map((row, index) => row + (breaks[index] ?? "")).join("");
+}
+
+/**
+ * How many rows a text has, as {@link splitRows} cuts it, counted up to a limit: one, and one more
+ * for each row break.
+ *
+ * @param text - Any text.
+ * @param limit - The count to stop at.
+ * @returns The rows, at most `limit`.
+ */
+export function countRows(text: string, limit: number): number {
+  let rows = 1;
+  ROW_BREAKS.lastIndex = 0;
+  while (rows < limit && ROW_BREAKS.test(text)) {
+    rows += 1;
+  }
+  return rows;
+}
 
 /**
  * A character that ends a link or a token: whitespace, a quote, `<`, `>`, a backtick or a
@@ -36,25 +112,29 @@ interface JoinedRows {
 }
 
 /**
- * Removes every registered secret that one or more row breaks cut: each part is replaced in its
- * own row, and a row wholly inside the secret becomes the marker. A secret that sits whole in one
- * row is left for that row's own redaction. The rows are joined once and each secret is searched
- * for once, so the work is linear in the size of the rows for each secret.
+ * Removes every match of the registered secrets from rows read as one text: a secret whole in one
+ * row and one that row breaks cut alike, each part replaced in its own row, and a row wholly inside
+ * a secret becoming the marker. Every match of every secret is marked before anything is replaced,
+ * so secrets that overlap in the text go as one stretch and none leaves a part of another behind.
+ * A match that overlaps a {@link REDACTED} marker already in the rows is not removed, so a second
+ * pass leaves the text as it is. The rows are joined once and each secret is searched for once, so
+ * the work is linear in the size of the rows for each secret.
  *
  * @param rows - Rows of text, in order.
  * @param secrets - The registered secrets.
- * @returns A copy of the rows with each cut secret's parts replaced by {@link REDACTED}.
+ * @returns A copy of the rows with each secret's parts replaced by {@link REDACTED}.
  */
-export function removeSecretsAcrossRowBreaks(
+export function removeSecretsFromRows(
   rows: readonly string[],
   secrets: readonly string[],
 ): string[] {
-  if (rows.length < 2 || secrets.length === 0) {
+  if (secrets.length === 0) {
     return [...rows];
   }
   const joined = joinRows(rows);
+  const markers = markerStarts(joined.text);
   for (const secret of secrets) {
-    markCutMatches(joined, secret);
+    markMatches(joined, secret, markers);
   }
   return rows.map((row, index) => replaceCovered(row, joined, index));
 }
@@ -70,31 +150,45 @@ function joinRows(rows: readonly string[]): JoinedRows {
   return { text: rows.join(""), starts, covered: new Uint8Array(length) };
 }
 
-/** Marks every match of a secret that starts and ends in different rows. */
-function markCutMatches(joined: JoinedRows, secret: string): void {
+/** Where each {@link REDACTED} marker in a text starts, in order; markers never overlap. */
+function markerStarts(text: string): number[] {
+  const starts: number[] = [];
+  let found = text.indexOf(REDACTED);
+  while (found >= 0) {
+    starts.push(found);
+    found = text.indexOf(REDACTED, found + REDACTED.length);
+  }
+  return starts;
+}
+
+/** Marks every match of a secret in the joined rows that overlaps no marker. */
+function markMatches(joined: JoinedRows, secret: string, markers: readonly number[]): void {
   let found = joined.text.indexOf(secret);
   while (found >= 0) {
     const end = found + secret.length;
-    if (rowAt(joined.starts, found) !== rowAt(joined.starts, end - 1)) {
-      joined.covered.fill(1, found, end);
+    if (overlapsMarker(markers, found, end)) {
+      found = joined.text.indexOf(secret, found + 1);
+      continue;
     }
+    joined.covered.fill(1, found, end);
     found = joined.text.indexOf(secret, end);
   }
 }
 
-/** The index of the row that holds a position of the joined text (binary search). */
-function rowAt(starts: readonly number[], position: number): number {
+/** Whether the stretch from `start` to `end` overlaps a marker (binary search over their starts). */
+function overlapsMarker(markers: readonly number[], start: number, end: number): boolean {
   let low = 0;
-  let high = starts.length - 1;
+  let high = markers.length;
+  // The first marker that starts at or after `end`; only the one before it can overlap.
   while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (starts[middle] <= position) {
-      low = middle;
+    const middle = Math.floor((low + high) / 2);
+    if (markers[middle] < end) {
+      low = middle + 1;
     } else {
-      high = middle - 1;
+      high = middle;
     }
   }
-  return low;
+  return low > 0 && markers[low - 1] + REDACTED.length > start;
 }
 
 /** One row with each stretch a cut secret covers replaced by the marker. */
@@ -122,7 +216,7 @@ function replaceCovered(row: string, joined: JoinedRows, index: number): string 
  * redaction removed text from its start (not an `orca://` link), the run the row before ends with
  * is removed. Whitespace at the break is kept.
  *
- * @param inputs - The rows before their own redaction.
+ * @param inputs - The rows before any rule removed anything from them.
  * @param outputs - The same rows after it, one for one.
  * @returns A copy of `outputs` with the removals carried across row breaks.
  */

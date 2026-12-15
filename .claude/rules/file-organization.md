@@ -14,7 +14,7 @@ Top-level units of `src/` form layers, lowest first. A unit may import only from
 
 | Row | Units | Holds |
 |-----|-------|-------|
-| 1 | `redaction/` | The redactor's pure text tests: pieces of a pairing code, QR rows, row breaks, narrow rows |
+| 1 | `redaction/` | The redactor's pure text tests: base64 runs, pieces of a pairing code, QR rows, row breaks, narrow rows |
 | 2 | `redaction.ts` | The shared redactor for pairing codes, tokens and registered secrets |
 | 3 | `config/`, `logging.ts`, `version.ts` | Environment schema, data layout, pin file, logger, version |
 | 4 | `fleet/` | Targets, execution hosts, target health, target registry |

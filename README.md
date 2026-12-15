@@ -262,7 +262,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **Session search.** These limits apply to `orca_session_search` and `cli:search`:
   - At a tier that may write, a search with scope `all` returns Orca's scores and cursors. Through the run tools and scripts it also returns Orca's snippets from the identifier index, as Orca sends them. A pairing link that a message quoted can be pieced together from those parts, but those tiers can already run commands on the target.
   - At scope `conversation`, two things in Orca's answer still depend on matches in the identifier index: its truncation flag and its page cursor. They tell a client whether a part exists, not where it is.
-  - Orca's own timing figure (`durationMs`) is removed from every `cli:search` answer, because it could tell the order of parts. The time a whole call takes is the only timing a client still sees.
+  - Orca's own timing figure (`durationMs`) is removed from every `cli:search` answer, because it could tell the order of parts. The time a whole call takes is the only timing a client still sees below the tiers that may write.
   - Orca's page cursor is readable JSON that a client can rewrite. With a rewritten cursor, a search at scope `conversation` returns a window of up to 12 words around terms the client picks, from any user or assistant message in any session on the target that holds one of them.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -299,34 +299,42 @@ With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSO
 
 Everything the server returns, logs or records passes one redactor. It always removes:
 
-- the secrets it was given: the bearer token, the operator password, every paired runtime's device token and keys, and a pairing code being added;
+- the secrets it was given: the bearer token, the operator password, every paired runtime's device token and keys, and a pairing code being added. Each also goes in the forms it is written in: inside a JSON string, percent- or form-encoded, between shell single quotes, and base64 or base64url of the whole value;
 - `orca://` pairing links and the web client's `pairing=` parameter;
 - a credential-named parameter in a web address's query or fragment (`?token=`, `#access_token=`);
 - JWTs, and base64 JSON that holds a credential;
 - everything under a credential-named key.
 
+The secrets it was given go first: whole, in each of those forms and cut by row breaks, before any other rule reads the text, so no rule can take part of one and leave the rest where nothing recognises it.
+
 Logs, errors and the audit log also lose values that look like credentials in key-value pairs, flags, headers and bearer words. Tool results keep those, because in a diff or a file they are usually ordinary code.
 
 A terminal screen shows a pairing link differently from how Orca prints it, so three more rules apply to every result:
 
-- **Rows.** A screen is read one row at a time, and a long link wraps over several rows. Every string is read as rows, split at its line breaks. Every list of strings in a result is read as consecutive rows: a screen's lines, a script's console lines, any array in an answer.
+- **Rows.** A screen is read one row at a time, and a long link wraps over several rows. Every string is read as rows, split at its line breaks: `\n`, `\r\n` (one break), a lone `\r`, vertical tab, form feed, U+0085, U+2028 and U+2029, Unicode's mandatory breaks, since a transcript or a raw output can hold any of them and a viewer shows each as a line end. Every list of strings in a result is read as consecutive rows: a screen's lines, a script's console lines, any array in an answer.
   - A removal that reaches the end of a row also takes the first word of the next row.
   - A removal that starts at the start of a row also takes the last word of the row before.
   - So the last few characters of a wrapped link go too. One ordinary word next to a removed secret can go with them.
   - A secret the server was given goes from every row it touches when row breaks cut it.
   - In a terminal narrower than 12 columns, rows that look wrapped (each one short run of base64 characters, every row but the last of the same length) are read as one run. A pairing code in that run goes from every row it touches. A column of short values of one length, such as 7-character ids one per line, looks the same, and now and then a few of them go.
-- **Pieces of a pairing code.** A run of 12 or more base64 characters is removed when it decodes to text a pairing offer could hold, wherever it was cut. This covers a link whose first rows have scrolled away, and a search snippet that starts inside one. Space-free base64 of short text made only of letters, digits and JSON punctuation looks the same, and is removed too.
+- **Pieces of a pairing code.** A run of 12 or more base64 characters is removed when it decodes to text a pairing offer could hold, wherever it was cut. This covers a link whose first rows have scrolled away, and a search snippet that starts inside one. Space-free base64 of short text made only of letters, digits and JSON punctuation looks the same, and is removed too. A run with a few characters glued to a piece, or with a character no offer holds, is also removed when, read from one place, it decodes to 24 or more such characters that cover all but at most 11 of the run's characters, or that hold a compound field name of an offer (`deviceToken`, `publicKeyB64`, `pairedDeviceId` and the like). Base64 of ordinary text, such as a source file, often decodes that way: wrapped into rows of 60 or 76 characters it loses about 1 to 2% of its characters, and at 60 columns 40 to 50% of such files lose at least one row (about a fifth did without this rule). In one run, as a JSON answer carries a screenshot or a file, base64 is kept unless it holds one of those field names: none of 1,955 PNG, JPEG and PDF files lost anything.
 - **QR codes.** A row drawn only with the block characters of Orca's QR renderer is removed when it holds a half block or sits next to another such row. A QR code goes whole and a lone progress bar stays. Two progress bars of full blocks on consecutive rows go.
 
 Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are kept, so a client can send them back. A secret inside one is still removed.
 
-One answer, text or log line is checked as at most 1,048,576 rows: every line of every string, every key and every other value count one each. An error message, a log line or an audit record is also checked as at most 4,194,304 characters. One with more is withheld whole, so nothing in it is returned: a text becomes `[withheld: too many rows to check for secrets]` or `[withheld: too long to check for secrets]`, and a list or an object becomes one that holds only those words. An answer from Orca withheld this way is an `unexpected_answer` error that says so and asks for less; in a log line or an audit record only the field over the bound is withheld, and the rest stays. An event of a live stream withheld this way shows as an event of unknown kind. Orca's own answers stay far below this, except a diff of a file of about a million lines or more, or a listing of about a million files or more, on this machine.
+One answer, text or log line is checked as at most 1,048,576 rows: every row of every string (split at the same line breaks), every key and every other value count one each. An error message, a log line or an audit record is also checked as at most 4,194,304 characters. One with more is withheld whole, so nothing in it is returned: a text becomes `[withheld: too many rows to check for secrets]` or `[withheld: too long to check for secrets]`, and a list or an object becomes one that holds only those words. An answer from Orca withheld this way is an `unexpected_answer` error that says so and asks for less; in a log line or an audit record only the field over the bound is withheld, and the rest stays. An event of a live stream withheld this way shows as an event of unknown kind. No answer from Orca reaches this budget by its number of lines or records: on every path an answer is counted first, before anything is redacted, and one over 16 MiB of JSON, with more than 524,288 of the characters `{ } [ ] , :` and escaped line feeds together, or nested more than 128 deep, is refused there with `reply_too_large` (from a paired runtime also past 262,144 of those characters or 64 deep). So a diff of about half a million lines or more, or a list of about 25,000 to 50,000 records of 5 to 10 fields (about half that from a paired runtime), meets that refusal. Behind the count the row budget still bounds the row breaks the count does not see, such as 16 MiB of `\r` escapes (about 8 million rows) or of raw U+2028 (about 5.6 million): that answer is an `unexpected_answer` error.
 
 The redactor cannot catch:
 
 - up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;
 - a QR row with other text on it, such as a log prefix or a pane border;
-- a piece of a code with letters or digits glued to it on the same row, with no space or punctuation between, such as text printed straight after it or a colour code before it in a raw output stream;
+- a piece of a code with 12 or more letters or digits glued to it on the same row and no field name in it, such as a long word printed straight after it;
+- a short cut of a code beside a character no offer of Orca's own holds (an endpoint an operator wrote with `?`, `~` or `@`): it can keep the endpoint and at most one character of the device token;
+- cuts around a paired device id that holds such characters every few characters (Orca mints a plain UUID), which hold no device token;
+- the rest of a header's value after a line break other than `\n` inside it (`\r`, vertical tab, form feed, U+0085, U+2028 or U+2029): at the strict level the value is removed up to that break and the one word after it, not to the line's end (an HTTP header value cannot hold these characters);
+- up to 11 characters of a longer base64 run on each side of a given secret's base64 inside it: the secret's base64 goes exactly, and what is left on each side is judged as a run of its own;
+- a secret that one `rpc:` call itself sends, in that call's answer or error, when a row break cuts it or in another written form: there only the exact value is removed, string by string (the caller already holds it);
+- a secret it was given that is cut in half, in hex, in another case, HTML-escaped, escaped twice, or base64-encoded inside longer text such as `Basic` credentials;
 - a secret the server was not given that matches none of these rules.
 
 ## Tools
@@ -367,6 +375,8 @@ Searches inside past agent sessions on one target: sessions whose messages hold 
 - `all` also searches Orca's identifier index: the parts of identifiers in those messages, split at case changes and at `_`, `.`, `/` and `-`, so `terminal` finds `resolveTerminalPath`. It needs a tier that may write (`full-confirm` or `full`); at `observe` and `message` it is refused with `policy_denied`.
 
 Neither scope searches tool output, which Orca does not index. A search matches parts of identifiers only when `all` is asked for. The same rule holds for `cli:search` through `orca_run_read`, `orca_run_write` and scripts: it is a `read` only with `--scope conversation`, or with `--index-status`, which only reads the index report; without `--scope`, Orca searches at `all`, so that call is a `write`.
+
+When `all` is asked for, Orca takes a snippet from the identifier index, a lowercased copy of those parts, when the message's own text has no match. A pairing link pasted into a message, such as a copied terminal screen, lands there in a form the redactor cannot recognize, and Orca does not say which a snippet came from, so as a guard, at scope `all` only, this tool withholds a snippet made only of lowercase letters, digits and spaces. The hit stays, with its session, role and time, and its snippet reads `[snippet withheld: the match may be in the session's identifier index; open the session to read it]`. At `all` this costs about half of all snippets: in a sample of 10,000 from source code and commit messages, it withheld every snippet from the identifier index, plus 31 from a message's own text that happened to be all lowercase. At scope `conversation` Orca takes snippets only from what people and agents wrote, never from the identifier index, so there every snippet is shown, whatever its form.
 
 ### `orca_agent_send`
 

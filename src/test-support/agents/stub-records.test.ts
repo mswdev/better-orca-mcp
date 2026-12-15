@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { redactText } from "../../redaction.js";
 import {
   decodeStubPayload,
+  encodeStubPayload,
   parseStubRecords,
-  STUB_RECORD_GUARD,
+  STUB_RECORD_GROUP_LENGTH,
   typedText,
 } from "./stub-records.js";
 
@@ -11,9 +12,11 @@ const FAKE_SESSION_ID = "0f0f0f0f-0000-4000-8000-0f0f0f0f0f0f";
 
 /** One record line, as the terminal stub prints it. */
 function recordLine(label: string, text: string): string {
-  const encoded = Buffer.from(`${STUB_RECORD_GUARD}${text}`, "utf8").toString("base64");
-  return `[stub-agent] ${label} ${encoded}`;
+  return `[stub-agent] ${label} ${encodeStubPayload(text)}`;
 }
+
+/** The fewest characters of base64 the shared redactor judges as a run. */
+const SHORTEST_JUDGED_RUN = 12;
 
 describe("parseStubRecords", () => {
   it("decodes record lines and skips every other line", () => {
@@ -31,11 +34,12 @@ describe("parseStubRecords", () => {
     expect(parseStubRecords(["[stub-agent] typed"])).toEqual([{ label: "typed", text: "" }]);
   });
 
-  it("keeps a session id's record through the strict redactor", () => {
+  it("keeps a session id's record through the strict redactor, because it relies on the redactor never judging a base64 run shorter than 12 characters", () => {
     const line = recordLine("ready", FAKE_SESSION_ID);
 
     const records = parseStubRecords([redactText(line)]);
 
+    expect(STUB_RECORD_GROUP_LENGTH).toBeLessThan(SHORTEST_JUDGED_RUN);
     expect(records).toEqual([{ label: "ready", text: FAKE_SESSION_ID }]);
   });
 });
@@ -43,6 +47,12 @@ describe("parseStubRecords", () => {
 describe("decodeStubPayload", () => {
   it("drops the guard", () => {
     expect(decodeStubPayload(Buffer.from("~hi").toString("base64"))).toBe("hi");
+  });
+
+  it("reads a payload in groups", () => {
+    const text = "a record long enough for several groups";
+
+    expect(decodeStubPayload(encodeStubPayload(text))).toBe(text);
   });
 
   it("reads a payload recorded without the guard whole", () => {

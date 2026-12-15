@@ -1,3 +1,4 @@
+import { MAX_PIECE_LENGTH } from "../../redaction/encoded-pieces.js";
 import {
   isWithheldValue,
   redactValue,
@@ -13,6 +14,7 @@ import {
   INPUT_CAPS,
   strictShapes,
 } from "./bounds-inputs.js";
+import { FAKE_OFFERS, fakePairingCode } from "./fake-offers.js";
 import { FAKE_REGISTERED_SECRETS } from "./random-text.js";
 
 /**
@@ -52,6 +54,18 @@ const SHORT_WORDS = "a bb ccc dddd eeeee ";
 /** A row of 19 base64 characters: a run long enough to be judged in every row. */
 const RUN_ROW = "abcdefghijklmnopqrs";
 
+/**
+ * Base64 that fails the whole-run test but holds a stretch of offer characters every 31 bytes:
+ * thirty `a`s and a `~`, three times so the base64 repeats without padding. Each stretch is long
+ * enough to be weighed, so the redactor checks it for field names, the costliest path.
+ */
+const STRETCHY_UNIT = Buffer.from(`${"a".repeat(30)}~`.repeat(3)).toString("base64");
+
+/** The shortest and longest word of the words input, and the code its words are cut from. */
+const SHORTEST_WORD = 12;
+const LONGEST_WORD = 40;
+const WORD_SOURCE = fakePairingCode(FAKE_OFFERS[0]).repeat(2);
+
 /** Rows in the many-rows input. */
 const ROW_COUNT = 1_000_000;
 
@@ -59,10 +73,20 @@ const ROW_COUNT = 1_000_000;
 const FRAME_LENGTH = 8 * MEBI;
 const TEXT_LENGTH = 20 * MEBI;
 const RUN_LENGTHS = [16 * MEBI, 32 * MEBI];
+const LONGEST_RUN_LENGTH = 32 * MEBI;
 
 /** Text of a given length made by repeating a unit. */
 function repeatedTo(unit: string, length: number): string {
   return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+}
+
+/** Words of every length from 12 to 40, cut from a fake pairing code, a space apart. */
+function wordsOfJudgedLengths(): string {
+  const words: string[] = [];
+  for (let length = SHORTEST_WORD; length <= LONGEST_WORD; length += 1) {
+    words.push(WORD_SOURCE.slice(length, length * 2));
+  }
+  return repeatedTo(`${words.join(" ")} `, TEXT_LENGTH);
 }
 
 /** Long texts, each built only when its turn comes so one is in memory at a time. */
@@ -74,6 +98,16 @@ const TEXT_INPUTS: readonly BoundsInput[] = [
   ...RUN_LENGTHS.map((length) =>
     textInput(`one base64 run of ${length / MEBI} Mi characters`, () => "A".repeat(length)),
   ),
+  textInput("one base64 run of 32 Mi characters that fails the whole-run test", () =>
+    repeatedTo(STRETCHY_UNIT, LONGEST_RUN_LENGTH),
+  ),
+  ...RUN_LENGTHS.map((length) =>
+    textInput(
+      `${length / MEBI} Mi characters of the longest judged runs, each failing the whole-run test`,
+      () => repeatedTo(`${repeatedTo(STRETCHY_UNIT, MAX_PIECE_LENGTH)} `, length),
+    ),
+  ),
+  textInput("20 Mi characters of words of 12 to 40 characters", wordsOfJudgedLengths),
 ];
 
 /** A text under the key `text`, redacted at both levels. */
@@ -133,11 +167,19 @@ function isWithheldWhole(redacted: unknown): boolean {
 
 registerSecretValues(FAKE_REGISTERED_SECRETS);
 
-// One value serves both levels: the redactor never changes its input, and two copies of the
-// largest inputs would not fit the heap together.
-for (const input of inputsOf(process.argv[2])) {
+/**
+ * Builds one input and redacts it at each of its levels. One value serves both levels: the
+ * redactor never changes its input, and two copies of the largest inputs would not fit the heap
+ * together. The value lives only in this call, so the previous input is garbage by the time the
+ * next is built: a loop variable would hold it while the next one is built.
+ */
+function redactInput(input: BoundsInput): void {
   const value = input.build();
   for (const level of input.levels) {
     redactTimed(input, level, value);
   }
+}
+
+for (const input of inputsOf(process.argv[2])) {
+  redactInput(input);
 }
