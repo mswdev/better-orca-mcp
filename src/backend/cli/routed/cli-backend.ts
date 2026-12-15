@@ -5,6 +5,7 @@ import type { BackendResult, BackendResultMeta, OrcaBackend } from "../../backen
 import { assertArgsMatchOperation, type BackendRequest, type CliArgs } from "../../request.js";
 import type { CliCommandRunner, CliInvocationResult } from "../cli-invocation.js";
 import { type ActsOnThisMachine, planCliCall } from "./call-plan.js";
+import { assertSecondRuntimeServed, type ServedRuntimes } from "./second-runtime.js";
 
 /** Limits used when a request sets none. */
 export interface CliCallDefaults {
@@ -21,6 +22,11 @@ export interface CliBackendOptions {
   /** The catalog's predicate for operations that act on this machine. Required. */
   readonly actsOnThisMachine: ActsOnThisMachine;
   readonly defaults: CliCallDefaults;
+  /**
+   * What decides whether a command that opens a second runtime may run (`SECOND_RUNTIME_ROWS`):
+   * whether this machine's Orca is a target, the allow-list, and the registry's inventory.
+   */
+  readonly served: ServedRuntimes;
   /** Where truncated results wait to be read; a fresh store by default. */
   readonly pages?: OutputPageStore;
 }
@@ -35,8 +41,9 @@ interface CallInProgress {
 /**
  * The CLI backend: runs one `cli:` operation on one target through the Orca CLI. It chooses the
  * routing itself (callers only name the target), refuses selection flags and operations that act
- * on this machine for paired targets, pins risky command options, and cuts long results into
- * pages. It has no `subscribe`.
+ * on this machine for paired targets, pins risky command options, refuses a command that would
+ * open a runtime this server does not serve, and cuts long results into pages. It has no
+ * `subscribe`.
  *
  * It renders every call in one order, which the policy gate relies on: name words, then
  * positionals, then flags as single `--name=value` tokens, then its own flags (see `planCliCall`).
@@ -69,16 +76,24 @@ export class CliBackend implements OrcaBackend {
     if (cursor !== undefined) {
       return this.storedPage(cursor, call);
     }
-    const plan = planCliCall(
+    return this.result(await this.invoke(request), call);
+  }
+
+  /**
+   * Plans the call, refuses it when it would open a runtime this server does not serve, and only
+   * then runs the CLI.
+   */
+  private async invoke(request: BackendRequest): Promise<CliInvocationResult> {
+    const { secondRuntime, ...plan } = planCliCall(
       { target: request.target, operation: request.operation, args: request.args as CliArgs },
       this.options.actsOnThisMachine,
     );
-    const outcome = await this.options.runner.invoke({
+    await assertSecondRuntimeServed(secondRuntime, this.options.served, plan.context);
+    return this.options.runner.invoke({
       ...plan,
       timeoutMs: request.options?.timeoutMs ?? this.options.defaults.timeoutMs,
       ...(request.options?.signal === undefined ? {} : { signal: request.options.signal }),
     });
-    return this.result(outcome, call);
   }
 
   /** The next page of an earlier result; never runs the CLI. */

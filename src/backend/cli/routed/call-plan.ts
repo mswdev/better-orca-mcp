@@ -12,7 +12,8 @@ import {
 import type { CliInvocation } from "../cli-invocation.js";
 import { isLongWait } from "../long-waits.js";
 import { commandCandidates } from "./command-candidates.js";
-import { applyCommandPinning } from "./command-pinning.js";
+import { applyCommandPinning, type PinningInput } from "./command-pinning.js";
+import { findSecondRuntimeRow, type SecondRuntimeRow } from "./second-runtime.js";
 
 /**
  * Decides whether an operation acts on the machine running this server instead of on a target
@@ -27,6 +28,12 @@ export interface CliCall {
   readonly operation: OperationAddress;
   readonly args: CliArgs;
 }
+
+/** A planned call: its invocation without limits, and the second runtime it opens, if any. */
+export type CliCallPlan = Pick<CliInvocation, "argv" | "context" | "queueKey" | "isLongWait"> & {
+  /** The row of `SECOND_RUNTIME_ROWS` the call matches; the backend checks it before it runs. */
+  readonly secondRuntime: SecondRuntimeRow | undefined;
+};
 
 /** The routing flag Orca reads to choose a runtime. */
 const ENVIRONMENT_FLAG = "environment";
@@ -50,38 +57,53 @@ const ENVIRONMENT_FAMILY = "environment";
  *
  * @param call - Target, operation and CLI arguments.
  * @param actsOnThisMachine - The catalog's predicate.
- * @returns Everything but the limits: argument list, context, queue key and whether it waits.
+ * @returns Everything but the limits: argument list, context, queue key, whether it waits, and
+ *   the second runtime it opens (checked by the backend, which needs configuration for it).
  * @throws OrcaBackendError `target_selection_rejected`, `invalid_arguments` or `not_supported`.
  */
-export function planCliCall(
-  call: CliCall,
-  actsOnThisMachine: ActsOnThisMachine,
-): Pick<CliInvocation, "argv" | "context" | "queueKey" | "isLongWait"> {
+export function planCliCall(call: CliCall, actsOnThisMachine: ActsOnThisMachine): CliCallPlan {
   const context: CallContext = { target: call.target.name, operation: call.operation };
-  const positionals = renderPositionals(call.args.positionals, context);
-  const flagTokens = renderFlagTokens(call.args.flags, context);
-  assertNotBareLink([...call.operation.name.split(" "), ...positionals, ...flagTokens], context);
-  const candidates = commandCandidates(call.operation, positionals);
-  const actsHere = candidates.some((name) => actsOnThisMachine({ surface: "cli", name }));
+  const { flagTokens, input } = renderCall(call, context);
+  const actsHere = input.candidates.some((name) => actsOnThisMachine({ surface: "cli", name }));
   if (call.target.kind === "paired" && actsHere) {
     throw callError(context, "not_supported", "This operation acts on this server's own machine.");
   }
-  const words = [...call.operation.name.split(" "), ...positionals];
-  const pinned = applyCommandPinning(
-    { candidates, words, flags: call.args.flags, targetKind: call.target.kind },
-    context,
-  );
   const argv = [
-    ...call.operation.name.split(" "),
-    ...positionals,
+    ...input.words,
     ...flagTokens,
-    ...pinned,
+    ...applyCommandPinning(input, context),
     JSON_TOKEN,
-    ...routingTokens(call.target, candidates, actsHere),
+    ...routingTokens(call.target, input.candidates, actsHere),
     ...hostTokens(call.args.executionHost, context),
   ];
-  const waits = isLongWait(candidates, call.args.flags);
-  return { argv, context, queueKey: call.target.name, isLongWait: waits };
+  return {
+    argv,
+    context,
+    queueKey: call.target.name,
+    isLongWait: isLongWait(input.candidates, call.args.flags),
+    secondRuntime: findSecondRuntimeRow(input),
+  };
+}
+
+/** A call's checked caller tokens, and what the per-command tables read about it. */
+interface RenderedCall {
+  /** The caller's flags, each one `--name=value` token (or `--name`). */
+  readonly flagTokens: readonly string[];
+  /** Candidates, words (the operation's name words, then the positionals), flags and kind. */
+  readonly input: PinningInput;
+}
+
+/** Renders and checks the caller's positionals and flags, and finds the candidate commands. */
+function renderCall(call: CliCall, context: CallContext): RenderedCall {
+  const positionals = renderPositionals(call.args.positionals, context);
+  const flagTokens = renderFlagTokens(call.args.flags, context);
+  const words = [...call.operation.name.split(" "), ...positionals];
+  assertNotBareLink([...words, ...flagTokens], context);
+  const candidates = commandCandidates(call.operation, positionals);
+  return {
+    flagTokens,
+    input: { candidates, words, flags: call.args.flags, targetKind: call.target.kind },
+  };
 }
 
 /**
