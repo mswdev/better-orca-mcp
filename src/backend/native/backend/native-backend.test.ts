@@ -17,6 +17,12 @@ import {
   StagedReplyServer,
   tooOldStatus,
 } from "../../../test-support/native/fake-replies.js";
+import {
+  okLine,
+  ScriptedLocalRuntime,
+  type ScriptedRequest,
+} from "../../../test-support/native/scripted-local-runtime.js";
+import { MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
@@ -42,6 +48,7 @@ function backendWith(
     defaults: DEFAULTS,
     dialConcurrency: 2,
     client,
+    sendLocal: client.sendLocal,
     subscriptionLimits: { ...DEFAULT_SUBSCRIPTION_LIMITS, maxPerTarget: 1, closeWaitMs: 50 },
     ...options,
   });
@@ -336,6 +343,40 @@ describe("NativeBackend.call", () => {
     await Promise.all([1, 2, 3].map(() => backend.call(rpc("worktree.list"))));
 
     expect(mostOpen).toBe(1);
+  });
+});
+
+describe("NativeBackend.call on the local target, over a real socket", () => {
+  let runtime: ScriptedLocalRuntime | undefined;
+  afterEach(async () => {
+    await runtime?.close();
+    runtime = undefined;
+  });
+
+  /** A compatible status, then an answer one byte over the cap. */
+  function overTheCap(request: ScriptedRequest) {
+    const result =
+      request.method === "status.get" ? compatibleStatus() : "a".repeat(MAX_ANSWER_BYTES);
+    return [{ write: okLine(request, result) }];
+  }
+
+  it("checks the runtime's compatibility, then refuses an answer over the cap once, unretried", async () => {
+    runtime = await ScriptedLocalRuntime.start(overTheCap);
+    const client = new FakeOrcaClient();
+    client.metadata = runtime.metadata() as typeof client.metadata;
+
+    const calling = backendWith(client, { sendLocal: undefined }).call(
+      on(LOCAL, rpc("worktree.list")),
+    );
+
+    await expect(calling).rejects.toMatchObject({
+      code: "internal",
+      orcaCode: "reply_too_large",
+      retryable: false,
+      message: expect.stringContaining("Ask for less"),
+    });
+    const methods = runtime.requestLines.map((line) => JSON.parse(line).method);
+    expect(methods).toEqual(["status.get", "worktree.list"]);
   });
 });
 

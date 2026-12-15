@@ -23,8 +23,6 @@ export interface OrcaClient {
   readonly subscribeRemoteRuntimeTransport: typeof vendored.subscribeRemoteRuntimeTransport;
   /** The local runtime's published metadata. */
   readonly readMetadata: typeof vendored.readMetadata;
-  /** One request over the local runtime socket. */
-  readonly sendRequest: typeof vendored.sendRequest;
 }
 
 /** The real client: Orca's own functions from the vendored bundle. */
@@ -37,7 +35,6 @@ export const VENDORED_ORCA_CLIENT: OrcaClient = {
   sendRemoteRuntimeRequestOnSocket: vendored.sendRemoteRuntimeRequestOnSocket,
   subscribeRemoteRuntimeTransport: vendored.subscribeRemoteRuntimeTransport,
   readMetadata: vendored.readMetadata,
-  sendRequest: vendored.sendRequest,
 };
 
 export type {
@@ -50,6 +47,11 @@ export type {
   RuntimeRpcSuccess,
 } from "./vendored/orca-client.js";
 /*
+ * The pieces of Orca's local-socket client (`src/cli/runtime/connection/transport.ts`) that this
+ * server's own local reader uses as they are, rather than copying them: the transport lookup, the
+ * private-socket-directory check, the access-denied error, the frame validator and the limits.
+ */
+/*
  * Orca's pure helpers, constants and types, re-exported so the rest of the native backend reaches
  * the vendored bundle through this one module. Their documentation is in
  * `vendored/orca-client.d.ts`.
@@ -58,16 +60,24 @@ export {
   AGENT_LAUNCH_RUNTIME_CAPABILITY,
   CLI_AGENT_CALLER_CLIENT_CAPABILITY,
   createStructuredAgentSessionOperationId,
+  daemonSocketDirIsTrusted,
   describeRuntimeCompatBlock,
   evaluateRuntimeCompat,
+  findTransport,
   isEndResult,
+  isKeepaliveFrame,
+  isSafeTimerDelayMs,
+  MAX_LOCAL_RUNTIME_RPC_MESSAGE_BYTES,
+  MAX_TIMER_DELAY_MS,
   MIN_COMPATIBLE_RUNTIME_SERVER_VERSION,
   RemoteRuntimeClientError,
   RUNTIME_PROTOCOL_VERSION,
   RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
   RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY,
   RuntimeClientError,
+  RuntimeRpcEnvelopeSchema,
   redactOrchestrationCompatibilitySecrets,
+  runtimeAccessDeniedError,
   structuredAgentSessionPayloadFingerprint,
 } from "./vendored/orca-client.js";
 

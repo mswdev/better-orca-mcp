@@ -25,6 +25,7 @@ import {
   freshDataDirectory,
   randomBearerToken,
   serverVariables,
+  settledAuditText,
   startHttpServer,
 } from "../../test-support/server/server-process.js";
 import {
@@ -242,7 +243,7 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
     expect(question.takesText).toBe(true);
     expect(answered.isError).toBe(false);
     expect(await waitForStubAnswer(sessionId)).toContain(ANSWER_TEXT_MARKER);
-    expect(auditText(message.dataPath)).not.toContain(ANSWER_TEXT_MARKER);
+    expect(await settledAuditText(message.dataPath)).not.toContain(ANSWER_TEXT_MARKER);
     expect(message.logText()).not.toContain(ANSWER_TEXT_MARKER);
   });
 

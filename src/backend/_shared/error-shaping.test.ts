@@ -11,6 +11,7 @@ import {
   MAX_ORCA_DATA_BYTES,
   MAX_ORCA_MESSAGE_LENGTH,
   MAX_REDACTED_ORCA_DATA_LENGTH,
+  MAX_RETRY_SAFETY_STRING_LENGTH,
 } from "./error-shaping.js";
 
 const context: CallContext = {
@@ -120,6 +121,23 @@ describe("boundedOrcaData", () => {
       orchestrationRequestId: REDACTED,
       truncated: true,
     });
+  });
+
+  it("leaves out a retry-safety string too long to be a request id, before redacting it", () => {
+    const data = {
+      effectsApplied: false,
+      orchestrationRequestId: "x".repeat(MAX_RETRY_SAFETY_STRING_LENGTH + 1),
+      detail: "\n".repeat(MAX_REDACTED_ORCA_DATA_LENGTH),
+    };
+
+    expect(boundedOrcaData(data)).toEqual({ effectsApplied: false, truncated: true });
+  });
+
+  it("keeps a retry-safety string as long as the longest kept", () => {
+    const requestId = "x".repeat(MAX_RETRY_SAFETY_STRING_LENGTH);
+    const data = { orchestrationRequestId: requestId, detail: "x".repeat(MAX_ORCA_DATA_BYTES) };
+
+    expect(boundedOrcaData(data)).toEqual({ orchestrationRequestId: requestId, truncated: true });
   });
 
   it("marks oversized data that is not an object as truncated", () => {

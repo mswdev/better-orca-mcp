@@ -4,7 +4,7 @@ import { clearSecretValues, REDACTED, registerSecretValues } from "../../redacti
 import { ANSWER_TOO_LARGE_MESSAGE } from "../_shared/answer-limits.js";
 import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../errors.js";
-import { mapOrcaFailure, mapThrown, StagedReplyTooLargeError } from "./native-errors.js";
+import { mapOrcaFailure, mapThrown, ReplyTooLargeError } from "./native-errors.js";
 import { RemoteRuntimeClientError, RuntimeClientError } from "./orca-client.js";
 
 const CONTEXT: CallContext = {
@@ -161,7 +161,7 @@ describe("mapThrown", () => {
   });
 
   it("maps a staged answer too long to read to a clear internal error", () => {
-    const error = mapThrown(new StagedReplyTooLargeError(), CONTEXT);
+    const error = mapThrown(new ReplyTooLargeError(), CONTEXT);
 
     expect(error).toMatchObject({
       code: "internal",

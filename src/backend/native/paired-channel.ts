@@ -1,11 +1,11 @@
 import type { TargetName } from "../../fleet/target.js";
 import { PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { AnswerSlots } from "../_shared/answer-slots.js";
-import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
+import type { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { findJsonTextExcess } from "../_shared/json-text-count.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { clientCapabilitiesFor } from "./client-capabilities.js";
-import { StagedReplyTooLargeError } from "./native-errors.js";
+import { ReplyTooLargeError } from "./native-errors.js";
 import type { OrcaClient } from "./orca-client.js";
 import {
   type PairedRuntimeConnection,
@@ -40,16 +40,11 @@ const REPLY_STAGED_CODE = "reply_staged";
  */
 export const MAX_STAGED_REPLY_LENGTH = 16 * 1024 * 1024;
 
-/** Staged answers one target's calls read at once; the others wait for the slot. */
-export const STAGED_READS_PER_TARGET = 1;
-
 /**
  * What one backend allows staged answers: how long one may be, and how many are read at once, per
  * target and across the server. Shared by every channel of the backend.
  */
 export class StagedReplyLimits {
-  private readonly perTarget = new ConcurrencyLimiter(STAGED_READS_PER_TARGET);
-
   /**
    * @param maxLength - The longest answer read, in characters; {@link MAX_STAGED_REPLY_LENGTH}
    *   outside tests.
@@ -62,9 +57,8 @@ export class StagedReplyLimits {
   ) {}
 
   /**
-   * Runs one staged read once its target has a free slot and the server a slot for a large
-   * answer. The target's slot is taken first, so one target's reads never hold the server's slots
-   * while they wait.
+   * Runs one staged read once its target's turn for a large answer has come and the server has a
+   * slot (`AnswerSlots.run`): one at a time per target, shared with the target's CLI calls.
    *
    * @param target - The target the answer comes from.
    * @param read - The read.
@@ -73,8 +67,7 @@ export class StagedReplyLimits {
    * @throws QueueWaitAbortedError when the signal aborts before the read starts.
    */
   run<Value>(target: TargetName, read: () => Promise<Value>, signal: AbortSignal): Promise<Value> {
-    const onServer = () => this.serverSlots.run(read, signal);
-    return this.perTarget.run(target, onServer, signal);
+    return this.serverSlots.run(target, read, signal);
   }
 }
 
@@ -114,7 +107,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   /**
    * {@inheritDoc RuntimeChannel.send}
    *
-   * @throws StagedReplyTooLargeError when the answer is staged and longer than the read limit,
+   * @throws ReplyTooLargeError when the answer is staged and longer than the read limit,
    *   or holds more values or a deeper nesting than Orca's own clients parse.
    */
   async send(
@@ -128,7 +121,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     }
     const { stagedReplies, target } = this.options;
     if (isLongerThan(reply.error.data, stagedReplies.maxLength)) {
-      throw new StagedReplyTooLargeError();
+      throw new ReplyTooLargeError();
     }
     const read = () => this.readStaged(reply, deadline);
     return stagedReplies.run(target, read, deadline.signal);
@@ -151,7 +144,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
     } catch (error) {
-      throw counted.isRefused ? new StagedReplyTooLargeError() : error;
+      throw counted.isRefused ? new ReplyTooLargeError() : error;
     }
   }
 
@@ -201,7 +194,7 @@ class CountedParse {
   readonly parse = (text: string): unknown => {
     if (findJsonTextExcess(text, PAIRED_ANSWER_TEXT_LIMITS) !== undefined) {
       this.isRefused = true;
-      throw new StagedReplyTooLargeError();
+      throw new ReplyTooLargeError();
     }
     return JSON.parse(text);
   };

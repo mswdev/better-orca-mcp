@@ -8,7 +8,7 @@ import {
   ANSWER_TOO_LARGE_MESSAGE,
   REPLY_TOO_LARGE_CODE,
 } from "../_shared/answer-limits.js";
-import { AnswerSlots, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
+import { AnswerSlots, FREE_ANSWER_BYTES, LARGE_ANSWER_SLOTS } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
@@ -445,6 +445,33 @@ describe("CliInvoker with the server's slots for large answers", () => {
     expect(admitted).toEqual(["first", "second"]);
   });
 
+  it("reads one target's large outputs one at a time while the server has slots free", async () => {
+    const admitted: string[] = [];
+    let finish: () => void = () => undefined;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const runner: ProcessRunner = async (request) => {
+      await request.largeOutput?.admit();
+      admitted.push(request.args[0] ?? "");
+      await finished;
+      return { outcome: "exited", exitCode: 0, stdout: '{"ok":true,"result":{}}', stderr: "" };
+    };
+    const invoker = invokerWith(runner, 3, new AnswerSlots(LARGE_ANSWER_SLOTS));
+    const otherTarget = { ...ordinary("other target"), queueKey: "other" };
+
+    const calls = [ordinary("first"), ordinary("second"), otherTarget].map((invocation) =>
+      invoker.invoke(invocation),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const admittedAtOnce = [...admitted];
+    finish();
+    await Promise.all(calls);
+
+    expect(admittedAtOnce).toEqual(["first", "other target"]);
+    expect(admitted).toEqual(["first", "other target", "second"]);
+  });
+
   it("frees the slot of a call that failed", async () => {
     const slots = new AnswerSlots(1);
     const runner: ProcessRunner = async (request) => {
@@ -454,7 +481,7 @@ describe("CliInvoker with the server's slots for large answers", () => {
     const invoker = invokerWith(runner, 1, slots);
     await failureOf(invoker);
 
-    const free = await slots.hold();
+    const free = await slots.hold(INVOCATION.queueKey);
 
     expect(free).toBeTypeOf("function");
   });

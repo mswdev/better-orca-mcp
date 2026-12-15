@@ -1,6 +1,7 @@
 /**
  * The checked-in list of what is vendored from Orca (`entries.json`): for each defining module,
- * its named exports and each one's expected signature fingerprint.
+ * its named exports and each one's expected signature fingerprint, and the Orca files this server
+ * copies code from or relies on the inner workings of, each with the hash of its whole text.
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
@@ -17,15 +18,34 @@ const EntryGroupSchema = z.strictObject({
   exports: z.record(z.string().regex(EXPORT_NAME), z.string().regex(FINGERPRINT)),
 });
 
+/** A path under this repository's `src/`. */
+const REPOSITORY_SOURCE_PATH = /^src\/[a-z0-9/-]+\.ts$/;
+/** The longest note on a watched file. */
+const MAX_NOTE_LENGTH = 200;
+
+const WatchedSourceSchema = z.strictObject({
+  module: z.string().regex(ORCA_MODULE_PATH),
+  /** This server's file that copies from it or relies on it. */
+  dependent: z.string().regex(REPOSITORY_SOURCE_PATH),
+  /** What the dependent takes from it, for whoever compares the two after a change. */
+  note: z.string().min(1).max(MAX_NOTE_LENGTH),
+  /** The SHA-256 of the Orca file's whole text, or empty while it awaits its first review. */
+  sha256: z.string().regex(FINGERPRINT),
+});
+
 const EntriesSchema = z.strictObject({
   /** Runtime exports bundled into the client. */
   bundled: z.array(EntryGroupSchema).min(1),
   /** Types the facade mirrors: fingerprinted, never bundled. */
   typesOnly: z.array(EntryGroupSchema),
+  /** Orca files this server copies from or relies on, each pinned by its whole text. */
+  watched: z.array(WatchedSourceSchema),
 });
 
 /** One defining module and the names taken from it, with their expected fingerprints. */
 export type EntryGroup = z.infer<typeof EntryGroupSchema>;
+/** One Orca file this server copies from or relies on, with the file that depends on it. */
+export type WatchedSource = z.infer<typeof WatchedSourceSchema>;
 /** The whole entry list. */
 export type Entries = z.infer<typeof EntriesSchema>;
 

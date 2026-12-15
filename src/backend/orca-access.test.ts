@@ -1,11 +1,20 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseOperationAddress } from "../catalog/operation.js";
 import { loadOperatorEnv } from "../config/env.js";
 import { parseTargetName } from "../fleet/target.js";
+import { clearSecretValues } from "../redaction.js";
 import { writeStandInOrca } from "../test-support/gate/stand-in-orca.js";
+import { compatibleStatus } from "../test-support/native/fake-replies.js";
+import {
+  okLine,
+  ScriptedLocalRuntime,
+  type ScriptedRequest,
+} from "../test-support/native/scripted-local-runtime.js";
+import { FREE_ANSWER_BYTES } from "./_shared/answer-slots.js";
 import { createOrcaAccess } from "./orca-access.js";
 
 const directories: string[] = [];
@@ -117,5 +126,94 @@ describe("createOrcaAccess's native backend", () => {
     // The directory holds no runtime metadata, so no runtime is reached.
     expect(access.native.kind).toBe("native");
     await expect(call).rejects.toMatchObject({ code: "target_unreachable" });
+  });
+});
+
+describe("createOrcaAccess's one large answer at a time for a target", () => {
+  const local = { kind: "local", name: parseTargetName("local") } as const;
+  /** Past the bytes an answer reads without a turn: each answer here needs the target's turn. */
+  const LARGE_ANSWER_LENGTH = FREE_ANSWER_BYTES * 2;
+  /** Ample for a 2 MiB local answer to be read, were it not waiting for its turn. */
+  const READ_TIME_MS = 300;
+  const WAIT_STEP_MS = 10;
+  const EXECUTABLE_MODE = 0o755;
+  /** Where Orca publishes its local runtime's metadata in its data directory (`runtime-bootstrap.ts:42`). */
+  const RUNTIME_METADATA_FILE = "orca-runtime.json";
+  let runtime: ScriptedLocalRuntime | undefined;
+
+  afterEach(async () => {
+    await runtime?.close();
+    runtime = undefined;
+    clearSecretValues();
+  });
+
+  /** A compatible status, then a large answer. */
+  function largeLocalAnswers(request: ScriptedRequest) {
+    const result =
+      request.method === "status.get" ? compatibleStatus() : "b".repeat(LARGE_ANSWER_LENGTH);
+    return [{ write: okLine(request, result) }];
+  }
+
+  /**
+   * An Orca CLI that prints a large answer's head, marks that it did, and finishes only once
+   * released: the pipe holds far less than the head, so the mark means the server read past the
+   * bytes it reads without a turn.
+   */
+  function writeHeldCli(directory: string): { path: string; printed: string; release: string } {
+    const printed = join(directory, "printed");
+    const release = join(directory, "release");
+    const path = join(directory, "orca");
+    const head = `printf '{"id":"cli","ok":true,"result":"'; head -c ${LARGE_ANSWER_LENGTH} /dev/zero | tr '\\0' a`;
+    const wait = `while [ ! -e "${release}" ]; do sleep 0.01; done`;
+    const tail = `printf '"}\\n'`;
+    writeFileSync(path, `#!/bin/sh\n${head}\ntouch "${printed}"\n${wait}\n${tail}\n`);
+    chmodSync(path, EXECUTABLE_MODE);
+    return { path, printed, release };
+  }
+
+  /** Waits until a file exists. */
+  async function untilExists(path: string): Promise<void> {
+    while (!existsSync(path)) {
+      await delay(WAIT_STEP_MS);
+    }
+  }
+
+  /** The server's access to Orca, its CLI held as {@link writeHeldCli} says, its runtime scripted. */
+  async function accessWithHeldCli() {
+    const directory = mkdtempSync(join(tmpdir(), "orca-access-turn-"));
+    directories.push(directory);
+    runtime = await ScriptedLocalRuntime.start(largeLocalAnswers);
+    writeFileSync(join(directory, RUNTIME_METADATA_FILE), JSON.stringify(runtime.metadata()));
+    const cli = writeHeldCli(directory);
+    const env = loadOperatorEnv({ ORCA_CLI_PATH: cli.path, ORCA_USER_DATA_PATH: directory });
+    return { access: createOrcaAccess(env), cli };
+  }
+
+  it("reads a local runtime's large answer only after the CLI's large answer for local ends", async () => {
+    const { access, cli } = await accessWithHeldCli();
+    const ended: string[] = [];
+    const cliArgs = { kind: "cli", positionals: [], flags: {} } as const;
+    const runtimeArgs = { kind: "rpc" } as const;
+
+    const fromCli = access.backend.call({
+      target: local,
+      operation: parseOperationAddress("cli:status"),
+      args: cliArgs,
+    });
+    await untilExists(cli.printed);
+    const fromRuntime = access.native.call({
+      target: local,
+      operation: parseOperationAddress("rpc:worktree.list"),
+      args: runtimeArgs,
+    });
+    void fromCli.then(() => ended.push("cli"));
+    void fromRuntime.then(() => ended.push("runtime"));
+    await delay(READ_TIME_MS);
+    const endedWhileCliHeld = [...ended];
+    writeFileSync(cli.release, "");
+    await Promise.all([fromCli, fromRuntime]);
+
+    expect(endedWhileCliHeld).toEqual([]);
+    expect(ended).toEqual(["cli", "runtime"]);
   });
 });

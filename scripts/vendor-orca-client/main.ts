@@ -22,6 +22,7 @@ import {
   vendoredFiles,
   writeVendoredFiles,
 } from "./vendored-files.js";
+import { assertWatchedSources } from "./watched-sources.js";
 
 /** The only directory this script writes to inside the repository. */
 const VENDORED_DIRECTORY = join(REPOSITORY_ROOT, "src", "backend", "native", "vendored");
@@ -32,6 +33,7 @@ async function generate(): Promise<Map<string, string>> {
   const checkout = await ensureOrcaCheckout(pin);
   const entries = loadEntries();
   assertFingerprints(checkout, entries);
+  assertWatchedSources(checkout, entries.watched);
   const bundle = await buildClientBundle(checkout, entries.bundled, pin);
   const problems = checkBundle(bundle, { checkout, repositoryRoot: REPOSITORY_ROOT });
   if (problems.length > 0) {

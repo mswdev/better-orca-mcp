@@ -35,7 +35,7 @@ import {
   checkHealthy,
   PRODUCT_SERVICES,
   type ProductService,
-  readAuditLog,
+  readSettledAuditLog,
 } from "./host-checks.js";
 import { RESULTS_PATH } from "./product-client.js";
 import { type ScanSource, SecretSet, scannerFindsPlantedSecret } from "./secret-scan.js";
@@ -189,7 +189,7 @@ async function checkProducts(compose: HarnessCompose): Promise<ScanSource[]> {
     await check(`${service}: /data owned by the server user, 0700 and 0600`, () =>
       checkDataFiles(compose, service),
     );
-    const text = readAuditLog(compose, service);
+    const text = await readSettledAuditLog(compose, service);
     await check(`${service}: audit log`, () => checkAuditLog(text, EXPECTED_AUDITS[service]));
     audits.push({ name: `${service} audit log`, text });
   }

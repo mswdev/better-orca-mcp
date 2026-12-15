@@ -187,7 +187,41 @@ export function auditRecordsAfter(
 }
 
 /**
- * The raw text of a data directory's audit file.
+ * The audit records in a data directory, once every call the file shows as allowed has its
+ * outcome there too. The server writes an allowed call's decision before the call runs but queues
+ * its outcome (`AuditLog.record`), so a call's result can reach the client before its outcome
+ * reaches the file. After calls whose outcomes a test expects, or searches for secrets, read the
+ * file through this rather than {@link auditText}.
+ *
+ * @param dataDirectory - The server's data directory.
+ * @returns Every record in the file.
+ */
+export function settledAuditRecords(dataDirectory: string): Promise<Record<string, unknown>[]> {
+  const path = join(dataDirectory, "audit", "audit.log");
+  return waitFor(
+    async () => {
+      const records = readRecords(path);
+      return hasEveryOutcome(records) ? records : undefined;
+    },
+    { waitingFor: "an audit outcome record for every allowed call" },
+  );
+}
+
+/**
+ * The raw text of a data directory's audit file, once every allowed call in it has its outcome
+ * there too ({@link settledAuditRecords}).
+ *
+ * @param dataDirectory - The server's data directory.
+ * @returns The file's text, or an empty string when there is no record.
+ */
+export async function settledAuditText(dataDirectory: string): Promise<string> {
+  await settledAuditRecords(dataDirectory);
+  return auditText(dataDirectory);
+}
+
+/**
+ * The raw text of a data directory's audit file, as it is now: a call's outcome may not be in it
+ * yet ({@link settledAuditText}).
  *
  * @param dataDirectory - The server's data directory.
  * @returns The file's text, or an empty string before the first record.
@@ -195,6 +229,32 @@ export function auditRecordsAfter(
 export function auditText(dataDirectory: string): string {
   const path = join(dataDirectory, "audit", "audit.log");
   return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
+/** The fields of an audit record that tell whether a call has ended. */
+export interface CallRecordFields {
+  readonly event?: unknown;
+  readonly decision?: unknown;
+  readonly callId?: unknown;
+}
+
+/**
+ * Whether every allowed decision among the records has an outcome with the same call id: once
+ * true, the file holds every outcome of the calls it shows as allowed.
+ *
+ * @param records - Audit records, in any order.
+ * @returns True when no allowed call is still without its outcome.
+ */
+export function hasEveryOutcome(records: readonly CallRecordFields[]): boolean {
+  const ended = new Set(records.filter(isOutcomeRecord).map((record) => record.callId));
+  return records
+    .filter((record) => record.event === "decision" && record.decision === "allowed")
+    .every((record) => ended.has(record.callId));
+}
+
+/** Whether a record is a call's outcome. */
+function isOutcomeRecord(record: CallRecordFields): boolean {
+  return record.event === "outcome";
 }
 
 /** Every JSON line in a file, or none when it does not exist yet. */

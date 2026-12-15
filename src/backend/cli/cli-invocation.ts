@@ -115,7 +115,7 @@ export class CliInvoker implements CliCommandRunner {
 
   /** {@inheritDoc CliCommandRunner.invoke} */
   async invoke(invocation: CliInvocation): Promise<CliInvocationResult> {
-    const ticket = new AnswerTicket(this.answerSlots);
+    const ticket = new AnswerTicket(this.answerSlots, invocation.queueKey);
     try {
       const run = await this.runQueued(invocation, ticket);
       return readAnswer(run, invocation.context);

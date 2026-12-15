@@ -25,6 +25,8 @@ import {
   randomBearerToken,
   type ServerConnection,
   serverVariables,
+  settledAuditRecords,
+  settledAuditText,
   startHttpServer,
 } from "../test-support/server/server-process.js";
 
@@ -217,7 +219,9 @@ describe("over stdio from the real entry point, at the observe tier", () => {
   });
 
   it("writes a decision and an outcome per backend call, with the tool's name and no secret", async () => {
-    const records = await auditRecordsAfter(data.path, "orca_worktree_list", 1);
+    await auditRecordsAfter(data.path, "orca_worktree_list", 1);
+    // Each page of the listing is its own call: wait for every call's outcome, not just the first.
+    const records = await settledAuditRecords(data.path);
 
     const toolRecords = records.filter((record) => record.tool === "orca_worktree_list");
     const callIds = new Set(toolRecords.map((record) => record.callId));
@@ -287,7 +291,7 @@ describe("over HTTP with a bearer token on loopback", () => {
   it("keeps the token out of the audit log", async () => {
     await auditRecordsAfter(data.path, "orca_worktree_list", 1);
 
-    expect(auditText(data.path).includes(token)).toBe(false);
+    expect((await settledAuditText(data.path)).includes(token)).toBe(false);
   });
 });
 

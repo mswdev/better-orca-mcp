@@ -25,6 +25,7 @@ import {
   randomBearerToken,
   type ServerConnection,
   serverVariables,
+  settledAuditRecords,
   startHttpServer,
 } from "../test-support/server/server-process.js";
 
@@ -199,7 +200,8 @@ describe("live events over Streamable HTTP at the observe tier", () => {
     await connection.client.listen({ resourceSubscriptions: [AGENTS_STATUS_URI] });
 
     const first = await eventsSince(connection.client);
-    const recordsAfterFirst = auditLines(data.path).length;
+    // Counted once every earlier call's outcome is written, so none lands among the records after.
+    const recordsAfterFirst = (await settledAuditRecords(data.path)).length;
     stub = await launchTerminalStub({ name: "live-events", prompt: "hello live events" });
     const handle = stub.handle;
     const { events } = await readUntil(connection.client, first.cursor, (event) =>
