@@ -143,8 +143,9 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:ports", "read", {
     reason:
-      "Lists the listening ports Orca detected for a workspace (workspacePorts.scanHost only reads).",
-    source: "src/cli/specs/ports.ts:6; src/cli/workspace-ports/ports.ts",
+      "Lists the ports listening where a workspace runs, a host Orca resolves itself from the workspace (worktree.show, then workspacePorts.scanHost); --all prints every workspace's ports from the same scan. The scan refreshes data Orca derives itself: a workspace's port no longer listening loses the address its terminal output advertised, for every client of the host, until new output brings it back. The caller picks the workspace, not what is evicted, so it stays read.",
+    source:
+      "src/cli/specs/ports.ts:6; src/cli/workspace-ports/ports.ts:120-140,166-176; src/main/runtime/workspaces/ports/runtime-workspace-port-operations.ts:30-35; src/main/ports/local-workspace-port-scanner.ts:83-86; src/main/ports/advertised-url-reconciliation.ts:43-77",
     argumentRule: PORTS_RULE,
   }),
   entry("cli:reference add", "write", {
