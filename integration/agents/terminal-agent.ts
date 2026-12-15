@@ -64,6 +64,13 @@ const DIRECTIVES = {
 
 /** Lines this stub prints start with this, so tests can tell them from anything else. */
 const OUTPUT_PREFIX = "[stub-agent]";
+/**
+ * Goes in front of every record's text before it is encoded. `~` is not a character of a pairing
+ * offer, so the record's base64 never reads as a piece of a pairing code to the shared redactor
+ * (`src/redaction/encoded-pieces.ts`), which a test's own CLI reads run through. Kept equal to
+ * `STUB_RECORD_GUARD` in `src/test-support/agents/stub-records.ts`.
+ */
+const RECORD_GUARD = "~";
 /** Orca's hook endpoint for Claude (`src/shared/agent-hook-listener/source-routing.ts`). */
 const HOOK_PATH = "/hook/claude";
 const HOOK_HOST = "127.0.0.1";
@@ -220,9 +227,9 @@ function showState(state: StubState): void {
   process.stdout.write(`${title}${programStatus}`);
 }
 
-/** Prints one record line: a label and the exact text as base64. */
+/** Prints one record line: a label and the exact text, after the guard, as base64. */
 function printRecord(label: string, text: string): void {
-  const encoded = Buffer.from(text, "utf8").toString("base64");
+  const encoded = Buffer.from(`${RECORD_GUARD}${text}`, "utf8").toString("base64");
   process.stdout.write(`${OUTPUT_PREFIX} ${label} ${encoded}\r\n`);
 }
 

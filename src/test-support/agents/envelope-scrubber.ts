@@ -8,7 +8,7 @@
  * (a handle that is also an `address`) gets the same placeholder both times.
  */
 import { redactValue } from "../../redaction.js";
-import { STUB_RECORD_PREFIX } from "./stub-records.js";
+import { decodeStubPayload, STUB_RECORD_PREFIX } from "./stub-records.js";
 
 /** Replaces every epoch-milliseconds number (a time between 2001 and 5138). */
 export const EPOCH_MS_PLACEHOLDER = "<epoch-ms>";
@@ -135,7 +135,7 @@ export function decodeStubRecord(text: string): string {
   if (match === null) {
     return text;
   }
-  const payload = Buffer.from(match[2] ?? "", "base64").toString("utf8");
+  const payload = decodeStubPayload(match[2] ?? "");
   return `${STUB_RECORD_PREFIX} ${match[1]} (decoded) ${JSON.stringify(payload)}`;
 }
 

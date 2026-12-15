@@ -10,6 +10,13 @@ import { resultOf } from "./harness-client.js";
 
 /** What every stub record line starts with (`integration/agents/terminal-agent.ts`). */
 export const STUB_RECORD_PREFIX = "[stub-agent]";
+/**
+ * What the stub puts in front of every record's text before encoding it
+ * (`integration/agents/terminal-agent.ts`). `~` is not a character of a pairing offer, so a
+ * record's base64 never reads as a piece of a pairing code to the shared redactor, which every
+ * harness CLI read runs through; a bare UUID's base64 would.
+ */
+export const STUB_RECORD_GUARD = "~";
 /** Enough terminal lines for a whole test's records; Orca allows up to 2000. */
 const RECORD_READ_LIMIT = 1_000;
 
@@ -35,9 +42,22 @@ export function parseStubRecords(tail: readonly string[]): StubRecord[] {
       return [];
     }
     // An empty payload prints no base64 at all, and the terminal trims the trailing space.
-    const text = Buffer.from(encoded ?? "", "base64").toString("utf8");
-    return [{ label: label as StubRecordLabel, text }];
+    return [{ label: label as StubRecordLabel, text: decodeStubPayload(encoded ?? "") }];
   });
+}
+
+/**
+ * Decodes one record's payload and drops the stub's guard. A payload recorded before the guard
+ * existed has none and comes back whole.
+ *
+ * @param encoded - The base64 after the record's label.
+ * @returns The text the stub recorded.
+ * @example
+ * decodeStubPayload(Buffer.from("~hi").toString("base64")); // "hi"
+ */
+export function decodeStubPayload(encoded: string): string {
+  const decoded = Buffer.from(encoded, "base64").toString("utf8");
+  return decoded.startsWith(STUB_RECORD_GUARD) ? decoded.slice(STUB_RECORD_GUARD.length) : decoded;
 }
 
 /**
