@@ -32,6 +32,8 @@ export const STUB_DIRECTIVES = {
   abort: "stub:abort",
   /** Terminal only: end the session and exit with status 0. */
   exit: "stub:exit",
+  /** Terminal only: print the rest of the prompt on the screen as it is, unencoded. */
+  show: "stub:show",
 } as const;
 
 /** Length of the random suffix that keeps each test's workspace names apart. */

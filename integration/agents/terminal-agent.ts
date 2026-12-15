@@ -12,6 +12,9 @@
  * - it prints every byte typed into it as one base64 line, so a test reads the exact input
  *   through `terminal read`, and no screen heuristic of Orca's ever sees that text.
  *
+ * One directive prints text on the screen as it is: the redaction tests use it to put a fake
+ * pairing link on a real Orca screen.
+ *
  * Behaviour switches are words inside a prompt; see `DIRECTIVES` below. Run by Node with type
  * stripping, so this file uses only erasable TypeScript and imports only `node:` modules.
  */
@@ -55,6 +58,8 @@ const DIRECTIVES = {
   fail: "stub:fail",
   /** End the session and exit with status 0. */
   exit: "stub:exit",
+  /** Print the rest of the prompt on the screen as it is, then end the turn. */
+  show: "stub:show",
 } as const;
 
 /** Lines this stub prints start with this, so tests can tell them from anything else. */
@@ -246,7 +251,16 @@ async function startTurn(prompt: string): Promise<void> {
     session.pending = "end-of-busy-turn";
     return;
   }
+  showRawText(prompt);
   await finishTurnFor(prompt);
+}
+
+/** Prints what follows the show directive as one line, unencoded, so the terminal wraps it. */
+function showRawText(prompt: string): void {
+  const at = prompt.indexOf(DIRECTIVES.show);
+  if (at >= 0) {
+    process.stdout.write(`${prompt.slice(at + DIRECTIVES.show.length).trim()}\r\n`);
+  }
 }
 
 /** Ends a turn that needed nothing from the person. */
