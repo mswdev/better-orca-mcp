@@ -5,7 +5,7 @@ import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { loadEnv } from "../../config/env.js";
-import { FakeCommandRunner } from "../../test-support/cli-fakes.js";
+import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../test-support/cli-fakes.js";
 import {
   denied,
   FakePolicyGate,
@@ -225,6 +225,7 @@ describe("callGated through the real gate and CLI backend", () => {
         timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
         outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
       },
+      served: EVERY_RUNTIME_SERVED,
     });
     return new AuditedPolicyGate({
       lookup: getClassificationLookup(),

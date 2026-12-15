@@ -1,5 +1,5 @@
 import { isSelfOperation } from "../catalog/classification-lookup.js";
-import type { OperatorEnv } from "../config/env.js";
+import type { Env, OperatorEnv } from "../config/env.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import { createCliInvoker } from "./cli/cli-invocation.js";
 import { MachineCli } from "./cli/machine/machine-cli.js";
@@ -10,6 +10,8 @@ import { defaultOrcaUserDataPath } from "./native/backend/orca-data-path.js";
 /**
  * The configuration the shared Orca access is built from. Both the server's `Env` and the
  * operator commands' `OperatorEnv` satisfy it, so both are built from the same settings.
+ * `ORCA_MCP_TARGETS` is the server's allow-list; the operator commands read none, and none of
+ * them runs a command that opens a second runtime (`SECOND_RUNTIME_ROWS`).
  */
 export type OrcaAccessEnv = Pick<
   OperatorEnv,
@@ -19,7 +21,8 @@ export type OrcaAccessEnv = Pick<
   | "ORCA_MCP_CALL_TIMEOUT_MS"
   | "ORCA_MCP_CLI_CONCURRENCY"
   | "ORCA_MCP_OUTPUT_LIMIT_BYTES"
->;
+> &
+  Partial<Pick<Env, "ORCA_MCP_TARGETS">>;
 
 /** Everything that reaches Orca, built once per process. */
 export interface OrcaAccess {
@@ -59,9 +62,10 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
     ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
   });
   const pairings = new MachineCli(runner, env.ORCA_MCP_CALL_TIMEOUT_MS);
+  // Over HTTP the server's machine is a container, never one of the operator's Orcas.
+  const includeLocal = env.MCP_TRANSPORT === "stdio";
   const registry = new SavedTargetRegistry({
-    // Over HTTP the server's machine is a container, never one of the operator's Orcas.
-    includeLocal: env.MCP_TRANSPORT === "stdio",
+    includeLocal,
     listEnvironments: () => pairings.listEnvironments(),
   });
   const backend = new CliBackend({
@@ -70,6 +74,11 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
     defaults: {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
       outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
+    },
+    served: {
+      includesLocal: includeLocal,
+      allowedTargets: env.ORCA_MCP_TARGETS,
+      inventory: () => registry.inventory(),
     },
   });
   return { pairings, registry, backend, native: createNativeBackend(env) };

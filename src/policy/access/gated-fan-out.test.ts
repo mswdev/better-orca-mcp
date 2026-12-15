@@ -9,6 +9,7 @@ import { getClassificationLookup } from "../../catalog/classification-lookup.js"
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { fanOutBoundMs } from "../../fleet/fan-out.js";
 import type { Target } from "../../fleet/target.js";
+import { EVERY_RUNTIME_SERVED } from "../../test-support/cli-fakes.js";
 import {
   denied,
   FakePolicyGate,
@@ -234,6 +235,7 @@ describe("fanOutGated over the real CLI backend: six targets, four hanging, conc
       runner,
       actsOnThisMachine: () => false,
       defaults: { timeoutMs: TARGET_TIMEOUT_MS, outputLimitBytes: 65_536 },
+      served: EVERY_RUNTIME_SERVED,
     });
     const config = {
       ORCA_MCP_TIER: "observe",

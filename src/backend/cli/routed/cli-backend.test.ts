@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createLocalTarget, createPairedTarget } from "../../../fleet/target.js";
-import { FakeCommandRunner } from "../../../test-support/cli-fakes.js";
+import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../../test-support/cli-fakes.js";
 import { MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "../../_shared/call-limits.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
 import { OrcaBackendError } from "../../errors.js";
-import type { BackendRequest } from "../../request.js";
+import type { BackendRequest, CliFlags } from "../../request.js";
 import { CliBackend } from "./cli-backend.js";
 
 const PAIRED = createPairedTarget({ name: "harness", environmentName: "harness" });
@@ -16,6 +16,7 @@ function backendWith(runner: FakeCommandRunner, pages?: OutputPageStore): CliBac
     runner,
     actsOnThisMachine: (operation) => operation.name.startsWith("environment"),
     defaults: DEFAULTS,
+    served: EVERY_RUNTIME_SERVED,
     ...(pages === undefined ? {} : { pages }),
   });
 }
@@ -190,5 +191,90 @@ describe("CliBackend", () => {
     const runner = new FakeCommandRunner().answer(new OrcaBackendError({ code: "timeout" }));
 
     expect((await failureOf(backendWith(runner), request())).code).toBe("timeout");
+  });
+});
+
+describe("CliBackend: commands that open a second runtime", () => {
+  /** A backend whose served runtimes come from a transport and an allow-list. */
+  function backendServing(
+    runner: FakeCommandRunner,
+    served: { includesLocal: boolean; allowedTargets: readonly string[] | undefined },
+  ): CliBackend {
+    return new CliBackend({
+      runner,
+      actsOnThisMachine: () => false,
+      defaults: DEFAULTS,
+      served: {
+        ...served,
+        inventory: async () => ({ targets: [createLocalTarget(), PAIRED], skipped: [] }),
+      },
+    });
+  }
+  const SWITCH = request({
+    operation: { surface: "cli", name: "terminal switch" },
+    args: { kind: "cli", positionals: [], flags: { terminal: "term_1" } },
+  });
+  const AUTOMATION = request({
+    target: createLocalTarget(),
+    operation: { surface: "cli", name: "automations create" },
+    args: { kind: "cli", positionals: [], flags: { name: "nightly", repo: "id:repo-1" } },
+  });
+
+  it("refuses terminal switch over HTTP and starts nothing", async () => {
+    const runner = new FakeCommandRunner();
+
+    const error = await failureOf(
+      backendServing(runner, { includesLocal: false, allowedTargets: undefined }),
+      SWITCH,
+    );
+
+    expect(error).toMatchObject({ code: "not_supported", target: "harness" });
+    expect(error.message).toMatch(/^This server refuses terminal focus and terminal switch/);
+    expect(runner.invocations).toEqual([]);
+  });
+
+  it("runs terminal switch when it serves this machine's Orca as local", async () => {
+    const runner = new FakeCommandRunner();
+
+    await backendServing(runner, {
+      includesLocal: true,
+      allowedTargets: ["local", "harness"],
+    }).call(SWITCH);
+
+    expect(runner.invocations.map((invocation) => invocation.argv[1])).toEqual(["switch"]);
+  });
+
+  it("refuses automations create when the allow-list leaves a paired target out, and starts nothing", async () => {
+    const runner = new FakeCommandRunner();
+
+    const error = await failureOf(
+      backendServing(runner, { includesLocal: true, allowedTargets: ["local"] }),
+      AUTOMATION,
+    );
+
+    expect(error).toMatchObject({ code: "not_supported", target: "local" });
+    expect(runner.invocations).toEqual([]);
+  });
+
+  it("checks arguments before it reads the registry", async () => {
+    const runner = new FakeCommandRunner();
+    const backend = new CliBackend({
+      runner,
+      actsOnThisMachine: () => false,
+      defaults: DEFAULTS,
+      served: {
+        includesLocal: true,
+        allowedTargets: ["local"],
+        inventory: () => Promise.reject(new Error("must not be read")),
+      },
+    });
+
+    const error = await failureOf(backend, {
+      ...AUTOMATION,
+      args: { kind: "cli", positionals: [], flags: { on: "local" } as unknown as CliFlags },
+    });
+
+    expect(error.code).toBe("target_selection_rejected");
+    expect(runner.invocations).toEqual([]);
   });
 });

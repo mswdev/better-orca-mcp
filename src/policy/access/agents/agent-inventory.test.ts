@@ -11,7 +11,7 @@ import {
   recordedUuid,
   worktreePsAnswer,
 } from "../../../test-support/agents/recorded-answers.js";
-import { FakeCommandRunner } from "../../../test-support/cli-fakes.js";
+import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../../test-support/cli-fakes.js";
 import type { GateAnswer } from "../../../test-support/gate/gate-fakes.js";
 import {
   answerByOperation,
@@ -228,6 +228,7 @@ describe("readAgentInventory through the real gate", () => {
         timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
         outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
       },
+      served: EVERY_RUNTIME_SERVED,
     });
     return new AuditedPolicyGate({
       lookup: getClassificationLookup(),
