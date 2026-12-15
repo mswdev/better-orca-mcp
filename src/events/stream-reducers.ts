@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { toKeyword } from "../policy/access/untrusted-text.js";
 import type { ServerStreamName } from "../policy/gate.js";
 import { jsonBytes, type ReducedEvent } from "./journal-types.js";
@@ -211,13 +212,39 @@ function cutList(event: ReducedEvent, field: string, maxBytes: number): ReducedE
 }
 
 /**
+ * The most worktrees one tab subscription's {@link RepeatedFrameFilter} remembers; past it the
+ * worktree whose frame came least recently is forgotten first. An honest runtime has as many
+ * worktrees as its projects hold (the agent view keeps 500 agents per target), and forgetting one
+ * costs at most one repeated frame journalled again for it. A runtime that names a new worktree in
+ * every frame only ever replaces the oldest entry.
+ */
+export const MAX_REMEMBERED_WORKTREES = 512;
+
+/** The digest each entry keeps, of a worktree id and of a frame: fixed size, whatever the input. */
+const DIGEST_ALGORITHM = "sha256";
+
+/** SHA-256 of a text, as base64: 44 characters, whatever the text's length. */
+function digestOf(text: string): string {
+  return createHash(DIGEST_ALGORITHM).update(text).digest("base64");
+}
+
+/**
  * Drops a worktree's tab frame that, once reduced, is identical to the last one kept for it: Orca
  * sends a frame for every change to its tab graph, and most differ only in fields not kept. It
- * remembers one frame per worktree of one subscription: a worktree's entry goes when the worktree
- * is removed, and every entry goes when the stream sends its opening snapshot again.
+ * remembers one frame per worktree of one subscription, as a digest of the worktree id and a
+ * digest of the frame, for at most {@link MAX_REMEMBERED_WORKTREES} worktrees: a worktree's entry
+ * goes when the worktree is removed or when it is the least recently seen one past the bound, and
+ * every entry goes when the stream sends its opening snapshot again. Each entry is two 44-character
+ * strings, so what one filter holds does not grow with the frames or the ids a runtime sends.
  */
 export class RepeatedFrameFilter {
+  /** Worktree id digest to frame digest, least recently seen first. */
   private readonly lastFrames = new Map<string, string>();
+
+  /** How many worktrees it remembers now; at most {@link MAX_REMEMBERED_WORKTREES}. */
+  get rememberedCount(): number {
+    return this.lastFrames.size;
+  }
 
   /**
    * Filters one reduction of the tab stream.
@@ -238,13 +265,24 @@ export class RepeatedFrameFilter {
     if (typeof event.worktreeId !== "string") {
       return true;
     }
-    const frame = JSON.stringify({ ...event, kind: undefined });
-    const isRepeated = event.kind === "updated" && this.lastFrames.get(event.worktreeId) === frame;
-    if (event.removed === true) {
-      this.lastFrames.delete(event.worktreeId);
-    } else {
-      this.lastFrames.set(event.worktreeId, frame);
+    const worktree = digestOf(event.worktreeId);
+    const frame = digestOf(JSON.stringify({ ...event, kind: undefined }));
+    const isRepeated = event.kind === "updated" && this.lastFrames.get(worktree) === frame;
+    this.lastFrames.delete(worktree);
+    if (event.removed !== true) {
+      this.remember(worktree, frame);
     }
     return !isRepeated;
+  }
+
+  /** Remembers a worktree's frame as the most recent, forgetting the oldest past the bound. */
+  private remember(worktree: string, frame: string): void {
+    this.lastFrames.set(worktree, frame);
+    if (this.lastFrames.size > MAX_REMEMBERED_WORKTREES) {
+      // A Map iterates in insertion order, and each frame re-inserts its worktree, so the first
+      // key is the worktree seen least recently.
+      const oldest = this.lastFrames.keys().next().value as string;
+      this.lastFrames.delete(oldest);
+    }
   }
 }

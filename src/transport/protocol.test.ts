@@ -19,6 +19,7 @@ import type { ResourceRegistration } from "../resources/registry.js";
 import { buildServer, type CallerServerFactory, type ProtocolEra } from "../server.js";
 import type { ToolRegistration } from "../tools/registry.js";
 import type { RequestAuthenticator } from "./authenticator.js";
+import { HTTP_LIMITS, type HttpLimits } from "./http/http-limits.js";
 import { startHttpTransport } from "./http/http-transport.js";
 import { HttpRouteTable } from "./http/route-registry.js";
 import { createServerEvents, type ServerEvents } from "./server-events.js";
@@ -114,6 +115,17 @@ function compose(logger: Logger = pino({ level: "silent" })) {
   return { events, createServer, logger };
 }
 
+/** Request limits short enough to outlive in a test; connections stay at the real cap. */
+const SHORT_LIMITS: HttpLimits = {
+  ...HTTP_LIMITS,
+  headersTimeoutMs: 300,
+  requestTimeoutMs: 600,
+  checkIntervalMs: 50,
+};
+
+/** Three times the longest request limit above. */
+const OUTLIVED_LIMITS_MS = 3 * SHORT_LIMITS.requestTimeoutMs;
+
 /** pino's level number for `warn`. */
 const WARN_LEVEL = 40;
 
@@ -172,6 +184,7 @@ interface HttpSetup {
   readonly authenticators?: readonly RequestAuthenticator[];
   readonly serverTier?: Tier;
   readonly logger?: Logger;
+  readonly limits?: HttpLimits;
 }
 
 /** Starts the HTTP transport on a free loopback port. */
@@ -188,6 +201,7 @@ async function startHttp(setup: HttpSetup = {}) {
     serverTier,
     createServer: composition.createServer,
     logger: composition.logger,
+    ...(setup.limits === undefined ? {} : { limits: setup.limits }),
   });
   cleanups.push(() => handle.close());
   const url = new URL(`http://${LOOPBACK}:${handle.port}/mcp`);
@@ -386,6 +400,32 @@ describe("Streamable HTTP change delivery and shutdown", () => {
     await eventually(() => updates.length > 0);
 
     expect(updates).toEqual([TEST_RESOURCE_URI]);
+  });
+
+  it("keeps a listen stream open, and delivering, past every request limit", async () => {
+    const { url, events } = await startHttp({ limits: SHORT_LIMITS });
+    const client = await connectHttp(url, "modern", `Bearer ${FAKE_TOKEN}`);
+    const { updates, subscription } = await listenForUpdates(client);
+    let isClosed = false;
+    void subscription.closed.then(() => {
+      isClosed = true;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, OUTLIVED_LIMITS_MS));
+    publishUpdates(events);
+    await eventually(() => updates.length > 0);
+
+    expect(isClosed).toBe(false);
+    expect(updates).toEqual([TEST_RESOURCE_URI]);
+  });
+
+  it("refuses a listen stream past the server-wide cap, whoever asks", async () => {
+    const { url } = await startHttp({ limits: { ...SHORT_LIMITS, maxListenStreams: 1 } });
+    const first = await connectHttp(url, "modern", `Bearer ${FAKE_TOKEN}`);
+    const second = await connectHttp(url, "modern", `Bearer ${FAKE_TOKEN}`);
+    await listenForUpdates(first);
+
+    await expect(listenForUpdates(second)).rejects.toThrow(/Subscription limit reached/);
   });
 
   it("ends open listen streams and stops listening when closed", async () => {

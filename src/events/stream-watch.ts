@@ -59,6 +59,9 @@ export const LASTING_REFUSALS: ReadonlySet<string> = new Set([
   "structured_agent_session_unsupported/clientCapabilityMissing",
 ]);
 
+/** The stream whose frames repeat whole per worktree, and so pass the repeat filter. */
+const TAB_STREAM: ServerStreamName = "sessionTabs";
+
 /** Why a stream that was never opened is not live. */
 const NOT_OPENED: StreamState = { state: "ended", reason: "not_opened", willRetry: true };
 
@@ -213,9 +216,14 @@ export class StreamWatch {
     );
   }
 
-  /** Reduces one data event, noting a reconnection, and hands it on. */
+  /**
+   * Reduces one data event, noting a reconnection, and hands it on. Only the tab stream's frames
+   * go through the repeat filter: other streams' events can name a worktree too (a notification's
+   * `worktreeId`), but repeating one is news, and remembering them would only fill the filter.
+   */
   private receive(data: unknown): void {
-    const reduction = this.frames.filter(reduceStreamData(this.stream, data));
+    const reduced = reduceStreamData(this.stream, data);
+    const reduction = this.stream === TAB_STREAM ? this.frames.filter(reduced) : reduced;
     this.hasData = true;
     if (reduction.isOpening && this.hasOpening) {
       this.recordGap("reconnected");

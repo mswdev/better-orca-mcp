@@ -227,6 +227,7 @@ describe("fanOutGated over the real CLI backend: six targets, four hanging, conc
       environment: {},
       workingDirectory: "/",
       limiter: new ConcurrencyLimiter(CONCURRENCY),
+      longWaitLimiter: new ConcurrencyLimiter(CONCURRENCY - 1),
       runProcess: hangOrAnswer,
     });
     const backend = new CliBackend({

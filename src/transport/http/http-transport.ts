@@ -15,14 +15,13 @@ import { type CallerServerFactory, createSdkLogger } from "../../server.js";
 import type { RequestAuthenticator } from "../authenticator.js";
 import type { TransportHandle } from "../lifecycle.js";
 import type { HttpRouteRegistry } from "../routes.js";
+import {
+  HTTP_LIMITS,
+  type HttpLimits,
+  MAX_REQUEST_BODY_BYTES,
+  serverOptionsFor,
+} from "./http-limits.js";
 import { createRequestListener } from "./request-pipeline.js";
-
-/**
- * The largest request body read, in bytes. A tool call's arguments are small; the largest
- * expected are code-mode scripts, far below this. Larger bodies are answered `413` before any
- * server instance is built.
- */
-export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
 /** What the HTTP transport needs. */
 export interface HttpTransportOptions {
@@ -44,6 +43,8 @@ export interface HttpTransportOptions {
   readonly createServer: CallerServerFactory;
   /** The server's logger. */
   readonly logger: Logger;
+  /** The limits on connections and unfinished requests; {@link HTTP_LIMITS} outside tests. */
+  readonly limits?: HttpLimits;
 }
 
 /** A running HTTP transport. */
@@ -58,9 +59,12 @@ export interface HttpTransportHandle extends TransportHandle {
  * `@modelcontextprotocol/server`, mounted with `toNodeHandler` from `@modelcontextprotocol/node`).
  * The SDK handler checks no host, origin or credential, so the request pipeline does that in
  * front of it. A 2025-era HTTP client cannot receive change notifications or confirmation
- * prompts: it has no session for the server to reach it on.
+ * prompts: it has no session for the server to reach it on. The server holds at most
+ * `maxConnections` connections and closes requests that have not arrived whole within the limits
+ * of {@link HTTP_LIMITS}; a per-address limit belongs to the proxy in front of it.
  *
- * @param options - Address, allow-list, authenticators, routes, bus, server factory and logger.
+ * @param options - Address, allow-list, authenticators, routes, bus, server factory, logger and
+ *   limits.
  * @returns A handle whose `close` ends open exchanges and streams and closes the listener.
  * @throws Error when no authenticator is configured, or the address cannot be bound.
  */
@@ -70,12 +74,15 @@ export async function startHttpTransport(
   if (options.authenticators.length === 0) {
     throw new Error("The HTTP transport needs at least one authenticator");
   }
-  const handler = createHandler(options);
+  const limits = options.limits ?? HTTP_LIMITS;
+  const handler = createHandler(options, limits);
   const mcp = toNodeHandler(handler, {
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
     onerror: errorReporter(options.logger),
   });
-  const server = createServer(createRequestListener({ ...options, mcp }));
+  const listener = createRequestListener({ ...options, limits, mcp });
+  const server = createServer(serverOptionsFor(limits), listener);
+  server.maxConnections = limits.maxConnections;
   await listenOrClose(server, handler, options);
   return {
     port: (server.address() as AddressInfo).port,
@@ -83,14 +90,18 @@ export async function startHttpTransport(
   };
 }
 
-/** The SDK's MCP handler: stateless for both eras, on the process's event bus. */
-function createHandler(options: HttpTransportOptions): McpHttpHandler {
+/**
+ * The SDK's MCP handler: stateless for both eras, on the process's event bus, with at most
+ * `maxListenStreams` listen streams open at once.
+ */
+function createHandler(options: HttpTransportOptions, limits: HttpLimits): McpHttpHandler {
   return createMcpHandler(createCallerFactory(options), {
     legacy: "stateless",
     bus: options.bus,
     logger: createSdkLogger(options.logger),
     onerror: errorReporter(options.logger),
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+    maxSubscriptions: limits.maxListenStreams,
   });
 }
 

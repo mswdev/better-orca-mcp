@@ -1,3 +1,4 @@
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
 import { type OAuthService, openOAuthService } from "./auth/oauth/web/provider/oauth-service.js";
@@ -27,7 +28,12 @@ import { buildServer, type CallerServerFactory, type ServerDependencies } from "
 import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
 import { startHttpTransport } from "./transport/http/http-transport.js";
 import { HttpRouteTable } from "./transport/http/route-registry.js";
-import { installShutdownHandlers, type TransportHandle } from "./transport/lifecycle.js";
+import {
+  closeInOrder,
+  closingAlso,
+  installShutdownHandlers,
+  type TransportHandle,
+} from "./transport/lifecycle.js";
 import type { HttpRoute } from "./transport/routes.js";
 import { createServerEvents, type ServerEvents } from "./transport/server-events.js";
 import { startStdioTransport } from "./transport/stdio.js";
@@ -137,7 +143,13 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
     logger,
     events,
     createServer: (caller) => buildServer(dependencies, caller),
-    close: () => closeInOrder({ live, access, audit }),
+    close: () =>
+      closeInOrder({
+        stopUpdates: live.stopUpdates,
+        journal: live.journal,
+        native: access.native,
+        audit,
+      }),
   };
 }
 
@@ -181,41 +193,6 @@ function startLiveEvents(parts: LiveEventParts): LiveEvents {
   });
   const stopUpdates = startLiveResourceUpdates({ journal, publisher: parts.publisher });
   return { journal, stopUpdates };
-}
-
-/** What the composition closes, in the order it closes them. */
-interface Closables {
-  readonly live: LiveEvents;
-  readonly access: OrcaAccess;
-  readonly audit: AuditLog;
-}
-
-/**
- * Ends the journal's subscriptions (each recording its end in the audit log), then the native
- * backend's, then closes the audit log, even when an earlier step failed: nothing reaches Orca
- * once the audit log has closed.
- */
-async function closeInOrder(closables: Closables): Promise<void> {
-  closables.live.stopUpdates();
-  try {
-    await closables.live.journal.close();
-    await closables.access.native.closeAll();
-  } finally {
-    await closables.audit.close();
-  }
-}
-
-/** The transport's handle, also closing what the composition opened once the transport is closed. */
-function closingAlso(transport: TransportHandle, close: () => Promise<void>): TransportHandle {
-  return {
-    close: async () => {
-      try {
-        await transport.close();
-      } finally {
-        await close();
-      }
-    },
-  };
 }
 
 /**
@@ -288,6 +265,7 @@ function startStdio(composition: Composition): StartedTransport {
     createServer,
     bus: events.bus,
     logger,
+    connection: new StdioServerTransport(),
   });
   return { handle, readyFields: { transport: "stdio", tier: env.ORCA_MCP_TIER } };
 }

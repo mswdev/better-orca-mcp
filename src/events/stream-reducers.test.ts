@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { MAX_UNTRUSTED_TEXT_LENGTH, TRUNCATION_MARKER } from "../policy/access/untrusted-text.js";
 import {
@@ -26,6 +28,7 @@ import {
   EVENT_HEADER_BYTES,
   fitEvent,
   fitStoredEvent,
+  MAX_REMEMBERED_WORKTREES,
   OMITTED_COUNT_FIELD,
   RepeatedFrameFilter,
   reduceStreamData,
@@ -399,6 +402,26 @@ describe("fitEvent", () => {
   });
 });
 
+/** Frames the memory test sends, as many as the review sent to grow the heap by 216 MiB. */
+const MEMORY_TEST_FRAMES = 2_000;
+/** Tabs in each of those frames, each with a title at the untrusted-text bound. */
+const MEMORY_TEST_TABS = 200;
+/** Far above what 512 entries of two digests take, far below what 2,000 kept frames took. */
+const MAX_HEAP_GROWTH_BYTES = 16 * 1024 * 1024;
+
+/** One `updated` frame for a worktree, with the tabs given. */
+function updatedFrame(worktreeId: string, tabs: readonly unknown[] = []): ReducedEvent {
+  return { kind: "updated", worktreeId, tabs };
+}
+
+/** The heap in use after a full collection; `gc` is made reachable through V8's own flag. */
+function heapAfterCollection(): number {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  collect();
+  return process.memoryUsage().heapUsed;
+}
+
 describe("RepeatedFrameFilter", () => {
   const frame = { kind: "updated", worktreeId: WORKTREE_ID, tabs: [] };
 
@@ -441,5 +464,57 @@ describe("RepeatedFrameFilter", () => {
     const after = filter.filter({ isOpening: false, events: [other, frame] });
 
     expect(after.events).toEqual([other]);
+  });
+  it("remembers at most MAX_REMEMBERED_WORKTREES worktrees, forgetting the least recently seen", () => {
+    const filter = new RepeatedFrameFilter();
+    const ids = Array.from({ length: MAX_REMEMBERED_WORKTREES * 3 }, (_, index) => `wt-${index}`);
+
+    filter.filter({ isOpening: false, events: [updatedFrame(ids[0] as string)] });
+    for (const id of ids) {
+      filter.filter({ isOpening: false, events: [updatedFrame(id)] });
+    }
+    const repeats = filter.filter({
+      isOpening: false,
+      events: [updatedFrame(ids[0] as string), updatedFrame(ids.at(-1) as string)],
+    });
+
+    expect(filter.rememberedCount).toBe(MAX_REMEMBERED_WORKTREES);
+    expect(repeats.events).toEqual([updatedFrame(ids[0] as string)]);
+  });
+
+  it("moves a worktree to the most recent place each time its frame comes", () => {
+    const filter = new RepeatedFrameFilter();
+    const ids = Array.from({ length: MAX_REMEMBERED_WORKTREES }, (_, index) => `wt-${index}`);
+    for (const id of ids) {
+      filter.filter({ isOpening: false, events: [updatedFrame(id)] });
+    }
+
+    filter.filter({ isOpening: false, events: [updatedFrame(ids[0] as string)] });
+    filter.filter({ isOpening: false, events: [updatedFrame("wt-new")] });
+    const repeats = filter.filter({
+      isOpening: false,
+      events: [updatedFrame(ids[0] as string), updatedFrame(ids[1] as string)],
+    });
+
+    expect(repeats.events).toEqual([updatedFrame(ids[1] as string)]);
+  });
+
+  it("does not grow with the frames a runtime sends, however large, for new worktree ids", () => {
+    const filter = new RepeatedFrameFilter();
+    const title = "t".repeat(MAX_UNTRUSTED_TEXT_LENGTH);
+    const tabs = Array.from({ length: MEMORY_TEST_TABS }, (_, index) => ({
+      type: "terminal",
+      tabId: `tab-${index}`,
+      untrusted: { title },
+    }));
+    const before = heapAfterCollection();
+
+    for (let index = 0; index < MEMORY_TEST_FRAMES; index += 1) {
+      filter.filter({ isOpening: false, events: [updatedFrame(`wt-${index}`, tabs)] });
+    }
+    const growth = heapAfterCollection() - before;
+
+    expect(filter.rememberedCount).toBe(MAX_REMEMBERED_WORKTREES);
+    expect(growth).toBeLessThan(MAX_HEAP_GROWTH_BYTES);
   });
 });

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AuthContext } from "../../policy/auth-context.js";
 import { readAuthContext } from "../../policy/auth-context-transfer.js";
 import type { AuthenticationResult, RequestAuthenticator } from "../authenticator.js";
+import { HTTP_LIMITS } from "./http-limits.js";
 import {
   createRequestListener,
   type McpRequestHandler,
@@ -80,6 +81,7 @@ async function serve(overrides: Partial<RequestPipeline> = {}) {
     authenticators: [ACCEPTS],
     mcp: mcp.handler,
     logger: pino({ level: "trace" }, { write: (line: string) => lines.push(JSON.parse(line)) }),
+    limits: HTTP_LIMITS,
     ...overrides,
   };
   server = createServer(createRequestListener(pipeline));
@@ -247,6 +249,7 @@ describe("createRequestListener", () => {
       authenticators: [ACCEPTS],
       mcp: recordingMcpHandler().handler,
       logger: pino({ level: "silent" }),
+      limits: HTTP_LIMITS,
     };
     const written: number[] = [];
     const response = {

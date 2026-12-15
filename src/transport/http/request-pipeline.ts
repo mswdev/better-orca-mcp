@@ -5,6 +5,8 @@ import type { RequestAuthenticator } from "../authenticator.js";
 import { type HttpRouteRegistry, MCP_ENDPOINT_PATH } from "../routes.js";
 import { authenticateRequest, toAuthInfo } from "./authentication.js";
 import { isAllowedHost, isAllowedOrigin } from "./host-allow-list.js";
+import { type HttpLimits, MAX_REQUEST_BODY_BYTES } from "./http-limits.js";
+import { isDeclaredOver, refuseOversizedBody } from "./oversized-body.js";
 import { HTTP_STATUS, writeChallenge, writeInternalError, writeRefusal } from "./responses.js";
 
 /** The only method `/mcp` answers: the server is stateless, so there is no GET stream or DELETE. */
@@ -28,13 +30,15 @@ export interface RequestPipeline {
   readonly mcp: McpRequestHandler;
   /** Receives unexpected failures. */
   readonly logger: Logger;
+  /** The server's limits; the request pipeline reads how long it drains an oversized body. */
+  readonly limits: HttpLimits;
 }
 
 /**
  * Builds the `node:http` request listener. Each request passes, in order: the `Host` allow-list
  * (every path); a registered route, which then answers without authentication; `/mcp` with
- * `POST` only; the `Origin` check; authentication; and finally the MCP handler, which receives
- * the caller's context. Anything that fails a step is answered there and goes no further.
+ * `POST` only; the `Origin` check; authentication; the body's declared length; and finally the
+ * MCP handler, which receives the caller's context. Anything that fails a step is answered there and goes no further.
  *
  * @param pipeline - Allow-list, routes, authenticators, MCP handler and logger.
  * @returns A listener for `createServer`.
@@ -99,6 +103,24 @@ async function handleMcpRequest(
   const { scheme, clientId } = result.auth;
   pipeline.logger.debug({ scheme, clientId }, "Serving an authenticated MCP request");
   request.auth = toAuthInfo(result.auth);
+  await serveMcp(request, response, pipeline);
+}
+
+/**
+ * Hands an authenticated request to the MCP handler, unless its declared body is over the cap:
+ * that one is answered `413` here, so the client receives it while still sending (see
+ * {@link refuseOversizedBody}). Only an authenticated caller's body is ever read away.
+ */
+async function serveMcp(
+  request: IncomingMessage & { auth?: AuthInfo },
+  response: ServerResponse,
+  pipeline: RequestPipeline,
+): Promise<void> {
+  if (isDeclaredOver(request, MAX_REQUEST_BODY_BYTES)) {
+    const drainMs = pipeline.limits.oversizedBodyDrainMs;
+    refuseOversizedBody(request, response, { maxBytes: MAX_REQUEST_BODY_BYTES, drainMs });
+    return;
+  }
   await pipeline.mcp(request, response);
 }
 

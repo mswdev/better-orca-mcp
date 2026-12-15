@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openOAuthDatabase } from "./auth/oauth/oauth-database.js";
 import { resolveDataLayout } from "./config/data-layout.js";
 import { writeStandInOrca } from "./test-support/gate/stand-in-orca.js";
+import { SHUTDOWN_DEADLINE_MS } from "./transport/lifecycle.js";
 import { SERVER_VERSION } from "./version.js";
 
 /** Inside the repository, so the bundle's external imports resolve; far from orca-pin.json. */
@@ -243,6 +244,49 @@ async function runSignalledOnReady(env: Record<string, string>): Promise<ServerE
   });
 }
 
+/** A 2025-era `initialize` request, as one line of the stdio protocol. */
+const INITIALIZE_LINE = `${JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "stdin-close-test", version: "0.0.0" },
+  },
+})}\n`;
+
+/** How a server process ended after its stdin closed, and how long that took. */
+interface StdinCloseRun extends ServerExit {
+  readonly exitMs: number;
+}
+
+/**
+ * Starts the built entry point over stdio, sends `initialize`, waits for its answer, then closes
+ * stdin as a client that leaves would, and waits for the process to end.
+ */
+async function runUntilStdinCloses(env: Record<string, string>): Promise<StdinCloseRun> {
+  const child = spawn(process.execPath, [join(buildDirectory, "index.js")], {
+    cwd: tmpdir(),
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+  const answered = new Promise((resolveAnswer) => child.stdout.once("data", resolveAnswer));
+  const exited = new Promise<{ status: number | null; signal: NodeJS.Signals | null }>(
+    (resolveExit) => child.on("close", (status, signal) => resolveExit({ status, signal })),
+  );
+  child.stdin.write(INITIALIZE_LINE);
+  await answered;
+  const closedAt = Date.now();
+  child.stdin.end();
+  const { status, signal } = await exited;
+  return { status, signal, stderr, exitMs: Date.now() - closedAt };
+}
+
 /** A loopback port that was free a moment ago, for an HTTP server under test. */
 async function freeLoopbackPort(): Promise<number> {
   const server = createServer();
@@ -333,6 +377,15 @@ describe("the built entry point serving stdio, run from another directory", () =
     expect(run).toMatchObject({ status: 0, signal: null });
     expect(run.stderr).toContain("better-orca-mcp ready");
     expect(run.stderr).toContain('"signal":"SIGTERM","msg":"Shutting down"');
+    expect(run.stderr).toContain("Stopped");
+  });
+
+  it("shuts down in order and exits within the deadline when the client closes stdin", async () => {
+    const run = await runUntilStdinCloses(stdioVariables());
+
+    expect(run).toMatchObject({ status: 0, signal: null });
+    expect(run.exitMs).toBeLessThan(SHUTDOWN_DEADLINE_MS);
+    expect(run.stderr).toContain('"cause":"client_gone","msg":"Shutting down"');
     expect(run.stderr).toContain("Stopped");
   });
 
