@@ -64,7 +64,8 @@ export interface ArgumentRule {
    * For an operation whose default does more than its class allows: plain flags of which a call
    * must pass at least one, itself or through a positional that fills it, to keep the row's class.
    * A call that passes none has the class `otherwise`, so leaving a flag out never keeps the
-   * class. Without this field, no flag is required.
+   * class. A flag given as an empty list is not passed: the backend renders no token for it.
+   * Without this field, no flag is required.
    */
   readonly requiresOneOf?: readonly string[];
   /**

@@ -233,6 +233,16 @@ describe("classifyCall with other sources", () => {
     expect([required, without, none]).toEqual(["message", "write", "write"]);
   });
 
+  it("does not count a required flag given as an empty list, which renders no token", () => {
+    const note: OperationAddress = { surface: "cli", name: "note" };
+    const sources = { lookup: lookupWithTextRule("cli:note", TEXT_REQUIRED) };
+
+    const empty = classifyCall(note, call({ text: [], tag: "y" }), sources);
+    const listed = classifyCall(note, call({ text: ["x"], tag: "y" }), sources);
+
+    expect([empty, listed]).toEqual(["write", "message"]);
+  });
+
   it("counts a required flag a positional fills", () => {
     const catalog = createCliCatalog(documentWithEarlierVariadicParent());
     const note: OperationAddress = { surface: "cli", name: "note" };

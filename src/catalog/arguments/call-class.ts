@@ -95,13 +95,21 @@ function isPlainUse(flag: RuleFlag | undefined, value: unknown): boolean {
   return typeof value === "string" && PLAIN_VALUE_PATTERNS[flag.plainValue].test(value);
 }
 
-/** True when the rule requires no flag, or the call uses one of those it requires. */
+/**
+ * True when a value reaches Orca: the backend renders one token per item of a list, so an empty
+ * list passes nothing, and Orca never sees the flag.
+ */
+function isPassed(value: unknown): boolean {
+  return !Array.isArray(value) || value.length > 0;
+}
+
+/** True when the rule requires no flag, or the call passes one of those it requires. */
 function hasRequiredFlag(rule: ArgumentRule, uses: readonly FlagUse[]): boolean {
   const required = rule.requiresOneOf;
   if (required === undefined) {
     return true;
   }
-  return uses.some(([name]) => required.includes(name));
+  return uses.some(([name, value]) => required.includes(name) && isPassed(value));
 }
 
 /**

@@ -291,6 +291,32 @@ const SCRIPT = `
   }
   return codes;`;
 
+describe("a script's orca.run with --index-status as an empty list", () => {
+  it(
+    "is refused for its arguments, and classed write: the list renders no token, so Orca would search at scope all",
+    async () => {
+      const world = await connectExecuteWorld({
+        mode: "stdio",
+        tier: "observe",
+        answer: () => EMPTY_RESULTS,
+      });
+      opened.push(world);
+      const script = `
+        const flags = { query: "probe", "index-status": [] };
+        try { await orca.run("alpha", "cli:search", { flags }); return "ok"; }
+        catch (error) { return error.code; }`;
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.untrusted.result).toBe("policy_denied");
+      expect(output?.calls.map((call) => [call.operationClass, call.reason])).toEqual([
+        ["write", "arguments_refused"],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 describe.each(MODES.flatMap((mode) => TIERS.map((tier) => ({ mode, tier }))))(
   "a script's orca.run over $mode at $tier",
   ({ mode, tier }) => {

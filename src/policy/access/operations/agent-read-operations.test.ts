@@ -112,6 +112,8 @@ describe("the session search operation", () => {
     ["a cursor not in Orca's shape", { query: "q", cursor: "ss2.[redacted]" }],
     ["a scope Orca does not have", { query: "q", scope: "tools" }],
     ["a scope in another case", { query: "q", scope: "Conversation" }],
+    ["a scope that holds a scope's name", { query: "q", scope: "conversational" }],
+    ["a scope that holds the other scope's name", { query: "q", scope: "small" }],
     ["an empty scope, which Orca reads as its default", { query: "q", scope: "" }],
     ["scope as a bare switch", { query: "q", scope: true as const }],
   ])("refuses %s", (_label, flags) => {
