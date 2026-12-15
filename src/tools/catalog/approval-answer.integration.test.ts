@@ -30,7 +30,6 @@ import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-te
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import { type LocalRuntime, startLocalRuntime } from "../../test-support/server/local-runtime.js";
 import {
-  auditText,
   connectHttpClient,
   connectStdioServer,
   type DataDirectory,
@@ -39,6 +38,7 @@ import {
   randomBearerToken,
   type ServerConnection,
   serverVariables,
+  settledAuditText,
   startHttpServer,
 } from "../../test-support/server/server-process.js";
 import { callTool } from "../../test-support/server/tool-server.js";
@@ -127,10 +127,13 @@ interface AuditLine {
   readonly outcome?: string;
 }
 
-/** What the server recorded for these answers: each decision, then how the call ended. */
-function recordedAnswers(dataPath: string): string[] {
+/**
+ * What the server recorded for these answers: each decision, then how the call ended, once every
+ * allowed call's outcome is in the file.
+ */
+async function recordedAnswers(dataPath: string): Promise<string[]> {
   const operations = new Set(ANSWERS.map((answer) => answer.operation));
-  return auditText(dataPath)
+  return (await settledAuditText(dataPath))
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as AuditLine)
@@ -157,7 +160,7 @@ async function expectRefusals(client: Client, target: string, dataPath: string) 
   const expected = ANSWERS.flatMap((answer) =>
     AUDIT_LINES[answer.record].map((line) => `${answer.operation} ${line}`),
   );
-  expect(recordedAnswers(dataPath)).toEqual(expected);
+  expect(await recordedAnswers(dataPath)).toEqual(expected);
 }
 
 beforeAll(() => assertInsideRunner());

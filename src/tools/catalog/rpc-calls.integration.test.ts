@@ -27,6 +27,7 @@ import {
   randomBearerToken,
   type ServerConnection,
   serverVariables,
+  settledAuditText,
   startHttpServer,
 } from "../../test-support/server/server-process.js";
 
@@ -135,10 +136,13 @@ interface SecretSearch {
   readonly secrets?: readonly string[];
 }
 
-/** Expects no secret shape, nor any given secret, in the audit log, the answers or the log text. */
-function expectNoSecret(dataDirectory: string, search: SecretSearch): void {
+/**
+ * Expects no secret shape, nor any given secret, in the audit log, the answers or the log text:
+ * the audit log once every allowed call's outcome is in it.
+ */
+async function expectNoSecret(dataDirectory: string, search: SecretSearch): Promise<void> {
   const answerTexts = search.answers.map((answer) => answer.text);
-  const texts = [auditText(dataDirectory), search.logText ?? "", ...answerTexts];
+  const texts = [await settledAuditText(dataDirectory), search.logText ?? "", ...answerTexts];
   const secrets = search.secrets ?? [];
   // Booleans only: a failed string assertion would print the text, secrets and all.
   expect(texts.some((text) => SECRET_SHAPES.test(text))).toBe(false);
@@ -237,7 +241,7 @@ describe("runtime methods over HTTP at the observe tier", () => {
       ["outcome", undefined],
     ]);
     expect(JSON.stringify(diff[0]?.args)).not.toContain("README.md");
-    expectNoSecret(data.path, { answers, logText: http.logText(), secrets: [token] });
+    await expectNoSecret(data.path, { answers, logText: http.logText(), secrets: [token] });
   });
 });
 
@@ -313,8 +317,8 @@ describe("runtime methods over stdio at the full tier", () => {
     expect(typeof ran.structured.untrusted).toBe("string");
   });
 
-  it("writes no secret in an answer or the audit log", () => {
-    expectNoSecret(data.path, { answers });
+  it("writes no secret in an answer or the audit log", async () => {
+    await expectNoSecret(data.path, { answers });
   });
 });
 

@@ -3,8 +3,10 @@
  * runner cannot look. Each check returns a short detail to print, or fails with a message that
  * names what was wrong and never quotes a secret.
  */
+import { setTimeout as delay } from "node:timers/promises";
 import { dockerOutput } from "../../docker/smoke/docker-cli.js";
 import { expectThat } from "../../docker/smoke/report.js";
+import { hasEveryOutcome } from "../../src/test-support/server/server-process.js";
 import type { HarnessCompose } from "./harness-compose.js";
 
 /** The product services, as compose names them. */
@@ -21,6 +23,9 @@ const EXPECTED_MODES: ReadonlyMap<string, string> = new Map([
   ["f", "600"],
 ]);
 const AUDIT_LOG_PATH = "/data/audit/audit.log";
+/** How long to wait for the audit log's queued outcomes, and how often to read it meanwhile. */
+const AUDIT_SETTLE_TIMEOUT_MS = 10_000;
+const AUDIT_SETTLE_STEP_MS = 100;
 
 /** One entry under /data, as `find -printf '%m %U:%G %y %P'` prints it. */
 interface DataEntry {
@@ -113,8 +118,31 @@ export function checkDataFiles(compose: HarnessCompose, service: ProductService)
  * @param service - The product service.
  * @returns The log's text.
  */
-export function readAuditLog(compose: HarnessCompose, service: ProductService): string {
+function readAuditLog(compose: HarnessCompose, service: ProductService): string {
   return compose.output(["exec", "-T", service, "cat", AUDIT_LOG_PATH]);
+}
+
+/**
+ * The product's audit log, read inside its container once every call it shows as allowed has its
+ * outcome there too: the server queues a call's outcome, which can reach the file after the call's
+ * result reached the client. When the wait runs out, the last read is returned for
+ * {@link checkAuditLog} to report.
+ *
+ * @param compose - The harness project.
+ * @param service - The product service.
+ * @returns The log's text.
+ */
+export async function readSettledAuditLog(
+  compose: HarnessCompose,
+  service: ProductService,
+): Promise<string> {
+  const deadline = Date.now() + AUDIT_SETTLE_TIMEOUT_MS;
+  let text = readAuditLog(compose, service);
+  while (!hasEveryOutcome(parseAuditLines(text)) && Date.now() < deadline) {
+    await delay(AUDIT_SETTLE_STEP_MS);
+    text = readAuditLog(compose, service);
+  }
+  return text;
 }
 
 /**
@@ -126,10 +154,7 @@ export function readAuditLog(compose: HarnessCompose, service: ProductService): 
  * @returns A detail line with the counts.
  */
 export function checkAuditLog(text: string, expected: AuditExpectation): string {
-  const records = text
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as AuditLine);
+  const records = parseAuditLines(text);
   const callCount = checkEachCallShape(records);
   expectThat(
     records.every(isBearerClientRecord),
@@ -179,6 +204,14 @@ function checkRanOnce(records: readonly AuditLine[], operation: string): void {
     shape === "decision:allowed,outcome:" && lines[0]?.callId === lines[1]?.callId,
     `${operation}: the audit log holds ${shape || "nothing"}, not one allowed decision and one outcome`,
   );
+}
+
+/** The records of an audit log's text. */
+function parseAuditLines(text: string): AuditLine[] {
+  return text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as AuditLine);
 }
 
 /** True for the record of a denial: the gate refused, so nothing ran. */

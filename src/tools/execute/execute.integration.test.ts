@@ -11,8 +11,6 @@ import type { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import {
-  auditRecordsAfter,
-  auditText,
   connectHttpClient,
   connectStdioServer,
   type DataDirectory,
@@ -21,6 +19,7 @@ import {
   randomBearerToken,
   type ServerConnection,
   serverVariables,
+  settledAuditText,
   startHttpServer,
 } from "../../test-support/server/server-process.js";
 import type { ExecuteOutput } from "./execute-schema.js";
@@ -72,18 +71,25 @@ async function execute(
   return { output: result.structuredContent as ExecuteOutput, text };
 }
 
-/** The audit lines `orca_execute` wrote. */
-function executeAuditLines(dataDirectory: string): AuditLine[] {
-  return auditText(dataDirectory)
+/** The audit lines `orca_execute` wrote, once every allowed call's outcome is among them. */
+async function executeAuditLines(dataDirectory: string): Promise<AuditLine[]> {
+  return (await settledAuditText(dataDirectory))
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as AuditLine)
     .filter((line) => line.tool === "orca_execute");
 }
 
-/** Expects no secret in the audit log or the results, nor any of the given secrets. */
-function expectNoSecret(dataDirectory: string, texts: readonly string[], secrets: string[]): void {
-  const audit = auditText(dataDirectory);
+/**
+ * Expects no secret in the audit log or the results, nor any of the given secrets: the audit log
+ * once every allowed call's outcome is in it.
+ */
+async function expectNoSecret(
+  dataDirectory: string,
+  texts: readonly string[],
+  secrets: string[],
+): Promise<void> {
+  const audit = await settledAuditText(dataDirectory);
   // Booleans only: a failed string assertion would print the text, secrets and all.
   expect(AUDIT_SECRET_SHAPES.test(audit)).toBe(false);
   expect(texts.some((text) => ANSWER_SECRET_SHAPES.test(text))).toBe(false);
@@ -155,9 +161,7 @@ describe("orca_execute over stdio at the observe tier", () => {
   });
 
   it("writes one decision per call under orca_execute, from the sandbox, and no secret", async () => {
-    await auditRecordsAfter(data.path, "orca_execute", 1);
-
-    const lines = executeAuditLines(data.path);
+    const lines = await executeAuditLines(data.path);
     const decisions = lines.filter((line) => line.event === "decision");
 
     // The two runs went out at once, so their decisions may be in either order.
@@ -170,7 +174,7 @@ describe("orca_execute over stdio at the observe tier", () => {
       ].sort(),
     );
     expect(lines.every((line) => line.origin === "sandbox")).toBe(true);
-    expectNoSecret(data.path, texts, []);
+    await expectNoSecret(data.path, texts, []);
   });
 });
 
@@ -200,7 +204,7 @@ describe("orca_execute over HTTP with a bearer token", () => {
       operationClass: "read",
       answers: [{ target: HARNESS_ENVIRONMENT_NAME, worktrees: expect.any(Number) }],
     });
-    expectNoSecret(data.path, [text], [token]);
+    await expectNoSecret(data.path, [text], [token]);
   });
 
   it("refuses a self command over HTTP at the full tier", async () => {
