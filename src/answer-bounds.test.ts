@@ -57,6 +57,25 @@ const ENDINGS = [
   "orca_error/invalid_runtime_response",
 ];
 
+/**
+ * Row breaks other than a line feed count as line feeds do: an answer of more than the budget of
+ * them is refused on every path, and one just under it is read.
+ */
+const ROW_BREAK_ENDINGS: Readonly<Record<string, string>> = {
+  "one string of carriage returns": "internal/reply_too_large",
+  "one string of unescaped line separators": "internal/reply_too_large",
+  "one string of 14-character rows ending in a carriage return, up to the budget": "value",
+  "one string of 1-character rows ending in an unescaped line separator, up to the budget": "value",
+};
+
+/** The same answers in a CLI error's `data`: refused alike, or read as Orca's error. */
+const ROW_BREAK_ERROR_ENDINGS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(ROW_BREAK_ENDINGS).map(([shape, ending]) => [
+    shape,
+    ending === "value" ? "orca_error/worktree_list_failed" : ending,
+  ]),
+);
+
 /** How some shapes must end on some paths: long strings are read, millions of values are not. */
 const EXPECTED_ENDINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "CLI answer": {
@@ -66,12 +85,16 @@ const EXPECTED_ENDINGS: Readonly<Record<string, Readonly<Record<string, string>>
     "one string of line breaks": "internal/reply_too_large",
     "arrays nested 10,000 deep": "internal/reply_too_large",
     "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
+    ...ROW_BREAK_ENDINGS,
   },
+  "CLI error data": ROW_BREAK_ERROR_ENDINGS,
   "staged native answer": {
     "one string of prose": "value",
     "one-character strings": "internal/reply_too_large",
     "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
+    ...ROW_BREAK_ENDINGS,
   },
+  "one-frame native answer": ROW_BREAK_ENDINGS,
   "CLI answer past the cap": { "one string of prose": "internal/reply_too_large" },
   "staged native answer past the cap": { "one string of prose": "internal/reply_too_large" },
   "local native answer": {
@@ -79,6 +102,7 @@ const EXPECTED_ENDINGS: Readonly<Record<string, Readonly<Record<string, string>>
     "empty objects": "internal/reply_too_large",
     "one string of line breaks": "internal/reply_too_large",
     "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
+    ...ROW_BREAK_ENDINGS,
   },
   "local native answer past the cap": { "one string of prose": "internal/reply_too_large" },
 };
