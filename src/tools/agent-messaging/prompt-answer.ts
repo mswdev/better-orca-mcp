@@ -5,9 +5,9 @@ import {
   TERMINAL_SEND_OPERATION,
   type TerminalSendAnswer,
 } from "../../policy/access/operations/messaging/terminal-send.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { toolErrorFromActionRefusal, withActionEffect } from "../_shared/action-errors.js";
 import { ToolError } from "../_shared/tool-error.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
 import { INVENTORY_READ_TIMEOUT_MS } from "./agent-checks.js";
 
 /**

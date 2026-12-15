@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import { readInventories } from "./agent-inventories.js";
 import { type Machine, MachineSchema, toMachine, type WaitingAgent } from "./fleet-machines.js";
 

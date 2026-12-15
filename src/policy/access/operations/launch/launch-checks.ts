@@ -1,8 +1,9 @@
 /**
- * The read-only operations `orca_work_start` runs before it creates or launches anything:
- * `repo list` (the repository exists), `agent installed` (the agent can start) and `agent models`
- * (the model and effort exist). Curated operations (see the developer note at the top of
- * `curated-operation.ts`).
+ * The checks `orca_work_start` runs before it creates or launches anything: `repo list` (the
+ * repository exists) and `agent installed` (the agent can start), which are `read` operations, and
+ * `agent models` (the model and effort exist), which is not: it is classed `exec`, because Orca
+ * may start the agent's own CLI on the target to list its models and save that list. Curated
+ * operations (see the developer note at the top of `curated-operation.ts`).
  *
  * Orca reference (pinned commit): `repo list` in `src/cli/specs/repo.ts`; `agent installed` and
  * `agent models` in `src/cli/specs/agent-launch.ts`; the recorded answers in

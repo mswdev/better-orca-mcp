@@ -52,9 +52,27 @@ export const EARLIER_STEPS_SENTENCE =
 /**
  * Said in place of a failed read's own words when the read ran before an action and was cut off
  * (its words would say it may have taken effect): a read changes nothing, and the action never
- * started.
+ * started. Only for an operation classed `read`; a check that is not a read gets
+ * {@link ACTING_CHECK_NOT_FINISHED_SENTENCE}.
  */
 export const CHECK_NOT_FINISHED_SENTENCE = "A read this tool makes before it acts did not finish.";
+
+/**
+ * Said in place of a failed check's own words when the check is not a read and was cut off. It
+ * makes no claim about what the check did: the caller adds that.
+ */
+export const ACTING_CHECK_NOT_FINISHED_SENTENCE =
+  "A check this tool makes before it acts did not finish.";
+
+/**
+ * Codes after which the call did not run: this server refused the arguments before it started or
+ * dialled anything (`target_selection_rejected`), or no backend could take the call
+ * (`backend_unavailable`).
+ */
+const DID_NOT_RUN_CODES: ReadonlySet<string> = new Set([
+  "target_selection_rejected",
+  "backend_unavailable",
+]);
 
 /**
  * Codes whose fixed words claim no effect, because the target's Orca refused or reported the
@@ -99,6 +117,28 @@ export function toolErrorFromActionRefusal(refusal: GatedRefusal): ToolError {
 }
 
 /**
+ * Whether a failure is one this server made before the target's Orca was asked: its code is one
+ * whose fixed words claim no effect (`orca_error`, `invalid_arguments`, `not_supported`,
+ * `target_unauthenticated`, `incompatible_protocol`), and it carries neither Orca's code nor
+ * Orca's explanation. The backend keeps Orca's code whenever it is a plain code, and every code
+ * Orca's runtime and CLI answer with at the pinned commit is one (`ORCA_CODE_PATTERN` in
+ * `src/backend/_shared/error-shaping.ts`). One exception remains possible: a CLI envelope that
+ * says `ok: false` with no code and no message, which Orca's own `printResult` never writes.
+ *
+ * @param failure - The failure.
+ * @returns True when this server refused the call itself.
+ */
+export function isRefusedByThisServer(
+  failure: Pick<GatedFailure, "code" | "orcaCode" | "untrustedMessage">,
+): boolean {
+  return (
+    NO_EFFECT_CLAIM_CODES.has(failure.code) &&
+    failure.orcaCode === undefined &&
+    failure.untrustedMessage === undefined
+  );
+}
+
+/**
  * Whether a failed call's error gets {@link EARLIER_STEPS_SENTENCE}: the failure's words claim no
  * effect, the target's Orca gave it (it carries Orca's code or explanation, so the call reached
  * the target), and the operation is not classed `read`. An unclassified operation may change
@@ -115,7 +155,7 @@ export function mayHaveCompletedEarlierSteps(
   if (operationClass === "read" || !NO_EFFECT_CLAIM_CODES.has(failure.code)) {
     return false;
   }
-  return failure.orcaCode !== undefined || failure.untrustedMessage !== undefined;
+  return !isRefusedByThisServer(failure);
 }
 
 /**
@@ -132,6 +172,60 @@ export function toolErrorFromCheckRefusal(refusal: GatedRefusal, sentence: strin
   const isCutOff = refusal.status === "failed" && isActionOutcomeUnknown(refusal.failure);
   const words = isCutOff ? CHECK_NOT_FINISHED_SENTENCE : details.message;
   return new ToolError({ ...details, message: `${words} ${sentence}`, effect: "none" });
+}
+
+/** What a tool says when a check it makes before it acts, and that is not a read, fails. */
+export interface ActingCheckWords {
+  /**
+   * What the check may have done once it reached the target, said only then: for example that
+   * listing an agent's models may have run the agent's CLI.
+   */
+  readonly mayHaveRun: string;
+  /** What the tool certainly did not do, said every time: for example that no agent was launched. */
+  readonly notDone: string;
+}
+
+/**
+ * The tool error for a check that runs before the action and is not classed `read`, so it may do
+ * something on the target once it gets there. When the gate refused it, or it failed before it
+ * reached the target, nothing happened (`effect: none`). Otherwise the check may have done what
+ * {@link ActingCheckWords.mayHaveRun} says, so the error is `effect: partial`, says that, and says
+ * what was certainly not done. A check that was cut off is described as unfinished, never in
+ * words that say it may have taken effect, which a client would read as the action.
+ *
+ * @param refusal - The denied or failed outcome of the check.
+ * @param words - What the check may have done, and what the tool did not do.
+ * @returns The error to throw; retryable as the check's own failure is, since nothing would happen
+ *   twice that a retry should fear.
+ */
+export function toolErrorFromActingCheckRefusal(
+  refusal: GatedRefusal,
+  words: ActingCheckWords,
+): ToolError {
+  const { details } = toolErrorFromRefusal(refusal);
+  if (refusal.status === "denied" || neverReachedTarget(refusal.failure)) {
+    return new ToolError({
+      ...details,
+      message: `${details.message} ${words.notDone}`,
+      effect: "none",
+    });
+  }
+  const lead = isCutOff(refusal.failure) ? ACTING_CHECK_NOT_FINISHED_SENTENCE : details.message;
+  const message = `${lead} ${words.mayHaveRun} ${words.notDone}`;
+  return new ToolError({ ...details, message, effect: "partial" });
+}
+
+/** Whether a failed call never reached the target: refused by this server, or never started. */
+function neverReachedTarget(failure: GatedFailure): boolean {
+  return DID_NOT_RUN_CODES.has(failure.code) || isRefusedByThisServer(failure);
+}
+
+/**
+ * Whether a failed call was cut off, so its words say it may have taken effect. An answer this
+ * server could not read (`unexpected_answer`) came back whole: its words say the call ran.
+ */
+function isCutOff(failure: GatedFailure): boolean {
+  return failure.code !== "unexpected_answer" && isActionOutcomeUnknown(failure);
 }
 
 /**

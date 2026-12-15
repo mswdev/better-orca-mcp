@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertNoMachinePaths, ORCA_PLACEHOLDER_PATHS } from "./machine-paths.js";
+import { assertNoMachinePaths, listMachinePaths, ORCA_PLACEHOLDER_PATHS } from "./machine-paths.js";
 
 /** Obviously fake machine details. */
 const MACHINE = {
@@ -54,5 +54,48 @@ describe("assertNoMachinePaths", () => {
     expect(() => assertNoMachinePaths("/Users/secret-name/x", MACHINE)).toThrow(
       /^(?!.*secret-name)/,
     );
+  });
+});
+
+describe("listMachinePaths, with the checkout in the user's cache directory", () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const noLinks = (path: string) => path;
+
+  it.each([
+    ["the default cache under the home directory", "/srv/builder/home/.cache"],
+    ["a cache directory a variable moves under a shared temporary root", "/tmp/cache-of-builder"],
+    ["a cache directory a variable moves elsewhere", "/var/cache/builder-cache"],
+  ])("refuses the checkout's paths with %s", (_name, cache) => {
+    const checkout = `${cache}/better-orca-mcp/orca-${commit}`;
+    const directories = {
+      home: "/srv/builder/home",
+      temporary: "/tmp",
+      checkout,
+      repository: "/srv/repo",
+    };
+    const machine = { paths: listMachinePaths(directories, noLinks), userName: "" };
+
+    expect(() => assertNoMachinePaths(`${checkout}/src/cli/specs/core.ts`, machine)).toThrow(
+      /path from this machine/,
+    );
+    expect(() => assertNoMachinePaths("so /tmp matches", machine)).not.toThrow();
+  });
+
+  it("lists each directory and its resolved form once", () => {
+    const directories = {
+      home: "/srv/builder/home",
+      temporary: "/var/folders/xy/T",
+      checkout: "/srv/builder/home/Library/Caches/better-orca-mcp/orca-x",
+      repository: "/srv/repo",
+    };
+    const resolveLinks = (path: string) => (path.startsWith("/var/") ? `/private${path}` : path);
+
+    expect(listMachinePaths(directories, resolveLinks)).toEqual([
+      "/srv/builder/home",
+      "/var/folders/xy/T",
+      "/srv/builder/home/Library/Caches/better-orca-mcp/orca-x",
+      "/srv/repo",
+      "/private/var/folders/xy/T",
+    ]);
   });
 });

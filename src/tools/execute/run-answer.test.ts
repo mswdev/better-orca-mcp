@@ -146,14 +146,34 @@ describe("toRunAnswer", () => {
     const outcome: CatalogCallOutcome = {
       status: "failed",
       ...WHERE,
-      failure: { code: "not_supported", message: "rpc", retryable: false },
+      failure: { code: "not_supported", message: "Not here.", retryable: false },
     };
 
     expect(toRunAnswer(outcome)).toEqual({
       status: "failed",
       code: "not_supported",
-      message: FAILURE_WORDS.not_supported,
+      message: "Not here.",
       note: { target: "alpha", operation: "cli:account rm" },
+    });
+  });
+
+  it("gives a refusal this server made its own sentence, without the earlier-steps sentence", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "failed",
+      ...WHERE,
+      operationClass: "write",
+      failure: {
+        code: "invalid_arguments",
+        message: "File flags read this server's files; pass the text instead.",
+        retryable: false,
+      },
+    };
+
+    expect(toRunAnswer(outcome)).toMatchObject({
+      status: "failed",
+      code: "invalid_arguments",
+      message: "File flags read this server's files; pass the text instead.",
+      note: { decision: "allowed", operationClass: "write" },
     });
   });
 

@@ -3,8 +3,8 @@ import {
   type SessionSearchHit,
   SessionSearchHitSchema,
 } from "../../policy/access/operations/session-search.js";
+import { boundText, toKeyword, toUntrustedIdentifier } from "../../policy/access/untrusted-text.js";
 import { redactContentText } from "../../redaction.js";
-import { boundText, toKeyword, toUntrustedIdentifier } from "../_shared/untrusted-text.js";
 
 /**
  * How `orca_session_search` reports one hit. Titles, paths, branches and the matching snippet are

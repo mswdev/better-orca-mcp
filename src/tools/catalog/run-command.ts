@@ -20,12 +20,12 @@ import {
 import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
 import { type CatalogCallOutcome, callCatalogOperation } from "../../policy/access/catalog-call.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { TRUNCATION_MARKER } from "../../policy/access/untrusted-text.js";
 import type { ConfirmFn } from "../../policy/confirmation.js";
 import { EARLIER_STEPS_SENTENCE, mayHaveCompletedEarlierSteps } from "../_shared/action-errors.js";
 import type { ToolCall } from "../_shared/define-tool.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
-import { TRUNCATION_MARKER } from "../_shared/untrusted-text.js";
 
 /** The most positional arguments one call takes. */
 export const MAX_POSITIONALS = 16;
