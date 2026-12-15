@@ -29,6 +29,8 @@ import { NativeBackend } from "./native-backend.js";
 
 const HARNESS = createPairedTarget({ name: "harness", environmentName: HARNESS_ENVIRONMENT_NAME });
 const PROJECT_WORKTREE = `path:${HARNESS_PROJECT_PATH}`;
+/** The harness server's 5,000-file fixture (`integration/server/entrypoint.sh`), listed staged. */
+const BIG_LISTING_WORKTREE = "path:/home/orca/big-listing";
 /**
  * Fixture files for the staged reply. `files.list` lists at most 5,000 files, and each fixture
  * entry is about 1 KB, so 4,990 of them make a listing of about 5 MB that is not truncated.
@@ -41,6 +43,11 @@ const FIXTURE_FILE_COUNT = 4_990;
 const SINGLE_REPLY_LIMIT_BYTES = 4 * 1024 * 1024;
 /** Pages for the staged listing: several of them, so the rejoin is real. */
 const LISTING_PAGE_BYTES = 1024 * 1024;
+/**
+ * An `ORCA_MCP_OUTPUT_LIMIT_BYTES` whose read limit for staged answers (four times it, 8 Mi
+ * characters) admits the listing; the runner's default (64 KiB) refuses it.
+ */
+const STAGED_READING_OUTPUT_LIMIT_BYTES = 2 * LISTING_PAGE_BYTES;
 /** Creating or removing thousands of files in the server's terminal takes a while. */
 const FIXTURE_TIMEOUT_MS = 120_000;
 /** How long `terminal.wait` would block on its own: longer than any call below waits for it. */
@@ -55,8 +62,12 @@ let native: NativeBackend;
 let cli: OrcaBackend;
 let handle = "";
 
-/** The native backend as a later wiring would build it, from the runner's configuration. */
-function createNativeBackend(): NativeBackend {
+/**
+ * The native backend as the server builds it, from the runner's configuration.
+ *
+ * @param outputLimitBytes - Replaces `ORCA_MCP_OUTPUT_LIMIT_BYTES` when given.
+ */
+function createNativeBackend(outputLimitBytes?: number): NativeBackend {
   const env = loadEnv({ variables: process.env });
   // The runner image sets it to the Orca data directory its pairing was saved in.
   if (env.ORCA_USER_DATA_PATH === undefined) {
@@ -66,7 +77,7 @@ function createNativeBackend(): NativeBackend {
     orcaUserDataPath: env.ORCA_USER_DATA_PATH,
     defaults: {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
-      outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
+      outputLimitBytes: outputLimitBytes ?? env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
     },
     dialConcurrency: env.ORCA_MCP_CLI_CONCURRENCY,
   });
@@ -236,12 +247,15 @@ describe("a reply too large for one frame", () => {
     );
   }, FIXTURE_TIMEOUT_MS);
 
-  /** Every page of a paged call, following its cursors. */
-  async function allPages(request: BackendRequest): Promise<BackendResult[]> {
-    const pages = [await native.call(request)];
+  /** Every page of a paged call on a backend, following its cursors. */
+  async function allPages(
+    backend: NativeBackend,
+    request: BackendRequest,
+  ): Promise<BackendResult[]> {
+    const pages = [await backend.call(request)];
     let cursor = pages[0]?.meta.nextCursor;
     while (cursor !== undefined) {
-      const page = await native.call({ ...request, options: { ...request.options, cursor } });
+      const page = await backend.call({ ...request, options: { ...request.options, cursor } });
       pages.push(page);
       cursor = page.meta.nextCursor;
     }
@@ -262,7 +276,10 @@ describe("a reply too large for one frame", () => {
   it("arrives whole through Orca's staged reply, and its pages rejoin to it", async () => {
     const expectedDigest = await serverDigest();
 
+    const reading = createNativeBackend(STAGED_READING_OUTPUT_LIMIT_BYTES);
+
     const pages = await allPages(
+      reading,
       rpc("files.list", { worktree: PROJECT_WORKTREE }, { outputLimitBytes: LISTING_PAGE_BYTES }),
     );
 
@@ -287,6 +304,18 @@ describe("a reply too large for one frame", () => {
     // Only the first page called Orca; the rest came from the page store, as with the CLI backend.
     expect(pages[0]?.meta.runtimeId).toEqual(expect.any(String));
     expect(pages.slice(1).every((page) => page.meta.runtimeId === undefined)).toBe(true);
+  });
+});
+
+describe("a staged answer over the read limit", () => {
+  it("is refused at the runner's output limit before any part is read", async () => {
+    const calling = native.call(rpc("files.list", { worktree: BIG_LISTING_WORKTREE }));
+
+    await expect(calling).rejects.toMatchObject({
+      code: "internal",
+      orcaCode: "reply_too_large",
+      retryable: false,
+    });
   });
 });
 

@@ -3,7 +3,8 @@
  * MCP client, the policy gate and the native backend, against the harness server. A read runs at
  * `observe` over HTTP and is served by the native backend; a write is refused at `observe` with one
  * denial and runs at `full` with its effect read back; a large answer, which Orca stages, comes
- * back whole or cleanly cut; and every refusal the gate owns for runtime methods is one audited
+ * back whole when the output limit allows it, and is refused unread, with an audited failure, when
+ * it is over four times the limit; and every refusal the gate owns for runtime methods is one audited
  * denial with nothing run. No secret appears in an answer, the audit log or a log line. Every
  * worktree a test creates is removed after the file.
  */
@@ -54,6 +55,8 @@ interface AuditLine {
   readonly decision?: string;
   readonly reason?: string;
   readonly args?: unknown;
+  readonly outcome?: string;
+  readonly errorCode?: string;
 }
 
 /** A tool's result, with its error when it failed. */
@@ -303,14 +306,18 @@ describe("runtime methods over stdio at the full tier", () => {
     expectOneDenial(data.path, "rpc:pairing.createOffer", "arguments_refused");
   });
 
-  it("returns a large staged answer cut cleanly to the output limit", async () => {
+  it("refuses, unread, a staged answer over four times the output limit, and audits it", async () => {
     const ran = await keep(
       "orca_run_read",
       onHarnessMethod("files.list", { worktree: BIG_LISTING }),
     );
 
-    expect(ran.structured).toMatchObject({ backend: "native", truncated: true });
-    expect(typeof ran.structured.untrusted).toBe("string");
+    expect(ran.error).toMatchObject({ code: "internal", retryable: false });
+    expect(ran.error?.message).toContain("longer than this server reads at once");
+    expect(auditLinesOf(data.path, "rpc:files.list")).toEqual([
+      expect.objectContaining({ event: "decision", decision: "allowed" }),
+      expect.objectContaining({ event: "outcome", outcome: "failed", errorCode: "internal" }),
+    ]);
   });
 
   it("writes no secret in an answer or the audit log", () => {
