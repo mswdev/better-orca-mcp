@@ -6,7 +6,10 @@ import type { TargetName } from "../../fleet/target.js";
 export const OUTPUT_PAGE_TTL_MS = 5 * 60 * 1000;
 /** The most remainders kept at once; the oldest goes first. */
 export const MAX_STORED_PAGES = 64;
-/** The most bytes all remainders may hold together; a larger remainder is not kept at all. */
+/**
+ * The most bytes all remainders may hold together; a larger remainder is not kept at all. They are
+ * kept as UTF-8 bytes, outside the JavaScript heap, so this is what they hold in memory.
+ */
 export const MAX_STORED_PAGE_BYTES = 64 * 1024 * 1024;
 /** Random bytes in a cursor: unguessable, so a cursor cannot be forged. */
 const CURSOR_BYTES = 16;
@@ -30,11 +33,10 @@ export interface OutputPage {
   readonly nextCursor?: string;
 }
 
-/** A stored remainder. */
+/** A stored remainder, as UTF-8. */
 interface StoredRemainder {
   readonly owner: string;
-  readonly text: string;
-  readonly bytes: number;
+  readonly bytes: Buffer;
   readonly expiresAt: number;
 }
 
@@ -54,8 +56,23 @@ export interface OutputPageStoreOptions {
  */
 export function splitAtByteLimit(text: string, limitBytes: number): { head: string; rest: string } {
   const bytes = Buffer.from(text, "utf8");
+  const cut = cutAtByteLimit(bytes, limitBytes);
+  return {
+    head: bytes.subarray(0, cut).toString("utf8"),
+    rest: bytes.subarray(cut).toString("utf8"),
+  };
+}
+
+/**
+ * Where the first page of UTF-8 text ends: at most `limitBytes` in, never inside a character.
+ *
+ * @param bytes - UTF-8 encoded from a JavaScript string.
+ * @param limitBytes - The most bytes in the first page; at least 4, the longest UTF-8 character.
+ * @returns The length of the first page; `bytes.length` when everything fits.
+ */
+function cutAtByteLimit(bytes: Buffer, limitBytes: number): number {
   if (bytes.length <= limitBytes) {
-    return { head: text, rest: "" };
+    return bytes.length;
   }
   let cut = limitBytes;
   // `cut` stays inside the buffer, which is longer than the limit here, and the loop stops at 0 at
@@ -64,16 +81,15 @@ export function splitAtByteLimit(text: string, limitBytes: number): { head: stri
   while ((bytes.readUInt8(cut) & UTF8_CONTINUATION_MASK) === UTF8_CONTINUATION_BITS) {
     cut -= 1;
   }
-  return {
-    head: bytes.subarray(0, cut).toString("utf8"),
-    rest: bytes.subarray(cut).toString("utf8"),
-  };
+  return cut;
 }
 
 /**
  * Keeps the unread rest of truncated results in memory, each under an opaque random cursor that
  * is single-use and valid only for the target and operation that produced it. Bounded by count,
- * total size and age.
+ * total size and age: at most {@link MAX_STORED_PAGES} remainders and {@link MAX_STORED_PAGE_BYTES}
+ * of UTF-8, each for at most {@link OUTPUT_PAGE_TTL_MS}. The server keeps one store for both
+ * backends, so that is what all remainders hold together.
  */
 export class OutputPageStore {
   private readonly remainders = new Map<string, StoredRemainder>();
@@ -98,13 +114,7 @@ export class OutputPageStore {
    * @returns The first page, with a cursor when there is more and it could be kept.
    */
   firstPage(text: string, limitBytes: number, owner: PageOwner): OutputPage {
-    const { head, rest } = splitAtByteLimit(text, limitBytes);
-    const nextCursor = rest === "" ? undefined : this.keep(rest, owner);
-    return {
-      text: head,
-      truncated: rest !== "",
-      ...(nextCursor === undefined ? {} : { nextCursor }),
-    };
+    return this.pageOf(Buffer.from(text, "utf8"), limitBytes, owner);
   }
 
   /**
@@ -125,26 +135,39 @@ export class OutputPageStore {
     if (stored.owner !== ownerKey(owner)) {
       return undefined;
     }
-    return this.firstPage(stored.text, limitBytes, owner);
+    return this.pageOf(stored.bytes, limitBytes, owner);
+  }
+
+  /** Cuts UTF-8 text into its first page, keeping the rest for later. */
+  private pageOf(bytes: Buffer, limitBytes: number, owner: PageOwner): OutputPage {
+    const cut = cutAtByteLimit(bytes, limitBytes);
+    const isTruncated = cut < bytes.length;
+    const nextCursor = isTruncated ? this.keep(bytes.subarray(cut), owner) : undefined;
+    return {
+      text: bytes.subarray(0, cut).toString("utf8"),
+      truncated: isTruncated,
+      ...(nextCursor === undefined ? {} : { nextCursor }),
+    };
   }
 
   /** Stores a remainder, evicting the oldest to make room; `undefined` when it cannot fit. */
-  private keep(text: string, owner: PageOwner): string | undefined {
-    const bytes = Buffer.byteLength(text, "utf8");
-    if (bytes > MAX_STORED_PAGE_BYTES) {
+  private keep(rest: Buffer, owner: PageOwner): string | undefined {
+    if (rest.length > MAX_STORED_PAGE_BYTES) {
       return undefined;
     }
     this.dropExpired();
     while (
       this.remainders.size >= MAX_STORED_PAGES ||
-      this.storedBytes + bytes > MAX_STORED_PAGE_BYTES
+      this.storedBytes + rest.length > MAX_STORED_PAGE_BYTES
     ) {
       this.evictOldest();
     }
     const cursor = this.createCursor();
     const expiresAt = this.now() + OUTPUT_PAGE_TTL_MS;
-    this.remainders.set(cursor, { owner: ownerKey(owner), text, bytes, expiresAt });
-    this.storedBytes += bytes;
+    // A copy, so the page already sent does not stay in memory with the rest.
+    const bytes = Buffer.from(rest);
+    this.remainders.set(cursor, { owner: ownerKey(owner), bytes, expiresAt });
+    this.storedBytes += bytes.length;
     return cursor;
   }
 
@@ -167,7 +190,7 @@ export class OutputPageStore {
   /** Removes one remainder and its bytes from the total. */
   private forget(cursor: string, stored: StoredRemainder): void {
     this.remainders.delete(cursor);
-    this.storedBytes -= stored.bytes;
+    this.storedBytes -= stored.bytes.length;
   }
 }
 

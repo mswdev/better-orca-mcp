@@ -1,3 +1,4 @@
+import { measureAnswer } from "../../_shared/answer-limits.js";
 import { assertUsableLimits } from "../../_shared/call-limits.js";
 import { callError } from "../../_shared/error-shaping.js";
 import { type OutputPage, OutputPageStore, type PageOwner } from "../../_shared/output-pages.js";
@@ -105,10 +106,13 @@ export class CliBackend implements OrcaBackend {
     return pageResult(page, call, undefined);
   }
 
-  /** The whole result when it fits the limit, else its first page. */
+  /**
+   * The whole result when it fits the limit, else its first page. A result over
+   * `MAX_ANSWER_BYTES` once redacted is refused (`measureAnswer`), never cut into pages.
+   */
   private result(outcome: CliInvocationResult, call: CallInProgress): BackendResult {
     const text = JSON.stringify(outcome.result);
-    if (Buffer.byteLength(text, "utf8") <= call.limitBytes) {
+    if (measureAnswer(text, call.owner) <= call.limitBytes) {
       return { data: outcome.result, meta: meta(call, { truncated: false }, outcome.runtimeId) };
     }
     const page = this.pages.firstPage(text, call.limitBytes, call.owner);

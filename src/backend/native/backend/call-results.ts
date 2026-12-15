@@ -1,4 +1,5 @@
 import { redactValue } from "../../../redaction.js";
+import { countAnswer, measureAnswer } from "../../_shared/answer-limits.js";
 import { callError } from "../../_shared/error-shaping.js";
 import type { OutputPage, OutputPageStore, PageOwner } from "../../_shared/output-pages.js";
 import type { BackendResult, BackendResultMeta } from "../../backend.js";
@@ -14,6 +15,12 @@ export interface CallInProgress {
  * Builds the native backend's results: Orca's result redacted at the content level (ids and
  * cursors survive, secrets do not), whole when it fits the output limit, else cut into pages
  * kept in the shared page store, exactly as the CLI backend pages.
+ *
+ * Orca's client has parsed the answer already, so it is counted as JSON before it is redacted, as
+ * the CLI backend counts its output: one over `MAX_ANSWER_BYTES` (`measureAnswer`) or over
+ * `ANSWER_TEXT_LIMITS` (`countAnswer`) is refused. Orca's client counts no line breaks, and a
+ * one-frame answer of 8 MiB can hold four million of them; the local runtime's answers it does
+ * not count at all. The redacted result is measured again, since redaction can lengthen text.
  */
 export class CallResults {
   /**
@@ -28,11 +35,16 @@ export class CallResults {
    * @param call - The call.
    * @param runtimeId - The answering runtime's id.
    * @returns The whole redacted result, or its first page.
+   * @throws OrcaBackendError (`answerTooLargeError`) when the result is over `MAX_ANSWER_BYTES` or
+   *   `ANSWER_TEXT_LIMITS`, before or after redaction.
    */
   result(value: unknown, call: CallInProgress, runtimeId: string): BackendResult {
+    const answer = JSON.stringify(value) ?? "null";
+    measureAnswer(answer, call.owner);
+    countAnswer(answer, call.owner);
     const redacted = redactValue(value, "content");
     const text = JSON.stringify(redacted) ?? "null";
-    if (Buffer.byteLength(text, "utf8") <= call.limitBytes) {
+    if (measureAnswer(text, call.owner) <= call.limitBytes) {
       return { data: redacted, meta: meta(call, { truncated: false }, runtimeId) };
     }
     return pageResult(this.pages.firstPage(text, call.limitBytes, call.owner), call, runtimeId);

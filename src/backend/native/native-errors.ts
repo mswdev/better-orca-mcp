@@ -1,3 +1,4 @@
+import { ANSWER_TOO_LARGE_MESSAGE, answerTooLargeError } from "../_shared/answer-limits.js";
 import {
   boundedOrcaCode,
   boundedOrcaData,
@@ -24,24 +25,14 @@ export interface OrcaFailure {
 }
 
 /**
- * Orca's code for a reply a client will not read (`RUNTIME_RPC_REPLY_TOO_LARGE_CODE`,
- * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:11` at the pinned commit).
- */
-export const REPLY_TOO_LARGE_CODE = "reply_too_large";
-
-/**
- * Orca ran a call and staged its answer, and the answer is longer than this server reads
- * (`MAX_STAGED_REPLY_LENGTH` in `paired-channel.ts`): it was refused before any part was read.
- * Orca has finished the call by the time it stages the answer, so a call that changes something
- * has taken effect.
+ * Orca ran a call and staged its answer, and the answer is larger than this server reads: longer
+ * than `MAX_STAGED_REPLY_LENGTH` (refused before any part is read), or holding more values or a
+ * deeper nesting than Orca's own clients parse (refused before it is parsed). Orca has finished
+ * the call by the time it stages the answer, so a call that changes something has taken effect.
  */
 export class StagedReplyTooLargeError extends Error {
   constructor() {
-    super(
-      "Orca ran the call, but its answer is longer than this server reads. Ask for less: a " +
-        "narrower path, a limit or a page. If the call changes something, it has taken effect: " +
-        "check before you retry it.",
-    );
+    super(ANSWER_TOO_LARGE_MESSAGE);
     this.name = "StagedReplyTooLargeError";
   }
 }
@@ -152,15 +143,7 @@ export function mapThrown(error: unknown, context: CallContext): OrcaBackendErro
     return error;
   }
   if (error instanceof StagedReplyTooLargeError) {
-    // Its message is this server's own; nothing Orca wrote.
-    const { target, operation } = context;
-    return new OrcaBackendError({
-      code: "internal",
-      message: error.message,
-      target,
-      operation,
-      orcaCode: REPLY_TOO_LARGE_CODE,
-    });
+    return answerTooLargeError(context);
   }
   if (error instanceof RemoteRuntimeClientError || error instanceof RuntimeClientError) {
     return mapOrcaFailure(orcaFailureOf(error), context);

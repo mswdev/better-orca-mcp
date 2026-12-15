@@ -1,5 +1,8 @@
 import type { TargetName } from "../../fleet/target.js";
+import { PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
+import { AnswerSlots } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
+import { findJsonTextExcess } from "../_shared/json-text-count.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { clientCapabilitiesFor } from "./client-capabilities.js";
 import { StagedReplyTooLargeError } from "./native-errors.js";
@@ -19,36 +22,26 @@ import type { RuntimeChannel } from "./runtime-channel.js";
 const REPLY_STAGED_CODE = "reply_staged";
 
 /**
- * The longest staged answer read, in characters: 20 Mi, whatever `ORCA_MCP_OUTPUT_LIMIT_BYTES` is
+ * The longest staged answer read, in characters: 16 Mi, whatever `ORCA_MCP_OUTPUT_LIMIT_BYTES` is
  * (that setting is the size of a page, and a longer answer is read and paged). A longer answer is
  * refused before it waits for a slot or any part is read. Orca itself stages answers up to 64 Mi
  * characters (`RUNTIME_RPC_MAX_STAGED_REPLY_BYTES`,
- * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:24` at the pinned commit).
+ * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:23` at the pinned commit).
  *
  * Orca counts an answer's length in UTF-16 code units of its JSON text (`:28-29`), and a code unit
- * takes at least one byte in UTF-8, so every answer of 20 MiB or less is read; in UTF-8 a read
- * answer is at most 60 MiB, under the CLI backend's 64 MiB. In memory V8 keeps a character in one
+ * takes at least one byte in UTF-8, so a JSON answer of `MAX_ANSWER_BYTES` (16 MiB) is at most
+ * 16 Mi characters: both backends share one bound. A read answer whose result is longer than that
+ * in UTF-8 is refused after it is read (`CallResults`). In memory V8 keeps a character in one
  * byte, or two when the text needs them.
  *
- * With the slots below it bounds what staged reads hold. One read holds its parts, at most 20 Mi
- * characters, and while it joins and parses them a joined copy as well: at most 40 Mi. Across the
- * server ({@link STAGED_READS_PER_SERVER}) that is at most 40 Mi characters of parts in flight
- * (80 MiB as two-byte text) and at most 80 Mi characters while both reads join and parse at once
- * (160 MiB as two-byte text), plus the parsed values, which outlive the slot and are paged.
+ * A staged read takes one of the server's slots for large answers (`AnswerSlots`, shared with the
+ * CLI backend). One read holds its parts, at most 16 Mi characters, and while it joins and parses
+ * them a joined copy as well, plus the parsed values, which outlive the slot.
  */
-export const MAX_STAGED_REPLY_LENGTH = 20 * 1024 * 1024;
+export const MAX_STAGED_REPLY_LENGTH = 16 * 1024 * 1024;
 
 /** Staged answers one target's calls read at once; the others wait for the slot. */
 export const STAGED_READS_PER_TARGET = 1;
-
-/**
- * Staged answers the whole server reads at once. With {@link MAX_STAGED_REPLY_LENGTH} it bounds the
- * text all staged reads hold together: at most 40 Mi characters in parts, 80 Mi while joining.
- */
-export const STAGED_READS_PER_SERVER = 2;
-
-/** The one key of the server-wide queue. */
-const SERVER_KEY = "server";
 
 /**
  * What one backend allows staged answers: how long one may be, and how many are read at once, per
@@ -56,17 +49,22 @@ const SERVER_KEY = "server";
  */
 export class StagedReplyLimits {
   private readonly perTarget = new ConcurrencyLimiter(STAGED_READS_PER_TARGET);
-  private readonly perServer = new ConcurrencyLimiter(STAGED_READS_PER_SERVER);
 
   /**
    * @param maxLength - The longest answer read, in characters; {@link MAX_STAGED_REPLY_LENGTH}
    *   outside tests.
+   * @param serverSlots - The server's slots for large answers, shared with the CLI backend; a set
+   *   of its own by default.
    */
-  constructor(readonly maxLength: number = MAX_STAGED_REPLY_LENGTH) {}
+  constructor(
+    readonly maxLength: number = MAX_STAGED_REPLY_LENGTH,
+    private readonly serverSlots: AnswerSlots = new AnswerSlots(),
+  ) {}
 
   /**
-   * Runs one staged read once its target and the server both have a free slot. The target's slot
-   * is taken first, so one target's reads never hold the server's slots while they wait.
+   * Runs one staged read once its target has a free slot and the server a slot for a large
+   * answer. The target's slot is taken first, so one target's reads never hold the server's slots
+   * while they wait.
    *
    * @param target - The target the answer comes from.
    * @param read - The read.
@@ -75,7 +73,7 @@ export class StagedReplyLimits {
    * @throws QueueWaitAbortedError when the signal aborts before the read starts.
    */
   run<Value>(target: TargetName, read: () => Promise<Value>, signal: AbortSignal): Promise<Value> {
-    const onServer = () => this.perServer.run(SERVER_KEY, read, signal);
+    const onServer = () => this.serverSlots.run(read, signal);
     return this.perTarget.run(target, onServer, signal);
   }
 }
@@ -102,7 +100,10 @@ export interface PairedChannelOptions {
  * An answer over 4 MiB arrives staged and is read back in parts with Orca's own reader, each part
  * on its own socket under the same deadline, within the backend's {@link StagedReplyLimits}: an
  * answer whose handle names a length over their read limit is refused at once, before it waits
- * for a slot or any part is read, and only a few staged answers are read at once.
+ * for a slot or any part is read, and only a few staged answers are read at once. The joined text
+ * is counted before it is parsed, with the limits Orca's own reader applies
+ * (`PAIRED_ANSWER_TEXT_LIMITS`), so an answer over them is refused as too large rather than as an
+ * invalid reply.
  */
 export class PairedRuntimeChannel implements RuntimeChannel {
   /**
@@ -113,7 +114,8 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   /**
    * {@inheritDoc RuntimeChannel.send}
    *
-   * @throws StagedReplyTooLargeError when the answer is staged and longer than the read limit.
+   * @throws StagedReplyTooLargeError when the answer is staged and longer than the read limit,
+   *   or holds more values or a deeper nesting than Orca's own clients parse.
    */
   async send(
     method: string,
@@ -134,16 +136,23 @@ export class PairedRuntimeChannel implements RuntimeChannel {
 
   /**
    * Reads a staged answer in parts with Orca's reader. It gets the read limit too, though the
-   * handle's length was checked already, so it never reads past it.
+   * handle's length was checked already, so it never reads past it. The reader turns anything its
+   * parse step throws into an invalid reply, so the count's refusal is noted on the side and
+   * thrown here as what it is.
    */
-  private readStaged(
+  private async readStaged(
     reply: RuntimeRpcResponse<unknown>,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { maxLength } = this.options.stagedReplies;
     const readPart = (partParams: unknown) =>
       this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline);
-    return readRuntimeRpcStagedReply(reply, readPart, { maxLength });
+    const counted = new CountedParse();
+    try {
+      return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
+    } catch (error) {
+      throw counted.isRefused ? new StagedReplyTooLargeError() : error;
+    }
   }
 
   /** One request on its own socket, once the target has a free slot. */
@@ -178,4 +187,22 @@ function isLongerThan(handle: unknown, maxLength: number): boolean {
   }
   const { length } = handle as { readonly length?: unknown };
   return typeof length === "number" && length > maxLength;
+}
+
+/**
+ * The parse step of one staged read: counts the joined text with {@link PAIRED_ANSWER_TEXT_LIMITS}
+ * and parses it only when it is within them, remembering a refusal.
+ */
+class CountedParse {
+  /** True once the text was refused for its count. */
+  isRefused = false;
+
+  /** Counts, then parses; throws when the text is over the limits. */
+  readonly parse = (text: string): unknown => {
+    if (findJsonTextExcess(text, PAIRED_ANSWER_TEXT_LIMITS) !== undefined) {
+      this.isRefused = true;
+      throw new StagedReplyTooLargeError();
+    }
+    return JSON.parse(text);
+  };
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
+import { ANSWER_TOO_LARGE_MESSAGE } from "../_shared/answer-limits.js";
 import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../errors.js";
 import { mapOrcaFailure, mapThrown, StagedReplyTooLargeError } from "./native-errors.js";
@@ -169,7 +170,7 @@ describe("mapThrown", () => {
       target: CONTEXT.target,
       operation: CONTEXT.operation,
     });
-    expect(error.message).toContain("longer than this server reads");
+    expect(error.message).toBe(ANSWER_TOO_LARGE_MESSAGE);
     expect(error.message).toContain("Ask for less: a narrower path, a limit or a page");
     expect(error.message).toContain("If the call changes something, it has taken effect");
     expect(error.message).not.toMatch(/ORCA_MCP_OUTPUT_LIMIT_BYTES|no effect|nothing changed/i);

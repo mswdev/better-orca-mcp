@@ -1,7 +1,9 @@
 import { isSelfOperation } from "../catalog/classification-lookup.js";
 import type { Env, OperatorEnv } from "../config/env.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
-import { createCliInvoker } from "./cli/cli-invocation.js";
+import { AnswerSlots } from "./_shared/answer-slots.js";
+import { OutputPageStore } from "./_shared/output-pages.js";
+import { type CliInvoker, createCliInvoker } from "./cli/cli-invocation.js";
 import { MachineCli } from "./cli/machine/machine-cli.js";
 import { CliBackend } from "./cli/routed/cli-backend.js";
 import { NativeBackend } from "./native/backend/native-backend.js";
@@ -56,7 +58,14 @@ export interface OrcaAccess {
  * const targets = await access.registry.list();
  */
 export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
+  // One set of slots for large answers and one page store, shared by both backends, so the limits
+  // on what answers hold in memory are the server's, not each backend's.
+  const shared: SharedAnswerLimits = {
+    answerSlots: new AnswerSlots(),
+    pages: new OutputPageStore(),
+  };
   const runner = createCliInvoker({
+    answerSlots: shared.answerSlots,
     concurrency: env.ORCA_MCP_CLI_CONCURRENCY,
     ...(env.ORCA_CLI_PATH === undefined ? {} : { cliPath: env.ORCA_CLI_PATH }),
     ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
@@ -68,28 +77,49 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
     includeLocal,
     listEnvironments: () => pairings.listEnvironments(),
   });
-  const backend = new CliBackend({
-    runner,
+  const backend = createCliBackend(env, { runner, registry, includeLocal, pages: shared.pages });
+  return { pairings, registry, backend, native: createNativeBackend(env, shared) };
+}
+
+/** What both backends share. */
+interface SharedAnswerLimits {
+  readonly answerSlots: AnswerSlots;
+  readonly pages: OutputPageStore;
+}
+
+/** What the CLI backend is built from, besides the environment. */
+interface CliBackendParts {
+  readonly runner: CliInvoker;
+  readonly registry: SavedTargetRegistry;
+  readonly includeLocal: boolean;
+  readonly pages: OutputPageStore;
+}
+
+/** The CLI backend, serving the targets the registry lists and the environment allows. */
+function createCliBackend(env: OrcaAccessEnv, parts: CliBackendParts): CliBackend {
+  return new CliBackend({
+    runner: parts.runner,
+    pages: parts.pages,
     actsOnThisMachine: isSelfOperation,
     defaults: {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
       outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
     },
     served: {
-      includesLocal: includeLocal,
+      includesLocal: parts.includeLocal,
       allowedTargets: env.ORCA_MCP_TARGETS,
-      inventory: () => registry.inventory(),
+      inventory: () => parts.registry.inventory(),
     },
   });
-  return { pairings, registry, backend, native: createNativeBackend(env) };
 }
 
 /**
  * The native backend, reading the Orca data directory the CLI uses and keeping the same limits.
  * Its sockets per target are bounded by `ORCA_MCP_CLI_CONCURRENCY`, as the CLI's processes are.
  */
-function createNativeBackend(env: OrcaAccessEnv): NativeBackend {
+function createNativeBackend(env: OrcaAccessEnv, shared: SharedAnswerLimits): NativeBackend {
   return new NativeBackend({
+    ...shared,
     orcaUserDataPath: env.ORCA_USER_DATA_PATH ?? defaultOrcaUserDataPath(),
     defaults: {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,

@@ -78,6 +78,11 @@ export interface StagedReplyReadOptions {
    * it. A longer one answers `reply_too_large` before any part is requested.
    */
   readonly maxLength?: number;
+  /**
+   * Parses the joined reply; Orca's own count-then-parse (`parseRemoteRuntimeJsonText`) by
+   * default. Whatever it throws, the reader throws an invalid staged reply instead.
+   */
+  readonly parse?: (text: string) => unknown;
 }
 
 /**
