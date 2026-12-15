@@ -1,10 +1,15 @@
-import { McpServer, type ToolAnnotations } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  type StandardSchemaWithJSON,
+  type ToolAnnotations,
+} from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import { loadEnv } from "../config/env.js";
 import type { TargetRegistry } from "../fleet/target-registry.js";
 import type { PolicyGate } from "../policy/gate.js";
+import { isCredentialKey } from "../redaction.js";
 import {
   registerTools,
   TOOL_REGISTRATIONS,
@@ -95,6 +100,70 @@ function findToolContractProblems(tools: readonly RecordedTool[]): string[] {
     ...(config.inputSchema === undefined ? [`${name}: no inputSchema`] : []),
     ...(config.outputSchema === undefined ? [`${name}: no outputSchema`] : []),
   ]);
+}
+
+/** The JSON Schema draft the MCP SDK converts an input schema to for `tools/list`. */
+const JSON_SCHEMA_TARGET = "draft-2020-12";
+
+/** One property of a tool's input, as the names of the properties that lead to it. */
+type PropertyPath = readonly string[];
+
+/** A recorded input schema as `tools/list` sends it. */
+function inputJsonSchema(config: ToolConfig): unknown {
+  const schema = config.inputSchema as StandardSchemaWithJSON;
+  return schema["~standard"].jsonSchema.input({ target: JSON_SCHEMA_TARGET });
+}
+
+/** Whether a JSON value is an object that is not an array. */
+function isJsonObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Every property a JSON Schema declares, at any depth: inside nested objects, array items,
+ * unions and definitions alike, since every other keyword is walked as well.
+ */
+function propertyPaths(node: unknown, path: PropertyPath = []): PropertyPath[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((child) => propertyPaths(child, path));
+  }
+  if (!isJsonObject(node)) {
+    return [];
+  }
+  return Object.entries(node).flatMap(([keyword, child]) =>
+    keyword === "properties" && isJsonObject(child)
+      ? namedProperties(child, path)
+      : propertyPaths(child, path),
+  );
+}
+
+/** The properties of one `properties` keyword, and those below each. */
+function namedProperties(
+  properties: Readonly<Record<string, unknown>>,
+  path: PropertyPath,
+): PropertyPath[] {
+  return Object.entries(properties).flatMap(([name, child]) => [
+    [...path, name],
+    ...propertyPaths(child, [...path, name]),
+  ]);
+}
+
+/**
+ * Every input key of the recorded tools that the strict redactor reads as a credential, one line
+ * each. An argument error names the argument's path before its reason (`describeIssues` in
+ * `src/tools/_shared/define-tool.ts`) and is redacted at the strict level, which removes what
+ * follows a credential key, so the client would lose the reason.
+ */
+function findCredentialKeyProblems(tools: readonly RecordedTool[]): string[] {
+  return tools.flatMap(({ name, config }) =>
+    propertyPaths(inputJsonSchema(config))
+      .filter((path) => isCredentialKey(path[path.length - 1] ?? "", "strict"))
+      .map(
+        (path) =>
+          `${name}: input key ${path.join(".")} is a credential key, so the strict redactor ` +
+          "would remove the reason from every argument error that names it",
+      ),
+  );
 }
 
 const COMPLETE_ANNOTATIONS: ToolAnnotations = {
@@ -259,4 +328,29 @@ describe("registerTools", () => {
       expect(tool?.config.annotations).toEqual({ ...ACTING_ANNOTATIONS, openWorldHint: true });
     },
   );
+});
+
+describe("the input keys of every tool", () => {
+  it("hold no credential key, which would hide an argument error's reason", () => {
+    const tools = recordToolConfigs(TOOL_REGISTRATIONS);
+
+    expect(findCredentialKeyProblems(tools)).toEqual([]);
+  });
+
+  it("fail a tool with a credential key in a nested object, in an array's items or in a union", () => {
+    const inputSchema = z.object({
+      outer: z.object({ apiToken: z.string() }),
+      list: z.array(z.object({ password: z.string() })),
+      choice: z.union([z.object({ clientSecret: z.string() }), z.string()]),
+      pageToken: z.string().optional(),
+    });
+
+    const tools = recordToolConfigs([testTool({ ...COMPLETE_CONFIG, inputSchema })]);
+
+    expect(findCredentialKeyProblems(tools)).toEqual([
+      expect.stringMatching(/^test_tool: input key outer\.apiToken is a credential key, so /),
+      expect.stringMatching(/^test_tool: input key list\.password is a credential key, so /),
+      expect.stringMatching(/^test_tool: input key choice\.clientSecret is a credential key, so /),
+    ]);
+  });
 });
