@@ -17,8 +17,8 @@ jobs:
   build-test-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -29,14 +29,14 @@ jobs:
       - run: npm run lint
 
   # Fetches Orca's source at the commit in orca-pin.json (scripts/fetch-orca-source, into the
-  # runner's temp directory), regenerates the vendored Orca client from it, and fails unless the
-  # result is byte-identical to src/backend/native/vendored. No secrets are involved.
+  # runner user's cache directory), regenerates the vendored Orca client from it, and fails
+  # unless the result is byte-identical to src/backend/native/vendored. No secrets are involved.
   vendor-check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -49,8 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -64,8 +64,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -80,32 +80,50 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
       - run: npm ci
       - run: sh integration/run.sh image
 
-  # Builds the production image for linux/amd64 and linux/arm64 without pushing or loading it
-  # anywhere, then runs the image smoke test on the runner's own architecture. No registry
-  # login, no push and no secrets: the smoke test generates its own fake bearer token.
+  # Runs the image smoke test natively on each architecture: one leg on an amd64 runner, one on an
+  # arm64 runner (GitHub's standard arm64 runners are free for public repositories). Each leg
+  # builds the production image for its own platform, checks that it is that platform, and runs
+  # every smoke check on it. The amd64 leg also builds for linux/amd64 and linux/arm64 together
+  # under QEMU, without pushing or loading the result anywhere, which proves the multi-platform
+  # build itself. No registry login, no push and no secrets: the smoke test generates its own fake
+  # bearer token. The QEMU and BuildKit images are pinned by digest like the base images.
   image:
-    runs-on: ubuntu-latest
+    name: image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
       - run: npm ci
       - name: Typecheck the image scripts
         run: npx tsc -p docker
+      - name: Check that the runner's Docker is this leg's architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$(docker version --format '{{.Server.Arch}}')" = "$EXPECTED_ARCH"
       - name: Read the build arguments from package.json and orca-pin.json
+        if: matrix.arch == 'amd64'
         id: build-args
         run: |
           {
@@ -113,16 +131,22 @@ jobs:
             npx --no-install tsx docker/build-args.ts
             echo "BUILD_ARGS_END"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v4
+      - if: matrix.arch == 'amd64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64
-      - uses: docker/setup-buildx-action@v4
+      - if: matrix.arch == 'amd64'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: Build for linux/amd64 and linux/arm64 (not pushed)
-        uses: docker/build-push-action@v7
+        if: matrix.arch == 'amd64'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: false
           build-args: ${{ steps.build-args.outputs.list }}
-      - name: Smoke test on the runner's architecture
+      - name: Smoke test on the runner's own architecture
         run: npm run image:smoke

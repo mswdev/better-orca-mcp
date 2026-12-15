@@ -11,19 +11,26 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
 import { gitEnvironment } from "./git-environment.js";
 import {
+  type CacheLocation,
   checkoutDirectory,
+  currentCacheLocation,
   defaultCheckoutDirectory,
   ensureOrcaCheckout,
   ensurePrivateParent,
   ORCA_SOURCE_DIR_ENV,
   REPOSITORY_ROOT,
+  userCacheDirectory,
   verifyCheckout,
 } from "./orca-checkout.js";
+
+/** Placeholder home directories; nothing is created there. */
+const POSIX_HOME = "/path/to/home";
+const WINDOWS_HOME = "C:\\path\\to\\home";
 
 /** Git settings for the throwaway repositories, independent of the machine's own config. */
 const GIT_TEST_CONFIG = [
@@ -59,13 +66,59 @@ function committedRepository(parent: string, name = "orca"): { directory: string
   return { directory, pin: { ...loadOrcaPin(), commit: git(directory, ["rev-parse", "HEAD"]) } };
 }
 
-describe("defaultCheckoutDirectory", () => {
-  it("is under the temp directory and named after the pinned commit", () => {
-    const pin = loadOrcaPin();
+/** A cache location on a platform, with the given variables and a placeholder home. */
+function locationOn(platform: NodeJS.Platform, environment: NodeJS.ProcessEnv = {}): CacheLocation {
+  const homeDirectory = platform === "win32" ? WINDOWS_HOME : POSIX_HOME;
+  return { platform, environment, homeDirectory };
+}
 
+describe("userCacheDirectory", () => {
+  it.each([
+    ["darwin", {}, "/path/to/home/Library/Caches"],
+    ["darwin", { XDG_CACHE_HOME: "/path/to/cache" }, "/path/to/home/Library/Caches"],
+    ["linux", {}, "/path/to/home/.cache"],
+    ["linux", { XDG_CACHE_HOME: " /path/to/cache " }, "/path/to/cache"],
+    ["linux", { XDG_CACHE_HOME: "relative/cache" }, "/path/to/home/.cache"],
+    ["linux", { XDG_CACHE_HOME: "  " }, "/path/to/home/.cache"],
+    ["freebsd", { XDG_CACHE_HOME: "/path/to/cache" }, "/path/to/cache"],
+    ["win32", {}, "C:\\path\\to\\home\\AppData\\Local"],
+    ["win32", { LOCALAPPDATA: "D:\\path\\to\\local" }, "D:\\path\\to\\local"],
+    ["win32", { LOCALAPPDATA: "relative\\local" }, "C:\\path\\to\\home\\AppData\\Local"],
+    ["win32", { XDG_CACHE_HOME: "D:\\path\\to\\cache" }, "C:\\path\\to\\home\\AppData\\Local"],
+  ] as const)("on %s with %j is %s", (platform, environment, expected) => {
+    const location = locationOn(platform, environment);
+
+    const directory = userCacheDirectory(location);
+
+    expect(directory).toBe(expected);
+  });
+});
+
+describe("defaultCheckoutDirectory", () => {
+  const pin = loadOrcaPin();
+
+  it("is in the user's cache directory and named after the pinned commit", () => {
+    const location = locationOn("linux");
+
+    const directory = defaultCheckoutDirectory(pin, location);
+
+    expect(directory).toBe(`/path/to/home/.cache/better-orca-mcp/orca-${pin.commit}`);
+  });
+
+  it("follows Windows path rules on Windows", () => {
+    const location = locationOn("win32");
+
+    const directory = defaultCheckoutDirectory(pin, location);
+
+    const expected = win32.join(WINDOWS_HOME, "AppData", "Local", "better-orca-mcp");
+    expect(directory).toBe(`${expected}\\orca-${pin.commit}`);
+  });
+
+  it("uses this process's own cache location by default, never the temp directory", () => {
     const directory = defaultCheckoutDirectory(pin);
 
-    expect(directory).toBe(join(tmpdir(), "better-orca-mcp", `orca-${pin.commit}`));
+    expect(directory).toBe(defaultCheckoutDirectory(pin, currentCacheLocation()));
+    expect(directory.startsWith(join(tmpdir(), "better-orca-mcp"))).toBe(false);
   });
 });
 
@@ -73,9 +126,22 @@ describe("checkoutDirectory", () => {
   const pin = loadOrcaPin();
 
   it("uses the default when the variable is unset or blank", () => {
-    expect(checkoutDirectory(pin, {})).toBe(defaultCheckoutDirectory(pin));
-    expect(checkoutDirectory(pin, { [ORCA_SOURCE_DIR_ENV]: "  " })).toBe(
-      defaultCheckoutDirectory(pin),
+    const defaultDirectory = defaultCheckoutDirectory(pin, {
+      ...currentCacheLocation(),
+      environment: {},
+    });
+
+    expect(checkoutDirectory(pin, {})).toBe(defaultDirectory);
+    expect(checkoutDirectory(pin, { [ORCA_SOURCE_DIR_ENV]: "  " })).toBe(defaultDirectory);
+  });
+
+  it("finds the default cache from the variables it is given", () => {
+    const environment = { XDG_CACHE_HOME: "/path/to/cache", LOCALAPPDATA: "D:\\path\\to\\local" };
+
+    const directory = checkoutDirectory(pin, environment);
+
+    expect(directory).toBe(
+      defaultCheckoutDirectory(pin, { ...currentCacheLocation(), environment }),
     );
   });
 

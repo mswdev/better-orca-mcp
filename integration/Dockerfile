@@ -1,8 +1,11 @@
 # Integration harness images. Built only by integration/run.sh; never published.
 # The Orca version and tarball checksums arrive as build arguments read from orca-pin.json.
+# Base images are pinned by the digest of their multi-platform index (linux/amd64 and
+# linux/arm64); the tag names the release the digest was read from. A tag that moves upstream
+# changes nothing here: bump the digest and the tag together.
 
 # --- Download the pinned Orca server tarball for the build architecture and verify it.
-FROM debian:bookworm-slim AS orca-fetch
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS orca-fetch
 ARG TARGETARCH
 ARG ORCA_VERSION
 ARG ORCA_SHA256_X64
@@ -27,7 +30,7 @@ RUN set -eu; \
   test "$(head -n 1 /opt/orca/VERSION)" = "orca ${ORCA_VERSION}"
 
 # --- Orca's headless server with a small seeded git project.
-FROM debian:bookworm-slim AS server
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS server
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git procps \
   && rm -rf /var/lib/apt/lists/* \
@@ -55,7 +58,7 @@ ENV ORCA_USER_DATA_PATH=/home/orca/orca-data \
 ENTRYPOINT ["/usr/local/bin/orca-harness-server"]
 
 # --- Pure Orca client (CLI only) plus this repository, where integration tests run.
-FROM node:24-bookworm-slim AS runner
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 COPY --from=orca-fetch /opt/orca /opt/orca
 # /run/image-secrets is the image suite's token volume: owned by node here, so a fresh volume
 # mounted on it is too, and the runner can write the tokens the product containers read.
