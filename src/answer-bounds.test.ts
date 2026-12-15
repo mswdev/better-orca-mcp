@@ -65,10 +65,12 @@ const EXPECTED_ENDINGS: Readonly<Record<string, Readonly<Record<string, string>>
     "empty objects": "internal/reply_too_large",
     "one string of line breaks": "internal/reply_too_large",
     "arrays nested 10,000 deep": "internal/reply_too_large",
+    "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
   },
   "staged native answer": {
     "one string of prose": "value",
     "one-character strings": "internal/reply_too_large",
+    "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
   },
   "CLI answer past the cap": { "one string of prose": "internal/reply_too_large" },
   "staged native answer past the cap": { "one string of prose": "internal/reply_too_large" },

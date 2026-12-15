@@ -27,6 +27,8 @@ const NESTING_LEVEL_BYTES = 2;
 /** Depths of the shapes nested past the limit but far from the cap. */
 const DEEP_NESTING = 10_000;
 const DEEPER_NESTING = 100_000;
+/** Zeros in each array of the shape whose arrays each end in the next. */
+const ZEROS_PER_LEVEL = 1_000_000;
 /** One character of two bytes in UTF-8, and one of three. */
 const TWO_BYTE_CHARACTER = "Ā";
 const THREE_BYTE_CHARACTER = "一";
@@ -112,6 +114,19 @@ function stringOf(unit: string, bytes: number): string {
   return `"${unit.repeat(Math.floor((bytes - QUOTES_BYTES) / Buffer.byteLength(unit)))}"`;
 }
 
+/**
+ * Arrays of up to a million zeros that each end in the next, `[0,...,0,[0,...,0,[...]]]`, as many
+ * levels as the bytes hold. A walk over the parsed value that keeps each level's place holds every
+ * level's items at once.
+ */
+function arraysEndingInArrays(bytes: number): string {
+  const zeros = Math.min(ZEROS_PER_LEVEL, Math.floor(bytes / NESTING_LEVEL_BYTES) - 1);
+  const levelBytes = zeros * NESTING_LEVEL_BYTES + NESTING_LEVEL_BYTES;
+  const outerLevels = Math.max(0, Math.floor(bytes / levelBytes) - 1);
+  const opening = `[${"0,".repeat(zeros)}`.repeat(outerLevels);
+  return `${opening}${arrayOfCount("0", zeros)}${"]".repeat(outerLevels)}`;
+}
+
 /** A long key made distinct by a counter at its end. */
 function longKey(index: number): string {
   const counter = index.toString(KEY_RADIX).padStart(LONG_KEY_COUNTER_DIGITS, "0");
@@ -158,6 +173,7 @@ export const ANSWER_SHAPES: readonly AnswerShape[] = [
     name: "arrays nested to the cap",
     build: (bytes) => nestedArrays(Math.floor(bytes / NESTING_LEVEL_BYTES)),
   },
+  { name: "arrays of a million zeros, each ending in the next", build: arraysEndingInArrays },
   { name: "one string of \\u0000 escapes", build: (bytes) => stringOf("\\u0000", bytes) },
   { name: "one string of line breaks", build: (bytes) => stringOf("\\n", bytes) },
   { name: "one string of prose", build: (bytes) => stringOf("prose ", bytes) },
