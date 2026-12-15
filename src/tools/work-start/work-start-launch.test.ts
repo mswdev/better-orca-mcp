@@ -73,7 +73,7 @@ function worldWhereLaunchFails(
 describe("orca_work_start after a failed launch in a new worktree", () => {
   it("reports a created worktree with the launch's error, deleting nothing", async () => {
     const world = worldWhereCreateFails(
-      failed("orca_error", { orcaCode: "agent_launch_failed", message: "Launch failed." }),
+      failed("orca_error", { orcaCode: "agent_launch_failed", orcaMessage: "Launch failed." }),
       "worktree",
     );
 
@@ -82,7 +82,15 @@ describe("orca_work_start after a failed launch in a new worktree", () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toMatchObject({
       worktree: { created: true, untrusted: { worktreeId: worktreeIdOf(NEW_NAME) } },
-      launch: { status: "failed", error: { code: "orca_error", orcaCode: "agent_launch_failed" } },
+      launch: {
+        status: "failed",
+        error: {
+          code: "orca_error",
+          orcaCode: "agent_launch_failed",
+          message: expect.not.stringContaining("Launch failed."),
+          untrusted: { message: "Launch failed." },
+        },
+      },
       check: { worktree: "found", agents: [], agentsDetermined: true },
     });
     expect(result.structuredContent?.agent).toBeUndefined();

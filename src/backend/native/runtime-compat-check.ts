@@ -125,11 +125,10 @@ function incompatibleProtocol(
   verdict: RuntimeCompatVerdict,
   context: CallContext,
 ): OrcaBackendError {
-  const orcaMessage = clientSafeMessage(describeRuntimeCompatBlock(verdict));
   return new OrcaBackendError({
     code: "incompatible_protocol",
     target: context.target,
     operation: context.operation,
-    ...(orcaMessage === undefined ? {} : { orcaMessage }),
+    orcaMessage: clientSafeMessage(describeRuntimeCompatBlock(verdict)),
   });
 }

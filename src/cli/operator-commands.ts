@@ -82,6 +82,16 @@ export async function runOperatorCommand(
   }
 }
 
+/**
+ * Writes the target's own explanation, when Orca gave one, marked as the target's words. This is
+ * the operator's own terminal, so the explanation is shown; it is redacted and escaped like the rest.
+ */
+function writeOrcaMessage(orcaMessage: string | undefined, stderr: TextSink): void {
+  if (orcaMessage !== undefined) {
+    stderr.write(`the target's Orca says: ${printable(redactText(orcaMessage))}\n`);
+  }
+}
+
 /** Writes a failure without echoing input or secrets, and picks the exit code. */
 function reportFailure(error: unknown, stderr: TextSink): number {
   if (error instanceof OperatorUsageError || error instanceof PairingCodeInputError) {
@@ -90,6 +100,7 @@ function reportFailure(error: unknown, stderr: TextSink): number {
   }
   if (isOrcaBackendError(error)) {
     stderr.write(`error: ${error.code}: ${printable(redactText(error.message))}\n`);
+    writeOrcaMessage(error.orcaMessage, stderr);
     return EXIT_FAILURE;
   }
   stderr.write("error: internal: The command failed.\n");

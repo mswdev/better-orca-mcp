@@ -235,12 +235,18 @@ describe("orca_session_search", () => {
 
   it("maps Orca's refusal of a cursor to invalid_arguments", async () => {
     const gate = searchGate(() =>
-      failed("invalid_arguments", { message: "The host did not recognise that --cursor value." }),
+      failed("invalid_arguments", {
+        orcaMessage: "The host did not recognise that --cursor value.",
+      }),
     );
 
     const result = await callSearch(gate, {});
 
-    expect(errorOf(result)).toMatchObject({ code: "invalid_arguments", target: "alpha" });
+    expect(errorOf(result)).toMatchObject({
+      code: "invalid_arguments",
+      target: "alpha",
+      untrusted: { message: "The host did not recognise that --cursor value." },
+    });
   });
 
   it("refuses a cursor the index no longer knows, saying to search again", async () => {

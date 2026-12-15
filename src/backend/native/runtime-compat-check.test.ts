@@ -6,6 +6,7 @@ import {
   okReply,
   tooOldStatus,
 } from "../../test-support/native/fake-replies.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES } from "../errors.js";
 import { CallDeadline } from "./call-deadline.js";
 import type { RuntimeRpcResponse } from "./orca-client.js";
 import type { RuntimeChannel } from "./runtime-channel.js";
@@ -92,6 +93,8 @@ describe("RuntimeCompatCheck", () => {
     await expect(checking).rejects.toMatchObject({
       code: "incompatible_protocol",
       target: "harness",
+      message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.incompatible_protocol,
+      orcaMessage: expect.stringMatching(/too old/),
     });
     expect(channel.methods).toEqual([STATUS_METHOD]);
   });

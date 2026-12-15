@@ -165,7 +165,7 @@ describe("orca://doctor", () => {
 
   it("words a failed target from its code, never with Orca's message", async () => {
     const message = `No runtime at ${HOME_PATH} or ${ADDRESS}:6768`;
-    const gate = new FakePolicyGate(() => failed("target_unreachable", { message }));
+    const gate = new FakePolicyGate(() => failed("target_unreachable", { orcaMessage: message }));
 
     const { body, text } = await readDoctor({
       gate,

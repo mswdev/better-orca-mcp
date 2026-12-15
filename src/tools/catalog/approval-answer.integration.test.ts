@@ -25,6 +25,8 @@
  */
 import type { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
+import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../test-support/orca-cli.js";
 import { type LocalRuntime, startLocalRuntime } from "../../test-support/server/local-runtime.js";
 import {
@@ -61,7 +63,7 @@ interface AnswerCase {
   readonly operation: string;
   readonly input: Record<string, unknown>;
   /** The tool error's fields that matter: the gate's reason, or Orca's code. */
-  readonly error: Record<string, string>;
+  readonly error: Record<string, unknown>;
   readonly record: AnswerRecord;
 }
 
@@ -107,7 +109,12 @@ const ANSWERS: readonly AnswerCase[] = [
     name: "a command deny with a reason",
     operation: DENY_COMMAND,
     input: { flags: { ...NO_DISPATCH, reason: REASON, from: CALLER } },
-    error: { code: "orca_error", orcaCode: "dispatch_inactive" },
+    error: {
+      code: "orca_error",
+      orcaCode: "dispatch_inactive",
+      message: `${GATED_FAILURE_WORDS.orca_error} ${UNTRUSTED_EXPLANATION_SENTENCE}`,
+      untrusted: { message: expect.any(String) },
+    },
     record: "refused by Orca",
   },
 ];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OrcaBackendError } from "../backend/errors.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../backend/errors.js";
 import { fakeOperatorSetup, pipedInput } from "../test-support/operator-fakes.js";
 import { isOperatorCommand, runOperatorCommand } from "./operator-commands.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from "./operator-context.js";
@@ -76,6 +76,21 @@ describe("runOperatorCommand", () => {
 
     expect(exitCode).toBe(EXIT_FAILURE);
     expect(setup.stderr.text).toBe("error: target_unauthenticated: The host refused [redacted]\n");
+  });
+
+  it("shows Orca's own message on a line of its own, marked, redacted and escaped", async () => {
+    const setup = fakeOperatorSetup();
+    setup.pairings.failure = new OrcaBackendError({
+      code: "target_unauthenticated",
+      orcaMessage: "Refused\u001b[2J orca://pair?code=fake-code",
+    });
+
+    await runOperatorCommand(["pair", "list"], setup.dependencies);
+
+    expect(setup.stderr.text).toBe(
+      `error: target_unauthenticated: ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.target_unauthenticated}\n` +
+        "the target's Orca says: Refused\\u001b[2J [redacted]\n",
+    );
   });
 
   it("escapes control characters in a backend error's message", async () => {

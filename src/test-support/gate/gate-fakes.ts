@@ -171,12 +171,17 @@ export function denied(reason: PolicyDenialReason, message = "Denied."): PolicyE
  * A failed execution.
  *
  * @param code - The backend error code.
- * @param details - Message, operation and Orca code, when set.
+ * @param details - The server's message, operation, Orca's code and Orca's own message, when set.
  * @returns The execution.
  */
 export function failed(
   code: OrcaBackendErrorCode,
-  details: { message?: string; operation?: OperationAddress; orcaCode?: string } = {},
+  details: {
+    message?: string;
+    operation?: OperationAddress;
+    orcaCode?: string;
+    orcaMessage?: string;
+  } = {},
 ): PolicyExecution {
   return { status: "failed", decision: ALLOWED, error: new OrcaBackendError({ code, ...details }) };
 }
