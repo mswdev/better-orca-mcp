@@ -94,6 +94,8 @@ export async function runPhaseThree(run: SmokeRun): Promise<void> {
   printSection("Phase 3: OAuth, with a full sign-in from a client container");
   const server = await startOAuthServer(run);
   await reportClient(runClient(server, { mode: "anonymous" }));
+  // The stranger's address signs in once unlocked: its third sign-in of the minute, the most
+  // one address may start, so the lock step must open no more than two.
   const states = [await checkLockAndUnlock(server), await signIn(server, STRANGER_SOURCE)];
   await checkRevocations(server, states);
   await check("the OAuth store and keys are 0600 under /data/oauth", () => checkOAuthFiles(server));
@@ -172,7 +174,7 @@ async function checkLockAndUnlock(server: OAuthServer): Promise<ClientState> {
   const state = await signIn(server, OPERATOR_SOURCE);
   await check("oauth unlock, run in the running container, reports and clears the lock", () => {
     const output = runOperator(server, ["oauth", "unlock"]);
-    expectThat(output.startsWith("Sign-in from 1 source was locked, the last until "), output);
+    expectThat(output.startsWith("Sign-in from 1 address was locked until "), output);
     return output;
   });
   return state;

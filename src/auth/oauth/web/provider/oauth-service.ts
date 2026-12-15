@@ -65,7 +65,7 @@ export interface OAuthService {
 export async function openOAuthService(options: OAuthServiceOptions): Promise<OAuthService> {
   const { env, dataLayout, logger } = options;
   const settings = requireOAuthSettings(env);
-  warnIfSourcesAreShared(env, logger);
+  warnIfSourcesAreShared(env, settings.publicUrl, logger);
   const keys = await loadOrCreateOAuthKeys(dataLayout.oauthKeys);
   const database = openOAuthDatabase(dataLayout.oauthDatabase);
   const server = createOAuthServer({ ...settings, ...serverSwitches(env), database, keys, logger });
@@ -95,12 +95,16 @@ function serverSwitches(env: OAuthEnv) {
 
 /**
  * Says, at startup, that every sign-in will be counted under its connection's own address when
- * the listener is reachable from other machines and no proxy is trusted: behind a reverse proxy
- * every request then has the proxy's address, so all clients share one source, and a stranger's
- * wrong passwords lock the operator out with them.
+ * no proxy is trusted and clients may come through one: when the listener is reachable from other
+ * machines, or the public URL is not this machine's (the server speaks plain HTTP, so an https
+ * public URL means a proxy in front, perhaps on this host). Behind a proxy every request has the
+ * proxy's address, so all clients share one source, and a stranger's wrong passwords lock the
+ * operator out with them.
  */
-function warnIfSourcesAreShared(env: OAuthEnv, logger: Logger): void {
-  if (env.MCP_HTTP_TRUSTED_PROXIES.length > 0 || isLoopbackListener(env.MCP_HTTP_HOST)) {
+function warnIfSourcesAreShared(env: OAuthEnv, publicUrl: string, logger: Logger): void {
+  const isLocalOnly =
+    isLoopbackListener(env.MCP_HTTP_HOST) && isLoopbackHost(new URL(publicUrl).hostname);
+  if (env.MCP_HTTP_TRUSTED_PROXIES.length > 0 || isLocalOnly) {
     return;
   }
   logger.warn(

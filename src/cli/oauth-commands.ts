@@ -137,10 +137,7 @@ function describeClearedLogin(cleared: ClearedLogin, now: number): string {
     locks.push(`Sign-in was locked for everyone until ${isoTime(cleared.server.lockedUntil)}.`);
   }
   if (lockedSources.length > 0) {
-    const latest = Math.max(...lockedSources.map((counter) => counter.lockedUntil));
-    const count =
-      lockedSources.length === 1 ? "1 source was" : `${lockedSources.length} sources were`;
-    locks.push(`Sign-in from ${count} locked, the last until ${isoTime(latest)}.`);
+    locks.push(describeSourceLocks(lockedSources));
   }
   const counts = [cleared.server, ...cleared.sources].some((counter) => counter.failures > 0);
   const reset = counts ? " The counts of wrong passwords are reset." : "";
@@ -151,6 +148,14 @@ function describeClearedLogin(cleared: ClearedLogin, now: number): string {
 
 /** A counter whose lock was in force. */
 type LockedCounter = LoginCounter & { readonly lockedUntil: number };
+
+/** How many addresses were locked, and until when the last of them was. */
+function describeSourceLocks(locked: readonly LockedCounter[]): string {
+  const latest = isoTime(Math.max(...locked.map((counter) => counter.lockedUntil)));
+  return locked.length === 1
+    ? `Sign-in from 1 address was locked until ${latest}.`
+    : `Sign-in from ${locked.length} addresses was locked, the last until ${latest}.`;
+}
 
 /** A time in milliseconds since the epoch, as ISO 8601. */
 function isoTime(milliseconds: number): string {

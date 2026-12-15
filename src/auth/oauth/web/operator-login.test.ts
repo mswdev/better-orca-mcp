@@ -235,6 +235,49 @@ describe("OperatorLogin", () => {
       expect(check.lockFor(OPERATOR)).toEqual({ scope: "server", lockedUntil: lock.lockedUntil });
     });
 
+    /**
+     * Wrong passwords from `count` addresses, each spending its five as soon as its own lock ends,
+     * every 15 minutes for an hour. Returns the last outcome of each round.
+     */
+    function roundsFromAddresses(check: OperatorLogin, count: number): LoginOutcome[] {
+      const rounds: LoginOutcome[] = [];
+      for (let round = 0; round * SOURCE_LOCKOUT_MS < SERVER_WINDOW_MS; round += 1) {
+        now = START_MS + round * SOURCE_LOCKOUT_MS;
+        for (let source = 0; source < count; source += 1) {
+          const outcomes = wrongPasswords(check, `192.0.2.${source}`, MAX_FAILED_LOGINS_PER_SOURCE);
+          rounds[round] = outcomes.at(-1) as LoginOutcome;
+        }
+      }
+      return rounds;
+    }
+
+    it("is reached in 45 minutes by five addresses that each lock every 15 minutes", () => {
+      const rounds = roundsFromAddresses(login(), 5);
+
+      expect(rounds.map((outcome) => outcome.kind === "locked" && outcome.scope)).toEqual([
+        "source",
+        "source",
+        "source",
+        "server",
+      ]);
+      expect(rounds.at(-1)).toMatchObject({
+        lockedUntil: START_MS + 3 * SOURCE_LOCKOUT_MS + SERVER_LOCKOUT_MS,
+      });
+    });
+
+    it("is never reached by four addresses, whose count starts again each hour", () => {
+      const check = login();
+
+      const rounds = roundsFromAddresses(check, 4);
+      now = START_MS + SERVER_WINDOW_MS;
+      wrongPasswords(check, "192.0.2.0", 1);
+
+      expect(
+        rounds.every((outcome) => outcome.kind === "locked" && outcome.scope === "source"),
+      ).toBe(true);
+      expect(readServerCounter(store.database)).toEqual({ failures: 1, windowStartedAt: now });
+    });
+
     it("stays open below the limit", () => {
       const check = login();
 

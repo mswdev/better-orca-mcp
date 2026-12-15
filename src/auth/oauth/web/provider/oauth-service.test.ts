@@ -140,22 +140,34 @@ describe("openOAuthService", () => {
       return lines.filter((line) => String(line.msg).includes("MCP_HTTP_TRUSTED_PROXIES"));
     }
 
+    const LOCAL_URL = "http://localhost:3000";
+
     it.each([
       ["every IPv4 address", "0.0.0.0"],
       ["every IPv6 address", "::"],
       ["a private address", "192.0.2.10"],
     ])("is logged when the listener takes %s and no proxy is trusted", async (_label, host) => {
-      const warnings = await warningsFor({ MCP_HTTP_HOST: host });
+      const warnings = await warningsFor({ MCP_HTTP_HOST: host, MCP_PUBLIC_URL: LOCAL_URL });
 
       expect(warnings).toEqual([expect.objectContaining({ level: 40, address: host })]);
     });
 
-    it.each([["127.0.0.1"], ["localhost"], ["::1"]])(
-      "is not logged for the loopback listener %s",
-      async (host) => {
-        expect(await warningsFor({ MCP_HTTP_HOST: host })).toEqual([]);
-      },
-    );
+    it("is logged for a loopback listener behind a proxy on this host", async () => {
+      const warnings = await warningsFor({
+        MCP_HTTP_HOST: "127.0.0.1",
+        MCP_PUBLIC_URL: "https://orca.example.com",
+      });
+
+      expect(warnings).toEqual([expect.objectContaining({ level: 40 })]);
+    });
+
+    it.each([
+      ["127.0.0.1", "http://127.0.0.1:3000"],
+      ["localhost", LOCAL_URL],
+      ["::1", "http://[::1]:3000"],
+    ])("is not logged for the loopback listener %s reached at %s", async (host, url) => {
+      expect(await warningsFor({ MCP_HTTP_HOST: host, MCP_PUBLIC_URL: url })).toEqual([]);
+    });
 
     it("is not logged once a proxy is trusted", async () => {
       const warnings = await warningsFor({

@@ -307,7 +307,7 @@ describe("oauth unlock", () => {
     expect(serverDatabase.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     expect(exitCode).toBe(EXIT_SUCCESS);
     expect(stdout).toBe(
-      `Sign-in from 1 source was locked, the last until ${lockedUntil}. Every lock is cleared. The counts of wrong passwords are reset.\n`,
+      `Sign-in from 1 address was locked until ${lockedUntil}. Every lock is cleared. The counts of wrong passwords are reset.\n`,
     );
     expect(login.lockFor(STRANGER)).toBeUndefined();
     expect(rightPassword(STRANGER)).toEqual({ kind: "accepted" });
@@ -323,7 +323,7 @@ describe("oauth unlock", () => {
     const { stdout } = await run(["oauth", "unlock"]);
 
     expect(stdout).toBe(
-      `Sign-in was locked for everyone until ${until}. Sign-in from 2 sources were locked, the last until ${until}. Every lock is cleared.\n`,
+      `Sign-in was locked for everyone until ${until}. Sign-in from 2 addresses was locked, the last until ${until}. Every lock is cleared.\n`,
     );
     expect(login.lockFor(OPERATOR)).toBeUndefined();
     expect(rightPassword(OPERATOR)).toEqual({ kind: "accepted" });
