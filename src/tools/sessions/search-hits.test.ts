@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { REDACTED } from "../../redaction.js";
 import {
   FAKE_OFFERS,
   type FakeOffer,
@@ -82,6 +83,10 @@ describe("isIdentifierIndexForm", () => {
     ["a snippet cut at both ends", "…zephyr [[marker]] build7k2m9…"],
     ["a match inside a term", "abc [[a1b2c3]]d4e5f6g7 xyz"],
     ["prose that happens to be all lowercase: the stated cost", "the same [[start]]"],
+    [
+      "the rest of one in which the backend's redaction removed a run",
+      `status [[bar]] ${REDACTED} 85d8985d9e089ba779efb3aa83b7364a32e1edf2`,
+    ],
   ])("withholds %s", (_name, snippet) => {
     expect(isIdentifierIndexForm(snippet)).toBe(true);
   });
@@ -96,6 +101,7 @@ describe("isIdentifierIndexForm", () => {
     ["a line break", "first [[line]]\nsecond"],
     ["nothing", ""],
     ["only the marks and an ellipsis", "[[]]…"],
+    ["only the redaction marker", `[[${REDACTED}]]`],
   ])("keeps a snippet with %s", (_name, snippet) => {
     expect(isIdentifierIndexForm(snippet)).toBe(false);
   });

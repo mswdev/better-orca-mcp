@@ -5,7 +5,7 @@ import {
   type SessionSearchScope,
 } from "../../policy/access/operations/session-search.js";
 import { boundText, toKeyword, toUntrustedIdentifier } from "../../policy/access/untrusted-text.js";
-import { redactContentText } from "../../redaction.js";
+import { REDACTED, redactContentText } from "../../redaction.js";
 
 /**
  * How `orca_session_search` reports one hit. Titles, paths, branches and the matching snippet are
@@ -111,7 +111,8 @@ function toSearchHit(hit: SessionSearchHit, scope: SessionSearchScope): SearchHi
 /**
  * The snippet a hit shows: Orca's, with secrets removed and cut to a length; or, at scope `all`,
  * {@link WITHHELD_IDENTIFIER_SNIPPET} when it has the form of Orca's identifier index. Judged on the
- * snippet as Orca sent it, before redaction or any cut.
+ * snippet as the backend passed it on, already redacted once at the content level, before this
+ * tool's own redaction and cut.
  */
 function shownSnippet(snippet: string, scope: SessionSearchScope): string {
   return scope === "all" && isIdentifierIndexForm(snippet)
@@ -139,8 +140,10 @@ function shownSnippet(snippet: string, scope: SessionSearchScope): string {
  * `src/main/ai-vault-search/query/session-search-snippet.ts`), one column per snippet, and its
  * answer does not say which column it used. So at `all` every snippet in that form is withheld:
  * the identifier index's, and one from a message's own text that is all lowercase, which is what
- * this guard costs. Orca's highlight marks and the ellipsis it puts where it cut are removed first.
- * An empty snippet holds nothing and is kept.
+ * this guard costs. Orca's highlight marks, the ellipsis it puts where it cut, and the redaction
+ * marker are removed first: the backend redacts Orca's answer before this tool reads it, and a
+ * snippet in which the redactor recognised one run is still judged by the rest. An empty snippet
+ * holds nothing and is kept.
  *
  * The guard is for `all` only. At scope `conversation` Orca's search, and the snippet it takes,
  * match only the user and assistant columns (`scopedExpression` in
@@ -153,7 +156,10 @@ function shownSnippet(snippet: string, scope: SessionSearchScope): string {
  * @returns Whether to withhold it.
  */
 export function isIdentifierIndexForm(snippet: string): boolean {
-  const text = snippet.replace(HIGHLIGHT_MARKS, "").replace(SNIPPET_ELLIPSIS, "");
+  const text = snippet
+    .replace(HIGHLIGHT_MARKS, "")
+    .replace(SNIPPET_ELLIPSIS, "")
+    .replaceAll(REDACTED, "");
   return IDENTIFIER_COLUMN_FORM.test(text);
 }
 
