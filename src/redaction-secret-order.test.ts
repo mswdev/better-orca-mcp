@@ -10,6 +10,7 @@ import { writtenForms } from "./redaction/secret-forms.js";
 import {
   clearSecretValues,
   MIN_REGISTERED_SECRET_LENGTH,
+  REDACTED,
   type RedactionLevel,
   redactLines,
   registerSecretValues,
@@ -237,4 +238,34 @@ describe("a registered secret planted in random text", () => {
     },
     PLANTED_TIMEOUT_MS,
   );
+});
+
+/** A fake secret 30 characters long, so its base64 has no padding and joins a longer run cleanly. */
+const UNPADDED_SECRET = "fake-registered-secret-0001234";
+
+describe("what stays beside a removed piece, kept on purpose", () => {
+  afterEach(() => {
+    clearSecretValues();
+  });
+
+  it("keeps the rest of a word after a piece and the text glued to it, past an `=`", () => {
+    // The piece and its glue go; the row now starts with the marker, so the row before takes
+    // nothing more from it, as for a piece with nothing glued to it.
+    const text = "CNjQiOiJBVlZ\nWFlQMkV1bTdUY1MySEhWd3RFZVJ3PSJ9st=9aae6859";
+
+    const shown = LEVELS.map((level) => redactLines([text], level));
+
+    expect(shown).toEqual(Array(LEVELS.length).fill([`${REDACTED}\n${REDACTED}=9aae6859`]));
+  });
+
+  it("keeps up to 11 characters of a longer base64 run either side of a secret's base64", () => {
+    // The form goes exactly; the base64 of other text either side is too short to judge alone.
+    registerSecretValues([UNPADDED_SECRET]);
+    const [left, right] = ["plainw", "ordsxy"].map((text) => Buffer.from(text).toString("base64"));
+    const text = `see ${left}${Buffer.from(UNPADDED_SECRET).toString("base64")}${right} end`;
+
+    const shown = LEVELS.map((level) => redactLines([text], level));
+
+    expect(shown).toEqual(Array(LEVELS.length).fill([`see ${left}${REDACTED}${right} end`]));
+  });
 });
