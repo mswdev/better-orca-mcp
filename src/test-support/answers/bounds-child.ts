@@ -12,8 +12,7 @@ import { ANSWER_SHAPES, type AnswerShape } from "./answer-shapes.js";
  *
  * Arguments narrow the run: `--path <name>` keeps the path of that name, and `--shape <name>` the
  * shapes whose names contain the text. `--together <count>` instead sends each kept shape, at
- * the smaller cap of the CLI and staged paths, by `count` CLI calls and `count` staged calls all
- * at once.
+ * the smallest cap of the CLI, staged and local paths, by `count` calls of each, all at once.
  */
 
 /** Bytes in a mebibyte, for the report. */
@@ -31,8 +30,12 @@ const NANOSECONDS_PER_MILLISECOND = 1_000_000;
 const loopDelay = monitorEventLoopDelay({ resolution: LOOP_SAMPLE_MS });
 loopDelay.enable();
 
-/** The paths at their cap come first: the CLI answer, the CLI error data and the staged answer. */
-const CAPPED_PATHS = 3;
+/** The paths the combined run sends by; its answers fit the smallest of their caps. */
+const TOGETHER_PATHS: readonly string[] = [
+  "CLI answer",
+  "staged native answer",
+  "local native answer",
+];
 
 /** The value of `--name` among the arguments, if given. */
 function argument(name: string): string | undefined {
@@ -88,20 +91,22 @@ async function runOneByOne(
   }
 }
 
-/** Sends each kept shape by both paths, `count` calls each, all at once. */
+/** Sends each kept shape by the CLI, staged and local paths, `count` calls each, all at once. */
 async function runTogether(
   answerPaths: AnswerPaths,
   shapes: readonly AnswerShape[],
   count: number,
 ): Promise<void> {
   const bytes = Math.min(
-    ...answerPaths.paths.slice(0, CAPPED_PATHS).map((path) => path.shapeBytes),
+    ...answerPaths.paths
+      .filter((path) => TOGETHER_PATHS.includes(path.name))
+      .map((path) => path.shapeBytes),
   );
   for (const shape of shapes) {
     const startedAt = performance.now();
     const outcomes = await answerPaths.together(shape.build(bytes), count);
     const results = [...new Set(outcomes.map(resultOf))].join(" ");
-    const path = `${count} CLI and ${count} staged at once`;
+    const path = `${count} CLI, ${count} staged and ${count} local at once`;
     await report({ path, shape: shape.name, result: results }, startedAt);
   }
 }

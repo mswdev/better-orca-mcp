@@ -3,13 +3,14 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseTargetName } from "../../fleet/target.js";
-import { clearSecretValues, REDACTED, redactText } from "../../redaction.js";
-import { FakeOrcaClient } from "../../test-support/native/fake-orca-client.js";
-import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
-import { CallDeadline } from "./call-deadline.js";
+import { parseTargetName } from "../../../fleet/target.js";
+import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
+import { FakeOrcaClient } from "../../../test-support/native/fake-orca-client.js";
+import { AnswerSlots } from "../../_shared/answer-slots.js";
+import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
+import { CallDeadline } from "../call-deadline.js";
+import { RuntimeClientError, VENDORED_ORCA_CLIENT } from "../orca-client.js";
 import { LocalRuntimeChannel } from "./local-channel.js";
-import { RuntimeClientError, VENDORED_ORCA_CLIENT } from "./orca-client.js";
 
 const TARGET = parseTargetName("local");
 const RUNTIME_ID = "runtime-local-fake";
@@ -91,6 +92,7 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
       limiter: new ConcurrencyLimiter(1),
       target: TARGET,
       orcaUserDataPath: dataDirectory,
+      slots: new AnswerSlots(),
     });
   }
 
@@ -180,6 +182,7 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
       limiter: new ConcurrencyLimiter(1),
       target: TARGET,
       orcaUserDataPath: dataDirectory,
+      slots: new AnswerSlots(),
     });
     const deadline = new CallDeadline(TIMEOUT_MS, AbortSignal.abort());
 

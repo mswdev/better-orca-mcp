@@ -10,7 +10,7 @@ import {
   NATIVE_CLIENT_CAPABILITIES,
   STRUCTURED_SESSION_CAPABILITY,
 } from "./client-capabilities.js";
-import { StagedReplyTooLargeError } from "./native-errors.js";
+import { ReplyTooLargeError } from "./native-errors.js";
 import {
   RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
   type RuntimeRpcResponse,
@@ -180,7 +180,7 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
 
     const sending = channelWith(client, { stagedReplies }).send("files.list", undefined, deadline);
 
-    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    await expect(sending).rejects.toEqual(new ReplyTooLargeError());
     deadline.dispose();
     expect(client.requests.map((request) => request.method)).toEqual(["files.list"]);
     expect(staged.partsRead).toEqual([]);
@@ -202,7 +202,7 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
 
     const sending = channelWith(client, { stagedReplies }).send("git.diff", {}, deadline);
 
-    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    await expect(sending).rejects.toEqual(new ReplyTooLargeError());
     deadline.dispose();
     expect(client.requests.map((request) => request.method)).toEqual(["git.diff"]);
   });
@@ -341,7 +341,7 @@ describe("PairedRuntimeChannel counting a staged answer before it parses it", ()
   ])("refuses an answer with %s as too large", async (_label, result) => {
     const sending = sendStaged(okReply(result));
 
-    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    await expect(sending).rejects.toEqual(new ReplyTooLargeError());
   });
 
   it("keeps Orca's own error for a staged answer that is not JSON", async () => {

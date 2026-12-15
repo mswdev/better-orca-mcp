@@ -5,7 +5,7 @@ import type { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { findJsonTextExcess } from "../_shared/json-text-count.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { clientCapabilitiesFor } from "./client-capabilities.js";
-import { StagedReplyTooLargeError } from "./native-errors.js";
+import { ReplyTooLargeError } from "./native-errors.js";
 import type { OrcaClient } from "./orca-client.js";
 import {
   type PairedRuntimeConnection,
@@ -107,7 +107,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   /**
    * {@inheritDoc RuntimeChannel.send}
    *
-   * @throws StagedReplyTooLargeError when the answer is staged and longer than the read limit,
+   * @throws ReplyTooLargeError when the answer is staged and longer than the read limit,
    *   or holds more values or a deeper nesting than Orca's own clients parse.
    */
   async send(
@@ -121,7 +121,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     }
     const { stagedReplies, target } = this.options;
     if (isLongerThan(reply.error.data, stagedReplies.maxLength)) {
-      throw new StagedReplyTooLargeError();
+      throw new ReplyTooLargeError();
     }
     const read = () => this.readStaged(reply, deadline);
     return stagedReplies.run(target, read, deadline.signal);
@@ -144,7 +144,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
     } catch (error) {
-      throw counted.isRefused ? new StagedReplyTooLargeError() : error;
+      throw counted.isRefused ? new ReplyTooLargeError() : error;
     }
   }
 
@@ -194,7 +194,7 @@ class CountedParse {
   readonly parse = (text: string): unknown => {
     if (findJsonTextExcess(text, PAIRED_ANSWER_TEXT_LIMITS) !== undefined) {
       this.isRefused = true;
-      throw new StagedReplyTooLargeError();
+      throw new ReplyTooLargeError();
     }
     return JSON.parse(text);
   };

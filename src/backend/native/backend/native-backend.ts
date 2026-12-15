@@ -1,5 +1,5 @@
 import type { PairedTarget, Target } from "../../../fleet/target.js";
-import type { AnswerSlots } from "../../_shared/answer-slots.js";
+import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
@@ -11,7 +11,6 @@ import type {
 } from "../../backend.js";
 import type { BackendRequest } from "../../request.js";
 import { CallDeadline } from "../call-deadline.js";
-import { LocalRuntimeChannel } from "../local-channel.js";
 import { mapOrcaFailure, mapThrown } from "../native-errors.js";
 import {
   type OrcaClient,
@@ -25,6 +24,8 @@ import type { RuntimeChannel } from "../runtime-channel.js";
 import { RuntimeCompatCheck } from "../runtime-compat-check.js";
 import { isStreamingMethod } from "../streaming-methods.js";
 import { type CallInProgress, CallResults } from "./call-results.js";
+import { LocalRuntimeChannel } from "./local-channel.js";
+import type { LocalSender } from "./local-socket-request.js";
 import { NativeSubscription, type PreparedDial } from "./native-subscription.js";
 import { type CheckedCall, checkRequest, type TargetContext } from "./request-checks.js";
 import { DEFAULT_SUBSCRIPTION_LIMITS, type SubscriptionLimits } from "./subscription-limits.js";
@@ -59,6 +60,8 @@ export interface NativeBackendOptions {
   readonly subscriptionLimits?: SubscriptionLimits;
   /** The server's slots for large answers, shared with the CLI backend; its own by default. */
   readonly answerSlots?: AnswerSlots;
+  /** Sends one request to the local runtime; this server's bounded reader by default. */
+  readonly sendLocal?: LocalSender;
 }
 
 /** A deadline's inputs. */
@@ -81,6 +84,7 @@ export class NativeBackend implements OrcaBackend {
   readonly kind = "native" as const;
   private readonly client: OrcaClient;
   private readonly limiter: ConcurrencyLimiter;
+  private readonly answerSlots: AnswerSlots;
   private readonly stagedReplies: StagedReplyLimits;
   private readonly connections: PairedConnections;
   private readonly compatCheck = new RuntimeCompatCheck();
@@ -94,7 +98,8 @@ export class NativeBackend implements OrcaBackend {
   constructor(private readonly options: NativeBackendOptions) {
     this.client = options.client ?? VENDORED_ORCA_CLIENT;
     this.limiter = new ConcurrencyLimiter(options.dialConcurrency);
-    this.stagedReplies = new StagedReplyLimits(undefined, options.answerSlots);
+    this.answerSlots = options.answerSlots ?? new AnswerSlots();
+    this.stagedReplies = new StagedReplyLimits(undefined, this.answerSlots);
     const warn = options.warn ?? ignore;
     this.connections = new PairedConnections(this.client, options.orcaUserDataPath, warn);
     this.results = new CallResults(options.pages ?? new OutputPageStore());
@@ -185,6 +190,8 @@ export class NativeBackend implements OrcaBackend {
         limiter: this.limiter,
         target: target.name,
         orcaUserDataPath: this.options.orcaUserDataPath,
+        slots: this.answerSlots,
+        send: this.options.sendLocal,
       });
     }
     return this.pairedChannel(target, this.connections.resolve(target, context));

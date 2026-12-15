@@ -8,13 +8,16 @@
  *   (vendored) reads the parts and parses the joined text, as it does for a paired runtime;
  * - the one-frame path answers in one frame from the fake client, which parses the text as Orca's
  *   socket reader does: refused over Orca's own limits (`REMOTE_RUNTIME_JSON_STRUCTURE_LIMITS`),
- *   up to the largest WebSocket frame Orca's client accepts.
+ *   up to the largest WebSocket frame Orca's client accepts;
+ * - the local paths answer on a real unix socket from a scripted local runtime, read by this
+ *   server's own local reader, as `local` is reached over stdio.
  *
  * It reaches no Orca.
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_ANSWER_BYTES } from "../../backend/_shared/answer-limits.js";
 import { AnswerSlots } from "../../backend/_shared/answer-slots.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import { findJsonTextExcess, type JsonTextLimits } from "../../backend/_shared/json-text-count.js";
@@ -35,7 +38,7 @@ import {
 import { MAX_STAGED_REPLY_LENGTH } from "../../backend/native/paired-channel.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { loadEnv } from "../../config/env.js";
-import { createPairedTarget } from "../../fleet/target.js";
+import { createLocalTarget, createPairedTarget } from "../../fleet/target.js";
 import {
   AUDIT_FILE_MAX_BYTES,
   AUDIT_FILE_NAME,
@@ -51,6 +54,13 @@ import { FakeTargetRegistry } from "../gate/gate-fakes.js";
 import { connectToolClient, type ToolClient } from "../gate/tool-client.js";
 import { FakeOrcaClient } from "../native/fake-orca-client.js";
 import { compatibleStatus, failedReply, okReply } from "../native/fake-replies.js";
+import {
+  okLine,
+  SCRIPTED_RUNTIME_ID,
+  ScriptedLocalRuntime,
+  type ScriptedRequest,
+  type ScriptStep,
+} from "../native/scripted-local-runtime.js";
 
 /** How one call ended: a value, or the error the tool returned. */
 export interface PathOutcome {
@@ -80,6 +90,8 @@ export const ANSWER_PATH_NAMES = [
   "one-frame native answer",
   "CLI answer past the cap",
   "staged native answer past the cap",
+  "local native answer",
+  "local native answer past the cap",
 ] as const;
 const [
   CLI_ANSWER,
@@ -88,10 +100,21 @@ const [
   ONE_FRAME_ANSWER,
   CLI_PAST_THE_CAP,
   STAGED_PAST_THE_CAP,
+  LOCAL_ANSWER,
+  LOCAL_PAST_THE_CAP,
 ] = ANSWER_PATH_NAMES;
 
 /** The target every path calls; the fake Orca client's saved pairing has the same name. */
 const TARGET = createPairedTarget({ name: "harness", environmentName: "harness" });
+/** A second paired target: the combined run sends its staged answers there. */
+const SECOND_TARGET = createPairedTarget({ name: "harness-two", environmentName: "harness-two" });
+/** This machine's runtime, which the local paths call. */
+const LOCAL_TARGET = createLocalTarget();
+/** How much of a local answer the stand-in runtime writes at once, in UTF-16 code units. */
+const LOCAL_WRITE_LENGTH = 1024 * 1024;
+/** The range of the second halves of surrogate pairs. */
+const LOW_SURROGATE_FIRST = 0xdc00;
+const LOW_SURROGATE_LAST = 0xdfff;
 /** The read the CLI paths run, and the runtime method the staged path calls. */
 const CLI_OPERATION = "cli:worktree list";
 const RPC_OPERATION = "rpc:worktree.ps";
@@ -132,13 +155,20 @@ const STAGED_ENVELOPE = [
   '{"id":"reply-1","ok":true,"result":',
   ',"_meta":{"runtimeId":"runtime-fake-1"}}',
 ];
+/** The local runtime's reply line around its result, for the request id given. */
+function localEnvelope(requestId: string): readonly [string, string] {
+  const meta = JSON.stringify({ runtimeId: SCRIPTED_RUNTIME_ID });
+  return [`{"id":${JSON.stringify(requestId)},"ok":true,"result":`, `,"_meta":${meta}}`];
+}
+/** The length of the request ids the local reader sends: a UUID's. */
+const REQUEST_ID_LENGTH = 36;
 
 /** Everything the paths share: the client, the backends, and where the CLI's answer is written. */
 export interface AnswerPaths {
   readonly paths: readonly AnswerPath[];
   /**
-   * Sends one answer by the CLI and the staged path at once, `count` calls each, all to the one
-   * target, and returns how each ended.
+   * Sends one answer by the CLI, the staged path and the local path at once, `count` calls each,
+   * each path to a target of its own, and returns how each ended.
    */
   together(shapeText: string, count: number): Promise<readonly PathOutcome[]>;
   close(): Promise<void>;
@@ -155,15 +185,18 @@ export async function openAnswerPaths(): Promise<AnswerPaths> {
   const directory = mkdtempSync(join(tmpdir(), "answer-paths-"));
   const answerFile = join(directory, "answer.json");
   const fake = new FakeOrcaClient();
+  fake.environments.push({ ...fake.environments[0], id: "env-2", name: SECOND_TARGET.name });
   const staged = new RuntimeAnswers(fake);
+  const local = await LocalAnswers.start(fake);
   const shared = { answerSlots: new AnswerSlots(), pages: new OutputPageStore() };
   const cli = cliBackend(writeCli(directory, answerFile), shared);
   const audit = auditLogIn(directory);
   const client = await connectClient(cli, nativeBackend(fake, shared), audit);
-  const sends = new AnswerSends(client, answerFile, staged);
+  const sends = new AnswerSends(client, answerFile, { staged, local });
   const close = async () => {
     await client.close();
     await audit.close();
+    await local.close();
     rmSync(directory, { recursive: true, force: true });
   };
   return { paths: sends.paths(), together: (text, count) => sends.together(text, count), close };
@@ -175,18 +208,30 @@ interface SharedAnswerLimits {
   readonly pages: OutputPageStore;
 }
 
+/** The stand-in runtimes: the paired one the fake client answers for, and the local one. */
+interface StandInRuntimes {
+  readonly staged: RuntimeAnswers;
+  readonly local: LocalAnswers;
+}
+
 /** Puts an answer where the stand-in CLI or the fake runtime gives it out, and calls the tool. */
 class AnswerSends {
+  private readonly staged: RuntimeAnswers;
+  private readonly local: LocalAnswers;
+
   /**
    * @param client - The MCP client.
    * @param answerFile - What the stand-in CLI prints.
-   * @param staged - What the fake runtime stages.
+   * @param runtimes - What the fake paired runtime stages, and what the local runtime answers.
    */
   constructor(
     private readonly client: ToolClient,
     private readonly answerFile: string,
-    private readonly staged: RuntimeAnswers,
-  ) {}
+    runtimes: StandInRuntimes,
+  ) {
+    this.staged = runtimes.staged;
+    this.local = runtimes.local;
+  }
 
   /** Every path, at its cap and past it. */
   paths(): AnswerPath[] {
@@ -210,16 +255,39 @@ class AnswerSends {
       },
       { name: CLI_PAST_THE_CAP, shapeBytes: cliCap + PAST_THE_CAP, run: success },
       { name: STAGED_PAST_THE_CAP, shapeBytes: stagedCap + PAST_THE_CAP, run: staged },
+      ...this.localPaths(),
     ];
   }
 
-  /** `count` CLI calls and `count` staged calls of one answer, all at once. */
+  /** The local paths: a reply line up to the local reader's byte cap, and past it. */
+  private localPaths(): AnswerPath[] {
+    const envelopeBytes = localEnvelope("x".repeat(REQUEST_ID_LENGTH)).join("").length;
+    const localCap = MAX_ANSWER_BYTES - envelopeBytes;
+    const local = (text: string) => this.localAnswer(text);
+    return [
+      { name: LOCAL_ANSWER, shapeBytes: localCap, run: local },
+      { name: LOCAL_PAST_THE_CAP, shapeBytes: localCap + PAST_THE_CAP, run: local },
+    ];
+  }
+
+  /** The local runtime answers on its socket around the shape. */
+  private localAnswer(shapeText: string): Promise<PathOutcome> {
+    this.local.text = shapeText;
+    return callRead(this.client, ONE_FRAME_OPERATION, LOCAL_TARGET.name);
+  }
+
+  /**
+   * `count` CLI, `count` staged and `count` local calls of one answer, all at once, each path to
+   * a target of its own, so the server's two slots are both in use.
+   */
   together(shapeText: string, count: number): Promise<readonly PathOutcome[]> {
     writeFileSync(this.answerFile, `${SUCCESS_ENVELOPE[0]}${shapeText}${SUCCESS_ENVELOPE[1]}`);
     this.staged.text = `${STAGED_ENVELOPE[0]}${shapeText}${STAGED_ENVELOPE[1]}`;
+    this.local.text = shapeText;
     const calls = Array.from({ length: count }, () => [
       callRead(this.client, CLI_OPERATION),
-      callRead(this.client, RPC_OPERATION),
+      callRead(this.client, RPC_OPERATION, SECOND_TARGET.name),
+      callRead(this.client, ONE_FRAME_OPERATION, LOCAL_TARGET.name),
     ]);
     return this.staged.forgettingRequests(Promise.all(calls.flat()));
   }
@@ -303,7 +371,7 @@ async function connectClient(
     router: new SurfaceBackendRouter({ cli, rpc: native }),
     audit,
   });
-  const targets = new FakeTargetRegistry([TARGET]);
+  const targets = new FakeTargetRegistry([TARGET, SECOND_TARGET, LOCAL_TARGET]);
   return connectToolClient({
     tools: [ORCA_RUN_READ_TOOL],
     gate,
@@ -313,10 +381,14 @@ async function connectClient(
   });
 }
 
-/** Calls `orca_run_read` once and keeps only how it ended. */
-async function callRead(client: ToolClient, operation: string): Promise<PathOutcome> {
+/** Calls `orca_run_read` once, on the paired target unless told otherwise, and keeps how it ended. */
+async function callRead(
+  client: ToolClient,
+  operation: string,
+  target: string = TARGET.name,
+): Promise<PathOutcome> {
   const result = await client.client.callTool(
-    { name: ORCA_RUN_READ_TOOL_NAME, arguments: { target: TARGET.name, operation } },
+    { name: ORCA_RUN_READ_TOOL_NAME, arguments: { target, operation } },
     { timeout: CALL_TIMEOUT_MS },
   );
   if (result.isError !== true) {
@@ -384,6 +456,65 @@ class RuntimeAnswers {
     }
     return failedReply("reply_staged", "staged", { replyId: "staged-1", length: this.text.length });
   }
+}
+
+/**
+ * This machine's runtime, on a real unix socket: `status.get` is compatible, and any other method
+ * gets `text` inside its reply line, written as it is, without a copy joined around it.
+ */
+class LocalAnswers {
+  /** The result's JSON text for the next reply. */
+  text = "";
+
+  private constructor(private readonly runtime: ScriptedLocalRuntime) {}
+
+  /**
+   * Starts the runtime and points the fake client's local metadata at it.
+   *
+   * @param fake - The fake client whose metadata the native backend reads.
+   */
+  static async start(fake: FakeOrcaClient): Promise<LocalAnswers> {
+    let answers: LocalAnswers | undefined;
+    const runtime = await ScriptedLocalRuntime.start((request) => answers?.script(request) ?? []);
+    answers = new LocalAnswers(runtime);
+    fake.metadata = runtime.metadata() as typeof fake.metadata;
+    return answers;
+  }
+
+  /** Stops the runtime. */
+  close(): Promise<void> {
+    return this.runtime.close();
+  }
+
+  /** What the runtime writes for one request. */
+  private script(request: ScriptedRequest): ScriptStep[] {
+    if (request.method === "status.get") {
+      return [{ write: okLine(request, compatibleStatus()) }];
+    }
+    const [head, tail] = localEnvelope(request.id);
+    const pieces = piecesOf(this.text).map((piece) => ({ write: piece }));
+    return [{ write: head }, ...pieces, { write: `${tail}\n` }];
+  }
+}
+
+/** A text in pieces of {@link LOCAL_WRITE_LENGTH}, never cutting a surrogate pair in two. */
+function piecesOf(text: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + LOCAL_WRITE_LENGTH, text.length);
+    if (isLowSurrogate(text.charCodeAt(end))) {
+      end += 1;
+    }
+    pieces.push(text.slice(start, end));
+    start = end;
+  }
+  return pieces;
+}
+
+/** True for the second half of a surrogate pair. */
+function isLowSurrogate(code: number): boolean {
+  return code >= LOW_SURROGATE_FIRST && code <= LOW_SURROGATE_LAST;
 }
 
 /**

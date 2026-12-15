@@ -11,7 +11,7 @@ import { ANSWER_SHAPES } from "./test-support/answers/answer-shapes.js";
  * container sends every shape of answer, at each path's cap, through the real path from the
  * answer's bytes to `orca_run_read`'s result, behind the real gate and audit log
  * (`test-support/answers/bounds-child.ts`). Each call must end in a value or a refusal, and the
- * child must exit 0. A second run sends the largest answers by both backends at once.
+ * child must exit 0. A second run sends the largest answers by every path that takes a slot at once.
  */
 
 /**
@@ -28,7 +28,7 @@ const CHILD_TIME_LIMIT_MS = 180_000;
 const BUILD_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = CHILD_TIME_LIMIT_MS + BUILD_TIMEOUT_MS;
 
-/** Calls by each backend at once in the combined run: half the most CLI calls one target runs. */
+/** Calls by each path at once in the combined run: half the most CLI calls one target runs. */
 const CALLS_AT_ONCE = 16;
 
 /** The shapes the combined run sends: the costliest whole strings to hold and to redact. */
@@ -74,6 +74,13 @@ const EXPECTED_ENDINGS: Readonly<Record<string, Readonly<Record<string, string>>
   },
   "CLI answer past the cap": { "one string of prose": "internal/reply_too_large" },
   "staged native answer past the cap": { "one string of prose": "internal/reply_too_large" },
+  "local native answer": {
+    "one string of prose": "value",
+    "empty objects": "internal/reply_too_large",
+    "one string of line breaks": "internal/reply_too_large",
+    "arrays of a million zeros, each ending in the next": "internal/reply_too_large",
+  },
+  "local native answer past the cap": { "one string of prose": "internal/reply_too_large" },
 };
 
 /** One case the child reports. */
@@ -150,7 +157,7 @@ describe("the answer bounds", () => {
   );
 
   it.each(COMBINED_SHAPES)(
-    `ends ${CALLS_AT_ONCE} CLI and ${CALLS_AT_ONCE} staged answers of %s at once within the heap`,
+    `ends ${CALLS_AT_ONCE} CLI, staged and local answers each of %s at once within the heap`,
     (shape) => {
       const run = runChild(["--together", `${CALLS_AT_ONCE}`, "--shape", shape]);
 

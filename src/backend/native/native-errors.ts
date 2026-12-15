@@ -25,15 +25,17 @@ export interface OrcaFailure {
 }
 
 /**
- * Orca ran a call and staged its answer, and the answer is larger than this server reads: longer
- * than `MAX_STAGED_REPLY_LENGTH` (refused before any part is read), or holding more values or a
- * deeper nesting than Orca's own clients parse (refused before it is parsed). Orca has finished
- * the call by the time it stages the answer, so a call that changes something has taken effect.
+ * Orca ran a call and its answer is larger than this server reads. A staged answer is longer than
+ * `MAX_STAGED_REPLY_LENGTH` (refused before any part is read), or holds more values or a deeper
+ * nesting than Orca's own clients parse (refused before it is parsed). A local runtime's answer is
+ * a line longer than `MAX_ANSWER_BYTES` (refused before the rest is read), or holds more values,
+ * line feeds or nesting than `ANSWER_TEXT_LIMITS` allow (refused before it is parsed). Orca has
+ * finished the call by the time it answers, so a call that changes something has taken effect.
  */
-export class StagedReplyTooLargeError extends Error {
+export class ReplyTooLargeError extends Error {
   constructor() {
     super(ANSWER_TOO_LARGE_MESSAGE);
-    this.name = "StagedReplyTooLargeError";
+    this.name = "ReplyTooLargeError";
   }
 }
 
@@ -142,7 +144,7 @@ export function mapThrown(error: unknown, context: CallContext): OrcaBackendErro
   if (error instanceof OrcaBackendError) {
     return error;
   }
-  if (error instanceof StagedReplyTooLargeError) {
+  if (error instanceof ReplyTooLargeError) {
     return answerTooLargeError(context);
   }
   if (error instanceof RemoteRuntimeClientError || error instanceof RuntimeClientError) {

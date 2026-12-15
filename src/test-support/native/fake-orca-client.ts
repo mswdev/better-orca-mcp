@@ -1,3 +1,4 @@
+import type { LocalSender } from "../../backend/native/backend/local-socket-request.js";
 import type {
   OrcaClient,
   PairedRuntimeConnection,
@@ -286,10 +287,12 @@ export class FakeOrcaClient implements OrcaClient {
     return this.metadata;
   };
 
-  /** Records the local request and answers it with {@link localResponder}. */
-  readonly sendRequest: OrcaClient["sendRequest"] = async (...args) => {
-    const [metadata, method, params, timeoutMs] = args;
-    const request = { metadata, method, params, timeoutMs };
+  /**
+   * Stands in for the backend's local reader: records the local request and answers it with
+   * {@link localResponder}. Pass it as the backend's `sendLocal`.
+   */
+  readonly sendLocal: LocalSender = async (local, deadline) => {
+    const request = { ...local, timeoutMs: deadline.remainingMs() };
     this.localRequests.push(request);
     return (await this.localResponder(request)) as never;
   };
