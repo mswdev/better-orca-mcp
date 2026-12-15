@@ -59,9 +59,9 @@ export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
     command: "cli:plugin catalog list",
     method: "plugins.catalogList",
     reason:
-      "The method only lists the saved plugin catalogs; it is classed by Orca's host-admin permission, not its effect.",
+      "The method only lists the saved plugin catalogs; it is classed by Orca's host-admin permission, not its effect. A listed address holds no credential: every writer of the catalog store, and the store's own load, parses the address with a schema that refuses a password, and a user name on HTTPS.",
     source:
-      "src/cli/plugins/plugin-install.ts:251-258; src/main/runtime/rpc/methods/plugins/plugin-install-methods.ts:149-156; src/main/plugins/cli/plugin-cli-catalogs.ts:48-53",
+      "src/cli/plugins/plugin-install.ts:251-258; src/main/runtime/rpc/methods/plugins/plugin-install-methods.ts:149-156; src/main/plugins/cli/plugin-cli-catalogs.ts:48-53; src/shared/plugins/catalog/plugin-marketplace.ts:48-77; src/shared/plugins/installation/plugin-install-lockfile.ts:65-87; src/main/plugins/catalog/plugin-marketplace-service.ts:106-107; src/main/plugins/catalog/plugin-marketplace-store.ts:24,36,75,106",
   },
   {
     command: "cli:plugin logs",
