@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { OperationAddress } from "../../../catalog/operation.js";
 import { createPairedTarget, type TargetName } from "../../../fleet/target.js";
 import type { SavedEnvironment } from "../../../fleet/target-naming.js";
-import { registerSecretValues } from "../../../redaction.js";
+import { MIN_REGISTERED_SECRET_LENGTH, registerSecretValues } from "../../../redaction.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { assertNoNul, renderFlag } from "../argument-rendering.js";
 import type { CliCommandRunner } from "../cli-invocation.js";
@@ -26,9 +26,6 @@ export type MachineCommand = (typeof MACHINE_COMMANDS)[number];
 
 /** The queue machine-scoped commands wait in; `:` keeps it apart from every target name. */
 export const MACHINE_QUEUE_KEY = ":machine";
-
-/** Query values of a pairing link at least this long are registered as secrets on their own. */
-const MIN_SECRET_VALUE_LENGTH = 8;
 
 /** An environment's id and name, as Orca's `environment` commands report them. */
 const EnvironmentSchema = z.object({ id: z.string(), name: z.string() });
@@ -159,13 +156,15 @@ function machineContext(command: MachineCommand, target?: TargetName): CallConte
 }
 
 /**
- * The code and, for a pairing link (`orca://pair?code=...`), each query value long enough to be a
- * secret on its own, so Orca echoing only the inner code is redacted too.
+ * The code and, for a pairing link (`orca://pair?code=...`), each query value long enough to be
+ * registered on its own, so Orca echoing only the inner code is redacted too. A shorter value is
+ * left out on purpose: the registry refuses it, and a real link's only value, its code, is hundreds
+ * of characters long.
  */
 function secretFormsOf(pairingCode: string): string[] {
   if (!URL.canParse(pairingCode)) {
     return [pairingCode];
   }
   const values = [...new URL(pairingCode).searchParams.values()];
-  return [pairingCode, ...values.filter((value) => value.length >= MIN_SECRET_VALUE_LENGTH)];
+  return [pairingCode, ...values.filter((value) => value.length >= MIN_REGISTERED_SECRET_LENGTH)];
 }

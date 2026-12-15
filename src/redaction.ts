@@ -285,19 +285,32 @@ const CURSOR_KEYS: ReadonlySet<string> = new Set(["pagetoken", "nextpagetoken", 
  */
 const PAIRING_OFFER_KEYS: ReadonlySet<string> = new Set(["installationid", "machinebinding"]);
 
+/**
+ * The shortest value {@link registerSecretValues} registers. A shorter value would be removed
+ * wherever those characters happen to occur, corrupting ordinary output, and a destructive call
+ * whose argument held them could never be shown whole for confirmation. Equal to the operator
+ * password's minimum at start-up (`MIN_OPERATOR_PASSWORD_LENGTH`), which a test keeps true.
+ */
+export const MIN_REGISTERED_SECRET_LENGTH = 12;
+
 /** Registered literal secrets, longest first so a secret that contains another goes whole. */
 let registeredSecrets: readonly string[] = [];
 
 /**
  * Registers literal secret values (bearer token, operator password) to be removed from all
  * output. Registration is additive: each caller adds its own values and none drops another's.
+ * A value shorter than {@link MIN_REGISTERED_SECRET_LENGTH} is not registered, so it is not
+ * removed from output; the count tells the caller to say so.
  *
  * @param values - Secret values; empty and undefined entries are ignored.
+ * @returns How many non-empty values were too short to register.
  */
-export function registerSecretValues(values: readonly (string | undefined)[]): void {
-  const added = values.filter((value): value is string => Boolean(value));
+export function registerSecretValues(values: readonly (string | undefined)[]): number {
+  const present = values.filter((value): value is string => Boolean(value));
+  const added = present.filter((value) => value.length >= MIN_REGISTERED_SECRET_LENGTH);
   const unique = new Set([...registeredSecrets, ...added]);
   registeredSecrets = [...unique].sort((first, second) => second.length - first.length);
+  return present.length - added.length;
 }
 
 /** Forgets every registered secret. For test isolation only. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   clearSecretValues,
+  MIN_REGISTERED_SECRET_LENGTH,
   REDACTED,
   redactContentText,
   redactLines,
@@ -230,5 +231,17 @@ describe("page cursors", () => {
     const address = "https://e.example/list?pageToken=v1&page=2";
 
     expect(redactContentText(address)).toBe(address);
+  });
+});
+
+describe("registerSecretValues", () => {
+  it("refuses a value shorter than the floor and says how many it refused", () => {
+    const short = "s".repeat(MIN_REGISTERED_SECRET_LENGTH - 1);
+    const long = "l".repeat(MIN_REGISTERED_SECRET_LENGTH);
+
+    const refused = registerSecretValues([short, long, undefined, ""]);
+
+    expect(refused).toBe(1);
+    expect(redactText(`${short} ${long}`)).toBe(`${short} ${REDACTED}`);
   });
 });
