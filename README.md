@@ -421,6 +421,9 @@ A prompt is a ready-made instruction for the client's model: which tools to call
 
 Configuration comes from environment variables; [`.env.example`](.env.example) lists every one with a comment.
 
+- **Empty values.** `NAME=` counts as unset, except where the unset value would let clients do or reach more than a value you may have meant: `ORCA_MCP_TIER` (unset means `full`), `ORCA_MCP_EXECUTE`, `ORCA_MCP_TARGETS` (every target), `ORCA_MCP_DENY` (no pattern), `MCP_HTTP_ALLOWED_HOSTS`, `MCP_OAUTH_CLIENT_METADATA_HOSTS`, `MCP_HTTP_BEARER_TOKEN` and its `_FILE`, `MCP_OAUTH_ENABLED` (either could leave `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` in force), `ORCA_MCP_DATA_DIR` and `ORCA_USER_DATA_PATH` (Orca's own data, with its pairings, in place of the server's). For these an empty value, or a list with no entries such as `NAME=,`, stops the server at startup with a message naming the setting: set it or remove the line.
+- **Secret files.** The server warns at startup, naming the setting, when the file `MCP_HTTP_BEARER_TOKEN_FILE` or `MCP_OAUTH_OPERATOR_PASSWORD_FILE` names may be opened by its group or other users, as `ssh` does for a key. Make it readable by its owner only (mode 0400 or 0600). Nothing is checked on Windows.
+
 ## Development
 
 ```bash

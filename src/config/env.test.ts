@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { type EnvSources, loadEnv, loadOperatorEnv } from "./env.js";
+import { NEVER_EMPTY_SETTINGS } from "./env-schema.js";
 
 const BEARER_TOKEN = "b".repeat(32);
 const OPERATOR_PASSWORD = "correct-horse-battery";
@@ -62,12 +63,35 @@ describe("loadEnv defaults", () => {
     expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
   });
 
-  it("treats an empty value as unset", () => {
-    const env = load({ MCP_HTTP_PORT: "", ORCA_MCP_EXECUTE: "", MCP_HTTP_BEARER_TOKEN: "" });
+  it("treats an empty value as unset where unset is the narrower choice", () => {
+    const env = load({
+      MCP_TRANSPORT: "",
+      MCP_HTTP_HOST: "",
+      MCP_HTTP_PORT: "",
+      MCP_PUBLIC_URL: "",
+      LOG_LEVEL: "",
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: "",
+      MCP_OAUTH_OPERATOR_PASSWORD: "",
+      MCP_OAUTH_OPERATOR_PASSWORD_FILE: "",
+      MCP_OAUTH_DYNAMIC_REGISTRATION: "",
+      MCP_OAUTH_REDIRECT_URIS: "",
+      ORCA_CLI_PATH: "",
+      ORCA_MCP_CALL_TIMEOUT_MS: "",
+    });
 
-    expect(env.MCP_HTTP_PORT).toBe(3000);
-    expect(env.ORCA_MCP_EXECUTE).toBe(true);
-    expect(env.MCP_HTTP_BEARER_TOKEN).toBeUndefined();
+    expect(env).toMatchObject({
+      MCP_TRANSPORT: "stdio",
+      MCP_HTTP_HOST: "127.0.0.1",
+      MCP_HTTP_PORT: 3000,
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: false,
+      MCP_OAUTH_DYNAMIC_REGISTRATION: false,
+    });
+    expect(env.MCP_OAUTH_OPERATOR_PASSWORD).toBeUndefined();
+    expect(env.MCP_OAUTH_REDIRECT_URIS).toBeUndefined();
+  });
+
+  it("adds no redirect URI for a list of separators, which only adds to the defaults", () => {
+    expect(load({ MCP_OAUTH_REDIRECT_URIS: " , " }).MCP_OAUTH_REDIRECT_URIS).toBeUndefined();
   });
 
   it("reads process.env when no variables are given", () => {
@@ -77,6 +101,43 @@ describe("loadEnv defaults", () => {
 
     vi.unstubAllEnvs();
     expect(env.MCP_HTTP_PORT).toBe(4321);
+  });
+});
+
+describe("loadEnv empty values that would widen access", () => {
+  it.each([...NEVER_EMPTY_SETTINGS])("refuses %s= instead of using its default", (setting) => {
+    expect(() => load({ [setting]: "" })).toThrow(
+      `${setting}: is empty: set it or remove the line`,
+    );
+  });
+
+  it("refuses an empty tier, which would otherwise mean full", () => {
+    expect(() => load({ ORCA_MCP_TIER: "" })).toThrow(/ORCA_MCP_TIER: is empty/);
+  });
+
+  it("names every empty setting and every invalid one in one error", () => {
+    const variables = { ORCA_MCP_TARGETS: "", ORCA_MCP_DENY: "", ORCA_MCP_EXECUTE: "yes" };
+
+    expect(() => load(variables)).toThrow(
+      /ORCA_MCP_TARGETS: is empty.*ORCA_MCP_DENY: is empty.*ORCA_MCP_EXECUTE: /,
+    );
+  });
+
+  it.each([
+    ["ORCA_MCP_TARGETS", ","],
+    ["ORCA_MCP_DENY", " , "],
+    ["MCP_HTTP_ALLOWED_HOSTS", "  "],
+    ["MCP_OAUTH_CLIENT_METADATA_HOSTS", ",,"],
+  ])("refuses %s=%j, a list with no entries", (setting, value) => {
+    expect(() => load({ [setting]: value })).toThrow(
+      `${setting}: holds no entries: set it or remove the line`,
+    );
+  });
+
+  it("keeps the narrower list when one is set", () => {
+    const env = load({ MCP_OAUTH_CLIENT_METADATA_HOSTS: "claude.ai" });
+
+    expect(env.MCP_OAUTH_CLIENT_METADATA_HOSTS).toEqual(["claude.ai"]);
   });
 });
 
@@ -384,6 +445,18 @@ describe("loadOperatorEnv", () => {
     expect(env).not.toHaveProperty("MCP_HTTP_BEARER_TOKEN");
     expect(env.MCP_TRANSPORT).toBe("stdio");
     expect(env.ORCA_USER_DATA_PATH).toBeUndefined();
+  });
+
+  it("refuses an empty value of a setting it reads that would widen what it reaches", () => {
+    expect(() => loadOperatorEnv({ ORCA_USER_DATA_PATH: "" })).toThrow(
+      "ORCA_USER_DATA_PATH: is empty: set it or remove the line",
+    );
+  });
+
+  it("ignores an empty value of a setting it does not read", () => {
+    const env = loadOperatorEnv({ ORCA_MCP_TIER: "", ORCA_MCP_TARGETS: "" });
+
+    expect(env.MCP_TRANSPORT).toBe("stdio");
   });
 
   it("leaves ORCA_USER_DATA_PATH unset over stdio, as the server does", () => {

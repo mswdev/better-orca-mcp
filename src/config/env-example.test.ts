@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RawEnvSchema } from "./env-schema.js";
+import { NEVER_EMPTY_SETTINGS, RawEnvSchema } from "./env-schema.js";
 
 const ENV_EXAMPLE = new URL("../../.env.example", import.meta.url);
 const ASSIGNMENT = /^([A-Z][A-Z0-9_]*)=/gm;
@@ -14,6 +14,17 @@ describe(".env.example", () => {
     expect([...listed].sort()).toEqual(Object.keys(RawEnvSchema.shape).sort());
   });
 
+  it('marks each setting whose empty value stops startup "Never empty", and no other', () => {
+    const lines = readFileSync(ENV_EXAMPLE, "utf8").split("\n");
+
+    const marked = lines
+      .map((line, index) => ({ line, comment: commentAbove(lines, index) }))
+      .filter(({ line, comment }) => /^[A-Z]/.test(line) && comment.includes("Never empty"))
+      .map(({ line }) => line.split("=")[0]);
+
+    expect(marked.sort()).toEqual([...NEVER_EMPTY_SETTINGS].sort());
+  });
+
   it("puts a comment directly above every variable", () => {
     const lines = readFileSync(ENV_EXAMPLE, "utf8").split("\n");
 
@@ -24,3 +35,12 @@ describe(".env.example", () => {
     expect(uncommented).toEqual([]);
   });
 });
+
+/** The comment block directly above a line, joined. */
+function commentAbove(lines: readonly string[], index: number): string {
+  const comment: string[] = [];
+  for (let above = index - 1; lines[above]?.startsWith("#"); above -= 1) {
+    comment.unshift(lines[above] ?? "");
+  }
+  return comment.join(" ");
+}
