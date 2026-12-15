@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { loadCliFixture, replayingProcessRunner } from "../../test-support/cli-fakes.js";
+import { holdingScript } from "../../test-support/processes/process-scripts.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
@@ -11,7 +12,13 @@ import {
   createCliInvoker,
   MAX_CLI_STDOUT_BYTES,
 } from "./cli-invocation.js";
-import type { ProcessOutcome, ProcessRunner } from "./process-runner.js";
+import {
+  KILL_GRACE_PERIOD_MS,
+  PIPE_DRAIN_MS,
+  type ProcessOutcome,
+  type ProcessRunner,
+  runProcess,
+} from "./process-runner.js";
 
 const INVOCATION: CliInvocation = {
   context: { target: parseTargetName("harness"), operation: { surface: "cli", name: "status" } },
@@ -247,4 +254,35 @@ describe("createCliInvoker", () => {
     const child = outcome.result as { env: Record<string, string> };
     expect(Object.keys(child.env).filter((name) => name.startsWith("ORCA_"))).toEqual([]);
   });
+});
+
+describe("CliInvoker with real processes", () => {
+  /** A deadline of a few hundred milliseconds. */
+  const SHORT_TIMEOUT_MS = 300;
+  /** Room for a loaded machine. */
+  const SCHEDULING_SLACK_MS = 1_500;
+
+  it("frees the target's slot at the deadline although a grandchild holds the output", async () => {
+    const invoker = new CliInvoker({
+      executable: process.execPath,
+      environment: { PATH: process.env.PATH ?? "" },
+      workingDirectory: process.cwd(),
+      limiter: new ConcurrencyLimiter(1),
+      runProcess,
+    });
+    const held = { ...INVOCATION, argv: ["-e", holdingScript()], timeoutMs: SHORT_TIMEOUT_MS };
+    const envelope = JSON.stringify({ id: "1", ok: true, result: { next: true }, _meta: {} });
+    const next = {
+      ...INVOCATION,
+      argv: ["-e", `process.stdout.write(${JSON.stringify(envelope)})`],
+    };
+    const started = performance.now();
+
+    const [first, second] = await Promise.allSettled([invoker.invoke(held), invoker.invoke(next)]);
+
+    expect(first).toMatchObject({ status: "rejected", reason: { code: "timeout" } });
+    expect(second).toMatchObject({ status: "fulfilled", value: { result: { next: true } } });
+    const bound = SHORT_TIMEOUT_MS + KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS + SCHEDULING_SLACK_MS;
+    expect(performance.now() - started).toBeLessThan(bound);
+  }, 15_000);
 });
