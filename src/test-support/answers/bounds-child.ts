@@ -22,6 +22,8 @@ const MEBIBYTE = 1_048_576;
 const KIBIBYTE = 1024;
 /** The event loop's delay is sampled this often, in milliseconds. */
 const LOOP_SAMPLE_MS = 10;
+/** Samples to wait for before a case is reported, so its last stall is recorded. */
+const LOOP_SAMPLES_TO_WAIT = 2;
 /** The histogram counts nanoseconds. */
 const NANOSECONDS_PER_MILLISECOND = 1_000_000;
 
@@ -43,22 +45,22 @@ function resultOf(outcome: PathOutcome): string {
   return outcome.isError ? `${outcome.code}/${outcome.orcaCode ?? "-"}` : "value";
 }
 
+/** One case: which path and shape, and how its call ended. */
+interface CaseEnding {
+  readonly path: string;
+  readonly shape: string;
+  readonly result: string;
+}
+
 /**
  * One case's report line. A stall is recorded only when the histogram's timer next fires, so the
- * report waits for two of its samples first.
+ * report waits for {@link LOOP_SAMPLES_TO_WAIT} of its samples first.
  */
-async function report(
-  path: string,
-  shape: string,
-  result: string,
-  startedAt: number,
-): Promise<void> {
+async function report(ending: CaseEnding, startedAt: number): Promise<void> {
   const ms = Math.round(performance.now() - startedAt);
-  await new Promise((resolve) => setTimeout(resolve, LOOP_SAMPLE_MS * 2));
+  await new Promise((resolve) => setTimeout(resolve, LOOP_SAMPLE_MS * LOOP_SAMPLES_TO_WAIT));
   const line = {
-    path,
-    shape,
-    result,
+    ...ending,
     ms,
     loopHeldMs: Math.round(loopDelay.max / NANOSECONDS_PER_MILLISECOND),
     peakRssMiB: Math.round((process.resourceUsage().maxRSS * KIBIBYTE) / MEBIBYTE),
@@ -81,7 +83,7 @@ async function runOneByOne(
     for (const shape of shapes) {
       const startedAt = performance.now();
       const outcome = await path.run(shape.build(path.shapeBytes));
-      await report(path.name, shape.name, resultOf(outcome), startedAt);
+      await report({ path: path.name, shape: shape.name, result: resultOf(outcome) }, startedAt);
     }
   }
 }
@@ -99,7 +101,8 @@ async function runTogether(
     const startedAt = performance.now();
     const outcomes = await answerPaths.together(shape.build(bytes), count);
     const results = [...new Set(outcomes.map(resultOf))].join(" ");
-    await report(`${count} CLI and ${count} staged at once`, shape.name, results, startedAt);
+    const path = `${count} CLI and ${count} staged at once`;
+    await report({ path, shape: shape.name, result: results }, startedAt);
   }
 }
 

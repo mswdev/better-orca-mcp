@@ -81,6 +81,14 @@ export const ANSWER_PATH_NAMES = [
   "CLI answer past the cap",
   "staged native answer past the cap",
 ] as const;
+const [
+  CLI_ANSWER,
+  CLI_ERROR_DATA,
+  STAGED_ANSWER,
+  ONE_FRAME_ANSWER,
+  CLI_PAST_THE_CAP,
+  STAGED_PAST_THE_CAP,
+] = ANSWER_PATH_NAMES;
 
 /** The target every path calls; the fake Orca client's saved pairing has the same name. */
 const TARGET = createPairedTarget({ name: "harness", environmentName: "harness" });
@@ -188,20 +196,20 @@ class AnswerSends {
     const cliCap = MAX_CLI_STDOUT_BYTES - SUCCESS_ENVELOPE.join("").length;
     const stagedCap = MAX_STAGED_REPLY_LENGTH - STAGED_ENVELOPE.join("").length;
     return [
-      { name: ANSWER_PATH_NAMES[0], shapeBytes: cliCap, run: success },
+      { name: CLI_ANSWER, shapeBytes: cliCap, run: success },
       {
-        name: ANSWER_PATH_NAMES[1],
+        name: CLI_ERROR_DATA,
         shapeBytes: MAX_CLI_STDOUT_BYTES - FAILURE_ENVELOPE.join("").length,
         run: failure,
       },
-      { name: ANSWER_PATH_NAMES[2], shapeBytes: stagedCap, run: staged },
+      { name: STAGED_ANSWER, shapeBytes: stagedCap, run: staged },
       {
-        name: ANSWER_PATH_NAMES[3],
+        name: ONE_FRAME_ANSWER,
         shapeBytes: MAX_ONE_FRAME_BYTES - STAGED_ENVELOPE.join("").length,
         run: (text) => this.oneFrameAnswer(text),
       },
-      { name: ANSWER_PATH_NAMES[4], shapeBytes: cliCap + PAST_THE_CAP, run: success },
-      { name: ANSWER_PATH_NAMES[5], shapeBytes: stagedCap + PAST_THE_CAP, run: staged },
+      { name: CLI_PAST_THE_CAP, shapeBytes: cliCap + PAST_THE_CAP, run: success },
+      { name: STAGED_PAST_THE_CAP, shapeBytes: stagedCap + PAST_THE_CAP, run: staged },
     ];
   }
 

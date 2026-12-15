@@ -44,6 +44,11 @@ const CLOSE_BRACE = 0x7d;
 const CLOSE_BRACKET = 0x5d;
 const COMMA = 0x2c;
 const COLON = 0x3a;
+/**
+ * The shortest escape: a backslash and the character it escapes. The rest of a longer escape
+ * (`\u000a`) is hex digits, never a quote or a backslash, so the scan may go on from here.
+ */
+const SHORTEST_ESCAPE_LENGTH = 2;
 /** The escapes of a line feed inside a JSON string: `\n`, and `\u000a` in either case. */
 const LINE_FEED_ESCAPES = ["n", "u000a", "u000A"];
 
@@ -115,7 +120,7 @@ class JsonTextScan {
     let backslash = this.nextBackslash(this.index + 1);
     while (backslash < quote) {
       this.lineBreaks += isLineFeedEscape(this.text, backslash) ? 1 : 0;
-      const afterEscape = backslash + 2;
+      const afterEscape = backslash + SHORTEST_ESCAPE_LENGTH;
       if (afterEscape > quote) {
         quote = indexOrEnd(this.text, this.text.indexOf('"', afterEscape));
       }

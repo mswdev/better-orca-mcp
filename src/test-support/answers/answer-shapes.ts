@@ -18,11 +18,23 @@ const LONG_KEY_LENGTH = 1000;
 const LONG_KEY_COUNTER_DIGITS = 8;
 /** Keys are numbered in base 36, the shortest digits `toString` writes. */
 const KEY_RADIX = 36;
+/** The tokens kept free for the envelope around a shape "up to the budget". */
+const ENVELOPE_TOKEN_ROOM = 64;
+/** The two quotes around a JSON string. */
+const QUOTES_BYTES = 2;
+/** The opening and the closing bracket of one level of nesting. */
+const NESTING_LEVEL_BYTES = 2;
+/** Depths of the shapes nested past the limit but far from the cap. */
+const DEEP_NESTING = 10_000;
+const DEEPER_NESTING = 100_000;
+/** One character of two bytes in UTF-8, and one of three. */
+const TWO_BYTE_CHARACTER = "Ā";
+const THREE_BYTE_CHARACTER = "一";
 /**
  * The tokens and line breaks a shape "up to the budget" may hold: the budget, less room for the
  * envelope around it.
  */
-const BUDGET_ROOM = ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks - 64;
+const BUDGET_ROOM = ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks - ENVELOPE_TOKEN_ROOM;
 /** The width of a row in the row shapes: wide enough for the redactor's costliest reading. */
 const ROW_WIDTH = 16;
 /** One row of the row shapes. */
@@ -42,12 +54,17 @@ function arrayOfCount(unit: string, count: number): string {
 }
 
 /**
- * An array of one unit holding `tokens` structural tokens each, repeated to fill the bytes or the
- * budget, whichever is smaller.
+ * An array of one unit repeated to fill the bytes or the budget, whichever is smaller. Each unit
+ * costs its own structural tokens and its comma.
  */
-function arrayUpToBudget(unit: string, tokens: number, bytes: number): string {
+function arrayUpToBudget(unit: string, bytes: number): string {
   const byBytes = Math.floor((bytes - 1) / (unit.length + 1));
-  return arrayOfCount(unit, Math.min(byBytes, Math.floor(BUDGET_ROOM / (tokens + 1))));
+  return arrayOfCount(unit, Math.min(byBytes, Math.floor(BUDGET_ROOM / (tokensIn(unit) + 1))));
+}
+
+/** The structural tokens of a unit, outside its strings. */
+function tokensIn(unit: string): number {
+  return unit.replace(/"[^"]*"/g, "").replace(/[^{}[\],:]/g, "").length;
 }
 
 /**
@@ -68,7 +85,7 @@ function distinctKeyObjectsUpToBudget(bytes: number): string {
 /** One string of rows ending in an escaped line feed, filling the bytes or the budget. */
 function rowsUpToBudget(row: string, bytes: number): string {
   const unit = `${row}\\n`;
-  return `"${unit.repeat(Math.min(Math.floor((bytes - 2) / unit.length), BUDGET_ROOM))}"`;
+  return `"${unit.repeat(Math.min(Math.floor((bytes - QUOTES_BYTES) / unit.length), BUDGET_ROOM))}"`;
 }
 
 /** Joins members made by `member(index)` inside `open` and `close` while they fit the bytes. */
@@ -91,8 +108,8 @@ function joinedWhileFits(
 }
 
 /** One string whose JSON text repeats an escape or a character to fill the bytes. */
-function stringOf(unit: string, unitBytes: number, bytes: number): string {
-  return `"${unit.repeat(Math.floor((bytes - 2) / unitBytes))}"`;
+function stringOf(unit: string, bytes: number): string {
+  return `"${unit.repeat(Math.floor((bytes - QUOTES_BYTES) / Buffer.byteLength(unit)))}"`;
 }
 
 /** A long key made distinct by a counter at its end. */
@@ -135,38 +152,43 @@ export const ANSWER_SHAPES: readonly AnswerShape[] = [
     name: "one object with long keys",
     build: (bytes) => joinedWhileFits(bytes, ["{", "}"], longKey),
   },
-  { name: "arrays nested 10,000 deep", build: () => nestedArrays(10_000) },
-  { name: "arrays nested 100,000 deep", build: () => nestedArrays(100_000) },
-  { name: "arrays nested to the cap", build: (bytes) => nestedArrays(Math.floor(bytes / 2)) },
-  { name: "one string of \\u0000 escapes", build: (bytes) => stringOf("\\u0000", 6, bytes) },
-  { name: "one string of line breaks", build: (bytes) => stringOf("\\n", 2, bytes) },
-  { name: "one string of prose", build: (bytes) => stringOf("prose ", 6, bytes) },
+  { name: "arrays nested 10,000 deep", build: () => nestedArrays(DEEP_NESTING) },
+  { name: "arrays nested 100,000 deep", build: () => nestedArrays(DEEPER_NESTING) },
+  {
+    name: "arrays nested to the cap",
+    build: (bytes) => nestedArrays(Math.floor(bytes / NESTING_LEVEL_BYTES)),
+  },
+  { name: "one string of \\u0000 escapes", build: (bytes) => stringOf("\\u0000", bytes) },
+  { name: "one string of line breaks", build: (bytes) => stringOf("\\n", bytes) },
+  { name: "one string of prose", build: (bytes) => stringOf("prose ", bytes) },
   {
     name: "one string of two-byte characters",
-    build: (bytes) => stringOf("Ā", 2, bytes),
+    build: (bytes) => stringOf(TWO_BYTE_CHARACTER, bytes),
   },
   {
     name: "one ASCII string with one two-byte character",
-    build: (bytes) => `"Ā${"a".repeat(bytes - 4)}"`,
+    build: (bytes) =>
+      `"${TWO_BYTE_CHARACTER}${"a".repeat(bytes - QUOTES_BYTES - Buffer.byteLength(TWO_BYTE_CHARACTER))}"`,
   },
   {
     name: "one string of three-byte characters, one per byte of the cap",
-    build: (bytes) => stringOf("一", 1, bytes),
+    // One character per byte of the cap: a staged answer's length counts characters.
+    build: (bytes) => `"${THREE_BYTE_CHARACTER.repeat(bytes - QUOTES_BYTES)}"`,
   },
-  { name: "one string of \\u000a escapes", build: (bytes) => stringOf("\\u000a", 6, bytes) },
-  { name: "empty objects up to the budget", build: (bytes) => arrayUpToBudget("{}", 2, bytes) },
+  { name: "one string of \\u000a escapes", build: (bytes) => stringOf("\\u000a", bytes) },
+  { name: "empty objects up to the budget", build: (bytes) => arrayUpToBudget("{}", bytes) },
   {
     name: "one-key objects up to the budget",
-    build: (bytes) => arrayUpToBudget('{"a":""}', 3, bytes),
+    build: (bytes) => arrayUpToBudget('{"a":""}', bytes),
   },
   { name: "objects with distinct keys up to the budget", build: distinctKeyObjectsUpToBudget },
   {
     name: "one-character strings up to the budget",
-    build: (bytes) => arrayUpToBudget('"a"', 0, bytes),
+    build: (bytes) => arrayUpToBudget('"a"', bytes),
   },
   {
     name: "16-character strings up to the budget",
-    build: (bytes) => arrayUpToBudget(`"${ROW}"`, 0, bytes),
+    build: (bytes) => arrayUpToBudget(`"${ROW}"`, bytes),
   },
   {
     name: "one string of line feeds up to the budget",
@@ -178,12 +200,12 @@ export const ANSWER_SHAPES: readonly AnswerShape[] = [
   },
   {
     name: "one string of web addresses with a token",
-    build: (bytes) => stringOf("http://a?token=x ", 17, bytes),
+    build: (bytes) => stringOf("http://a?token=x ", bytes),
   },
-  { name: "one string of orca:// links", build: (bytes) => stringOf("orca://x ", 9, bytes) },
-  { name: "one string of pairing parameters", build: (bytes) => stringOf("&pairing=x", 10, bytes) },
+  { name: "one string of orca:// links", build: (bytes) => stringOf("orca://x ", bytes) },
+  { name: "one string of pairing parameters", build: (bytes) => stringOf("&pairing=x", bytes) },
   {
     name: "one string of base64 JSON",
-    build: (bytes) => stringOf(`${BASE64_UNIT} `, BASE64_UNIT.length + 1, bytes),
+    build: (bytes) => stringOf(`${BASE64_UNIT} `, bytes),
   },
 ];
