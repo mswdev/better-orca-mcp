@@ -1,7 +1,7 @@
 /**
  * The redactor's budget for one call: how many rows it reads, and at the strict level how many
- * characters. A call over either is withheld whole, before any per-row state is built or any
- * pattern runs.
+ * characters (at the content level only when its caller sets a character budget). A call over
+ * either is withheld whole, before any per-row state is built or any pattern runs.
  *
  * Rows. The row model keeps a few values for every row of a call, and some of its rules read
  * across rows with no bound on how far: a chain of narrow rows (`narrow-rows.ts`) goes on for as
@@ -11,10 +11,12 @@
  * breaks the redactor splits at), whether it is a value or an object's key; every other item, and every array and object, is one row too, since
  * walking and copying it costs a step and a slot.
  *
- * Characters, at the strict level only. Its key-value, flag and header rules remove a value with a
+ * Characters, at the strict level. Its key-value, flag and header rules remove a value with a
  * callback per match, at about 300 bytes of heap a removal, so one row dense with `token=x` pairs
  * ends a 560 MiB heap at 16 to 20 Mi characters. The strict level reads errors, log lines, audit
  * records and confirmations, which are short by nature. Every string and key counts its length.
+ * The content level counts characters only for a caller that sets {@link RedactionBudget}'s
+ * `contentCharacters`; every other content call is bounded by rows alone, as answers are.
  *
  * Counting reads each string's row breaks with the redactor's own pattern (`countRows`) and stops
  * as soon as either count passes its budget: it takes about 35 ms on a 64 MiB text, whichever
@@ -55,8 +57,9 @@ export const STRICT_CHARACTER_BUDGET = 4 * 1_048_576;
 export const WITHHELD = "[withheld: too many rows to check for secrets]";
 
 /**
- * As {@link WITHHELD}, for a strict call with more characters than its budget. A call over both
- * budgets gets whichever marker the count reaches first.
+ * As {@link WITHHELD}, for a call with more characters than its level's character budget: every
+ * strict call, and a content call whose caller set one. A call over both budgets gets whichever
+ * marker the count reaches first.
  */
 export const WITHHELD_TOO_LONG = "[withheld: too long to check for secrets]";
 
@@ -66,6 +69,11 @@ export interface RedactionBudget {
   readonly rows: number;
   /** The most characters at the strict level, counting every string and key. */
   readonly strictCharacters: number;
+  /**
+   * The most characters at the content level, counted the same way. Absent, as in
+   * {@link REDACTION_BUDGET}, the content level counts no characters.
+   */
+  readonly contentCharacters?: number;
 }
 
 /** The budget the redactor uses outside tests of its boundary. */
@@ -78,7 +86,10 @@ export const REDACTION_BUDGET: RedactionBudget = {
 export interface CallBudget {
   /** The most rows. */
   readonly rows: number;
-  /** The most characters, counting every string and key: unbounded at the content level. */
+  /**
+   * The most characters, counting every string and key: unbounded at the content level unless
+   * the caller set {@link RedactionBudget.contentCharacters}.
+   */
   readonly characters: number;
 }
 

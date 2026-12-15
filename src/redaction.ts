@@ -498,9 +498,15 @@ export function redactLines(
   return redactLinesWithinBudget(lines, level);
 }
 
-/** The limits of one call at a level: characters count at the strict level only. */
+/**
+ * The limits of one call at a level: characters count at the strict level, and at the content
+ * level only when the budget sets them.
+ */
 function callBudget(budget: RedactionBudget, level: RedactionLevel): CallBudget {
-  const characters = level === "strict" ? budget.strictCharacters : Number.POSITIVE_INFINITY;
+  const characters =
+    level === "strict"
+      ? budget.strictCharacters
+      : (budget.contentCharacters ?? Number.POSITIVE_INFINITY);
   return { rows: budget.rows, characters };
 }
 
@@ -946,7 +952,9 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
  *   payloads that carry observed content.
- * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary and
+ *   for a content caller that also bounds characters ({@link RedactionBudget}'s
+ *   `contentCharacters`).
  * @returns A redacted copy.
  * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
