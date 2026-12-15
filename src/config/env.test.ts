@@ -111,6 +111,13 @@ describe("loadEnv empty values that would widen access", () => {
     );
   });
 
+  it.each([...NEVER_EMPTY_SETTINGS])(
+    'refuses %s=" ", a blank value, by its own rule',
+    (setting) => {
+      expect(() => load({ [setting]: " " })).toThrow(new RegExp(`${setting}: `));
+    },
+  );
+
   it("refuses an empty tier, which would otherwise mean full", () => {
     expect(() => load({ ORCA_MCP_TIER: "" })).toThrow(/ORCA_MCP_TIER: is empty/);
   });
