@@ -8,6 +8,7 @@ import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.j
 import { createOperatorDependencies } from "./cli/operator-wiring.js";
 import { type DataLayout, ensureDataLayout } from "./config/data-layout.js";
 import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
+import { findExposedSecretFiles } from "./config/secrets.js";
 import { EventJournal } from "./events/event-journal.js";
 import { journalSettingsFrom } from "./events/journal-types.js";
 import { createLogger } from "./logging.js";
@@ -77,6 +78,7 @@ async function main(): Promise<void> {
   registerSecretValues([env.MCP_HTTP_BEARER_TOKEN, env.MCP_OAUTH_OPERATOR_PASSWORD]);
   const logger = createLogger(env.LOG_LEVEL);
   installProcessGuards(logger);
+  warnAboutExposedSecretFiles(logger);
   const dataLayout =
     env.ORCA_MCP_DATA_DIR === undefined ? undefined : await ensureDataLayout(env.ORCA_MCP_DATA_DIR);
   // Everything is built before a transport starts: an invalid ORCA_MCP_TARGETS or ORCA_MCP_DENY
@@ -288,6 +290,13 @@ function startStdio(composition: Composition): StartedTransport {
     logger,
   });
   return { handle, readyFields: { transport: "stdio", tier: env.ORCA_MCP_TIER } };
+}
+
+/** Warns, naming the setting, about each secret file that other users may open. */
+function warnAboutExposedSecretFiles(logger: Logger): void {
+  for (const warning of findExposedSecretFiles(process.env)) {
+    logger.warn(warning);
+  }
 }
 
 /** Logs failures that escape every handler; an uncaught exception still ends the process. */
