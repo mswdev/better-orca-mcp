@@ -1,7 +1,7 @@
 /**
  * The redactor's budget for one call: how many rows it reads, and at the strict level how many
- * characters. A call over either is withheld whole, before any per-row state is built or any
- * pattern runs.
+ * characters (at the content level only when its caller sets a character budget). A call over
+ * either is withheld whole, before any per-row state is built or any pattern runs.
  *
  * Rows. The row model keeps a few values for every row of a call, and some of its rules read
  * across rows with no bound on how far: a chain of narrow rows (`narrow-rows.ts`) goes on for as
@@ -11,10 +11,12 @@
  * breaks the redactor splits at), whether it is a value or an object's key; every other item, and every array and object, is one row too, since
  * walking and copying it costs a step and a slot.
  *
- * Characters, at the strict level only. Its key-value, flag and header rules remove a value with a
+ * Characters, at the strict level. Its key-value, flag and header rules remove a value with a
  * callback per match, at about 300 bytes of heap a removal, so one row dense with `token=x` pairs
  * ends a 560 MiB heap at 16 to 20 Mi characters. The strict level reads errors, log lines, audit
  * records and confirmations, which are short by nature. Every string and key counts its length.
+ * The content level counts characters only for a caller that sets {@link RedactionBudget}'s
+ * `contentCharacters`; every other content call is bounded by rows alone, as answers are.
  *
  * Counting reads each string's row breaks with the redactor's own pattern (`countRows`) and stops
  * as soon as either count passes its budget: it takes about 35 ms on a 64 MiB text, whichever
@@ -55,8 +57,9 @@ export const STRICT_CHARACTER_BUDGET = 4 * 1_048_576;
 export const WITHHELD = "[withheld: too many rows to check for secrets]";
 
 /**
- * As {@link WITHHELD}, for a strict call with more characters than its budget. A call over both
- * budgets gets whichever marker the count reaches first.
+ * As {@link WITHHELD}, for a call with more characters than its level's character budget: every
+ * strict call, and a content call whose caller set one. A call over both budgets gets whichever
+ * marker the count reaches first.
  */
 export const WITHHELD_TOO_LONG = "[withheld: too long to check for secrets]";
 
@@ -66,6 +69,11 @@ export interface RedactionBudget {
   readonly rows: number;
   /** The most characters at the strict level, counting every string and key. */
   readonly strictCharacters: number;
+  /**
+   * The most characters at the content level, counted the same way. Absent, as in
+   * {@link REDACTION_BUDGET}, the content level counts no characters.
+   */
+  readonly contentCharacters?: number;
 }
 
 /** The budget the redactor uses outside tests of its boundary. */
@@ -78,7 +86,10 @@ export const REDACTION_BUDGET: RedactionBudget = {
 export interface CallBudget {
   /** The most rows. */
   readonly rows: number;
-  /** The most characters, counting every string and key: unbounded at the content level. */
+  /**
+   * The most characters, counting every string and key: unbounded at the content level unless
+   * the caller set {@link RedactionBudget.contentCharacters}.
+   */
   readonly characters: number;
 }
 
@@ -112,9 +123,32 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
  * @returns {@link WITHHELD} or {@link WITHHELD_TOO_LONG}, or `undefined` within the budget.
  */
 export function valueOverBudget(value: unknown, budget: CallBudget): string | undefined {
+  return countValue(value, budget).withheld;
+}
+
+/** What {@link countValue} counted of a value. */
+export interface ValueCount {
+  /** Its rows, counted as {@link valueOverBudget} counts them; past the budget, where it stopped. */
+  readonly rows: number;
+  /** Its characters, keys included; past the budget, where it stopped. */
+  readonly characters: number;
+  /** {@link WITHHELD} or {@link WITHHELD_TOO_LONG} when a count passed its budget. */
+  readonly withheld?: string;
+}
+
+/**
+ * The rows and characters of a JSON-like value, counted as {@link valueOverBudget} counts them and
+ * with the same early stop, for a caller that weighs a value before it is redacted.
+ *
+ * @param value - A JSON-like value: no cycles, no class instances.
+ * @param budget - The most rows and characters to count; counting stops soon after either passes.
+ * @returns The counts, and the marker when the value is over the budget.
+ * @example countValue({ a: "b\nc" }, REDACTION_BUDGET) // { rows: 4, characters: 4 }
+ */
+export function countValue(value: unknown, budget: CallBudget): ValueCount {
   const meter = new CallMeter(budget);
   meter.addValue(value);
-  return meter.withheldMarker();
+  return meter.count();
 }
 
 /** The running counts of one call against its budget. */
@@ -142,6 +176,13 @@ class CallMeter {
       return WITHHELD;
     }
     return this.characters > this.budget.characters ? WITHHELD_TOO_LONG : undefined;
+  }
+
+  /** The counts so far, with the marker for a count past its budget. */
+  count(): ValueCount {
+    const withheld = this.withheldMarker();
+    const counts = { rows: this.rows, characters: this.characters };
+    return withheld === undefined ? counts : { ...counts, withheld };
   }
 
   /** Counts one text: its rows, up to one past the room left, and its length. */

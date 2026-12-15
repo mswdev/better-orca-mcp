@@ -11,6 +11,14 @@ import type {
 } from "../../backend.js";
 import type { BackendRequest } from "../../request.js";
 import { CallDeadline } from "../call-deadline.js";
+import {
+  DEFAULT_FRAME_LIMITS,
+  DEFAULT_TURN_SETTINGS,
+  type FrameLimits,
+  FramePacer,
+  type PacerClock,
+  SYSTEM_PACER_CLOCK,
+} from "../frame-pacer.js";
 import { mapOrcaFailure, mapThrown } from "../native-errors.js";
 import {
   type OrcaClient,
@@ -62,6 +70,10 @@ export interface NativeBackendOptions {
   readonly answerSlots?: AnswerSlots;
   /** Sends one request to the local runtime; this server's bounded reader by default. */
   readonly sendLocal?: LocalSender;
+  /** What one stream frame may hold and cost; {@link DEFAULT_FRAME_LIMITS} by default. */
+  readonly frameLimits?: FrameLimits;
+  /** The clock the targets' frame pacers read; the system's by default. */
+  readonly pacerClock?: PacerClock;
 }
 
 /** A deadline's inputs. */
@@ -90,6 +102,8 @@ export class NativeBackend implements OrcaBackend {
   private readonly compatCheck = new RuntimeCompatCheck();
   private readonly results: CallResults;
   private readonly limits: SubscriptionLimits;
+  /** One pacer per target, shared by all its subscriptions, kept for the process's life. */
+  private readonly pacers = new Map<string, FramePacer>();
   private readonly subscriptions: SubscriptionRegistry;
 
   /**
@@ -225,11 +239,25 @@ export class NativeBackend implements OrcaBackend {
         onConnectionLost: () => this.compatCheck.forget(target.name),
         noteRuntimeId: (runtimeId) => this.compatCheck.noteRuntimeId(target.name, runtimeId),
         limits: this.limits,
+        pacer: this.pacerFor(target.name),
+        frameLimits: this.options.frameLimits ?? DEFAULT_FRAME_LIMITS,
         onEvent,
         onFinished: () => this.subscriptions.release(target.name, subscription),
       },
     );
     return subscription;
+  }
+
+  /** The target's frame pacer, made on first use. */
+  private pacerFor(target: string): FramePacer {
+    const existing = this.pacers.get(target);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const clock = this.options.pacerClock ?? SYSTEM_PACER_CLOCK;
+    const pacer = new FramePacer(DEFAULT_TURN_SETTINGS, clock);
+    this.pacers.set(target, pacer);
+    return pacer;
   }
 
   /** Reads the target's connection and passes the protocol check, before a subscription dials. */

@@ -2,6 +2,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { MAX_UNTRUSTED_TEXT_LENGTH, TRUNCATION_MARKER } from "../policy/access/untrusted-text.js";
+import { WITHHELD, WITHHELD_TOO_LONG } from "../redaction.js";
 import {
   CHAT_NOTIFICATION_ID,
   DISMISS_CHAT_NOTIFICATION,
@@ -153,6 +154,37 @@ describe("reduceStreamData: session.tabs.subscribeAll", () => {
       isOpening: true,
       events: [],
     });
+  });
+});
+
+describe("reduceStreamData: a frame the backend withheld", () => {
+  it.each([
+    ["agentStatus", WITHHELD, "too_many_rows"],
+    ["sessionTabs", WITHHELD, "too_many_rows"],
+    ["notifications", WITHHELD, "too_many_rows"],
+    ["agentStatus", WITHHELD_TOO_LONG, "too_long"],
+    ["sessionTabs", WITHHELD_TOO_LONG, "too_long"],
+    ["notifications", WITHHELD_TOO_LONG, "too_long"],
+  ] as const)(
+    "keeps %s's stand-in for %s as a withheld event, in this server's words",
+    (stream, marker, reason) => {
+      const reduction = reduceStreamData(stream, { withheld: marker });
+
+      expect(reduction).toEqual({
+        isOpening: false,
+        events: [{ kind: "withheld", reason, message: expect.stringContaining("left out") }],
+      });
+    },
+  );
+
+  it("takes nothing else for one: another text, the marker beside more, or in a list", () => {
+    const otherText = reduceStreamData("notifications", { withheld: "[withheld: says Orca]" });
+    const beside = reduceStreamData("notifications", { withheld: WITHHELD, type: "dismiss" });
+    const listed = reduceStreamData("notifications", [WITHHELD]);
+
+    expect(otherText.events).toEqual([{ kind: "unknown" }]);
+    expect(beside.events).toEqual([{ kind: "dismiss" }]);
+    expect(listed.events).toEqual([{ kind: "unknown" }]);
   });
 });
 

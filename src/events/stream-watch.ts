@@ -1,5 +1,6 @@
 import type { BackendSubscription } from "../backend/backend.js";
 import type { OrcaBackendError } from "../backend/errors.js";
+import type { OverloadedNotice } from "../backend/native/backend/native-subscription.js";
 import type { PairedTarget, TargetName } from "../fleet/target.js";
 import type {
   PolicyDenied,
@@ -191,6 +192,11 @@ export class StreamWatch {
 
   /** One event of the current subscription. */
   private handle(event: ServerStreamEvent): void {
+    if (event.type === "data" && isOverloadedNotice(event.data)) {
+      // The backend ends the stream next; the gap says why, from this watch's own target and stream.
+      this.recordGap("overloaded");
+      return;
+    }
     if (event.type === "data") {
       this.receive(event.data);
       return;
@@ -287,6 +293,20 @@ function refusalOf(error: OrcaBackendError): Refusal | undefined {
   }
   const details = refusal.details;
   return { code: refusal.code, reason: isRecord(details) ? details.reason : undefined };
+}
+
+/**
+ * The notice the backend delivers just before it ends a stream whose runtime sent frames faster
+ * than they can be checked (`OverloadedNotice`). Written out here, typed against the backend's
+ * declaration, because this unit may import only types from the backend. The backend never
+ * delivers a runtime's own frame with the notice key (`withoutNoticeKey`), so no runtime can
+ * send it.
+ */
+const OVERLOADED_NOTICE: OverloadedNotice = { orcaMcpNotice: "overloaded" };
+
+/** Whether a data event is the backend's {@link OVERLOADED_NOTICE}. */
+function isOverloadedNotice(data: unknown): boolean {
+  return isRecord(data) && data.orcaMcpNotice === OVERLOADED_NOTICE.orcaMcpNotice;
 }
 
 /** Whether a value is a plain object. */

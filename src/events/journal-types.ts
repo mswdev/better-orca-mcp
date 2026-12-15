@@ -16,6 +16,7 @@ export const GAP_REASONS = [
   "ended",
   "evicted",
   "restarted",
+  "overloaded",
 ] as const;
 
 /** One of {@link GAP_REASONS}. */
@@ -32,6 +33,8 @@ export const GAP_MESSAGES: Readonly<Record<GapReason, string>> = {
     "Older events were dropped to keep the journal within its bounds: some events after the cursor are gone.",
   restarted:
     "The cursor came from an earlier run of this server: events from before this run are gone.",
+  overloaded:
+    "The target's Orca sent this stream's events faster than this server can check them for secrets, so the stream was ended: events after this are missing until a later read opens it again.",
 };
 
 /** Events may be missing here. */

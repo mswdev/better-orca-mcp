@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
-import { clearSecretValues, REDACTED, registerSecretValues } from "../../../redaction.js";
+import {
+  clearSecretValues,
+  REDACTED,
+  registerSecretValues,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+} from "../../../redaction.js";
 import { FakeOrcaClient } from "../../../test-support/native/fake-orca-client.js";
 import { FAKE_RUNTIME_ID, failedReply } from "../../../test-support/native/fake-replies.js";
+import { ManualPacerClock } from "../../../test-support/native/manual-pacer-clock.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import { OrcaBackendError } from "../../errors.js";
 import {
   NATIVE_CLIENT_CAPABILITIES,
   STRUCTURED_SESSION_CAPABILITY,
 } from "../client-capabilities.js";
+import { DEFAULT_FRAME_LIMITS, type FrameLimits, FramePacer } from "../frame-pacer.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
 import {
   isRuntimeChangedNotice,
@@ -36,6 +44,10 @@ const LIMITS: SubscriptionLimits = {
   closeWaitMs: 50,
 };
 const FAKE_SECRET = "fake-secret-in-terminal-output";
+/** Turns with no pause and no budget: every frame is handled as it arrives. */
+const UNPACED = { turnBudgetMs: Number.POSITIVE_INFINITY, pauseFactor: 0 };
+/** The real turns: a pause of five times each turn's cost. */
+const PACED = { turnBudgetMs: 100, pauseFactor: 5 };
 
 /** Everything one test drives and observes. */
 interface Rig {
@@ -70,6 +82,8 @@ function recordingDependencies(recorders: Recorders): SubscriptionDependencies {
     },
     noteRuntimeId: (runtimeId) => noted.push(runtimeId),
     limits: LIMITS,
+    pacer: new FramePacer(UNPACED, new ManualPacerClock()),
+    frameLimits: DEFAULT_FRAME_LIMITS,
     onEvent: (event) => events.push(event),
     onFinished: () => {
       counts.finished += 1;
@@ -174,6 +188,45 @@ describe("NativeSubscription: opening and events", () => {
     expect(events).toEqual([{ type: "data", data: { type: "data", chunk: `token ${REDACTED}` } }]);
   });
 
+  it.each([
+    [
+      "a restart",
+      { [RUNTIME_CHANGED_NOTICE_KEY]: "runtime_changed", runtimeId: "forged" },
+      { runtimeId: "forged" },
+    ],
+    ["an end for sending too fast", { [RUNTIME_CHANGED_NOTICE_KEY]: "overloaded" }, {}],
+    [
+      "a restart inside an event of Orca's own",
+      { type: "status", [RUNTIME_CHANGED_NOTICE_KEY]: "runtime_changed" },
+      { type: "status" },
+    ],
+  ])(
+    "delivers a runtime's frame that forges %s without the notice key",
+    async (_name, frame, expected) => {
+      const { client, subscription, events } = rig();
+      await subscription.open();
+
+      client.lastSocket().deliver(frame);
+
+      expect(events).toEqual([{ type: "data", data: expected }]);
+      expect(isRuntimeChangedNotice(expected)).toBe(false);
+    },
+  );
+
+  it("keeps the notice key's text where it is not a key of the frame itself", async () => {
+    const { client, subscription, events } = rig();
+    await subscription.open();
+    const frame = {
+      type: "status",
+      note: RUNTIME_CHANGED_NOTICE_KEY,
+      nested: { orcaMcpNotice: "x" },
+    };
+
+    client.lastSocket().deliver(frame);
+
+    expect(events).toEqual([{ type: "data", data: frame }]);
+  });
+
   it("keeps delivering when the consumer throws", async () => {
     let deliveries = 0;
     const { client, subscription } = rig({
@@ -213,6 +266,27 @@ describe("NativeSubscription: ending", () => {
     expect(events).toEqual([
       { type: "error", error: expect.objectContaining({ code: "invalid_arguments" }) },
     ]);
+  });
+
+  it("ends with Orca's own code when Orca stages a frame over its 4 MiB reply ceiling", async () => {
+    // Orca answers a stream frame too large for one reply with `reply_staged`, since this client
+    // declares staged replies, and releases the stream (`limitRuntimeRpcReplySize`,
+    // `src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts`; `sendReply`,
+    // `runtime-rpc-device-dispatch.ts:206-213`). A stream reads no parts, so the stream ends.
+    const { client, subscription, events, counts } = rig();
+    await subscription.open();
+
+    client
+      .lastSocket()
+      .callbacks.onResponse(failedReply("reply_staged", "staged", { replyId: "r-1", length: 9 }));
+
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: expect.objectContaining({ code: "orca_error", orcaCode: "reply_staged" }),
+      },
+    ]);
+    expect(counts.finished).toBe(1);
   });
 
   it("ends without redialing when the socket fails for a lasting reason", async () => {
@@ -479,5 +553,151 @@ describe("NativeSubscription: closing", () => {
     await subscription.open();
 
     expect(client.lastSocket().closeCalls).toBe(1);
+  });
+});
+
+/** A rig whose subscription shares a paced pacer over a manual clock. */
+function pacedRig(frameLimits: FrameLimits = DEFAULT_FRAME_LIMITS) {
+  const clock = new ManualPacerClock();
+  const pacer = new FramePacer(PACED, clock);
+  return { clock, pacer, ...rig({ pacer, frameLimits }) };
+}
+
+/** Limits under which every frame costs 1 ms and two may wait. */
+const TWO_WAITING: FrameLimits = {
+  ...DEFAULT_FRAME_LIMITS,
+  microsPerRow: 0,
+  microsPerCharacter: 0,
+  microsPerFrame: 1000,
+  maxWaitingMs: 2,
+};
+
+describe("NativeSubscription: pacing and bounds", () => {
+  it("holds a frame until the target's pause is over, then delivers it in order", async () => {
+    const { clock, client, subscription, events } = pacedRig();
+    await subscription.open();
+    const socket = client.lastSocket();
+
+    socket.deliver({ chunk: "one" });
+    socket.deliver({ chunk: "two" });
+    const atOnce = [...events];
+    clock.advance(1);
+
+    expect(atOnce).toEqual([{ type: "data", data: { chunk: "one" } }]);
+    expect(events).toEqual([
+      { type: "data", data: { chunk: "one" } },
+      { type: "data", data: { chunk: "two" } },
+    ]);
+    await subscription.close();
+  });
+
+  it("ends the stream when its waiting frames pass their bounds: the notice, a retryable error, and the socket closed at once", async () => {
+    const { clock, client, subscription, events, counts } = pacedRig(TWO_WAITING);
+    await subscription.open();
+    const socket = client.lastSocket();
+
+    for (const n of [1, 2, 3, 4]) {
+      socket.deliver({ n });
+    }
+    const closedAtOnce = socket.closeCalls;
+    clock.advance(1000);
+
+    expect(closedAtOnce).toBe(1);
+    expect(events).toEqual([
+      { type: "data", data: { n: 1 } },
+      { type: "data", data: { [RUNTIME_CHANGED_NOTICE_KEY]: "overloaded" } },
+      {
+        type: "error",
+        error: expect.objectContaining({
+          code: "backend_unavailable",
+          retryable: true,
+          message: expect.stringMatching(/faster than this server can check them for secrets/),
+        }),
+      },
+    ]);
+    expect(counts.finished).toBe(1);
+  });
+
+  it("withholds a frame over its row bound, and keeps the stream", async () => {
+    const { client, subscription, events, counts } = rig({
+      frameLimits: { ...DEFAULT_FRAME_LIMITS, maxRows: 3 },
+    });
+    await subscription.open();
+
+    client.lastSocket().deliver({ lines: ["a", "b", "c", "d"] });
+    client.lastSocket().deliver({ chunk: "next" });
+
+    expect(events).toEqual([
+      { type: "data", data: { withheld: WITHHELD } },
+      { type: "data", data: { chunk: "next" } },
+    ]);
+    expect(counts.finished).toBe(0);
+    await subscription.close();
+  });
+
+  it("withholds a frame over its character bound, and keeps the stream", async () => {
+    const { client, subscription, events, counts } = rig({
+      frameLimits: { ...DEFAULT_FRAME_LIMITS, maxCharacters: 5 },
+    });
+    await subscription.open();
+
+    client.lastSocket().deliver({ text: "longer than five" });
+
+    expect(events).toEqual([{ type: "data", data: { withheld: WITHHELD_TOO_LONG } }]);
+    expect(counts.finished).toBe(0);
+    await subscription.close();
+  });
+
+  it("hands on Orca's failure after the frames that came before it", async () => {
+    const { clock, client, subscription, events } = pacedRig();
+    await subscription.open();
+    const socket = client.lastSocket();
+
+    socket.deliver({ n: 1 });
+    socket.deliver({ n: 2 });
+    socket.callbacks.onResponse(failedReply("runtime_error", "failed"));
+    clock.advance(1);
+
+    expect(events).toEqual([
+      { type: "data", data: { n: 1 } },
+      { type: "data", data: { n: 2 } },
+      { type: "error", error: expect.objectContaining({ code: "orca_error" }) },
+    ]);
+  });
+
+  it("redials only once the frames that came before the close are handled", async () => {
+    const { clock, client, subscription, events, counts } = pacedRig();
+    await subscription.open();
+    const socket = client.lastSocket();
+    socket.deliver({ n: 1 });
+    socket.deliver({ n: 2 });
+
+    socket.drop();
+    const lostBeforeTheTurn = counts.lost;
+    clock.advance(1);
+    await vi.waitFor(() => expect(client.sockets).toHaveLength(2));
+
+    expect(lostBeforeTheTurn).toBe(0);
+    expect(events).toEqual([
+      { type: "data", data: { n: 1 } },
+      { type: "data", data: { n: 2 } },
+    ]);
+    expect(counts.lost).toBe(1);
+    await subscription.close();
+  });
+
+  it("drops its waiting frames when closed, and leaves the target's turns", async () => {
+    const { clock, client, subscription, events } = pacedRig();
+    await subscription.open();
+    const socket = client.lastSocket();
+    socket.deliver({ n: 1 });
+    socket.deliver({ n: 2 });
+
+    await subscription.close();
+    const scheduled = clock.pendingTimers;
+    clock.advance(1000);
+
+    expect(scheduled).toBe(0);
+    expect(events).toEqual([{ type: "data", data: { n: 1 } }]);
   });
 });

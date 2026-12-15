@@ -216,6 +216,27 @@ describe("a strict call over the character budget", () => {
   });
 });
 
+describe("a content call with a character budget of its own", () => {
+  const contentShort: RedactionBudget = { ...REDACTION_BUDGET, contentCharacters: 40 };
+
+  it("is withheld whole as too long, and one at the budget is redacted as before", () => {
+    expect(redactContentText(FORTY_CHARACTERS, contentShort)).toBe(`see ${REDACTED} for it..`);
+    expect(redactContentText(`${FORTY_CHARACTERS}.`, contentShort)).toBe(WITHHELD_TOO_LONG);
+  });
+
+  it("counts a value's keys with its strings", () => {
+    expect(redactValue({ note: FORTY_CHARACTERS }, "content", contentShort)).toEqual({
+      withheld: WITHHELD_TOO_LONG,
+    });
+  });
+
+  it("leaves the strict level's own character budget as it was", () => {
+    const longer = `${FORTY_CHARACTERS} and more`;
+
+    expect(redactText(longer, contentShort)).toBe(`see ${REDACTED} for it.. and more`);
+  });
+});
+
 describe("the default strict character budget", () => {
   it("is withheld only past it", () => {
     const atBudget = "a ".repeat(STRICT_CHARACTER_BUDGET / 2);

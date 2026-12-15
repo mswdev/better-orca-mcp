@@ -26,14 +26,16 @@ const RETRY_MS = TEST_JOURNAL_SETTINGS.retryIntervalMs;
 class RecordingSink implements StreamSink {
   readonly updates: ViewUpdate[] = [];
   readonly gaps: GapReason[] = [];
+  readonly gapUpdates: Parameters<StreamSink["gap"]>[0][] = [];
   readonly refusals: string[] = [];
 
   received(update: ViewUpdate): void {
     this.updates.push(update);
   }
 
-  gap(update: { readonly reason: GapReason }): void {
+  gap(update: Parameters<StreamSink["gap"]>[0]): void {
     this.gaps.push(update.reason);
+    this.gapUpdates.push(update);
   }
 
   refused(update: { readonly decision: { readonly reason: string } }): void {
@@ -139,6 +141,27 @@ describe("StreamWatch: opening", () => {
     expect(watch.isDue(RETRY_MS)).toBe(true);
   });
 
+  it("ends a stream whose opening Orca staged as too large, and reopens it only on the schedule", async () => {
+    // An honest opening over Orca's 4 MiB reply ceiling: Orca stages it and the backend ends the
+    // stream with `orca_error` (Orca's `reply_staged`). Every reopening meets the same answer.
+    const { watch, sink, backend, advance } = buildWatch({ stream: "sessionTabs" });
+    const staged = new OrcaBackendError({ code: "orca_error", orcaCode: "reply_staged" });
+    backend.failures.set(STREAM_METHODS.sessionTabs, staged);
+
+    await watch.open();
+    advance(RETRY_MS - 1);
+    const isDueEarly = watch.isDue(RETRY_MS - 1);
+    advance(1);
+    await watch.open();
+
+    expect(isDueEarly).toBe(false);
+    expect(watch.report()).toEqual({ state: "ended", reason: "orca_error", willRetry: true });
+    expect(watch.isDue(2 * RETRY_MS - 1)).toBe(false);
+    expect(watch.isDue(2 * RETRY_MS)).toBe(true);
+    expect(sink.updates).toEqual([]);
+    expect(sink.gaps).toEqual([]);
+  });
+
   it("never retries a target with no stream support", async () => {
     const { watch, backend } = buildWatch();
     backend.failures.set(
@@ -232,6 +255,32 @@ describe("StreamWatch: events", () => {
 });
 
 describe("StreamWatch: endings", () => {
+  it("records an overload from the backend's notice, naming its own target and stream", async () => {
+    const { watch, sink, backend, advance } = buildWatch();
+    await watch.open();
+    const stream = backend.stream("alpha", STREAM_METHODS.notifications);
+    stream.emit({ type: "data", data: NOTIFICATIONS_READY });
+
+    stream.emit({ type: "data", data: { orcaMcpNotice: "overloaded" } });
+    stream.emit({
+      type: "error",
+      error: new OrcaBackendError({ code: "backend_unavailable", retryable: true }),
+    });
+
+    expect(sink.gapUpdates).toEqual([
+      { target: "alpha", stream: "notifications", reason: "overloaded" },
+      { target: "alpha", stream: "notifications", reason: "ended" },
+    ]);
+    expect(sink.updates).toHaveLength(1);
+    expect(watch.report()).toEqual({
+      state: "ended",
+      reason: "backend_unavailable",
+      willRetry: true,
+    });
+    advance(RETRY_MS);
+    expect(watch.isDue(RETRY_MS)).toBe(true);
+  });
+
   it("records an end after data as a gap, and retries it after the interval", async () => {
     const { watch, sink, backend, advance } = buildWatch();
     await watch.open();

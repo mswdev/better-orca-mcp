@@ -208,6 +208,38 @@ export function settledAuditRecords(dataDirectory: string): Promise<Record<strin
 }
 
 /**
+ * The audit records in a data directory, once each subscription named has its `ended` record
+ * there. The gate records a subscription's end without waiting for the write (`endRecorder` in
+ * `src/policy/engine/policy-gate.ts`), so a test that reads ends soon after a stream ended, or
+ * after the server stopped, reads them through this rather than {@link auditText}.
+ *
+ * @param dataDirectory - The server's data directory.
+ * @param subscriptionIds - The subscriptions whose ends the test reads.
+ * @returns Every record in the file.
+ */
+export function settledSubscriptionEnds(
+  dataDirectory: string,
+  subscriptionIds: readonly unknown[],
+): Promise<Record<string, unknown>[]> {
+  const path = join(dataDirectory, "audit", "audit.log");
+  return waitFor(
+    async () => {
+      const records = readRecords(path);
+      const ended = new Set(
+        records.filter(isSubscriptionEnd).map((record) => record.subscriptionId),
+      );
+      return subscriptionIds.every((id) => ended.has(id)) ? records : undefined;
+    },
+    { waitingFor: `an audit "ended" record for each of ${subscriptionIds.length} subscription(s)` },
+  );
+}
+
+/** Whether a record is the end of one of the server's subscriptions. */
+function isSubscriptionEnd(record: Record<string, unknown>): boolean {
+  return record.event === "subscription" && record.phase === "ended";
+}
+
+/**
  * The raw text of a data directory's audit file, once every allowed call in it has its outcome
  * there too ({@link settledAuditRecords}).
  *

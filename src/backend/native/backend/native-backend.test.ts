@@ -5,7 +5,7 @@ import {
   parseTargetName,
   type Target,
 } from "../../../fleet/target.js";
-import { clearSecretValues } from "../../../redaction.js";
+import { clearSecretValues, WITHHELD_TOO_LONG } from "../../../redaction.js";
 import {
   FAKE_HOST_PUBLIC_KEY,
   FakeOrcaClient,
@@ -17,6 +17,7 @@ import {
   StagedReplyServer,
   tooOldStatus,
 } from "../../../test-support/native/fake-replies.js";
+import { ManualPacerClock } from "../../../test-support/native/manual-pacer-clock.js";
 import {
   okLine,
   ScriptedLocalRuntime,
@@ -25,6 +26,7 @@ import {
 import { MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
+import { DEFAULT_FRAME_LIMITS } from "../frame-pacer.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
 import { MAX_STAGED_REPLY_LENGTH } from "../paired-channel.js";
 import { NativeBackend, type NativeBackendOptions } from "./native-backend.js";
@@ -425,6 +427,53 @@ describe("NativeBackend.subscribe", () => {
 
     expect(methodsSent(client)).toEqual(["status.get"]);
     expect(events).toEqual([{ type: "data", data: { chunk: "hello" } }]);
+    await subscription.close();
+  });
+
+  it("makes a target's subscriptions share one pause, so they take turns", async () => {
+    const client = new FakeOrcaClient();
+    const clock = new ManualPacerClock();
+    const backend = backendWith(client, {
+      pacerClock: clock,
+      subscriptionLimits: { ...DEFAULT_SUBSCRIPTION_LIMITS, maxPerTarget: 2, closeWaitMs: 50 },
+    });
+    const first = collector();
+    const second = collector();
+    const one = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "t1" }),
+      first.onEvent,
+    );
+    const two = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "t2" }),
+      second.onEvent,
+    );
+
+    client.sockets[0]?.deliver({ chunk: "one" });
+    client.sockets[1]?.deliver({ chunk: "two" });
+    const heldByThePause = [...second.events];
+    clock.advance(1);
+
+    expect(first.events).toEqual([{ type: "data", data: { chunk: "one" } }]);
+    expect(heldByThePause).toEqual([]);
+    expect(second.events).toEqual([{ type: "data", data: { chunk: "two" } }]);
+    await one.close();
+    await two.close();
+  });
+
+  it("bounds each stream frame by the configured frame limits", async () => {
+    const client = new FakeOrcaClient();
+    const { events, onEvent } = collector();
+    const backend = backendWith(client, {
+      frameLimits: { ...DEFAULT_FRAME_LIMITS, maxCharacters: 3 },
+    });
+
+    const subscription = await backend.subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      onEvent,
+    );
+    client.lastSocket().deliver({ chunk: "hello" });
+
+    expect(events).toEqual([{ type: "data", data: { withheld: WITHHELD_TOO_LONG } }]);
     await subscription.close();
   });
 

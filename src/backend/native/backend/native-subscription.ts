@@ -1,9 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { redactValue } from "../../../redaction.js";
+import { countValue } from "../../../redaction/call-budget.js";
+import { type RedactionBudget, redactValue, STRICT_CHARACTER_BUDGET } from "../../../redaction.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { BackendSubscription, BackendSubscriptionEvent } from "../../backend.js";
-import type { OrcaBackendError } from "../../errors.js";
+import { OrcaBackendError } from "../../errors.js";
 import { clientCapabilitiesFor } from "../client-capabilities.js";
+import {
+  type FrameLimits,
+  type FramePacer,
+  type FrameSize,
+  type FrameWeight,
+  frameBytes,
+  frameEstimateMs,
+  WaitingLine,
+} from "../frame-pacer.js";
 import { mapOrcaFailure, mapThrown } from "../native-errors.js";
 import {
   isEndResult,
@@ -21,12 +31,20 @@ import {
 
 /** The terminal stream, whose watchers are told apart by a client id. */
 export const TERMINAL_SUBSCRIBE_METHOD = "terminal.subscribe";
-/** Marks a {@link RuntimeChangedNotice}; no Orca result has this key. */
+/**
+ * Marks a notice of this server's own among a subscription's `data` events: a
+ * {@link RuntimeChangedNotice} or an {@link OverloadedNotice}. No Orca result at the pin has this
+ * key, and a runtime's frame that carries it is delivered without it ({@link withoutNoticeKey}),
+ * so only this server's notices hold it.
+ */
 export const RUNTIME_CHANGED_NOTICE_KEY = "orcaMcpNotice";
 /** Starts every client id this server sends, so Orca's logs show whose watcher it is. */
 const CLIENT_ID_PREFIX = "better-orca-mcp-";
 /** The error after every redial failed. */
 const CONNECTION_LOST_MESSAGE = "The subscription's connection was lost and could not be restored.";
+/** The error when the runtime sent frames faster than they can be checked. */
+const OVERLOADED_MESSAGE =
+  "The target's Orca sent this stream's events faster than this server can check them for secrets, so the stream was ended; it can be opened again later.";
 
 /**
  * The `data` event a subscription delivers when the target's runtime restarted: everything read
@@ -37,6 +55,15 @@ export interface RuntimeChangedNotice {
   readonly [RUNTIME_CHANGED_NOTICE_KEY]: "runtime_changed";
   /** The new runtime's id. */
   readonly runtimeId: string;
+}
+
+/**
+ * The `data` event a subscription delivers just before it ends with a retryable error because the
+ * runtime sent frames faster than they can be checked for secrets. It carries nothing from the
+ * runtime.
+ */
+export interface OverloadedNotice {
+  readonly [RUNTIME_CHANGED_NOTICE_KEY]: "overloaded";
 }
 
 /**
@@ -83,6 +110,10 @@ export interface SubscriptionDependencies {
   /** Tells the protocol check which runtime answered. */
   readonly noteRuntimeId: (runtimeId: string) => void;
   readonly limits: SubscriptionLimits;
+  /** The target's pacer, shared by all its subscriptions. */
+  readonly pacer: FramePacer;
+  /** What one frame may hold, what it is estimated to cost, and how much may wait. */
+  readonly frameLimits: FrameLimits;
   readonly onEvent: (event: BackendSubscriptionEvent) => void;
   /** Called once, when the subscription stops for good. */
   readonly onFinished: () => void;
@@ -109,16 +140,18 @@ export class NativeSubscription implements BackendSubscription {
   private redialsWithoutResponse = 0;
   private isStopped = false;
   private closing: Promise<void> | undefined;
+  private readonly waiting = new WaitingLine<SocketEntry>((entry) => this.handleEntry(entry));
 
   /**
    * @param request - Method, parameters, call context and start timeout.
-   * @param dependencies - Client, preparation, dial limit, limits and event sink.
+   * @param dependencies - Client, preparation, dial limit, limits, pacer and event sink.
    */
   constructor(
     private readonly request: SubscriptionRequest,
     private readonly dependencies: SubscriptionDependencies,
   ) {
     this.params = subscriptionParams(request);
+    dependencies.pacer.add(this.waiting);
   }
 
   /**
@@ -139,9 +172,18 @@ export class NativeSubscription implements BackendSubscription {
     return this.closing;
   }
 
-  /** Stops every wait and dial, closes the socket and waits, bounded, for it to finish closing. */
+  /**
+   * Stops every wait and dial, closes the socket and waits, bounded, for it to finish closing.
+   * Everything before the first `await` runs at once, in the caller's turn, so no frame of the
+   * same read is decrypted after it: aborting the stop signal makes Orca's dial remove its message
+   * handler if the dial has not settled yet, and set the `closing` flag that handler returns on
+   * if it has (`onAbort`, `cleanupSocketListeners`, `close` and `onMessage`,
+   * `src/shared/remote-runtime/requests/remote-runtime-subscription-dial.ts:89-111,125-139,186-198,247-252`).
+   */
   private async shutDown(): Promise<void> {
     this.stop.abort();
+    this.waiting.clear();
+    this.dependencies.pacer.remove(this.waiting);
     this.dependencies.onFinished();
     this.transport?.close();
     this.transport = undefined;
@@ -184,7 +226,12 @@ export class NativeSubscription implements BackendSubscription {
     this.socketClosed = closed;
   }
 
-  /** Callbacks that act only while their socket is the current one. */
+  /**
+   * Callbacks that act only while their socket is the current one. What a socket reports joins
+   * its line, so it is handled in order: a failure or a close after the frames before it. The
+   * next socket opens only once the close is handled, so one line never holds two sockets'
+   * frames.
+   */
   private callbacksFor(
     generation: number,
     markClosed: () => void,
@@ -192,21 +239,82 @@ export class NativeSubscription implements BackendSubscription {
     return {
       onResponse: (response) => {
         if (this.isCurrent(generation)) {
-          this.handleResponse(response);
+          this.admit(response);
         }
       },
       onError: (error) => {
         if (this.isCurrent(generation)) {
-          this.handleSocketError(error);
+          this.enqueue({ kind: "socket_error", error });
         }
       },
       onClose: () => {
         markClosed();
         if (this.isCurrent(generation)) {
-          void this.recover();
+          this.enqueue({ kind: "socket_closed" });
         }
       },
     };
+  }
+
+  /**
+   * Weighs a reply and puts it in line behind those waiting. When the line has no room for it,
+   * the runtime is sending faster than its frames can be checked, and the stream ends.
+   */
+  private admit(response: RuntimeRpcResponse<unknown>): void {
+    const { pacer, frameLimits } = this.dependencies;
+    const started = pacer.clock.now();
+    const size = response.ok ? countFrame(response.result, frameLimits) : NO_SIZE;
+    const weight = frameWeight(size, frameLimits, pacer.clock.now() - started);
+    if (!this.waiting.hasRoomFor(weight, frameLimits)) {
+      this.endOverloaded();
+      return;
+    }
+    this.waiting.push({ kind: "response", response }, weight);
+    pacer.wake();
+  }
+
+  /** Puts a socket's failure or close in line; it costs what any frame does. */
+  private enqueue(entry: SocketEntry): void {
+    const weight = frameWeight(NO_SIZE, this.dependencies.frameLimits, 0);
+    this.waiting.push(entry, weight);
+    this.dependencies.pacer.wake();
+  }
+
+  /**
+   * Handles one entry of the line in its turn. A reply cannot throw here: Orca's client hands
+   * over only what `JSON.parse` made of a frame with at most 64 levels and 256 Ki structural
+   * tokens (`REMOTE_RUNTIME_JSON_STRUCTURE_LIMITS`,
+   * `src/shared/remote-runtime/requests/remote-runtime-request-frames.ts:13-16`), and
+   * {@link deliver} keeps the consumer's own errors.
+   */
+  private handleEntry(entry: SocketEntry): void {
+    if (entry.kind === "response") {
+      this.handleResponse(entry.response);
+      return;
+    }
+    if (entry.kind === "socket_error") {
+      this.handleSocketError(entry.error);
+      return;
+    }
+    void this.recover();
+  }
+
+  /**
+   * Ends the stream because the runtime sends frames faster than they can be checked: the notice
+   * first, then a retryable error, and the socket closes at once (see {@link shutDown}).
+   */
+  private endOverloaded(): void {
+    const notice: OverloadedNotice = { [RUNTIME_CHANGED_NOTICE_KEY]: "overloaded" };
+    this.deliver({ type: "data", data: notice });
+    const { target, operation } = this.request.context;
+    const error = new OrcaBackendError({
+      code: "backend_unavailable",
+      message: OVERLOADED_MESSAGE,
+      retryable: true,
+      target,
+      operation,
+    });
+    this.finish({ type: "error", error });
   }
 
   /** One reply on the stream: an event, the end, or a failure. */
@@ -221,7 +329,11 @@ export class NativeSubscription implements BackendSubscription {
       this.finish({ type: "end" });
       return;
     }
-    this.deliver({ type: "data", data: redactValue(response.result, "content") });
+    const budget = frameBudget(this.dependencies.frameLimits);
+    this.deliver({
+      type: "data",
+      data: withoutNoticeKey(redactValue(response.result, "content", budget)),
+    });
   }
 
   /**
@@ -320,6 +432,59 @@ export class NativeSubscription implements BackendSubscription {
   private isCurrent(generation: number): boolean {
     return generation === this.generation && !this.isStopped;
   }
+}
+
+/** What one socket reported, waiting its turn in the line. */
+type SocketEntry =
+  | { readonly kind: "response"; readonly response: RuntimeRpcResponse<unknown> }
+  | { readonly kind: "socket_error"; readonly error: unknown }
+  | { readonly kind: "socket_closed" };
+
+/** The size of an entry with no result: a failure, a socket's error or its close. */
+const NO_SIZE: FrameSize = { rows: 0, characters: 0 };
+
+/**
+ * A result's size, counted as the redactor counts it, up to just past the frame's bounds: one
+ * over them is withheld when handled, which costs no more than what was counted.
+ */
+function countFrame(result: unknown, limits: FrameLimits): FrameSize {
+  const { rows, characters } = countValue(result, {
+    rows: limits.maxRows,
+    characters: limits.maxCharacters,
+  });
+  return { rows, characters };
+}
+
+/** A frame's weight: its estimated cost and memory, and the time spent weighing it. */
+function frameWeight(size: FrameSize, limits: FrameLimits, spentMs: number): FrameWeight {
+  return { estimateMs: frameEstimateMs(size, limits), bytes: frameBytes(size), spentMs };
+}
+
+/** The redaction budget of one frame: its own rows and characters. */
+function frameBudget(limits: FrameLimits): RedactionBudget {
+  return {
+    rows: limits.maxRows,
+    strictCharacters: STRICT_CHARACTER_BUDGET,
+    contentCharacters: limits.maxCharacters,
+  };
+}
+
+/**
+ * A runtime's frame as it is delivered: without {@link RUNTIME_CHANGED_NOTICE_KEY} at its top
+ * level, so no runtime can make its own frame read as one of this server's notices (a restart, or
+ * an end for sending too fast). The key is dropped rather than the frame withheld: no Orca result
+ * at the pin has it, so dropping it loses no Orca data and the rest of the event is kept.
+ */
+function withoutNoticeKey(data: unknown): unknown {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !Object.hasOwn(data, RUNTIME_CHANGED_NOTICE_KEY)
+  ) {
+    return data;
+  }
+  const { [RUNTIME_CHANGED_NOTICE_KEY]: _dropped, ...rest } = data as Record<string, unknown>;
+  return rest;
 }
 
 /** A promise that resolves once `markClosed` is called. */

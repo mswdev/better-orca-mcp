@@ -1,7 +1,7 @@
 import type { TargetName } from "../fleet/target.js";
 import type { ServerStreamName } from "../policy/gate.js";
 import type { ReducedEvent } from "./journal-types.js";
-import type { Reduction } from "./stream-reducers.js";
+import { type Reduction, WITHHELD_KIND } from "./stream-reducers.js";
 
 /**
  * The latest status of every agent on the watched targets, kept apart from the event rings so an
@@ -184,7 +184,8 @@ export class AgentStatusView {
     if (reduction.isOpening) {
       agents.removeWhere((place) => place.kind === "terminal");
     }
-    for (const frame of reduction.events) {
+    // A withheld frame says nothing about any worktree's tabs, so it changes no agent.
+    for (const frame of reduction.events.filter((event) => event.kind !== WITHHELD_KIND)) {
       const group = typeof frame.worktreeId === "string" ? frame.worktreeId : "";
       agents.removeWhere((place) => place.group === group);
       const tabs = frame.removed === true || !Array.isArray(frame.tabs) ? [] : frame.tabs;
