@@ -94,6 +94,13 @@ function serverSwitches(env: OAuthEnv) {
 }
 
 /**
+ * The startup warning {@link warnIfSourcesAreShared} logs: with no trusted proxy, sign-in limits
+ * count every request by its connection's address.
+ */
+export const SHARED_SOURCES_WARNING =
+  "MCP_HTTP_TRUSTED_PROXIES is unset: sign-in limits count every request by its connection's address. Behind a reverse proxy every request has the proxy's address, so all clients share one source and a stranger's wrong passwords lock your sign-in too; list the proxy's address in MCP_HTTP_TRUSTED_PROXIES.";
+
+/**
  * Says, at startup, that every sign-in will be counted under its connection's own address when
  * no proxy is trusted and clients may come through one: when the listener is reachable from other
  * machines, or the public URL is not this machine's (the server speaks plain HTTP, so an https
@@ -107,10 +114,7 @@ function warnIfSourcesAreShared(env: OAuthEnv, publicUrl: string, logger: Logger
   if (env.MCP_HTTP_TRUSTED_PROXIES.length > 0 || isLocalOnly) {
     return;
   }
-  logger.warn(
-    { address: env.MCP_HTTP_HOST },
-    "MCP_HTTP_TRUSTED_PROXIES is unset: sign-in limits count every request by its connection's address. Behind a reverse proxy every request has the proxy's address, so all clients share one source and a stranger's wrong passwords lock your sign-in too; list the proxy's address in MCP_HTTP_TRUSTED_PROXIES.",
-  );
+  logger.warn({ address: env.MCP_HTTP_HOST }, SHARED_SOURCES_WARNING);
 }
 
 /** Whether a listen address can only be reached from this machine. */

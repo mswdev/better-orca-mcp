@@ -18,6 +18,7 @@ import { build } from "tsup";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openOAuthDatabase } from "./auth/oauth/oauth-database.js";
 import { resolveDataLayout } from "./config/data-layout.js";
+import { REDACTED } from "./redaction.js";
 import { writeStandInOrca } from "./test-support/gate/stand-in-orca.js";
 import { SHUTDOWN_DEADLINE_MS } from "./transport/lifecycle.js";
 import { SERVER_VERSION } from "./version.js";
@@ -84,9 +85,14 @@ function writeFakeCli(directory: string): string {
 /**
  * Runs the built entry point from the system's temporary directory, as the image's defaults would:
  * HTTP with no token or opt-out, which the server itself refuses. Only the given variables and
- * PATH reach it, so no ambient Orca variable does, and the fake CLI stands in for Orca.
+ * PATH reach it, so no ambient Orca variable does, and the fake CLI stands in for Orca. `extra`
+ * adds or replaces variables.
  */
-function runBuiltEntry(argv: readonly string[], dataDirectory = join(buildDirectory, "data")) {
+function runBuiltEntry(
+  argv: readonly string[],
+  dataDirectory = join(buildDirectory, "data"),
+  extra: Record<string, string> = {},
+) {
   return spawnSync(process.execPath, [join(buildDirectory, "index.js"), ...argv], {
     cwd: tmpdir(),
     encoding: "utf8",
@@ -95,6 +101,7 @@ function runBuiltEntry(argv: readonly string[], dataDirectory = join(buildDirect
       MCP_TRANSPORT: "http",
       ORCA_CLI_PATH: writeFakeCli(buildDirectory),
       ORCA_MCP_DATA_DIR: dataDirectory,
+      ...extra,
     },
   });
 }
@@ -165,6 +172,16 @@ describe("the built entry point, run from another directory", () => {
 
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain("MCP_HTTP_BEARER_TOKEN");
+  });
+
+  it("names each missing OAuth setting in a fatal line that reads whole", () => {
+    const run = runBuiltEntry([], undefined, { MCP_OAUTH_ENABLED: "true" });
+
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(
+      "Fatal: Invalid environment configuration: MCP_PUBLIC_URL is required when MCP_OAUTH_ENABLED=true; MCP_OAUTH_OPERATOR_PASSWORD is required when MCP_OAUTH_ENABLED=true\n",
+    );
+    expect(run.stderr).not.toContain(REDACTED);
   });
 });
 

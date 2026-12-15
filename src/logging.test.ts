@@ -1,6 +1,11 @@
 import type { DestinationStream } from "pino";
 import { afterEach, describe, expect, it } from "vitest";
-import { createLogger, type DestinationFactory, redactLogLine } from "./logging.js";
+import {
+  createLogger,
+  type DestinationFactory,
+  formatFatalLine,
+  redactLogLine,
+} from "./logging.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "./redaction.js";
 
 const FAKE_LINK = "orca://pair?code=fake-pairing-code-for-tests";
@@ -87,5 +92,28 @@ describe("redactLogLine", () => {
 
   it("redacts a line that is not JSON as plain text", () => {
     expect(redactLogLine(`not json ${FAKE_LINK}\n`)).toBe(`not json ${REDACTED}\n`);
+  });
+});
+
+describe("formatFatalLine", () => {
+  it("writes an error's message after Fatal:, on one line of its own", () => {
+    const error = new Error("ORCA_MCP_TIER is empty: set it or remove the line");
+
+    const line = formatFatalLine(error);
+
+    expect(line).toBe("Fatal: ORCA_MCP_TIER is empty: set it or remove the line\n");
+  });
+
+  it("writes anything else that was thrown as text", () => {
+    expect(formatFatalLine("the data directory is locked")).toBe(
+      "Fatal: the data directory is locked\n",
+    );
+  });
+
+  it("redacts a pairing link in the message", () => {
+    const line = formatFatalLine(new Error(`could not pair with ${FAKE_LINK}`));
+
+    expect(line).not.toContain("fake-pairing-code-for-tests");
+    expect(line).toContain(REDACTED);
   });
 });

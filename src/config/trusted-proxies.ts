@@ -66,7 +66,7 @@ const PREFIX_LIMITS = {
 
 /** Why an entry is refused; the message never repeats the entry. */
 const ENTRY_MESSAGE =
-  "each entry must be an IPv4 or IPv6 address, or a CIDR range such as 192.0.2.0/24 or 2001:db8::/32, no wider than /8 for IPv4 or /16 for IPv6; write IPv4 addresses in dotted form, never inside IPv6 (an IPv6 range may not hold ::ffff:0:0/96), with no zone index";
+  "must hold only IPv4 or IPv6 addresses, or CIDR ranges such as 192.0.2.0/24 or 2001:db8::/32, no wider than /8 for IPv4 or /16 for IPv6; write IPv4 addresses in dotted form, never inside IPv6 (an IPv6 range may not hold ::ffff:0:0/96), with no zone index";
 
 /**
  * Parses `MCP_HTTP_TRUSTED_PROXIES`.

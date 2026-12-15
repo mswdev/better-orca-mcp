@@ -12,7 +12,7 @@ import { type Env, loadEnv, loadOperatorEnv } from "./config/env.js";
 import { findExposedSecretFiles } from "./config/secrets.js";
 import { EventJournal } from "./events/event-journal.js";
 import { journalSettingsFrom } from "./events/journal-types.js";
-import { createLogger } from "./logging.js";
+import { createLogger, formatFatalLine } from "./logging.js";
 import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
 import { type AuditLog, createAuditLog } from "./policy/audit/audit-log.js";
 import {
@@ -22,7 +22,7 @@ import {
 } from "./policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
 import type { PolicyGate } from "./policy/gate.js";
-import { redactText, registerSecretValues } from "./redaction.js";
+import { registerSecretValues } from "./redaction.js";
 import { type ResourceChangePublisher, startLiveResourceUpdates } from "./resources/registry.js";
 import { buildServer, type CallerServerFactory, type ServerDependencies } from "./server.js";
 import { resolveAllowedHosts } from "./transport/http/host-allow-list.js";
@@ -36,7 +36,7 @@ import {
 } from "./transport/lifecycle.js";
 import type { HttpRoute } from "./transport/routes.js";
 import { createServerEvents, type ServerEvents } from "./transport/server-events.js";
-import { startStdioTransport } from "./transport/stdio.js";
+import { STDIO_IGNORES_OAUTH_WARNING, startStdioTransport } from "./transport/stdio.js";
 import { SERVER_VERSION } from "./version.js";
 
 const VERSION_FLAGS = new Set(["--version", "-v"]);
@@ -256,9 +256,7 @@ function routeTableWith(routes: readonly HttpRoute[]): HttpRouteTable {
 function startStdio(composition: Composition): StartedTransport {
   const { env, logger, events, createServer } = composition;
   if (env.MCP_OAUTH_ENABLED) {
-    logger.warn(
-      "MCP_OAUTH_ENABLED=true is ignored: OAuth protects the HTTP transport, and MCP_TRANSPORT=stdio",
-    );
+    logger.warn(STDIO_IGNORES_OAUTH_WARNING);
   }
   const handle = startStdioTransport({
     serverTier: env.ORCA_MCP_TIER,
@@ -289,7 +287,6 @@ function installProcessGuards(logger: Logger): void {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`Fatal: ${redactText(message)}\n`);
+  process.stderr.write(formatFatalLine(error));
   process.exit(EXIT_FAILURE);
 });

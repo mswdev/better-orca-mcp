@@ -106,27 +106,25 @@ describe("loadEnv defaults", () => {
 
 describe("loadEnv empty values that would widen access", () => {
   it.each([...NEVER_EMPTY_SETTINGS])("refuses %s= instead of using its default", (setting) => {
-    expect(() => load({ [setting]: "" })).toThrow(
-      `${setting}: is empty: set it or remove the line`,
-    );
+    expect(() => load({ [setting]: "" })).toThrow(`${setting} is empty: set it or remove the line`);
   });
 
   it.each([...NEVER_EMPTY_SETTINGS])(
     'refuses %s=" ", a blank value, by its own rule',
     (setting) => {
-      expect(() => load({ [setting]: " " })).toThrow(new RegExp(`${setting}: `));
+      expect(() => load({ [setting]: " " })).toThrow(new RegExp(`${setting} `));
     },
   );
 
   it("refuses an empty tier, which would otherwise mean full", () => {
-    expect(() => load({ ORCA_MCP_TIER: "" })).toThrow(/ORCA_MCP_TIER: is empty/);
+    expect(() => load({ ORCA_MCP_TIER: "" })).toThrow(/ORCA_MCP_TIER is empty/);
   });
 
   it("names every empty setting and every invalid one in one error", () => {
     const variables = { ORCA_MCP_TARGETS: "", ORCA_MCP_DENY: "", ORCA_MCP_EXECUTE: "yes" };
 
     expect(() => load(variables)).toThrow(
-      /ORCA_MCP_TARGETS: is empty.*ORCA_MCP_DENY: is empty.*ORCA_MCP_EXECUTE: /,
+      /ORCA_MCP_TARGETS is empty.*ORCA_MCP_DENY is empty.*ORCA_MCP_EXECUTE must be true or false/,
     );
   });
 
@@ -137,7 +135,7 @@ describe("loadEnv empty values that would widen access", () => {
     ["MCP_OAUTH_CLIENT_METADATA_HOSTS", ",,"],
   ])("refuses %s=%j, a list with no entries", (setting, value) => {
     expect(() => load({ [setting]: value })).toThrow(
-      `${setting}: holds no entries: set it or remove the line`,
+      `${setting} holds no entries: set it or remove the line`,
     );
   });
 
@@ -261,19 +259,21 @@ describe("loadEnv secrets", () => {
 
     expect(() =>
       load({ [variable]: value, [`${variable}_FILE`]: "/run/secrets/x" }, readFile),
-    ).toThrow(new RegExp(`${variable}: set ${variable} or ${variable}_FILE, not both`));
+    ).toThrow(
+      new RegExp(`${variable} and ${variable}_FILE are both set: set one of them, not both`),
+    );
   });
 
   it("refuses a bearer token shorter than 32 characters without echoing it", () => {
     const error = captureError(() => load({ MCP_HTTP_BEARER_TOKEN: "short-token" }));
 
-    expect(error.message).toMatch(/MCP_HTTP_BEARER_TOKEN: must be at least 32 characters/);
+    expect(error.message).toMatch(/MCP_HTTP_BEARER_TOKEN must be at least 32 characters/);
     expect(error.message).not.toContain("short-token");
   });
 
   it("refuses an operator password shorter than 12 characters", () => {
     expect(() => load({ MCP_OAUTH_OPERATOR_PASSWORD: "short" })).toThrow(
-      /MCP_OAUTH_OPERATOR_PASSWORD: must be at least 12 characters/,
+      /MCP_OAUTH_OPERATOR_PASSWORD must be at least 12 characters/,
     );
   });
 
@@ -282,13 +282,15 @@ describe("loadEnv secrets", () => {
       load({ MCP_HTTP_BEARER_TOKEN_FILE: "/run/secrets/missing" }, fakeFiles({})),
     );
 
-    expect(error.message).toBe("MCP_HTTP_BEARER_TOKEN_FILE: the secret file could not be read");
+    expect(error.message).toBe(
+      "MCP_HTTP_BEARER_TOKEN_FILE names a secret file that could not be read",
+    );
   });
 });
 
 describe("loadEnv HTTP authentication", () => {
   it("refuses http without any authentication", () => {
-    expect(() => load({ MCP_TRANSPORT: "http" })).toThrow(/MCP_TRANSPORT: http requires/);
+    expect(() => load({ MCP_TRANSPORT: "http" })).toThrow(/MCP_TRANSPORT is http, which requires/);
   });
 
   it("accepts http with a bearer token", () => {
@@ -320,9 +322,9 @@ describe("loadEnv OAuth", () => {
   it("requires the public URL, the operator password and a data directory", () => {
     const error = captureError(() => load({ MCP_OAUTH_ENABLED: "true" }));
 
-    expect(error.message).toMatch(/MCP_PUBLIC_URL: required when MCP_OAUTH_ENABLED=true/);
-    expect(error.message).toMatch(/MCP_OAUTH_OPERATOR_PASSWORD: required/);
-    expect(error.message).toMatch(/ORCA_MCP_DATA_DIR: required/);
+    expect(error.message).toMatch(/MCP_PUBLIC_URL is required when MCP_OAUTH_ENABLED=true/);
+    expect(error.message).toMatch(/MCP_OAUTH_OPERATOR_PASSWORD is required/);
+    expect(error.message).toMatch(/ORCA_MCP_DATA_DIR is required/);
   });
 
   it.each([
@@ -343,7 +345,7 @@ describe("loadEnv OAuth", () => {
       }),
     );
 
-    expect(error.message).toMatch(/MCP_PUBLIC_URL: .* when OAuth is on/);
+    expect(error.message).toMatch(/MCP_PUBLIC_URL must .* when OAuth is on/);
     expect(error.message).toMatch(message);
     expect(error.message).not.toContain("secret-value");
   });
@@ -394,7 +396,7 @@ describe("loadEnv OAuth", () => {
   ])("refuses the client metadata host %s without repeating it", (entry) => {
     const error = captureError(() => load({ MCP_OAUTH_CLIENT_METADATA_HOSTS: entry }));
 
-    expect(error.message).toMatch(/MCP_OAUTH_CLIENT_METADATA_HOSTS: each entry must be a DNS/);
+    expect(error.message).toMatch(/MCP_OAUTH_CLIENT_METADATA_HOSTS must hold only DNS host names/);
     expect(error.message).not.toContain(entry);
   });
 
@@ -432,7 +434,7 @@ describe("loadOperatorEnv", () => {
 
     const env = loadOperatorEnv(variables);
 
-    expect(() => load(variables)).toThrow(/MCP_TRANSPORT: http requires/);
+    expect(() => load(variables)).toThrow(/MCP_TRANSPORT is http, which requires/);
     expect(env).toEqual({
       MCP_TRANSPORT: "http",
       ORCA_CLI_PATH: "/path/to/orca-ide",
@@ -459,7 +461,7 @@ describe("loadOperatorEnv", () => {
 
   it("refuses an empty value of a setting it reads that would widen what it reaches", () => {
     expect(() => loadOperatorEnv({ ORCA_USER_DATA_PATH: "" })).toThrow(
-      "ORCA_USER_DATA_PATH: is empty: set it or remove the line",
+      "ORCA_USER_DATA_PATH is empty: set it or remove the line",
     );
   });
 
@@ -491,7 +493,9 @@ describe("loadOperatorEnv", () => {
   it("refuses an invalid value it reads, naming every one", () => {
     const variables = { ORCA_CLI_PATH: "relative/orca", ORCA_MCP_CLI_CONCURRENCY: "0" };
 
-    expect(() => loadOperatorEnv(variables)).toThrow(/ORCA_CLI_PATH: .*ORCA_MCP_CLI_CONCURRENCY: /);
+    expect(() => loadOperatorEnv(variables)).toThrow(
+      /ORCA_CLI_PATH must be an absolute path; ORCA_MCP_CLI_CONCURRENCY must be at least 1/,
+    );
   });
 
   it("reads process.env when no variables are given", () => {

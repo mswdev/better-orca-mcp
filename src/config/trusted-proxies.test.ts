@@ -42,7 +42,7 @@ describe("parseTrustedProxies", () => {
 
     const messages = result.error?.issues.map((issue) => issue.message) ?? [];
     expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain("each entry must be an IPv4 or IPv6 address");
+    expect(messages[0]).toContain("must hold only IPv4 or IPv6 addresses");
     expect(messages[0]).not.toContain("proxy.example.com");
   });
 });

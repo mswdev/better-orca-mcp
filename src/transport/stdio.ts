@@ -13,6 +13,10 @@ import type { CallerServerFactory } from "../server.js";
 import type { TransportHandle } from "./lifecycle.js";
 import { StdioChangeForwarder } from "./stdio-change-forwarder.js";
 
+/** The startup warning when OAuth is turned on but the server serves stdio, where it does nothing. */
+export const STDIO_IGNORES_OAUTH_WARNING =
+  "MCP_OAUTH_ENABLED=true is ignored: OAuth protects the HTTP transport, and MCP_TRANSPORT=stdio";
+
 /** What the stdio transport needs. */
 export interface StdioTransportOptions {
   /** The configured server tier, which the single stdio client inherits. */

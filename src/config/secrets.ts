@@ -41,7 +41,7 @@ export function resolveSecret(
     "",
   );
   if (content.length === 0) {
-    throw new Error(`${source.name}_FILE: the secret file is empty`);
+    throw new Error(`${source.name}_FILE names a secret file that is empty`);
   }
   return content;
 }
@@ -51,7 +51,7 @@ function readSecretFile(name: string, path: string, readFile: SecretFileReader):
   try {
     return readFile(path);
   } catch {
-    throw new Error(`${name}_FILE: the secret file could not be read`);
+    throw new Error(`${name}_FILE names a secret file that could not be read`);
   }
 }
 
@@ -106,7 +106,7 @@ export function findExposedSecretFiles(
     }
     const shown = (mode & PERMISSION_BITS).toString(OCTAL).padStart(MODE_DIGITS, "0");
     return [
-      `${setting}: the secret file is open to other users (mode ${shown}); make it readable by its owner only, for example with chmod 600`,
+      `${setting} names a secret file open to other users (mode ${shown}); make it readable by its owner only, for example with chmod 600`,
     ];
   });
 }

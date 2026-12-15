@@ -40,14 +40,14 @@ describe("resolveSecret", () => {
     const path = writeSecretFile("\n");
 
     expect(() => resolveSecret({ name: "TOKEN", value: undefined, file: path })).toThrow(
-      "TOKEN_FILE: the secret file is empty",
+      "TOKEN_FILE names a secret file that is empty",
     );
   });
 
   it("names only the variable when the file is missing", () => {
     expect(() =>
       resolveSecret({ name: "TOKEN", value: undefined, file: "/nonexistent/secret" }),
-    ).toThrow(/^TOKEN_FILE: the secret file could not be read$/);
+    ).toThrow(/^TOKEN_FILE names a secret file that could not be read$/);
   });
 });
 
@@ -79,7 +79,7 @@ describe("findExposedSecretFiles", () => {
       const warnings = findExposedSecretFiles({ MCP_HTTP_BEARER_TOKEN_FILE: path }, unix);
 
       expect(warnings).toEqual([
-        `MCP_HTTP_BEARER_TOKEN_FILE: the secret file is open to other users (mode 0${mode.toString(8)}); make it readable by its owner only, for example with chmod 600`,
+        `MCP_HTTP_BEARER_TOKEN_FILE names a secret file open to other users (mode 0${mode.toString(8)}); make it readable by its owner only, for example with chmod 600`,
       ]);
       expect(warnings.join("")).not.toContain(path);
       expect(warnings.join("")).not.toContain("fake-secret-for-tests");
@@ -109,7 +109,7 @@ describe("findExposedSecretFiles", () => {
 
     const warnings = findExposedSecretFiles(variables, unix);
 
-    expect(warnings.map((warning) => warning.split(":")[0])).toEqual([
+    expect(warnings.map((warning) => warning.split(" ")[0])).toEqual([
       "MCP_HTTP_BEARER_TOKEN_FILE",
       "MCP_OAUTH_OPERATOR_PASSWORD_FILE",
     ]);
