@@ -101,8 +101,11 @@ const TEXT_INPUTS: readonly BoundsInput[] = [
   textInput("one base64 run of 32 Mi characters that fails the whole-run test", () =>
     repeatedTo(STRETCHY_UNIT, LONGEST_RUN_LENGTH),
   ),
-  textInput("32 Mi characters of the longest judged runs, each failing the whole-run test", () =>
-    repeatedTo(`${repeatedTo(STRETCHY_UNIT, MAX_PIECE_LENGTH)} `, LONGEST_RUN_LENGTH),
+  ...RUN_LENGTHS.map((length) =>
+    textInput(
+      `${length / MEBI} Mi characters of the longest judged runs, each failing the whole-run test`,
+      () => repeatedTo(`${repeatedTo(STRETCHY_UNIT, MAX_PIECE_LENGTH)} `, length),
+    ),
   ),
   textInput("20 Mi characters of words of 12 to 40 characters", wordsOfJudgedLengths),
 ];

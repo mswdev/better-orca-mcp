@@ -112,9 +112,17 @@ export const OFFER_FIELD_NAMES: readonly string[] = [
  */
 const OFFER_KEY_NAMES = OFFER_FIELD_NAMES.filter((name) => /[A-Z]/.test(name));
 
+/**
+ * Any of the {@link OFFER_KEY_NAMES}, as one pattern: one pass over the decoded bytes instead of
+ * one per name. The names are letters and digits only, so none needs escaping, and none holds a
+ * character outside the offer's, so a name found inside a stretch lies wholly inside it.
+ */
+const OFFER_KEY_NAME_PATTERN = new RegExp(OFFER_KEY_NAMES.join("|"), "g");
+
 /** For each byte value, whether it is one of {@link OFFER_CHARACTERS}. */
-const IS_OFFER_BYTE: readonly boolean[] = Array.from({ length: BYTE_VALUES }, (_unused, byte) =>
-  OFFER_CHARACTERS.includes(String.fromCharCode(byte)),
+const IS_OFFER_BYTE: Readonly<Uint8Array> = Uint8Array.from(
+  { length: BYTE_VALUES },
+  (_unused, byte) => (OFFER_CHARACTERS.includes(String.fromCharCode(byte)) ? 1 : 0),
 );
 
 /**
@@ -135,6 +143,25 @@ const ALIGNMENTS: readonly Alignment[] = [
 ];
 
 /**
+ * Whether every character of a text is one a pairing offer's JSON holds at the pin (see the module
+ * documentation). The integration harness checks each field of the real offer with it.
+ *
+ * @param text - Any text.
+ * @returns True when the text is empty or holds only offer characters.
+ * @example isOfferText('{"v":2,"scope":"runtime"}') // true
+ * @example isOfferText("wss://orca.example.com/rt?via=edge") // false: `?` is outside the set
+ */
+export function isOfferText(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    // A code unit of 256 or more has no entry, and reads as outside the set.
+    if (IS_OFFER_BYTE[text.charCodeAt(index)] !== 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Whether a run of base64 or base64url characters is a piece of a pairing code: at one of the
  * four alignments, every whole byte it decodes to is one of the offer's characters. Linear in the
  * run's length.
@@ -153,6 +180,11 @@ export function isEncodedOfferPiece(run: string): boolean {
  * {@link MIN_STRETCH_BYTES} offer characters that is nearly the whole run or holds one of the
  * offer's compound field names (see the module documentation). Linear in the run's length, and it
  * decodes the run once per alignment, as {@link isEncodedOfferPiece} does.
+ *
+ * Cost: a run that fails the whole-run test is read to its end, every decoded byte at all four
+ * alignments, about 13 ns a character on Node 26 (16 Mi characters of the longest judged runs
+ * take about 0.2 s at the content level). {@link isEncodedOfferPiece} alone was cheaper because
+ * each alignment stops at the first byte outside the set, and most runs have one within a few bytes.
  *
  * @param run - Base64 or base64url characters only.
  * @returns True when the run must be removed.
@@ -180,19 +212,20 @@ function judgesAsPiece(run: string, findsStretch: boolean): boolean {
  * Whether the bytes a run decodes to at one alignment are all offer characters, or hold a stretch
  * of at least {@link MIN_STRETCH_BYTES} of them that marks a piece ({@link marksPiece}).
  */
-function holdsPieceStretch(run: string, bytes: Uint8Array, alignment: Alignment): boolean {
+function holdsPieceStretch(run: string, bytes: Buffer, alignment: Alignment): boolean {
+  const names = new KeyNameFinder(bytes);
   let first = alignment.spoiledBytes;
   for (let index = first; index < bytes.length; index += 1) {
     if (IS_OFFER_BYTE[bytes[index]]) {
       continue;
     }
-    if (marksPiece(run, bytes, { first, end: index, alignment })) {
+    if (marksPiece(run, names, { first, end: index, alignment })) {
       return true;
     }
     first = index + 1;
   }
   const isWhole = first === alignment.spoiledBytes;
-  return isWhole || marksPiece(run, bytes, { first, end: bytes.length, alignment });
+  return isWhole || marksPiece(run, names, { first, end: bytes.length, alignment });
 }
 
 /** A stretch of decoded bytes, `[first, end)`, at one alignment. */
@@ -207,7 +240,7 @@ interface Stretch {
  * {@link MIN_STRETCH_BYTES} long, and fewer than {@link MIN_PIECE_LENGTH} of the run's characters
  * lie outside it, or it holds one of the {@link OFFER_KEY_NAMES}.
  */
-function marksPiece(run: string, bytes: Uint8Array, stretch: Stretch): boolean {
+function marksPiece(run: string, names: KeyNameFinder, stretch: Stretch): boolean {
   if (stretch.end - stretch.first < MIN_STRETCH_BYTES) {
     return false;
   }
@@ -215,8 +248,48 @@ function marksPiece(run: string, bytes: Uint8Array, stretch: Stretch): boolean {
   if (run.length - (range.end - range.start) < MIN_PIECE_LENGTH) {
     return true;
   }
-  const text = Buffer.from(bytes.subarray(stretch.first, stretch.end)).toString("latin1");
-  return OFFER_KEY_NAMES.some((name) => text.includes(name));
+  return names.isNameWithin(stretch.first, stretch.end);
+}
+
+/** Where one field name was found in the decoded bytes: `[start, end)`. */
+interface FoundName {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Finds the offer's compound field names in the bytes one alignment decodes to. The stretches of
+ * one alignment are asked about from left to right, so the bytes are read as text once, only when
+ * a stretch first needs it, and searched once: a name found past one stretch answers for every
+ * stretch before it.
+ */
+class KeyNameFinder {
+  private text: string | undefined;
+  /** The first name at or after {@link searchedFrom}; `null` when there is none. */
+  private found: FoundName | null = null;
+  private searchedFrom = Number.POSITIVE_INFINITY;
+
+  constructor(private readonly bytes: Buffer) {}
+
+  /** Whether a name lies wholly inside the bytes `[first, end)`. */
+  isNameWithin(first: number, end: number): boolean {
+    const found = this.firstNameFrom(first);
+    return found !== null && found.end <= end;
+  }
+
+  /** The first name that starts at or after `from`. */
+  private firstNameFrom(from: number): FoundName | null {
+    const isKnown = from >= this.searchedFrom && (this.found === null || this.found.start >= from);
+    if (isKnown) {
+      return this.found;
+    }
+    this.text ??= this.bytes.toString("latin1");
+    OFFER_KEY_NAME_PATTERN.lastIndex = from;
+    const match = OFFER_KEY_NAME_PATTERN.exec(this.text);
+    this.found = match === null ? null : { start: match.index, end: match.index + match[0].length };
+    this.searchedFrom = from;
+    return this.found;
+  }
 }
 
 /** The fewest whole bytes a run of {@link MIN_PIECE_LENGTH} characters decodes to, at any alignment. */

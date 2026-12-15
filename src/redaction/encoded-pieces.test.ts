@@ -5,9 +5,14 @@ import {
   fakePairingCode,
 } from "../test-support/redaction/fake-offers.js";
 import {
+  generatedRuns,
+  holdsPieceByDefinition,
+} from "../test-support/redaction/reference-judge.js";
+import {
   findPieceCharacters,
   holdsEncodedOfferPiece,
   isEncodedOfferPiece,
+  isOfferText,
   MAX_PIECE_LENGTH,
   MIN_PIECE_LENGTH,
 } from "./encoded-pieces.js";
@@ -22,6 +27,12 @@ const NOT_PIECES: readonly (readonly [string, string])[] = [
   ["an ed25519 key's body", "AAAAC3NzaC1lZDI1NTE5AAAAIGZha2Uta2V5LWZvci10ZXN0cy1vbmx5LTAx"],
   ["a camel-case name", "registerSecretValues"],
 ];
+
+/** How many generated runs the comparison with the rule's definition reads, and its seed. */
+const COMPARED_RUNS = 4000;
+const COMPARISON_SEED = 7;
+/** The least share of the runs each outcome takes: whole pieces, stretches only, and kept. */
+const EACH_OUTCOME_SHARE = 0.05;
 
 /** The length of the pieces the glue table cuts: a piece a snippet or a wrapped row might show. */
 const GLUED_PIECE_LENGTH = 40;
@@ -144,6 +155,40 @@ describe("holdsEncodedOfferPiece", () => {
 
   it("leaves a run longer than any code could be", () => {
     expect(holdsEncodedOfferPiece(`${"QUFB".repeat(MAX_PIECE_LENGTH / 4)}x`)).toBe(false);
+  });
+
+  it("does not take a field name in a short stretch for one in a longer stretch after it", () => {
+    const text = `${"a".repeat(30)}~deviceToken~${"b".repeat(30)}~${"c".repeat(30)}`;
+    const run = Buffer.from(text, "latin1").toString("base64url");
+
+    expect(holdsEncodedOfferPiece(run)).toBe(false);
+    expect(holdsEncodedOfferPiece(Buffer.from(`${text}deviceToken`).toString("base64url"))).toBe(
+      true,
+    );
+  });
+
+  it("answers as the rule's definition does, on runs of field names and characters on both sides of the set", () => {
+    const runs = generatedRuns(COMPARED_RUNS, COMPARISON_SEED);
+
+    const answers = runs.map((run) => holdsEncodedOfferPiece(run));
+
+    expect(answers).toEqual(runs.map((run) => holdsPieceByDefinition(run)));
+    const whole = runs.filter((run) => isEncodedOfferPiece(run)).length;
+    const removed = answers.filter(Boolean).length;
+    const counts = [whole, removed - whole, runs.length - removed];
+    expect(Math.min(...counts)).toBeGreaterThan(runs.length * EACH_OUTCOME_SHARE);
+  });
+});
+
+describe("isOfferText", () => {
+  it.each([
+    ["an offer's JSON", '{"v":2,"scope":"runtime"}', true],
+    ["empty text", "", true],
+    ["an endpoint with a query", "wss://orca.example.com/rt?via=edge", false],
+    ["a Latin-1 letter", "caf\u00e9", false],
+    ["a character past Latin-1", "\u20ac", false],
+  ])("judges %s", (_name, text, expected) => {
+    expect(isOfferText(text)).toBe(expected);
   });
 });
 
