@@ -1,11 +1,11 @@
 import type { OperationClass } from "./operation.js";
 
-/** One flag of an argument rule, with why it is or is not plain, from Orca's source. */
 /**
  * A kind of value a plain flag may be limited to. `terminal-handle` is one `term_` handle, which
- * Orca resolves only to that terminal's own mailbox.
+ * Orca resolves only to that terminal's own mailbox. `conversation-scope` is exactly
+ * `conversation`, the session-search scope that matches only what people and agents wrote.
  */
-export type PlainValueKind = "terminal-handle";
+export type PlainValueKind = "terminal-handle" | "conversation-scope";
 
 /** One flag of an argument rule, with the reason for its place there. */
 export interface RuleFlag {
@@ -48,10 +48,10 @@ export interface ParameterRule {
 /**
  * Which calls of an operation keep its class. A call keeps the row's class only when its arguments
  * are known and every flag it passes, and every flag its positionals fill, is plain (with a value of
- * the flag's {@link RuleFlag.plainValue} kind, where it names one); every other
- * call has the class {@link ArgumentRule.otherwise}, which is stricter. A runtime method's rule
- * names no flags: it decides by {@link ArgumentRule.parameters} instead. Nothing a caller sends can
- * lower a class.
+ * the flag's {@link RuleFlag.plainValue} kind, where it names one), and, when the rule names
+ * {@link ArgumentRule.requiresOneOf}, it passes one of those flags; every other call has the class
+ * {@link ArgumentRule.otherwise}, which is stricter. A runtime method's rule names no flags: it
+ * decides by {@link ArgumentRule.parameters} instead. Nothing a caller sends can lower a class.
  */
 export interface ArgumentRule {
   /** Flags that can do no more than the row's class allows. */
@@ -60,6 +60,13 @@ export interface ArgumentRule {
   readonly otherFlags: readonly RuleFlag[];
   /** The class of any call that is not plain. */
   readonly otherwise: OperationClass;
+  /**
+   * For an operation whose default does more than its class allows: plain flags of which a call
+   * must pass at least one, itself or through a positional that fills it, to keep the row's class.
+   * A call that passes none has the class `otherwise`, so leaving a flag out never keeps the
+   * class. Without this field, no flag is required.
+   */
+  readonly requiresOneOf?: readonly string[];
   /**
    * For a runtime method only: the parameter paths that keep the row's class. A runtime method's
    * row with a rule but no parameters gives every call the class `otherwise`.

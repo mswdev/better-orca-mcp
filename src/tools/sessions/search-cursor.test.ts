@@ -6,10 +6,10 @@ import { SEARCH_CURSOR_PREFIX, unwrapSearchCursor, wrapSearchCursor } from "./se
 
 /** A cursor in Orca's shape: `ss2.` and base64url JSON with no credential in it. */
 const ORCA_CURSOR = `ss2.${Buffer.from(JSON.stringify({ v: 2, generation: 42, offset: 2 })).toString("base64url")}`;
-const BINDING = { target: "alpha", query: "probe words" };
+const BINDING = { target: "alpha", query: "probe words", scope: "conversation" } as const;
 
 describe("wrapSearchCursor and unwrapSearchCursor", () => {
-  it("gives Orca's cursor back unchanged for the same target and query", () => {
+  it("gives Orca's cursor back unchanged for the same target, query and scope", () => {
     const cursor = wrapSearchCursor(ORCA_CURSOR, BINDING);
 
     expect(cursor).toMatch(new RegExp(`^${SEARCH_CURSOR_PREFIX}\\.[0-9a-f]{16}\\.ss2\\.`));
@@ -27,12 +27,13 @@ describe("wrapSearchCursor and unwrapSearchCursor", () => {
   });
 
   it.each([
-    ["another target", { target: "beta", query: "probe words" }],
-    ["another query", { target: "alpha", query: "other words" }],
+    ["another target", { ...BINDING, target: "beta" }],
+    ["another query", { ...BINDING, query: "other words" }],
+    ["another scope", { ...BINDING, scope: "all" as const }],
   ])("refuses the cursor for %s", (_label, binding) => {
     const cursor = String(wrapSearchCursor(ORCA_CURSOR, BINDING));
 
-    expect(() => unwrapSearchCursor(cursor, binding)).toThrow(/another target or query/);
+    expect(() => unwrapSearchCursor(cursor, binding)).toThrow(/another target, query or scope/);
   });
 
   it.each([

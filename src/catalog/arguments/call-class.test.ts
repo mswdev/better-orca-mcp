@@ -36,6 +36,14 @@ const HANDLE_TEXT_ONLY: ArgumentRule = {
   plainFlags: [{ name: "text", reason: "A handle.", plainValue: "terminal-handle" }],
 };
 
+/** A rule like {@link TEXT_ONLY} that keeps `message` only for a call that passes `--text`. */
+const TEXT_REQUIRED: ArgumentRule = {
+  plainFlags: [...TEXT_ONLY.plainFlags, { name: "tag", reason: "A label." }],
+  otherFlags: [],
+  otherwise: "write",
+  requiresOneOf: ["text"],
+};
+
 /** A lookup over one row that classes an operation `message` under a rule. */
 function lookupWithTextRule(operation: string, argumentRule = TEXT_ONLY): ClassificationLookup {
   return createClassificationLookup([
@@ -197,6 +205,40 @@ describe("classifyCall with other sources", () => {
 
   it("matches a terminal handle exactly as the policy layer does", () => {
     expect(PLAIN_VALUE_PATTERNS["terminal-handle"]).toEqual(TERMINAL_HANDLE_PATTERN);
+  });
+
+  it("takes only the exact word conversation as a conversation scope", () => {
+    const pattern = PLAIN_VALUE_PATTERNS["conversation-scope"];
+
+    const matches = ["conversation", "all", "Conversation", " conversation", "conversations", ""];
+
+    expect(matches.map((value) => pattern.test(value))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("keeps the class only for a call that passes a flag the rule requires", () => {
+    const note: OperationAddress = { surface: "cli", name: "note" };
+    const sources = { lookup: lookupWithTextRule("cli:note", TEXT_REQUIRED) };
+
+    const required = classifyCall(note, call({ text: "x", tag: "y" }), sources);
+    const without = classifyCall(note, call({ tag: "y" }), sources);
+    const none = classifyCall(note, call({}), sources);
+
+    expect([required, without, none]).toEqual(["message", "write", "write"]);
+  });
+
+  it("counts a required flag a positional fills", () => {
+    const catalog = createCliCatalog(documentWithEarlierVariadicParent());
+    const note: OperationAddress = { surface: "cli", name: "note" };
+    const sources = { lookup: lookupWithTextRule("cli:note", TEXT_REQUIRED), catalog };
+
+    expect(classifyCall(note, call({}, ["x"]), sources)).toBe("message");
   });
 
   it("gives positionals Orca would hand to another command the stricter class", () => {

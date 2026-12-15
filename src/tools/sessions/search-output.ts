@@ -55,7 +55,7 @@ export const SearchOutputSchema = z.object({
   nextCursor: z
     .string()
     .optional()
-    .describe("The next page: pass it as `cursor` with the same target and query."),
+    .describe("The next page: pass it as `cursor` with the same target, query and scope."),
 });
 
 /** The tool's output. */
@@ -65,7 +65,7 @@ export type SearchOutput = z.infer<typeof SearchOutputSchema>;
  * The tool's output for Orca's answer.
  *
  * @param answer - Orca's search answer.
- * @param binding - The target and query, to bind the next cursor to.
+ * @param binding - The target, query and scope, to bind the next cursor to.
  * @returns The output.
  * @throws ToolError `invalid_arguments` for a cursor the index no longer knows, and
  *   `unexpected_answer` for an answer kind this server does not know.

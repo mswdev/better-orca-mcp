@@ -195,7 +195,7 @@ describe("orca_session_search", () => {
     });
   });
 
-  it("asks Orca with the query as one flag value, and the limit", async () => {
+  it("asks Orca with the query as one flag value, the scope conversation, and the limit", async () => {
     const gate = searchGate();
 
     await callSearch(gate, { query: "--environment=other words", limit: 2 });
@@ -203,7 +203,9 @@ describe("orca_session_search", () => {
     expect(gate.calls.map((call) => [call.target.name, call.operation.name])).toEqual([
       ["alpha", "search"],
     ]);
-    expect(flagsOf(gate.calls)).toEqual([{ query: "--environment=other words", limit: "2" }]);
+    expect(flagsOf(gate.calls)).toEqual([
+      { query: "--environment=other words", scope: "conversation", limit: "2" },
+    ]);
   });
 
   it("passes Orca's cursor back unchanged, on the target that gave it", async () => {
@@ -214,7 +216,12 @@ describe("orca_session_search", () => {
 
     const second = outputOf(await callSearch(gate, { limit: 2, cursor: first.nextCursor }));
 
-    expect(flagsOf(gate.calls)[1]).toEqual({ query: "probe", limit: "2", cursor: ORCA_CURSOR });
+    expect(flagsOf(gate.calls)[1]).toEqual({
+      query: "probe",
+      scope: "conversation",
+      limit: "2",
+      cursor: ORCA_CURSOR,
+    });
     expect(second.hits).toHaveLength(1);
     expect(second.nextCursor).toBeUndefined();
   });
