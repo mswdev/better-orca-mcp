@@ -543,10 +543,10 @@ describe("redactContentText on base64 JSON", () => {
     expect(redactContentText(`code ${cutShort}`)).toBe(`code ${REDACTED}`);
   });
 
-  it("keeps a pairing code cut short before any credential key, which holds no credential", () => {
+  it("removes a pairing code cut short before any credential key, as a piece of a code", () => {
     const cutShort = CODE.slice(0, 40);
 
-    expect(redactContentText(cutShort)).toBe(cutShort);
+    expect(redactContentText(cutShort)).toBe(REDACTED);
   });
 
   it("removes a JWT", () => {

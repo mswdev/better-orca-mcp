@@ -1,0 +1,133 @@
+import { REDACTED } from "./marker.js";
+
+/**
+ * Carries a removal across a row break. A screen read returns one string per rendered row, and a
+ * secret that wraps leaves part of itself in each row: per row, the part with the `orca://` prefix
+ * is removed and a long enough piece after it is too (`encoded-pieces.ts`), but the last piece of a
+ * wrapped link can be a few characters, and a registered secret cut in two matches in neither row.
+ *
+ * Where a row break makes the end of a secret uncertain, these rules remove too much rather than
+ * too little: a row that ends inside a removed secret takes the first word of the next row with
+ * it, whatever that word is, and a row that starts inside a removed piece takes the last word of
+ * the row before. A row that starts with an `orca://` link (raw or percent-encoded) does not reach
+ * back: the start of a link is certain. Each rule looks at one break at a time and only at what
+ * the row's own redaction removed, so a removal made here never spreads further, and the work is
+ * linear in the size of the rows.
+ */
+
+/**
+ * A character that ends a link or a token: whitespace, a quote, `<`, `>`, a backtick or a
+ * backslash, where the redactor's `orca://` pattern ends a link. Every other character can continue
+ * a secret into the next row.
+ */
+const SECRET_END = /[\s"'<>`\\]/;
+
+/** The run of secret characters a row starts with, after any whitespace. Anchored: linear-time. */
+const LEADING_RUN = /^(\s*)([^\s"'<>`\\]+)/;
+
+/** A row that starts, after any whitespace, with an `orca://` link, raw or percent-encoded. */
+const LINK_START = /^\s*orca(?::\/\/|%3A%2F%2F)/i;
+
+/**
+ * Removes every registered secret that a row break cuts in two: both parts are replaced, each in
+ * its own row. A secret that sits whole in one row is left for that row's own redaction.
+ *
+ * @param rows - Rows of text, in order.
+ * @param secrets - The registered secrets.
+ * @returns A copy of the rows with each cut secret's parts replaced by {@link REDACTED}.
+ */
+export function removeSecretsAcrossRowBreaks(
+  rows: readonly string[],
+  secrets: readonly string[],
+): string[] {
+  const result = [...rows];
+  for (let index = 0; index + 1 < result.length; index += 1) {
+    for (const secret of secrets) {
+      removeSecretAcrossBreak(result, index, secret);
+    }
+  }
+  return result;
+}
+
+/**
+ * Replaces both parts of one secret when the break after `rows[index]` cuts it in two. Only the
+ * last `secret.length - 1` characters before the break and as many after it are searched: neither
+ * side can hold the whole secret, so any match crosses the break.
+ */
+function removeSecretAcrossBreak(rows: string[], index: number, secret: string): void {
+  const reach = secret.length - 1;
+  const before = rows[index];
+  const after = rows[index + 1];
+  const tail = before.slice(Math.max(0, before.length - reach));
+  const found = (tail + after.slice(0, reach)).indexOf(secret);
+  if (found < 0) {
+    return;
+  }
+  rows[index] = `${before.slice(0, before.length - tail.length + found)}${REDACTED}`;
+  rows[index + 1] = `${REDACTED}${after.slice(found + secret.length - tail.length)}`;
+}
+
+/**
+ * Carries each row's removals across its row breaks: when a row's redaction removed text up to
+ * its end, the run of secret characters the next row starts with is removed too, and when a row's
+ * redaction removed text from its start (not an `orca://` link), the run the row before ends with
+ * is removed. Whitespace at the break is kept.
+ *
+ * @param inputs - The rows before their own redaction.
+ * @param outputs - The same rows after it, one for one.
+ * @returns A copy of `outputs` with the removals carried across row breaks.
+ */
+export function extendRemovalsAcrossRowBreaks(
+  inputs: readonly string[],
+  outputs: readonly string[],
+): string[] {
+  const extended = [...outputs];
+  for (let index = 0; index + 1 < inputs.length; index += 1) {
+    if (endsInsideRemoval(inputs[index], outputs[index])) {
+      extended[index + 1] = removeLeadingRun(extended[index + 1]);
+    }
+    if (startsInsidePiece(inputs[index + 1], outputs[index + 1])) {
+      extended[index] = removeTrailingRun(extended[index]);
+    }
+  }
+  return extended;
+}
+
+/** Whether a row's own redaction removed text up to its end (trailing whitespace aside). */
+function endsInsideRemoval(input: string, output: string): boolean {
+  return output.trimEnd().endsWith(REDACTED) && !input.trimEnd().endsWith(REDACTED);
+}
+
+/**
+ * Whether a row's own redaction removed text from its start (leading whitespace aside), and that
+ * text was not an `orca://` link, whose start is certain.
+ */
+function startsInsidePiece(input: string, output: string): boolean {
+  return (
+    output.trimStart().startsWith(REDACTED) &&
+    !input.trimStart().startsWith(REDACTED) &&
+    !LINK_START.test(input)
+  );
+}
+
+/** Replaces the run a row starts with, unless that run already starts with the marker. */
+function removeLeadingRun(row: string): string {
+  const match = LEADING_RUN.exec(row);
+  if (match === null || match[2].startsWith(REDACTED)) {
+    return row;
+  }
+  return `${match[1]}${REDACTED}${row.slice(match[0].length)}`;
+}
+
+/** Replaces the run a row ends with, unless that run already ends with the marker. */
+function removeTrailingRun(row: string): string {
+  const end = row.trimEnd().length;
+  let start = end;
+  while (start > 0 && !SECRET_END.test(row.charAt(start - 1))) {
+    start -= 1;
+  }
+  if (start === end || row.slice(start, end).endsWith(REDACTED)) {
+    return row;
+  }
+  return `${row.slice(0, start)}${REDACTED}${row.slice(end)}`;
+}
