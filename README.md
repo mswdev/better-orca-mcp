@@ -5,7 +5,7 @@ better-orca-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) s
 > [!WARNING]
 > **Choose a tier before you connect a client.** `ORCA_MCP_TIER` defaults to `full`, the highest tier, which lets a client do anything this server can do on every target. With this version's tools, a client at `full` or `full-confirm` can start coding agents that run without asking permission, type into their terminals, answer their permission prompts and run any Orca CLI command its tier allows, shell commands in terminals included. At `message` it can send messages to agents, which can then act on them. At `observe` it can only read, but reading shows agent conversations, terminal screens and past sessions. Set `ORCA_MCP_TIER=observe` unless you need more: the tier you set is also the ceiling for every tool added later. See [Tiers](#tiers).
 
-It offers fifteen [tools](#tools), three [resources](#resources) and four [prompts](#prompts).
+It offers sixteen [tools](#tools) (fifteen with `ORCA_MCP_EXECUTE=false`), six [resources](#resources) (two of them listed only while a paired target exists) and four [prompts](#prompts).
 
 ## Requirements
 
@@ -50,7 +50,9 @@ When the client leaves (it closes the server's standard input), the server stops
 The image runs Streamable HTTP on port 3000, keeps its data in `/data` and carries its own Orca CLI. It runs as an unprivileged user (uid 10001), so keep `/data` on a named volume, which Docker creates with that owner. Over HTTP there is no `local` target: the server reaches Orca only through runtimes you pair with it.
 
 ```bash
-docker build -t better-orca-mcp .
+# The build arguments (this package's version and the pinned Orca release) come from package.json and orca-pin.json.
+npm ci
+docker build $(npx --no-install tsx docker/build-args.ts | sed 's/^/--build-arg /') -t better-orca-mcp .
 docker volume create better-orca-mcp-data
 
 # A bearer token for your clients, stored on the volume, readable by the server alone.
@@ -114,7 +116,7 @@ Hosted MCP clients such as Claude (claude.ai, Claude Desktop, Claude Code) and C
 
 ### Set it up
 
-OAuth works over HTTP only (on stdio it is ignored, with a warning). Run the server behind a TLS proxy that answers on a public https name:
+OAuth works over HTTP only (on stdio it is ignored, with a warning, but the settings it requires below must still be present, or the server does not start). Run the server behind a TLS proxy that answers on a public https name:
 
 ```bash
 # Write the operator password onto the data volume, as the server's user, readable by it only.
