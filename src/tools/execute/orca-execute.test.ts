@@ -128,6 +128,27 @@ describe("orca_execute and the words of a failed call", () => {
     TEST_TIMEOUT_MS,
   );
 
+  it(
+    "gives a script the gate's own sentence for a positional that names another operation, as calls and the audit log do",
+    async () => {
+      const world = await connect();
+      const script = `
+        try { await orca.run("alpha", "cli:bot tools", { positionals: ["add"] }); }
+        catch (error) { return { code: error.code, message: error.message }; }`;
+
+      const { output } = await executeScript(world, script);
+
+      const message =
+        "The positional arguments turn this operation into cli:bot tools add; call cli:bot tools add instead.";
+      const error = { code: "invalid_arguments", message };
+      expect(output?.untrusted.result).toEqual(error);
+      expect(output?.calls[0]?.error).toEqual(error);
+      expect(auditedErrorCodes(world.audit)).toEqual(["invalid_arguments"]);
+      expect(world.backend.requests).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it.each(CODES_NAMING_ORCA)(
     "keeps the fixed words, Orca's code and the earlier-steps sentence for %s from Orca",
     async (code, sentence) => {

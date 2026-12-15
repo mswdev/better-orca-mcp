@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
+import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { TIERS, TRANSPORT_MODES } from "../../policy/tier.js";
 import { recordedUuid } from "../../test-support/agents/recorded-answers.js";
 import {
@@ -333,6 +335,25 @@ describe("orca_work_start refuses before creating or starting anything", () => {
     expect(message.includes(MODEL_CHECK_RAN)).toBe(details.effect === "partial");
     expect(message).not.toMatch(/may have taken effect|Nothing was created or started|A read/i);
     expect(world.commands()).not.toContain("worktree create");
+  });
+
+  it("ends a model check Orca refused with the pointer to Orca's own explanation", async () => {
+    const world = worldThatCreates();
+    world.handlers.set("agent models", () =>
+      failed("orca_error", { orcaCode: "model_catalog_unavailable", orcaMessage: "No listing." }),
+    );
+
+    const result = await start(world, { newWorktreeName: NEW_NAME, model: "sonnet" });
+
+    expect(errorOf(result)).toMatchObject({
+      message: [
+        GATED_FAILURE_WORDS.orca_error,
+        MODEL_CHECK_RAN,
+        NOT_LAUNCHED,
+        UNTRUSTED_EXPLANATION_SENTENCE,
+      ].join(" "),
+      untrusted: { message: "No listing." },
+    });
   });
 
   it("lets Orca judge the effort when it could not learn the model's efforts", async () => {
