@@ -38,6 +38,13 @@ afterEach(() => {
   }
 });
 
+/** The pids a holding script printed, kept for cleanup before anything is asserted. */
+function trackedPids(stdout: string): ReturnType<typeof pidsFrom> {
+  const pids = pidsFrom(stdout);
+  leftovers.push(pids.child, pids.grandchild);
+  return pids;
+}
+
 /** A host on this platform with a registry of its own, whose exit hook is never called. */
 function ownHost(platform: NodeJS.Platform = process.platform): ProcessHost {
   return { platform, running: new RunningProcesses({ on: () => undefined }) };
@@ -206,7 +213,7 @@ describe("runProcess when a process the child started holds its output", () => {
 
       const { result, elapsedMs } = await timed(request, host);
 
-      const pids = pidsFrom(result.stdout);
+      const pids = trackedPids(result.stdout);
       expect(result.outcome).toBe("timed_out");
       expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
       await waitUntilGone([pids.child, pids.grandchild]);
@@ -223,7 +230,7 @@ describe("runProcess when a process the child started holds its output", () => {
 
       const { result, elapsedMs } = await timed(request, host);
 
-      const pids = pidsFrom(result.stdout);
+      const pids = trackedPids(result.stdout);
       expect(result).toMatchObject({ outcome: "timed_out", exitCode: null });
       expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
       await waitUntilGone([pids.child, pids.grandchild]);
@@ -243,7 +250,7 @@ describe("runProcess when a process the child started holds its output", () => {
       setTimeout(() => controller.abort(), SHORT_TIMEOUT_MS);
       const { result, elapsedMs } = await timed(request);
 
-      const pids = pidsFrom(result.stdout);
+      const pids = trackedPids(result.stdout);
       expect(result.outcome).toBe("cancelled");
       expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
       await waitUntilGone([pids.child, pids.grandchild]);
@@ -256,7 +263,7 @@ describe("runProcess when a process the child started holds its output", () => {
 
     const { result, elapsedMs } = await timed(request);
 
-    const pids = pidsFrom(result.stdout);
+    const pids = trackedPids(result.stdout);
     expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
     expect(result.stdout.endsWith("done")).toBe(true);
     expect(elapsedMs).toBeLessThan(PIPE_DRAIN_MS + SCHEDULING_SLACK_MS);
@@ -271,8 +278,7 @@ describe("runProcess when a process the child started holds its output", () => {
 
       const { result, elapsedMs } = await timed(request, host);
 
-      const pids = pidsFrom(result.stdout);
-      leftovers.push(pids.grandchild);
+      const pids = trackedPids(result.stdout);
       expect(result.outcome).toBe("timed_out");
       expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
       await waitUntilGone([pids.child]);
@@ -319,17 +325,20 @@ describe("runProcess when the server stops", () => {
         ["--import", "tsx", "src/test-support/processes/shutdown-harness.ts", pidsFile],
         { stdio: "ignore" },
       );
+      if (server.pid !== undefined) {
+        leftovers.push(server.pid);
+      }
       const exited = new Promise((resolve) => server.once("exit", resolve));
       const pids = await waitFor(async () => readFile(pidsFile, "utf8").catch(() => undefined), {
         waitingFor: "the harness's call to start its processes",
         timeoutMs: LONG_TEST_MS,
         intervalMs: 50,
       });
+      const { child, grandchild } = trackedPids(pids);
 
       server.kill(signal);
       await exited;
 
-      const { child, grandchild } = pidsFrom(pids);
       await waitUntilGone([child, grandchild]);
     },
     LONG_TEST_MS * 2,

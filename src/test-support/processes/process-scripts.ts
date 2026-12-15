@@ -105,7 +105,8 @@ export async function waitUntilGone(pids: readonly number[]): Promise<void> {
  * @param pid - The process.
  */
 export function killLeftover(pid: number): void {
-  if (isAlive(pid)) {
+  // Zero or a negative id would signal a whole process group, this test run's included.
+  if (pid > 0 && isAlive(pid)) {
     process.kill(pid, "SIGKILL");
   }
 }

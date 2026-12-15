@@ -241,8 +241,9 @@ class ProcessRun {
   /**
    * SIGTERM to every process the run started, then SIGKILL after the grace period, even when
    * the run has settled by then, so a process that ignores SIGTERM is not left behind. The
-   * kernel keeps a group's id from being reused while any process of it is alive, so the SIGKILL
-   * reaches only this run's processes.
+   * kernel does not reuse a group's id while any process of it is alive. Once all are gone the
+   * SIGKILL finds no group, unless a new process has taken the same id and made itself a group
+   * leader within the grace period, which pid allocation makes very unlikely.
    */
   private terminate(): void {
     if (this.isTerminating) {
