@@ -123,8 +123,14 @@ function checkRpcParameters(
   if (sentences.length === 0) {
     return ACCEPTED;
   }
+  // A method in RPC_REFUSED_METHODS is refused whatever its parameters (findRpcRefusals).
+  const refusedWhole = Object.hasOwn(RPC_REFUSED_METHODS, request.operation.name);
   return {
-    refusal: { reason: "arguments_refused", detail: describe(sentences) },
+    refusal: {
+      reason: "arguments_refused",
+      detail: describe(sentences),
+      ...(refusedWhole ? { refusedWhole } : {}),
+    },
     opensLocalPath: false,
   };
 }

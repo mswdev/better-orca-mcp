@@ -24,6 +24,12 @@ export interface ArgumentRefusal {
    * tool to call instead.
    */
   readonly detail?: string;
+  /**
+   * True when the operation itself is refused, whatever its arguments: a command in
+   * `BACKEND_REFUSED_COMMAND_ROWS` or a method in `RPC_REFUSED_METHODS`. The reason stays
+   * `arguments_refused`; only the denial's lead-in reads it.
+   */
+  readonly refusedWhole?: boolean;
 }
 
 /** What the check found. */
@@ -126,7 +132,13 @@ function checkCliArguments(scope: CliScope): ArgumentCheck {
   ];
   if (sentences.length > 0) {
     const detail = joinRefusalSentences(sentences);
-    const refusal = { reason: "arguments_refused", detail } as const;
+    // `always_refused` comes from findBackendRefusal: the command is refused whatever its arguments.
+    const refusedWhole = errors.some((error) => error.code === "always_refused");
+    const refusal = {
+      reason: "arguments_refused",
+      detail,
+      ...(refusedWhole ? { refusedWhole } : {}),
+    } as const;
     return { refusal, opensLocalPath: uses.length > 0 };
   }
   return { opensLocalPath: uses.length > 0 };

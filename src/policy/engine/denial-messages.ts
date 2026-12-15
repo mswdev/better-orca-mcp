@@ -18,9 +18,22 @@ export interface DenialContext {
    * those two reasons read it.
    */
   readonly detail?: string;
+  /**
+   * True when the operation itself is refused, whatever its arguments: a command or a method this
+   * server refuses whole. Only `arguments_refused` reads it, to choose its lead-in.
+   */
+  readonly refusedWhole?: boolean;
   /** The class the request was limited to. Only `class_limit` reads it. */
   readonly classLimit?: OperationClass;
 }
+
+/** The lead-in of a refusal of the call's arguments. */
+const ARGUMENTS_LEAD_IN =
+  "The arguments do not fit this operation at the Orca release this server was built for.";
+
+/** The lead-in of a refusal of the operation itself, whatever its arguments. */
+const REFUSED_WHOLE_LEAD_IN =
+  "This server refuses this operation in every tier, whatever its arguments.";
 
 /**
  * Client-safe explanations, one per denial reason. Each says what would let the call run. None
@@ -44,7 +57,7 @@ const DENIAL_MESSAGES: Readonly<Record<PolicyDenialReason, (context: DenialConte
   sandbox_destructive: () =>
     'A script cannot run a destructive operation in the "full-confirm" tier. Call it through a tool so a person can confirm it, or use the "full" tier.',
   arguments_refused: (context) =>
-    `The arguments do not fit this operation at the Orca release this server was built for. ${context.detail ?? ""}`.trim(),
+    `${context.refusedWhole === true ? REFUSED_WHOLE_LEAD_IN : ARGUMENTS_LEAD_IN} ${context.detail ?? ""}`.trim(),
   uncatalogued_over_http: () =>
     "This server's catalog of Orca commands and runtime methods has no such operation, so nothing shows that it does not act on the machine running this server; over HTTP it is never allowed.",
   streaming_method: () =>
