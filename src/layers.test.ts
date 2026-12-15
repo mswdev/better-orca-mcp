@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  */
 const LAYERS: readonly (readonly string[])[] = [
   // The pure text tests the redactor is built from (pieces of a pairing code, QR rows, row
-  // breaks): they import nothing outside themselves, so they sit below the redactor.
+  // breaks, narrow rows): they import nothing outside themselves, so they sit below the redactor.
   ["redaction"],
   // The shared redactor: every layer that emits text uses it, so it sits below them all.
   ["redaction.ts"],

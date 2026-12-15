@@ -47,6 +47,7 @@
 
 import { isEncodedOfferPiece } from "./redaction/encoded-pieces.js";
 import { REDACTED } from "./redaction/marker.js";
+import { removePiecesAcrossNarrowRows } from "./redaction/narrow-rows.js";
 import { findQrRows } from "./redaction/qr-rows.js";
 import {
   extendRemovalsAcrossRowBreaks,
@@ -436,21 +437,37 @@ export function redactLines(lines: readonly string[], level: RedactionLevel = "s
 }
 
 /**
- * Redacts consecutive rows: QR rows go whole, registered secrets cut by a row break go from both
- * rows, each row goes through its level's patterns, and removals that reach a row's edge are
- * carried across the break.
+ * Redacts consecutive rows: QR rows go whole, registered secrets cut by row breaks go from every
+ * row they touch, a pairing code wrapped over rows too narrow to judge one at a time goes, each
+ * row goes through its level's patterns, and removals that reach a row's edge are carried across
+ * the break.
  */
 function redactRows(rows: readonly string[], level: RedactionLevel): string[] {
   const isQrRow = findQrRows(rows);
   const withoutQrRows = rows.map((row, index) => (isQrRow[index] ? REDACTED : row));
-  const inputs = removeSecretsAcrossRowBreaks(withoutQrRows, registeredSecrets);
+  const secrets = secretsWithin(withoutQrRows);
+  const inputs = removePiecesAcrossNarrowRows(removeSecretsAcrossRowBreaks(withoutQrRows, secrets));
   const redactRow = level === "strict" ? redactStrictRow : redactContentRow;
-  return extendRemovalsAcrossRowBreaks(inputs, inputs.map(redactRow));
+  const outputs = inputs.map((row) => redactRow(row, secrets));
+  return extendRemovalsAcrossRowBreaks(inputs, outputs);
+}
+
+/**
+ * The registered secrets that occur in the rows, whole or cut by a row break. Searched once in
+ * the joined rows, so each row is then searched only for these, usually none: the work stays
+ * linear in the size of the rows however many secrets are registered.
+ */
+function secretsWithin(rows: readonly string[]): readonly string[] {
+  if (registeredSecrets.length === 0) {
+    return registeredSecrets;
+  }
+  const joined = rows.join("");
+  return registeredSecrets.filter((secret) => joined.includes(secret));
 }
 
 /** One row at the strict level: see {@link redactText}. */
-function redactStrictRow(row: string): string {
-  return redactLiteralValues(row, registeredSecrets)
+function redactStrictRow(row: string, secrets: readonly string[]): string {
+  return redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
@@ -463,8 +480,8 @@ function redactStrictRow(row: string): string {
 }
 
 /** One row at the content level: see {@link redactContentText}. */
-function redactContentRow(row: string): string {
-  return redactLiteralValues(row, registeredSecrets)
+function redactContentRow(row: string, secrets: readonly string[]): string {
+  return redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)

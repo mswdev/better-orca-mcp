@@ -4,7 +4,7 @@ import { REDACTED } from "./marker.js";
  * Carries a removal across a row break. A screen read returns one string per rendered row, and a
  * secret that wraps leaves part of itself in each row: per row, the part with the `orca://` prefix
  * is removed and a long enough piece after it is too (`encoded-pieces.ts`), but the last piece of a
- * wrapped link can be a few characters, and a registered secret cut in two matches in neither row.
+ * wrapped link can be a few characters, and a registered secret cut by row breaks matches in no row.
  *
  * Where a row break makes the end of a secret uncertain, these rules remove too much rather than
  * too little: a row that ends inside a removed secret takes the first word of the next row with
@@ -28,9 +28,18 @@ const LEADING_RUN = /^(\s*)([^\s"'<>`\\]+)/;
 /** A row that starts, after any whitespace, with an `orca://` link, raw or percent-encoded. */
 const LINK_START = /^\s*orca(?::\/\/|%3A%2F%2F)/i;
 
+/** Rows joined end to end, with where each row starts and which characters a cut secret covers. */
+interface JoinedRows {
+  readonly text: string;
+  readonly starts: readonly number[];
+  readonly covered: Uint8Array;
+}
+
 /**
- * Removes every registered secret that a row break cuts in two: both parts are replaced, each in
- * its own row. A secret that sits whole in one row is left for that row's own redaction.
+ * Removes every registered secret that one or more row breaks cut: each part is replaced in its
+ * own row, and a row wholly inside the secret becomes the marker. A secret that sits whole in one
+ * row is left for that row's own redaction. The rows are joined once and each secret is searched
+ * for once, so the work is linear in the size of the rows for each secret.
  *
  * @param rows - Rows of text, in order.
  * @param secrets - The registered secrets.
@@ -40,31 +49,71 @@ export function removeSecretsAcrossRowBreaks(
   rows: readonly string[],
   secrets: readonly string[],
 ): string[] {
-  const result = [...rows];
-  for (let index = 0; index + 1 < result.length; index += 1) {
-    for (const secret of secrets) {
-      removeSecretAcrossBreak(result, index, secret);
+  if (rows.length < 2 || secrets.length === 0) {
+    return [...rows];
+  }
+  const joined = joinRows(rows);
+  for (const secret of secrets) {
+    markCutMatches(joined, secret);
+  }
+  return rows.map((row, index) => replaceCovered(row, joined, index));
+}
+
+/** Joins the rows with nothing between them, noting where each row starts. */
+function joinRows(rows: readonly string[]): JoinedRows {
+  const starts: number[] = [];
+  let length = 0;
+  for (const row of rows) {
+    starts.push(length);
+    length += row.length;
+  }
+  return { text: rows.join(""), starts, covered: new Uint8Array(length) };
+}
+
+/** Marks every match of a secret that starts and ends in different rows. */
+function markCutMatches(joined: JoinedRows, secret: string): void {
+  let found = joined.text.indexOf(secret);
+  while (found >= 0) {
+    const end = found + secret.length;
+    if (rowAt(joined.starts, found) !== rowAt(joined.starts, end - 1)) {
+      joined.covered.fill(1, found, end);
+    }
+    found = joined.text.indexOf(secret, end);
+  }
+}
+
+/** The index of the row that holds a position of the joined text (binary search). */
+function rowAt(starts: readonly number[], position: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (starts[middle] <= position) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
+}
+
+/** One row with each stretch a cut secret covers replaced by the marker. */
+function replaceCovered(row: string, joined: JoinedRows, index: number): string {
+  const start = joined.starts[index];
+  const covered = joined.covered.subarray(start, start + row.length);
+  if (covered.indexOf(1) < 0) {
+    return row;
+  }
+  let result = "";
+  for (let at = 0; at < row.length; at += 1) {
+    const isCoveredStart = covered[at] === 1 && (at === 0 || covered[at - 1] === 0);
+    if (covered[at] === 0) {
+      result += row.charAt(at);
+    } else if (isCoveredStart) {
+      result += REDACTED;
     }
   }
   return result;
-}
-
-/**
- * Replaces both parts of one secret when the break after `rows[index]` cuts it in two. Only the
- * last `secret.length - 1` characters before the break and as many after it are searched: neither
- * side can hold the whole secret, so any match crosses the break.
- */
-function removeSecretAcrossBreak(rows: string[], index: number, secret: string): void {
-  const reach = secret.length - 1;
-  const before = rows[index];
-  const after = rows[index + 1];
-  const tail = before.slice(Math.max(0, before.length - reach));
-  const found = (tail + after.slice(0, reach)).indexOf(secret);
-  if (found < 0) {
-    return;
-  }
-  rows[index] = `${before.slice(0, before.length - tail.length + found)}${REDACTED}`;
-  rows[index + 1] = `${REDACTED}${after.slice(found + secret.length - tail.length)}`;
 }
 
 /**

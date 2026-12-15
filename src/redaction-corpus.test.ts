@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { REDACTED, redactContentText, redactLines, redactText } from "./redaction.js";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  clearSecretValues,
+  REDACTED,
+  redactContentText,
+  redactLines,
+  redactText,
+  registerSecretValues,
+} from "./redaction.js";
 import {
   FAKE_OFFERS,
   fakePairingCode,
@@ -129,6 +136,10 @@ describe("secrets among ordinary output", () => {
 });
 
 describe("redaction time on rows", () => {
+  afterEach(() => {
+    clearSecretValues();
+  });
+
   /** The same limit as the redactor's other timing tests: see their note. */
   const CPU_TIME_LIMIT_MS = 2_000;
   const MICROSECONDS_PER_MILLISECOND = 1_000;
@@ -156,6 +167,25 @@ describe("redaction time on rows", () => {
       const before = process.threadCpuUsage();
 
       redactLines([text], level);
+
+      expect(threadCpuMillisecondsSince(before)).toBeLessThan(CPU_TIME_LIMIT_MS);
+    }
+  });
+
+  it("redacts 1 MiB of one-character rows with 100 long secrets registered, within the limit", () => {
+    const secretCount = 100;
+    const secretBytes = 525;
+    registerSecretValues(
+      Array.from({ length: secretCount }, (_unused, index) =>
+        fixedBytes(secretBytes + index).toString("base64url"),
+      ),
+    );
+    const rows = "a\nb ".repeat(ONE_MEBIBYTE / 4);
+
+    for (const level of ["strict", "content"] as const) {
+      const before = process.threadCpuUsage();
+
+      redactLines([rows], level);
 
       expect(threadCpuMillisecondsSince(before)).toBeLessThan(CPU_TIME_LIMIT_MS);
     }

@@ -19,7 +19,7 @@ import {
 } from "./test-support/redaction/fake-offers.js";
 import { FAKE_QR_TERMINAL_ROWS, FAKE_QR_UTF8_ROWS } from "./test-support/redaction/fake-qr.js";
 
-const NARROWEST_WIDTH = 20;
+const NARROWEST_WIDTH = 1;
 const WIDEST_WIDTH = 300;
 const LEVELS = ["strict", "content"] as const;
 

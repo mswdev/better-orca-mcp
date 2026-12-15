@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { FAKE_OFFERS, fakePairingCode } from "../test-support/redaction/fake-offers.js";
-import { isEncodedOfferPiece, MAX_PIECE_LENGTH, MIN_PIECE_LENGTH } from "./encoded-pieces.js";
+import {
+  findPieceCharacters,
+  isEncodedOfferPiece,
+  MAX_PIECE_LENGTH,
+  MIN_PIECE_LENGTH,
+} from "./encoded-pieces.js";
 
 const CODE = fakePairingCode(FAKE_OFFERS[0]);
 
@@ -44,5 +49,40 @@ describe("isEncodedOfferPiece", () => {
     ["a camel-case name", "registerSecretValues"],
   ])("leaves %s", (_name, run) => {
     expect(isEncodedOfferPiece(run)).toBe(false);
+  });
+});
+
+describe("findPieceCharacters", () => {
+  /** The marked characters of a run, as text. */
+  function markedText(run: string): string {
+    const marked = findPieceCharacters(run);
+    return [...run].filter((_character, index) => marked[index] === 1).join("");
+  }
+
+  it.each([0, 1, 2, 3])(
+    "finds a piece starting at character %i of a group with a word glued to each end",
+    (start) => {
+      const piece = CODE.slice(start + 40, start + 40 + 2 * MIN_PIECE_LENGTH);
+
+      const marked = markedText(`Waiting${piece}Waiting`);
+
+      expect(marked).toContain(piece.slice(1, -1));
+      expect(marked).not.toContain("Waiting");
+    },
+  );
+
+  it("marks a whole code, its last character included, when the run is only the code", () => {
+    expect(findPieceCharacters(CODE).every((flag) => flag === 1)).toBe(true);
+  });
+
+  it("marks nothing in base64 of random bytes or in a long word", () => {
+    const digest = "q1Ma7TQ8pXz0Lf9KcR2vB6nWbHy3EuJgA5oSdViYlNw";
+
+    expect(findPieceCharacters(digest).includes(1)).toBe(false);
+    expect(findPieceCharacters("registerCredentialSecretsFromMetadata").includes(1)).toBe(false);
+  });
+
+  it("marks nothing in a run too short to hold a piece", () => {
+    expect(findPieceCharacters(CODE.slice(0, MIN_PIECE_LENGTH - 2)).includes(1)).toBe(false);
   });
 });

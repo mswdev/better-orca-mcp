@@ -267,6 +267,8 @@ A terminal screen shows a pairing link differently from how Orca prints it, so t
   - A removal that reaches the end of a row also takes the first word of the next row.
   - A removal that starts at the start of a row also takes the last word of the row before.
   - So the last few characters of a wrapped link go too. One ordinary word next to a removed secret can go with them.
+  - A secret the server was given goes from every row it touches when row breaks cut it.
+  - In a terminal narrower than 12 columns, rows that look wrapped (each one short run of base64 characters, every row but the last of the same length) are read as one run. A pairing code in that run goes from every row it touches. A column of short values of one length, such as 7-character ids one per line, looks the same, and now and then a few of them go.
 - **Pieces of a pairing code.** A run of 12 or more base64 characters is removed when it decodes to text a pairing offer could hold, wherever it was cut. This covers a link whose first rows have scrolled away, and a search snippet that starts inside one. Space-free base64 of short text made only of letters, digits and JSON punctuation looks the same, and is removed too.
 - **QR codes.** A row drawn only with the block characters of Orca's QR renderer is removed when it holds a half block or sits next to another such row. A QR code goes whole and a lone progress bar stays. Two progress bars of full blocks on consecutive rows go.
 

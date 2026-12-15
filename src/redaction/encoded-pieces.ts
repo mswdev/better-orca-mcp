@@ -89,3 +89,61 @@ function decodesToOfferText(run: string, alignment: Alignment): boolean {
   const bytes = Buffer.from(alignment.padding + run, "base64").subarray(alignment.spoiledBytes);
   return bytes.every((byte) => IS_OFFER_BYTE[byte]);
 }
+
+/** The fewest whole bytes a run of {@link MIN_PIECE_LENGTH} characters decodes to, at any alignment. */
+const MIN_PIECE_BYTES = 8;
+/** Bits one base64 character carries. */
+const BITS_PER_CHARACTER = 6;
+/** Bits in one byte. */
+const BITS_PER_BYTE = 8;
+
+/**
+ * Marks every character of a run that lies inside a piece of a pairing code, wherever the piece
+ * starts and ends within the run. {@link isEncodedOfferPiece} judges a run whole, which suits a
+ * run a row holds; this finds pieces inside a longer run, for a run read across rows that may
+ * carry other text glued to either end of the piece. At each of the four alignments, every stretch
+ * of at least 8 whole bytes that are all offer characters is a piece, and each character any of
+ * its bits came from is marked. The work is linear in the run's length.
+ *
+ * @param run - Base64 or base64url characters only.
+ * @returns One flag per character of the run: 1 inside a piece, 0 elsewhere.
+ * @example
+ * findPieceCharacters("eyJ2IjoyLCJlbmRwb2luWaiting"); // 1 for the first 20 or so, 0 for "Waiting"
+ */
+export function findPieceCharacters(run: string): Uint8Array {
+  const marked = new Uint8Array(run.length);
+  for (const alignment of ALIGNMENTS) {
+    markPiecesAt(run, alignment, marked);
+  }
+  return marked;
+}
+
+/**
+ * Marks the characters of every stretch of offer bytes the run decodes to at one alignment. A
+ * stretch that reaches either end of the run also takes the characters there whose bits fall in no
+ * whole byte, such as the last character of an unpadded code.
+ */
+function markPiecesAt(run: string, alignment: Alignment, marked: Uint8Array): void {
+  const bytes = Buffer.from(alignment.padding + run, "base64");
+  let first = alignment.spoiledBytes;
+  for (let index = first; index <= bytes.length; index += 1) {
+    if (index < bytes.length && IS_OFFER_BYTE[bytes[index]]) {
+      continue;
+    }
+    if (index - first >= MIN_PIECE_BYTES) {
+      const range = toCharacterRange(first, index, alignment);
+      const start = first === alignment.spoiledBytes ? 0 : range.start;
+      marked.fill(1, start, index === bytes.length ? run.length : range.end);
+    }
+    first = index + 1;
+  }
+}
+
+/** The characters of the run that the decoded bytes `[firstByte, endByte)` took bits from. */
+function toCharacterRange(firstByte: number, endByte: number, alignment: Alignment) {
+  const paddingBits = alignment.padding.length * BITS_PER_CHARACTER;
+  return {
+    start: Math.floor((firstByte * BITS_PER_BYTE - paddingBits) / BITS_PER_CHARACTER),
+    end: Math.ceil((endByte * BITS_PER_BYTE - paddingBits) / BITS_PER_CHARACTER),
+  };
+}

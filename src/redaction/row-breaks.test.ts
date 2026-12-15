@@ -15,6 +15,26 @@ describe("removeSecretsAcrossRowBreaks", () => {
     }
   });
 
+  it("removes every part of a secret cut by several row breaks", () => {
+    const rows = ["before fake-re", "gistered-", "secret after"];
+
+    expect(removeSecretsAcrossRowBreaks(rows, [SECRET])).toEqual([
+      `before ${REDACTED}`,
+      REDACTED,
+      `${REDACTED} after`,
+    ]);
+  });
+
+  it("removes each cut match of a secret and leaves a whole one", () => {
+    const rows = ["a fake-registered-", `secret b ${SECRET} c fake-regi`, "stered-secret d"];
+
+    expect(removeSecretsAcrossRowBreaks(rows, [SECRET])).toEqual([
+      `a ${REDACTED}`,
+      `${REDACTED} b ${SECRET} c ${REDACTED}`,
+      `${REDACTED} d`,
+    ]);
+  });
+
   it("leaves a secret whole in one row to that row's own redaction", () => {
     const rows = [`one ${SECRET}`, "two"];
 
