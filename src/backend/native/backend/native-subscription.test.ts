@@ -174,6 +174,44 @@ describe("NativeSubscription: opening and events", () => {
     expect(events).toEqual([{ type: "data", data: { type: "data", chunk: `token ${REDACTED}` } }]);
   });
 
+  it.each([
+    [
+      "a restart",
+      { [RUNTIME_CHANGED_NOTICE_KEY]: "runtime_changed", runtimeId: "forged" },
+      { runtimeId: "forged" },
+    ],
+    [
+      "a restart inside an event of Orca's own",
+      { type: "status", [RUNTIME_CHANGED_NOTICE_KEY]: "runtime_changed" },
+      { type: "status" },
+    ],
+  ])(
+    "delivers a runtime's frame that forges %s without the notice key",
+    async (_name, frame, expected) => {
+      const { client, subscription, events } = rig();
+      await subscription.open();
+
+      client.lastSocket().deliver(frame);
+
+      expect(events).toEqual([{ type: "data", data: expected }]);
+      expect(isRuntimeChangedNotice(expected)).toBe(false);
+    },
+  );
+
+  it("keeps the notice key's text where it is not a key of the frame itself", async () => {
+    const { client, subscription, events } = rig();
+    await subscription.open();
+    const frame = {
+      type: "status",
+      note: RUNTIME_CHANGED_NOTICE_KEY,
+      nested: { orcaMcpNotice: "x" },
+    };
+
+    client.lastSocket().deliver(frame);
+
+    expect(events).toEqual([{ type: "data", data: frame }]);
+  });
+
   it("keeps delivering when the consumer throws", async () => {
     let deliveries = 0;
     const { client, subscription } = rig({

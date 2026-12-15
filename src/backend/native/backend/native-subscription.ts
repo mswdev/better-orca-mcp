@@ -21,7 +21,11 @@ import {
 
 /** The terminal stream, whose watchers are told apart by a client id. */
 export const TERMINAL_SUBSCRIBE_METHOD = "terminal.subscribe";
-/** Marks a {@link RuntimeChangedNotice}; no Orca result has this key. */
+/**
+ * Marks a {@link RuntimeChangedNotice}. No Orca result at the pin has this key, and a runtime's
+ * frame that carries it is delivered without it ({@link withoutNoticeKey}), so only this server's
+ * notices hold it.
+ */
 export const RUNTIME_CHANGED_NOTICE_KEY = "orcaMcpNotice";
 /** Starts every client id this server sends, so Orca's logs show whose watcher it is. */
 const CLIENT_ID_PREFIX = "better-orca-mcp-";
@@ -221,7 +225,7 @@ export class NativeSubscription implements BackendSubscription {
       this.finish({ type: "end" });
       return;
     }
-    this.deliver({ type: "data", data: redactValue(response.result, "content") });
+    this.deliver({ type: "data", data: withoutNoticeKey(redactValue(response.result, "content")) });
   }
 
   /**
@@ -320,6 +324,24 @@ export class NativeSubscription implements BackendSubscription {
   private isCurrent(generation: number): boolean {
     return generation === this.generation && !this.isStopped;
   }
+}
+
+/**
+ * A runtime's frame as it is delivered: without {@link RUNTIME_CHANGED_NOTICE_KEY} at its top
+ * level, so no runtime can make its own frame read as one of this server's notices (such as a
+ * restart). The key is dropped rather than the frame withheld: no Orca result at the pin has it,
+ * so dropping it loses no Orca data and the rest of the event is kept.
+ */
+function withoutNoticeKey(data: unknown): unknown {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !Object.hasOwn(data, RUNTIME_CHANGED_NOTICE_KEY)
+  ) {
+    return data;
+  }
+  const { [RUNTIME_CHANGED_NOTICE_KEY]: _dropped, ...rest } = data as Record<string, unknown>;
+  return rest;
 }
 
 /** A promise that resolves once `markClosed` is called. */
