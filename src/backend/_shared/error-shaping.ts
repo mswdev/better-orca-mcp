@@ -41,6 +41,14 @@ export const ORCA_CODE_PATTERN = /^[a-z][a-z0-9_]{0,47}$/;
 const RETRY_SAFETY_KEYS = ["effectsApplied", "requestSent", "orchestrationRequestId"] as const;
 
 /**
+ * The longest string a retry-safety key keeps. Their values are booleans and request ids, and
+ * Orca's own request ids are UUIDs of 36 characters (`randomUUID()` in
+ * `src/cli/runtime/client.ts:107` at the pinned commit). A longer string is left out before it is
+ * redacted, not cut: part of a secret would no longer look like one to the redactor.
+ */
+export const MAX_RETRY_SAFETY_STRING_LENGTH = 256;
+
+/**
  * Keys of Orca's error `data` that are always dropped. `knownEnvironments` lists this machine's
  * other pairings (`src/cli/hosts/execution-host-flag.ts:104,306`), which a caller limited to some
  * targets must not learn; `nextSteps` are Orca CLI command lines with selection flags that an MCP
@@ -127,10 +135,13 @@ function withoutDroppedKeys(data: ReadonlyJsonValue): ReadonlyJsonValue {
   return Object.fromEntries(Object.entries(data).filter(([key]) => !DROPPED_DATA_KEYS.has(key)));
 }
 
-/** The retry-safety keys of oversized data, marked as truncated. */
+/**
+ * The retry-safety keys of oversized data, marked as truncated: each kept only when it holds a
+ * number, a boolean, or a string of at most {@link MAX_RETRY_SAFETY_STRING_LENGTH} characters.
+ */
 function retrySafetySubset(data: ReadonlyJsonValue): ReadonlyJsonValue {
   const kept = isJsonObject(data)
-    ? RETRY_SAFETY_KEYS.filter((key) => isScalar(data[key])).map((key) => [key, data[key]])
+    ? RETRY_SAFETY_KEYS.filter((key) => isKeptScalar(data[key])).map((key) => [key, data[key]])
     : [];
   return { ...Object.fromEntries(kept), truncated: true };
 }
@@ -142,7 +153,10 @@ function isJsonObject(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** True for a string, number or boolean. */
-function isScalar(value: ReadonlyJsonValue | undefined): boolean {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+/** True for a number, a boolean, or a string short enough to keep. */
+function isKeptScalar(value: ReadonlyJsonValue | undefined): boolean {
+  if (typeof value === "string") {
+    return value.length <= MAX_RETRY_SAFETY_STRING_LENGTH;
+  }
+  return typeof value === "number" || typeof value === "boolean";
 }
