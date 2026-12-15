@@ -447,7 +447,7 @@ describe("CliInvoker with the server's slots for large answers", () => {
 
   it("reads one target's large outputs one at a time while the server has slots free", async () => {
     const admitted: string[] = [];
-    let finish = () => undefined as void;
+    let finish: () => void = () => undefined;
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
     });
