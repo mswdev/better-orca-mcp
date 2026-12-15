@@ -43,6 +43,8 @@ Over stdio the server's Orca CLI uses Orca's own data directory, as the `orca` c
 
 A stdio client runs the server with your own rights. Nothing authenticates it; the tier is the only limit.
 
+When the client leaves (it closes the server's standard input), the server stops as it does on `SIGTERM` or `SIGINT`: it ends its live subscriptions, closes the audit log and exits. A shutdown, however it starts, that has not finished after 8 seconds exits with status 1.
+
 ## Quick start: HTTP in a container
 
 The image runs Streamable HTTP on port 3000, keeps its data in `/data` and carries its own Orca CLI. It runs as an unprivileged user (uid 10001), so keep `/data` on a named volume, which Docker creates with that owner. Over HTTP there is no `local` target: the server reaches Orca only through runtimes you pair with it.
