@@ -23,12 +23,12 @@ const AUTOMATION_TRIGGER_NOTE: OperationNote = {
 };
 
 const MANAGED_SSH_AUTOMATION_NOTE: OperationNote = {
-  text: "On the local target, when the project lives on a managed SSH host whose Orca server this machine has paired, the CLI writes the automation to that server's runtime rather than to the local one.",
+  text: "On the local target, when the project lives on a managed SSH host whose Orca server this machine has paired, the CLI writes the automation to that server's runtime rather than to the local one. So, unless --bot names a bot, this server refuses it on the local target when ORCA_MCP_TARGETS is set and leaves out a saved environment.",
   source: "src/cli/automations/automation-destination.ts:92 (routeAutomationCreate)",
 };
 
 const TERMINAL_REVEAL_NOTE: OperationNote = {
-  text: "On a paired target whose runtime does not confirm that it showed the terminal, the CLI asks the Orca desktop app on the machine running this server to reveal it, which can bring a window forward on that machine's screen. Where no desktop app runs there, as in a container, that step fails quietly.",
+  text: 'On a paired target whose runtime does not confirm that it showed the terminal, the CLI asks the Orca desktop app on the machine running this server to reveal it, which can move a window on that machine\'s screen. So this server runs it on a paired target only when it also serves that Orca as the local target (stdio, with local allowed by ORCA_MCP_TARGETS); rpc:terminal.focus with navigation "host" acts on the target alone.',
   source: "src/cli/terminals/terminal.ts:61; src/cli/terminals/paired-terminal-desktop-reveal.ts:8",
 };
 

@@ -12,6 +12,7 @@ import {
   rememberWorktree,
   removeCreatedWorktrees,
 } from "../../../test-support/agents/workspace-cleanup.js";
+import { EVERY_RUNTIME_SERVED } from "../../../test-support/cli-fakes.js";
 import {
   assertInsideRunner,
   HARNESS_ENVIRONMENT_NAME,
@@ -48,6 +49,7 @@ function createBackend(): CliBackend {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
       outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
     },
+    served: EVERY_RUNTIME_SERVED,
   });
 }
 

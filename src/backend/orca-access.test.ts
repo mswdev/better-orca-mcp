@@ -63,6 +63,45 @@ describe("createOrcaAccess", () => {
   });
 });
 
+describe("createOrcaAccess's CLI backend and second runtimes", () => {
+  const harness = {
+    kind: "paired",
+    name: parseTargetName("harness"),
+    environmentName: "harness",
+  } as const;
+
+  it("refuses over HTTP a command that would reach this machine's Orca, starting nothing", async () => {
+    const orca = standIn();
+    const access = createOrcaAccess(
+      loadOperatorEnv({ ORCA_CLI_PATH: orca.path, MCP_TRANSPORT: "http" }),
+    );
+
+    const call = access.backend.call({
+      target: harness,
+      operation: parseOperationAddress("cli:terminal switch"),
+      args: { kind: "cli", positionals: [], flags: { terminal: "term_1" } },
+    });
+
+    await expect(call).rejects.toMatchObject({ code: "not_supported" });
+    expect(orca.runs()).toEqual([]);
+  });
+
+  it("checks the allow-list against the saved environments it lists, then refuses", async () => {
+    const orca = standIn();
+    const env = loadOperatorEnv({ ORCA_CLI_PATH: orca.path, MCP_TRANSPORT: "http" });
+    const access = createOrcaAccess({ ...env, ORCA_MCP_TARGETS: ["elsewhere"] });
+
+    const call = access.backend.call({
+      target: harness,
+      operation: parseOperationAddress("cli:bot work list"),
+      args: { kind: "cli", positionals: [], flags: { bot: "triage" } },
+    });
+
+    await expect(call).rejects.toMatchObject({ code: "not_supported" });
+    expect(orca.runs().map((run) => run.argv.slice(0, 2))).toEqual([["environment", "list"]]);
+  });
+});
+
 describe("createOrcaAccess's native backend", () => {
   it("reads the configured Orca data directory, never another, for the local target", async () => {
     const dataDirectory = mkdtempSync(join(tmpdir(), "orca-access-data-"));

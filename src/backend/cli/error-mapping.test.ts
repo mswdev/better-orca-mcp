@@ -52,6 +52,7 @@ const ORCA_CODES = [
   "runtime_timeout",
   "timeout",
   "forbidden",
+  "runtime_environment_asleep",
   INSTRUCTION,
   "x".repeat(49),
 ];
@@ -154,6 +155,19 @@ describe("mapCliFailure: failures from Orca's source", () => {
     const missing = failure("incompatible_runtime", "This host's Orca is too old for that.");
 
     expect(mapCliFailure(missing, CONTEXT).code).toBe("not_supported");
+  });
+
+  it("words a failed recipe-VM wake itself, dropping the local app's text and data", () => {
+    const wakeFailure = failure("runtime_environment_wake_failed", INSTRUCTION, { step: "resume" });
+
+    const mapped = mapCliFailure(wakeFailure, CONTEXT);
+
+    expect(mapped.code).toBe("target_unreachable");
+    expect(mapped.message).toBe(
+      "The Orca app on this server's machine could not wake the target's VM.",
+    );
+    expect(mapped.orcaCode).toBe("runtime_environment_wake_failed");
+    expect(mapped.toClientError()).not.toHaveProperty("untrusted");
   });
 
   it("maps an ambiguous environment name like an unknown one", () => {

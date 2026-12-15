@@ -15,6 +15,18 @@ import type {
   ProcessRunRequest,
   ProcessRunResult,
 } from "../backend/cli/process-runner.js";
+import type { ServedRuntimes } from "../backend/cli/routed/second-runtime.js";
+
+/**
+ * A CLI backend's served runtimes with no allow-list and `local` served, as in stdio mode with
+ * `ORCA_MCP_TARGETS` unset: every command that opens a second runtime runs, and the registry is
+ * never read.
+ */
+export const EVERY_RUNTIME_SERVED: ServedRuntimes = {
+  includesLocal: true,
+  allowedTargets: undefined,
+  inventory: () => Promise.reject(new Error("The registry is not read without an allow-list.")),
+};
 
 /** One recorded CLI run. */
 export interface CliFixture {

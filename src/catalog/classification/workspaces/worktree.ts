@@ -10,11 +10,11 @@ import { type ArgumentRule, type ClassificationEntry, entry } from "../../classi
  * server's own machine, not the target.
  */
 const CROSS_STORE_PARENT_READ =
-  "to label a workspace whose parent lives in another Orca store it reads the store id of the Orca on the machine running the CLI (worktree.lineageList), which for a paired target is this server's own, not the target";
+  "to label a workspace whose parent lives in another Orca store it reads the store id of the Orca on the machine running the CLI (worktree.lineageList), which for a paired target is this server's own, not the target; the backend lets that read run, because it returns only the store id and, where no Orca answers there, the parent's environment is reported as unknown";
 
 /** Where the CLI reads that store id. */
 const CROSS_STORE_PARENT_SOURCE =
-  "src/cli/workspaces/worktree-address-annotation.ts:23-33; src/cli/workspaces/workspace-address.ts:72-84,294-303; src/cli/workspaces/worktree-parent-fields.ts:28-30";
+  "src/cli/workspaces/worktree-address-annotation.ts:23-33; src/cli/workspaces/workspace-address.ts:72-84,169-181,294-303; src/cli/workspaces/worktree-parent-fields.ts:28-30";
 
 /** `worktree current` takes no flags of its own; any flag a later Orca adds is not trusted. */
 const WORKTREE_CURRENT_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
