@@ -73,7 +73,7 @@ describe("viewPrompt for an approval", () => {
       untrusted: {
         title: "Allow Bash?",
         toolName: "Bash",
-        detail: '{�  "command": "touch stub-agent-file"�}',
+        detail: '{\n  "command": "touch stub-agent-file"\n}',
       },
     });
   });
@@ -239,6 +239,182 @@ describe("viewPrompt for an approval", () => {
     expect(viewed.view.kind === "approval" && viewed.view.options[0]?.untrusted).toEqual({
       label: "Allow",
     });
+  });
+});
+
+/** What a control character is shown as. */
+const REPLACEMENT = "\uFFFD";
+
+/**
+ * One prompt text in the allow-guard table: what Orca sent, whether this server then refuses to
+ * allow the approval, and what it shows in a long field (`detail`) and in a short one (`title`).
+ */
+interface AllowGuardRow {
+  readonly name: string;
+  readonly text: string;
+  readonly allowRefusal: "not_shown_whole" | undefined;
+  readonly shownInLongField: string;
+  readonly shownInShortField: string;
+}
+
+/**
+ * The allow guard, prompt by prompt. Only what is shown may change with how line breaks are shown;
+ * whether allowing is refused never does.
+ */
+const ALLOW_GUARD_TABLE: readonly AllowGuardRow[] = [
+  {
+    name: "a line feed",
+    text: "one\ntwo",
+    allowRefusal: undefined,
+    shownInLongField: "one\ntwo",
+    shownInShortField: `one${REPLACEMENT}two`,
+  },
+  {
+    name: "a lone carriage return",
+    text: "one\rtwo",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}two`,
+    shownInShortField: `one${REPLACEMENT}two`,
+  },
+  {
+    name: "a carriage return and line feed",
+    text: "one\r\ntwo",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}\ntwo`,
+    shownInShortField: `one${REPLACEMENT}${REPLACEMENT}two`,
+  },
+  {
+    name: "a tab",
+    text: "one\ttwo",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}two`,
+    shownInShortField: `one${REPLACEMENT}two`,
+  },
+  {
+    name: "an escape sequence",
+    text: "one\u001b[2Jtwo",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}[2Jtwo`,
+    shownInShortField: `one${REPLACEMENT}[2Jtwo`,
+  },
+  {
+    name: "a bidirectional control",
+    text: `one${RIGHT_TO_LEFT_OVERRIDE}two`,
+    allowRefusal: "not_shown_whole",
+    shownInLongField: `one${RIGHT_TO_LEFT_OVERRIDE}two`,
+    shownInShortField: `one${RIGHT_TO_LEFT_OVERRIDE}two`,
+  },
+  {
+    name: "a zero-width space",
+    text: `one${ZERO_WIDTH_SPACE}two`,
+    allowRefusal: "not_shown_whole",
+    shownInLongField: `one${ZERO_WIDTH_SPACE}two`,
+    shownInShortField: `one${ZERO_WIDTH_SPACE}two`,
+  },
+];
+
+describe("viewPrompt's allow guard, prompt by prompt", () => {
+  it.each(ALLOW_GUARD_TABLE)("$name in a long field", (row) => {
+    const viewed = viewPrompt(approval({ detail: row.text }));
+
+    expect(viewed.allowRefusal).toBe(row.allowRefusal);
+    expect(approvalTextOf(viewed.view).detail).toBe(row.shownInLongField);
+  });
+
+  it.each(ALLOW_GUARD_TABLE)("$name in a short field", (row) => {
+    const viewed = viewPrompt(approval({ title: row.text }));
+
+    expect(viewed.allowRefusal).toBe(row.allowRefusal);
+    expect(approvalTextOf(viewed.view).title).toBe(row.shownInShortField);
+  });
+});
+
+describe("viewPrompt and line feeds", () => {
+  it("keeps line feeds in every long field of an approval and replaces them in every short one", () => {
+    const viewed = viewPrompt(
+      approval({
+        title: "Allow\nBash?",
+        displayName: "Run\na command",
+        toolName: "Ba\nsh",
+        description: "Creates\na file",
+        decisionReason: "Asked\nby rule",
+        blockedPath: "/path/to\n/data",
+        matchedAskRule: { source: "project", toolName: "Bash", ruleContent: "touch:*\nrm:*" },
+        subject: { kind: "plan", text: "Step one\nStep two", filePath: "plan\n.md" },
+        detail: "echo one\necho two",
+        options: [
+          {
+            id: "allow",
+            label: "Al\nlow",
+            intent: "allow_once",
+            description: "a\nb",
+            preview: "c\nd",
+          },
+        ],
+      }),
+    );
+
+    expect(viewed.allowRefusal).toBeUndefined();
+    expect(approvalTextOf(viewed.view)).toEqual({
+      title: "Allow\uFFFDBash?",
+      displayName: "Run\uFFFDa command",
+      toolName: "Ba\uFFFDsh",
+      description: "Creates\na file",
+      decisionReason: "Asked\nby rule",
+      blockedPath: "/path/to\uFFFD/data",
+      askRule: "project Bash touch:*\nrm:*",
+      plan: "Step one\nStep two",
+      planFile: "plan\uFFFD.md",
+      detail: "echo one\necho two",
+    });
+    expect(viewed.view.kind === "approval" && viewed.view.options[0]?.untrusted).toEqual({
+      id: "allow",
+      label: "Al\uFFFDlow",
+      description: "a\nb",
+      preview: "c\nd",
+    });
+  });
+
+  it("keeps line feeds in a question's text and its options' text, not in its header or labels", () => {
+    const body = {
+      questions: [
+        promptQuestion({
+          header: "Pick\none",
+          question: "Which\none?",
+          options: [{ id: "a", label: "A\nA", description: "first\nline" }],
+        }),
+      ],
+    };
+
+    const { view } = viewPrompt(question(body));
+
+    expect(view.kind === "question" && view.questions[0]).toMatchObject({
+      untrusted: { header: "Pick\uFFFDone", question: "Which\none?" },
+      options: [{ untrusted: { label: "A\uFFFDA", description: "first\nline" } }],
+    });
+  });
+
+  it("still counts characters: a long field just at its bound is shown whole, one more is cut", () => {
+    const fits = `${"line\n".repeat(MAX_PROMPT_TEXT_LENGTH / 5 - 1)}last\n`;
+    const over = `${fits}x`;
+
+    const whole = viewPrompt(approval({ detail: fits }));
+    const cut = viewPrompt(approval({ detail: over }));
+
+    expect(fits).toHaveLength(MAX_PROMPT_TEXT_LENGTH);
+    expect(whole.allowRefusal).toBeUndefined();
+    expect(approvalTextOf(whole.view).detail).toBe(fits);
+    expect(cut.allowRefusal).toBe("not_shown_whole");
+    expect(approvalTextOf(cut.view).detail).toHaveLength(MAX_PROMPT_TEXT_LENGTH);
+  });
+
+  it("redacts a secret on a line of its own, keeps the lines around it, and refuses to allow it", () => {
+    const viewed = viewPrompt(approval({ detail: `export TOKEN\n${JWT}\necho done` }));
+
+    const detail = approvalTextOf(viewed.view).detail;
+    expect(viewed.allowRefusal).toBe("not_shown_whole");
+    expect(detail).not.toContain(JWT);
+    expect(detail?.split("\n")).toHaveLength(3);
   });
 });
 

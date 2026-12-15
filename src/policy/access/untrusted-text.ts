@@ -63,17 +63,42 @@ export function toUntrustedIdentifier(value: string): string | undefined {
  * @returns The bounded text.
  */
 export function boundText(value: string, maxLength: number): string {
-  const cleaned = replaceControlCharacters(value);
+  return cutToLength(replaceControlCharacters(value), maxLength);
+}
+
+/** The one control character {@link boundMultilineText} keeps. */
+const LINE_FEED = "\n";
+
+/**
+ * Like {@link boundText}, but keeps line feeds, so untrusted text written over several lines (a
+ * command, a plan, a question) reads as it was written. Every other control character, a carriage
+ * return included, is still replaced, one for one: a CRLF pair shows as U+FFFD and a line feed, so
+ * the text keeps its length and nothing in it is dropped unseen. Lengths count characters, as in
+ * {@link boundText}. Never for error messages, which stay on one line.
+ *
+ * @param value - Text that is already redacted.
+ * @param maxLength - The most characters to return, marker included.
+ * @returns The bounded text, its line feeds kept.
+ * @example boundMultilineText("one\r\ntwo\tthree", 100) // "one\ufffd\ntwo\ufffdthree"
+ */
+export function boundMultilineText(value: string, maxLength: number): string {
+  return cutToLength(replaceControlCharacters(value, LINE_FEED), maxLength);
+}
+
+/** Text cut to a length, marking the cut. */
+function cutToLength(cleaned: string, maxLength: number): string {
   if (cleaned.length <= maxLength) {
     return cleaned;
   }
   return `${cleaned.slice(0, maxLength - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`;
 }
 
-/** Replaces every C0, DEL and C1 control character. */
-function replaceControlCharacters(value: string): string {
+/** Replaces every C0, DEL and C1 control character, except one kept character if named. */
+function replaceControlCharacters(value: string, keptCharacter?: string): string {
   return Array.from(value, (character) =>
-    isControlCharacter(character) ? REPLACEMENT_CHARACTER : character,
+    isControlCharacter(character) && character !== keptCharacter
+      ? REPLACEMENT_CHARACTER
+      : character,
   ).join("");
 }
 

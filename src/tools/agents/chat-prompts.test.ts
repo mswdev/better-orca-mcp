@@ -104,6 +104,32 @@ describe("orca_agent_read for a chat waiting for a person", () => {
     expect(output.conversation).toMatchObject({ source: "chat" });
   });
 
+  it("shows a multi-line approval's lines, as an escaped line feed in the text copy", async () => {
+    const detail = '{\n  "command": "touch stub-agent-file"\n}';
+    const multiLine: ChatAnswers = {
+      history: historyAnswer([APPROVAL_ITEM_ID]),
+      items: {
+        [APPROVAL_ITEM_ID]: itemAnswer(
+          APPROVAL_ITEM_ID,
+          approvalBody({ description: "Creates a file\r\nin the project", detail }),
+        ),
+      },
+    };
+
+    const { result, output } = await readChat(chatReadGate("blocked", multiLine));
+
+    const [prompt] = output.pendingPrompts as Record<string, unknown>[];
+    expect(prompt).not.toHaveProperty("allowRefused");
+    expect(prompt?.untrusted).toMatchObject({
+      detail,
+      description: "Creates a file\uFFFD\nin the project",
+    });
+    const [text] = result.content as { type: string; text: string }[];
+    expect(text?.text).not.toMatch(/[\n\r]/);
+    expect(text?.text).toContain('"detail":"{\\n  \\"command\\"');
+    expect(JSON.parse(text?.text ?? "")).toEqual(output);
+  });
+
   it("shows prompts that are still pending, at most its bound, and counts the rest", async () => {
     const ids = Array.from(
       { length: MAX_PENDING_PROMPTS_SHOWN + 2 },

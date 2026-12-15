@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  boundMultilineText,
+  boundText,
   MAX_ERROR_MESSAGE_LENGTH,
   MAX_UNTRUSTED_TEXT_LENGTH,
   TRUNCATION_MARKER,
@@ -39,6 +41,32 @@ describe("toUntrustedText", () => {
     expect(toUntrustedText("y".repeat(MAX_UNTRUSTED_TEXT_LENGTH))).toBe(
       "y".repeat(MAX_UNTRUSTED_TEXT_LENGTH),
     );
+  });
+});
+
+describe("boundMultilineText", () => {
+  it("keeps line feeds, and replaces every other control character one for one", () => {
+    const value = "one\ntwo\r\nthree\rfour\tfive\u001b[2Jsix\u007fseven\u0085eight";
+
+    const shown = boundMultilineText(value, 100);
+
+    expect(shown).toBe(
+      "one\ntwo\ufffd\nthree\ufffdfour\ufffdfive\ufffd[2Jsix\ufffdseven\ufffdeight",
+    );
+    expect(shown).toHaveLength(value.length);
+  });
+
+  it("counts a line feed as one character, and marks a cut as boundText does", () => {
+    const value = `${"line\n".repeat(10)}end`;
+
+    expect(boundMultilineText(value, value.length)).toBe(value);
+    expect(boundMultilineText(value, 20)).toBe(
+      `${"line\n".repeat(10).slice(0, 20 - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`,
+    );
+  });
+
+  it("leaves boundText replacing line feeds as before", () => {
+    expect(boundText("one\ntwo", 100)).toBe("one\ufffdtwo");
   });
 });
 
