@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  findLocalTransportCalls,
+  findLocalTransportImporters,
   findRuntimeClientConstructions,
   findRuntimeClientImporters,
   MODULE_SCOPE,
@@ -159,6 +161,109 @@ describe("findRuntimeClientImporters", () => {
     const inRuntime = source("import { RuntimeClient } from './client'", "src/cli/runtime/x.ts");
 
     expect(findRuntimeClientImporters([inRuntime])).toEqual(["src/cli/runtime/x.ts"]);
+  });
+});
+
+describe("findLocalTransportCalls", () => {
+  it("finds each local transport function, called directly or as a member, with type arguments", () => {
+    const text = [
+      "async function wake(userDataPath) {",
+      "  const metadata = readMetadata(userDataPath)",
+      "  await sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 1000)",
+      "}",
+      "function preflight(deps) {",
+      "  return deps.tryReadMetadata(path)",
+      "}",
+      "function dial(endpoint) {",
+      "  return createConnection (",
+      "    endpoint",
+      "  )",
+      "}",
+    ].join("\n");
+
+    const calls = findLocalTransportCalls([source(text)]);
+
+    expect(calls.map(({ scope, call }) => ({ scope, call }))).toEqual([
+      { scope: "wake", call: "readMetadata(userDataPath)" },
+      {
+        scope: "wake",
+        call: "sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 1000)",
+      },
+      { scope: "preflight", call: "deps.tryReadMetadata(path)" },
+      { scope: "dial", call: "createConnection (endpoint)" },
+    ]);
+  });
+
+  it("passes over the functions' own definitions and names that only contain them", () => {
+    const text = [
+      "export async function sendRequest<TResult>(metadata) {}",
+      "export function readMetadata(userDataPath: string) {}",
+      "function mySendRequest(x) {}",
+      "const value = notsendRequest(x)",
+      "const reference = sendRequest",
+    ].join("\n");
+
+    expect(findLocalTransportCalls([source(text)])).toEqual([]);
+  });
+});
+
+describe("findLocalTransportImporters", () => {
+  it("finds named, whole and dynamic imports of the transport's modules, and Node's net", () => {
+    const named = source(
+      "import { sendRequest } from '../connection/transport'\n",
+      "src/cli/runtime/a/a.ts",
+    );
+    const renamed = source(
+      "import { tryReadMetadata as read } from './profile/metadata.js'\n",
+      "src/cli/runtime/b.ts",
+    );
+    const whole = source(
+      "import * as transport from './transport'\n",
+      "src/cli/runtime/connection/c.ts",
+    );
+    const dynamic = source(
+      "await import('../runtime/profile/metadata.js')\n",
+      "src/cli/hosts/d.ts",
+    );
+    const net = source("import { connect } from 'net'\n", "src/cli/e.ts");
+
+    const importers = findLocalTransportImporters([named, renamed, whole, dynamic, net]);
+
+    expect(importers).toEqual([
+      "src/cli/runtime/a/a.ts",
+      "src/cli/runtime/b.ts",
+      "src/cli/runtime/connection/c.ts",
+      "src/cli/hosts/d.ts",
+      "src/cli/e.ts",
+    ]);
+  });
+
+  it("passes over type imports, other bindings and other modules", () => {
+    const typeOnly = source(
+      "import type { sendRequest } from '../connection/transport'\n",
+      "src/cli/runtime/a/a.ts",
+    );
+    const otherBinding = source(
+      "import { type RuntimeMetadata, findTransport } from './profile/metadata'\n",
+      "src/cli/runtime/b.ts",
+    );
+    const otherModule = source(
+      "import { sendRequest } from './elsewhere'\n",
+      "src/cli/runtime/c.ts",
+    );
+    const otherPackage = source(
+      "import { sendRequest } from 'transport'\n",
+      "src/cli/runtime/d.ts",
+    );
+
+    const importers = findLocalTransportImporters([
+      typeOnly,
+      otherBinding,
+      otherModule,
+      otherPackage,
+    ]);
+
+    expect(importers).toEqual([]);
   });
 });
 

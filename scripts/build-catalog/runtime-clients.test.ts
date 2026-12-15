@@ -5,6 +5,8 @@ import type { OrcaSourceFile } from "./runtime-client-scan.js";
 import {
   assertRuntimeClientsReviewed,
   compareRuntimeClients,
+  REVIEWED_LOCAL_TRANSPORT_CALLS,
+  REVIEWED_LOCAL_TRANSPORT_IMPORTERS,
   REVIEWED_OTHER_IMPORTERS,
   REVIEWED_RUNTIME_CLIENTS,
   type ReviewedLists,
@@ -13,9 +15,15 @@ import {
 const REVEAL = "src/cli/terminals/reveal.ts";
 const FLEET = "src/cli/workspaces/fleet.ts";
 const EVAL = "src/cli/eval/patch.ts";
+const WAKE = "src/cli/runtime/pairing/wake.ts";
+const PATHS = "src/cli/hosts/paths.ts";
 const IMPORT = "import { RuntimeClient } from '../runtime/client'";
+const TRANSPORT_IMPORT = "import { sendRequest } from '../connection/transport'";
 
-/** A small CLI: two files that build a client each, and one that only patches the class. */
+/**
+ * A small CLI: two files that build a client each, one that only patches the class, one that
+ * sends to this machine's runtime, and one that loads the endpoint reader's module for a path.
+ */
 const SOURCES: readonly OrcaSourceFile[] = [
   {
     file: REVEAL,
@@ -26,15 +34,29 @@ const SOURCES: readonly OrcaSourceFile[] = [
     text: `${IMPORT}\nconst read = {\n  createClient: (id) =>\n    new RuntimeClient(undefined, 1, null, id),\n}\n`,
   },
   { file: EVAL, text: `${IMPORT}\nRuntimeClient.prototype.call = fake\n` },
+  {
+    file: WAKE,
+    text: `${TRANSPORT_IMPORT}\nexport async function wake(metadata) {\n  await sendRequest(metadata, 'wake', {})\n}\n`,
+  },
+  {
+    file: PATHS,
+    text: "export async function paths() {\n  return import('../runtime/profile/metadata.js')\n}\n",
+  },
 ];
 
 /** The reviewed lists that match {@link SOURCES}. */
 const REVIEWED: ReviewedLists = {
-  clients: [
-    { file: REVEAL, scope: "reveal", call: "new RuntimeClient(path, undefined, null, null)" },
-    { file: FLEET, scope: "createClient", call: "new RuntimeClient(undefined, 1, null, id)" },
-  ],
-  otherImporters: [{ file: EVAL }],
+  clients: {
+    sites: [
+      { file: REVEAL, scope: "reveal", call: "new RuntimeClient(path, undefined, null, null)" },
+      { file: FLEET, scope: "createClient", call: "new RuntimeClient(undefined, 1, null, id)" },
+    ],
+    otherImporters: [{ file: EVAL }],
+  },
+  localTransport: {
+    sites: [{ file: WAKE, scope: "wake", call: "sendRequest(metadata, 'wake', {})" }],
+    otherImporters: [{ file: PATHS }],
+  },
 };
 
 /** The sources with one file's text replaced. */
@@ -113,6 +135,44 @@ describe("compareRuntimeClients", () => {
       `${EVAL} | loads RuntimeClient`,
     ]);
   });
+
+  it("names a request to this machine's runtime that Orca adds", () => {
+    const sources = withText(
+      WAKE,
+      `${SOURCES[3]?.text}export async function probe(metadata) {\n  await sendRequest(metadata, 'status.get')\n}\n`,
+    );
+
+    expect(compareRuntimeClients(sources, REVIEWED)).toEqual({
+      unreviewed: [`${WAKE} | probe | sendRequest(metadata, 'status.get')`],
+      gone: [],
+    });
+  });
+
+  it("names a request to this machine's runtime that Orca removes", () => {
+    const sources = withText(WAKE, `${TRANSPORT_IMPORT}\nexport const unused = sendRequest\n`);
+
+    expect(compareRuntimeClients(sources, REVIEWED)).toEqual({
+      unreviewed: [],
+      gone: [`${WAKE} | wake | sendRequest(metadata, 'wake', {})`],
+    });
+  });
+
+  it("names a new file that dials a socket itself", () => {
+    const dial = "import { connect } from 'node:net'\nexport const open = connect\n";
+    const sources = [...SOURCES, { file: "src/cli/dial.ts", text: dial }];
+
+    expect(compareRuntimeClients(sources, REVIEWED).unreviewed).toEqual([
+      "src/cli/dial.ts | loads the local transport",
+    ]);
+  });
+
+  it("names a reviewed importer that no longer loads the local transport", () => {
+    const sources = withText(PATHS, "export const nothing = 1\n");
+
+    expect(compareRuntimeClients(sources, REVIEWED).gone).toEqual([
+      `${PATHS} | loads the local transport`,
+    ]);
+  });
 });
 
 describe("assertRuntimeClientsReviewed", () => {
@@ -121,18 +181,17 @@ describe("assertRuntimeClientsReviewed", () => {
   });
 
   it("fails naming every difference, added and removed", () => {
-    const sources = [
-      { file: REVEAL, text: `${IMPORT}\nfunction other() {\n  new RuntimeClient(x)\n}\n` },
-      SOURCES[1] as OrcaSourceFile,
-      SOURCES[2] as OrcaSourceFile,
-    ];
+    const sources = withText(REVEAL, `${IMPORT}\nfunction other() {\n  new RuntimeClient(x)\n}\n`);
 
+    // An Error compares the whole message, so no other difference may appear.
     expect(() => assertRuntimeClientsReviewed(sources, REVIEWED)).toThrow(
-      [
-        "Orca's CLI builds runtime clients the reviewed list does not match; review each in scripts/build-catalog/runtime-clients.ts:",
-        `  not reviewed: ${REVEAL} | other | new RuntimeClient(x)`,
-        `  no longer in Orca: ${REVEAL} | reveal | new RuntimeClient(path, undefined, null, null)`,
-      ].join("\n"),
+      new Error(
+        [
+          "Orca's CLI reaches runtimes in ways the reviewed lists do not match; review each in scripts/build-catalog/runtime-clients.ts:",
+          `  not reviewed: ${REVEAL} | other | new RuntimeClient(x)`,
+          `  no longer in Orca: ${REVEAL} | reveal | new RuntimeClient(path, undefined, null, null)`,
+        ].join("\n"),
+      ),
     );
   });
 
@@ -141,22 +200,29 @@ describe("assertRuntimeClientsReviewed", () => {
   });
 });
 
-describe("REVIEWED_RUNTIME_CLIENTS", () => {
-  it("gives every entry a reason", () => {
-    const entries = [...REVIEWED_RUNTIME_CLIENTS, ...REVIEWED_OTHER_IMPORTERS];
+describe("the reviewed lists", () => {
+  it("give every entry a reason", () => {
+    const entries = [
+      ...REVIEWED_RUNTIME_CLIENTS,
+      ...REVIEWED_OTHER_IMPORTERS,
+      ...REVIEWED_LOCAL_TRANSPORT_CALLS,
+      ...REVIEWED_LOCAL_TRANSPORT_IMPORTERS,
+    ];
 
     expect(entries.filter((entry) => entry.reason.trim().length === 0)).toEqual([]);
   });
 
-  it("names only variables the backend withholds from the CLI", () => {
-    const named = REVIEWED_RUNTIME_CLIENTS.flatMap((entry) => entry.withheldVariables ?? []);
+  it("name only variables the backend withholds from the CLI", () => {
+    const named = [...REVIEWED_RUNTIME_CLIENTS, ...REVIEWED_LOCAL_TRANSPORT_CALLS].flatMap(
+      (entry) => entry.withheldVariables ?? [],
+    );
 
     expect(named.length).toBeGreaterThan(0);
     const withheld: readonly string[] = AMBIENT_SELECTION_VARIABLES;
     expect(named.filter((name) => !withheld.includes(name))).toEqual([]);
   });
 
-  it("names exactly the commands the backend's second-runtime rows refuse", () => {
+  it("name exactly the commands the backend's second-runtime rows refuse", () => {
     const named = REVIEWED_RUNTIME_CLIENTS.flatMap((entry) => entry.secondRuntimeCommands ?? []);
     const refused = SECOND_RUNTIME_ROWS.flatMap((row) => row.commands);
 

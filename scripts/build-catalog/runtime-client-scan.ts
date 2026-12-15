@@ -1,7 +1,9 @@
 /**
- * Finds where Orca's CLI builds a runtime client, and which of its files load the client class as
- * a value, by reading the source text. Every client the CLI builds reaches some runtime: the one
- * the caller chose, or another. `runtime-clients.ts` compares what this finds with a reviewed list.
+ * Finds, by reading the source text, every way Orca's CLI reaches a runtime: where it builds a
+ * runtime client, where it reads this machine's runtime endpoint or sends to it directly (the
+ * local transport), and which of its files load either as a value. Each client or direct call
+ * reaches some runtime: the one the caller chose, or another. `runtime-clients.ts` compares what
+ * this finds with reviewed lists.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -14,13 +16,16 @@ export interface OrcaSourceFile {
   readonly text: string;
 }
 
-/** One place the CLI builds a runtime client. */
+/** One place the CLI builds a runtime client, or calls the local transport. */
 export interface RuntimeClientConstruction {
   /** Path of the file, relative to the Orca repository. */
   readonly file: string;
   /** The nearest named function, method, property or handler key that holds it. */
   readonly scope: string;
-  /** The `new` expression with whitespace collapsed, such as `new RuntimeClient(a, b, null, id)`. */
+  /**
+   * The expression with whitespace collapsed, such as `new RuntimeClient(a, b, null, id)` or
+   * `sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 1000)`.
+   */
   readonly call: string;
 }
 
@@ -28,6 +33,20 @@ export interface RuntimeClientConstruction {
 export const ORCA_CLI_DIRECTORY = "src/cli";
 /** The module that defines `RuntimeClient`, without its extension. */
 export const RUNTIME_CLIENT_MODULE = "src/cli/runtime/client";
+/** The local transport's modules: the socket request and the runtime endpoint file's reader. */
+export const LOCAL_TRANSPORT_MODULES: readonly string[] = [
+  "src/cli/runtime/connection/transport",
+  "src/cli/runtime/profile/metadata",
+];
+/** The functions that read this machine's runtime endpoint or open a socket to it. */
+export const LOCAL_TRANSPORT_FUNCTIONS: readonly string[] = [
+  "sendRequest",
+  "createConnection",
+  "readMetadata",
+  "tryReadMetadata",
+];
+/** Node's socket module, from which a dial needs no other import. */
+const NODE_NET_SPECIFIERS: ReadonlySet<string> = new Set(["net", "node:net"]);
 /** The scope of a construction outside every named function. */
 export const MODULE_SCOPE = "(module)";
 
@@ -70,8 +89,37 @@ const WHOLE_IMPORT =
 const DYNAMIC_IMPORT = /import\(\s*['"]([^'"]+)['"]\s*\)/g;
 /** A class that extends the client. */
 const EXTENDS_CLIENT = /\bextends\s+RuntimeClient\b/;
-/** The binding that loads the class as a value in a named import. */
-const VALUE_BINDING = /^RuntimeClient(?:\s+as\s+[A-Za-z_$][\w$]*)?$/;
+/** A call of one of the local transport's functions, directly or as a member, with type arguments. */
+const LOCAL_TRANSPORT_CALL = new RegExp(
+  `(?<![\\w$])(?:[A-Za-z_$][\\w$]*\\.)?(?:${LOCAL_TRANSPORT_FUNCTIONS.join("|")})(?:<[^>()]*>)?\\s*\\(`,
+  "g",
+);
+/** Text that, just before a match, makes it a function's definition rather than a call. */
+const DEFINITION_BEFORE = /function\s*\*?\s*$/;
+/** An optional renaming after an imported binding. */
+const RENAMING = "(?:\\s+as\\s+[A-Za-z_$][\\w$]*)?";
+
+/** What loading a value means: the modules it comes from, and the bindings that are it. */
+interface ImportedValue {
+  /** True when a specifier in the file names one of the modules. */
+  readonly isModule: (file: string, specifier: string) => boolean;
+  /** A named binding, as written in the braces of an import, that loads the value. */
+  readonly binding: RegExp;
+}
+
+/** The client class. */
+const CLIENT_VALUE: ImportedValue = {
+  isModule: (file, specifier) => resolvesTo(file, specifier, RUNTIME_CLIENT_MODULE),
+  binding: new RegExp(`^RuntimeClient${RENAMING}$`),
+};
+
+/** The local transport's functions, and Node's socket dials. */
+const LOCAL_TRANSPORT_VALUE: ImportedValue = {
+  isModule: (file, specifier) =>
+    NODE_NET_SPECIFIERS.has(specifier) ||
+    LOCAL_TRANSPORT_MODULES.some((module) => resolvesTo(file, specifier, module)),
+  binding: new RegExp(`^(?:${LOCAL_TRANSPORT_FUNCTIONS.join("|")}|connect|Socket)${RENAMING}$`),
+};
 /** How far a backslash and the character it escapes move a string scan. */
 const ESCAPE_LENGTH = 2;
 /** Source files that are not tests. */
@@ -128,34 +176,75 @@ export function findRuntimeClientConstructions(
  * @returns The paths, sorted.
  */
 export function findRuntimeClientImporters(files: readonly OrcaSourceFile[]): string[] {
-  return files.filter((source) => loadsClientValue(source)).map((source) => source.file);
+  return files
+    .filter((source) => loadsValue(source, CLIENT_VALUE) || EXTENDS_CLIENT.test(source.text))
+    .map((source) => source.file);
 }
 
-/** True when the file loads the client class as a value. */
-function loadsClientValue(source: OrcaSourceFile): boolean {
-  const importsModule = (specifier: string) => resolvesToClient(source.file, specifier);
+/**
+ * Lists every call of the local transport's functions (`sendRequest`, `createConnection`,
+ * `readMetadata`, `tryReadMetadata`), each a read of this machine's runtime endpoint or a request
+ * to it, whatever runtime the caller chose. Their own definitions are not calls.
+ *
+ * @param files - The sources.
+ * @returns Each call, in file order.
+ */
+export function findLocalTransportCalls(
+  files: readonly OrcaSourceFile[],
+): RuntimeClientConstruction[] {
+  return files.flatMap((source) =>
+    [...source.text.matchAll(LOCAL_TRANSPORT_CALL)].flatMap((match) => {
+      if (DEFINITION_BEFORE.test(source.text.slice(0, match.index))) {
+        return [];
+      }
+      const open = match.index + match[0].length - 1;
+      const text = source.text.slice(match.index, matchingParenthesis(source.text, open) + 1);
+      const scope = enclosingScope(source.text, match.index);
+      return [{ file: source.file, scope, call: collapse(text) }];
+    }),
+  );
+}
+
+/**
+ * Lists the files that load the local transport as a value: a named import of one of its
+ * functions, a default, namespace or dynamic import of its modules, or a socket dial from Node's
+ * `net`. A file that can reach this machine's runtime under another name is one of these.
+ *
+ * @param files - The sources.
+ * @returns The paths, sorted.
+ */
+export function findLocalTransportImporters(files: readonly OrcaSourceFile[]): string[] {
+  return files
+    .filter((source) => loadsValue(source, LOCAL_TRANSPORT_VALUE))
+    .map((source) => source.file);
+}
+
+/** True when the file loads the value: a named binding of it, or its module whole or dynamically. */
+function loadsValue(source: OrcaSourceFile, value: ImportedValue): boolean {
+  const importsModule = (specifier: string) => value.isModule(source.file, specifier);
   const named = [...source.text.matchAll(NAMED_IMPORT)].some(
-    (match) => match[1] === undefined && importsModule(match[3]) && hasValueBinding(match[2]),
+    (match) =>
+      match[1] === undefined && importsModule(match[3]) && hasBinding(match[2], value.binding),
   );
   const whole = [...source.text.matchAll(WHOLE_IMPORT)].some((match) => importsModule(match[1]));
   const dynamic = [...source.text.matchAll(DYNAMIC_IMPORT)].some((match) =>
     importsModule(match[1]),
   );
-  return named || whole || dynamic || EXTENDS_CLIENT.test(source.text);
+  return named || whole || dynamic;
 }
 
-/** True when a named import's bindings include `RuntimeClient` as a value, not `type RuntimeClient`. */
-function hasValueBinding(bindings: string): boolean {
-  return bindings.split(",").some((binding) => VALUE_BINDING.test(binding.trim()));
+/** True when a named import's bindings include the value, not as `type`. */
+function hasBinding(bindings: string, binding: RegExp): boolean {
+  return bindings.split(",").some((entry) => binding.test(entry.trim()));
 }
 
-/** True when a relative specifier in a file resolves to the client's module. */
-function resolvesToClient(file: string, specifier: string): boolean {
+/** True when a relative specifier in a file resolves to the module (given without extension). */
+function resolvesTo(file: string, specifier: string, module: string): boolean {
   if (!specifier.startsWith(".")) {
     return false;
   }
   const resolved = posix.join(posix.dirname(file), specifier).replace(/\.(?:js|ts)$/, "");
-  return resolved === RUNTIME_CLIENT_MODULE;
+  return resolved === module;
 }
 
 /** The callee and full text of the `new` expression whose callee starts at `start`. */
