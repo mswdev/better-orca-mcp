@@ -108,6 +108,89 @@ export const FAKE_OFFERS: readonly FakeOffer[] = [
 ];
 
 /**
+ * The longest each free-form field of an offer may be at the pinned commit
+ * (`src/shared/remote-runtime/pairing/mobile-pairing-protocol-limits.ts`, lines 3-6): the endpoint,
+ * the device token, the public key and a relay's director and cell addresses.
+ */
+const MAX_ENDPOINT_CHARACTERS = 16 * 1024;
+const MAX_DEVICE_TOKEN_CHARACTERS = 64 * 1024;
+const MAX_PUBLIC_KEY_CHARACTERS = 4 * 1024;
+const MAX_RELAY_URL_CHARACTERS = 2048;
+
+/** The characters a free-form field may hold for its JSON to stay offer text: every one but `"`. */
+const OFFER_VALUE_CHARACTERS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789{}[]:,./_-+=%";
+/** The characters of a host name in a relay's canonical `https:` origin. */
+const HOST_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789.-";
+/**
+ * The step through a character list for each next character of the longest offers' text: prime to
+ * both lists' lengths, so every character comes, in an order that shifts on each pass.
+ */
+const CHARACTER_STEP = 7;
+
+/** Text of a given length, of every one of the given characters in a shifting order, after a fixed start. */
+function patternedText(start: string, length: number, characters: string): string {
+  let text = start;
+  for (let index = 0; text.length < length; index += 1) {
+    const pass = Math.floor(index / characters.length);
+    text += characters[(index * CHARACTER_STEP + pass) % characters.length];
+  }
+  return text;
+}
+
+/** The fields both longest offers share, each free-form one at its longest. */
+function longestCommonFields(): Record<string, unknown> {
+  return {
+    v: FAKE_COMMON.v,
+    endpoint: patternedText("wss://", MAX_ENDPOINT_CHARACTERS, OFFER_VALUE_CHARACTERS),
+    deviceToken: patternedText("fa4e", MAX_DEVICE_TOKEN_CHARACTERS, OFFER_VALUE_CHARACTERS),
+  };
+}
+
+/** A relay origin of the longest length, after a fixed start. */
+function longestOrigin(start: string): string {
+  return patternedText(start, MAX_RELAY_URL_CHARACTERS, HOST_CHARACTERS);
+}
+
+/**
+ * Offers with every free-form field at the longest the pinned schema takes, of any character an
+ * offer's JSON can hold (`createPairingOfferSchema` in
+ * `src/shared/remote-runtime/pairing/mobile-relay-pairing-offer.ts`, lines 76-87; the relay's
+ * fields, lines 46-58 and 63; the host descriptor's, lines 4-12 of
+ * `src/shared/remote-runtime/host-status/runtime-host-descriptor.ts`). A relay needs the 32-byte
+ * public key (lines 97-103), so a runtime offer carries the longest key and a mobile one the longest
+ * relay addresses. Each code stays under the 128 Ki characters Orca reads (line 1 of the limits file).
+ */
+export const LONGEST_OFFERS: readonly FakeOffer[] = [
+  {
+    name: "a runtime offer with every free-form field at its longest",
+    offer: {
+      ...longestCommonFields(),
+      publicKeyB64: patternedText("", MAX_PUBLIC_KEY_CHARACTERS, OFFER_VALUE_CHARACTERS),
+      pairedDeviceId: FAKE_LONGEST_DEVICE_ID,
+      scope: "runtime",
+      hostDescriptor: FAKE_OFFERS[0]?.offer.hostDescriptor,
+    },
+  },
+  {
+    name: "a mobile offer with a relay whose addresses are at their longest",
+    offer: {
+      ...longestCommonFields(),
+      publicKeyB64: FAKE_COMMON.publicKeyB64,
+      pairedDeviceId: FAKE_LONGEST_DEVICE_ID,
+      scope: "mobile",
+      relay: {
+        ...FAKE_RELAY,
+        directorUrl: longestOrigin("https://director.fa4e."),
+        cellUrl: longestOrigin("https://cell.fa4e."),
+        assignmentEpoch: Number.MAX_SAFE_INTEGER,
+      },
+      hostDescriptor: FAKE_OFFERS[0]?.offer.hostDescriptor,
+    },
+  },
+];
+
+/**
  * Offers whose endpoint holds a character outside the set a pairing offer's JSON otherwise holds
  * (`OFFER_CHARACTERS` in `src/redaction/encoded-pieces.ts`). A cut that holds that character is
  * no whole piece, so the redactor removes it only for what it holds on either side: see
