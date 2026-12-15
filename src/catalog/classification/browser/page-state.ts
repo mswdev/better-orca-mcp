@@ -23,8 +23,9 @@ const EXTENSION_LIST_RULE: ArgumentRule = {
 /** Classification of browser page state, capture and settings, one row per command path and alias. */
 export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
   entry("cli:browser identity get", "read", {
-    reason: "Shows the browser identity the host uses (browser.identity.get).",
-    source: "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts",
+    reason:
+      "Shows the browser identity the host uses (browser.identity.get), after checking that the runtime supports it (status.get).",
+    source: "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts:18-35,54-61",
     argumentRule: BROWSER_IDENTITY_GET_RULE,
   }),
   entry("cli:browser identity set", "admin", {
@@ -33,9 +34,10 @@ export const PAGE_STATE_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/browser-basic.ts:15; src/cli/browser/browser-identity.ts",
   }),
   entry("cli:browser identity show", "read", {
-    reason: "Alias of browser identity get.",
+    reason:
+      "Alias of browser identity get: shows the browser identity the host uses (browser.identity.get), after checking that the runtime supports it (status.get).",
     source:
-      "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts (alias of browser identity get)",
+      "src/cli/specs/browser-basic.ts:8; src/cli/browser/browser-identity.ts:18-35,54-61 (alias of browser identity get)",
     argumentRule: BROWSER_IDENTITY_GET_RULE,
   }),
   entry("cli:capture start", "write", {

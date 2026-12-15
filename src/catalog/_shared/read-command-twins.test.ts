@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLASSIFICATION_TABLE } from "../classification-table.js";
-import { READ_COMMAND_TWINS } from "./read-command-twins.js";
+import { READ_COMMAND_TWINS, READ_COMMANDS_WITHOUT_METHODS } from "./read-command-twins.js";
 import { getRpcCatalog } from "./rpc-catalog.js";
 
 /** A dotted name in a reason, such as `mcpServers.list`; only names the RPC catalog has count. */
@@ -22,9 +22,7 @@ function isStricterThanRead(method: string): boolean {
 
 /** Every `read` CLI command paired with each method its reason names that is classed stricter. */
 function computedPairs(): string[] {
-  return CLASSIFICATION_TABLE.filter(
-    (row) => row.operation.startsWith("cli:") && row.operationClass === "read",
-  ).flatMap((row) =>
+  return readCommandRows().flatMap((row) =>
     methodsNamedIn(row.reason)
       .filter(isStricterThanRead)
       .map((method) => `${row.operation} ${method}`),
@@ -69,5 +67,35 @@ describe("READ_COMMAND_TWINS", () => {
     const methods = methodsNamedIn(reason);
 
     expect(methods).toEqual(["mcpServers.list"]);
+  });
+});
+
+/** Every `cli:` row classed `read`. */
+function readCommandRows() {
+  return CLASSIFICATION_TABLE.filter(
+    (row) => row.operation.startsWith("cli:") && row.operationClass === "read",
+  );
+}
+
+describe("READ_COMMANDS_WITHOUT_METHODS", () => {
+  const listed = READ_COMMANDS_WITHOUT_METHODS.map((entry) => entry.command);
+
+  it("leaves no read command that names no runtime method unreviewed", () => {
+    const unnamed = readCommandRows()
+      .filter((row) => methodsNamedIn(row.reason).length === 0)
+      .map((row) => row.operation);
+
+    expect(unnamed).toEqual(listed);
+  });
+
+  it("lists only read commands, each once, with a reason and its source", () => {
+    const readCommands = readCommandRows().map((row) => row.operation);
+
+    expect(listed.filter((command) => !readCommands.includes(command))).toEqual([]);
+    expect(new Set(listed).size).toBe(listed.length);
+    for (const entry of READ_COMMANDS_WITHOUT_METHODS) {
+      expect(entry.reason, entry.command).not.toBe("");
+      expect(entry.source, entry.command).toMatch(/^src\/.+:\d/);
+    }
   });
 });

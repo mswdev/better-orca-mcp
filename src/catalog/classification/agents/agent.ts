@@ -1,4 +1,8 @@
 import {
+  WORKSPACE_SELECTOR_READS,
+  WORKSPACE_SELECTOR_SOURCE,
+} from "../../_shared/reason-phrases.js";
+import {
   type ArgumentRule,
   type ClassificationEntry,
   entry,
@@ -127,8 +131,8 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/dispatch/remote-selection-scope.ts:14; src/cli/specs/agent-hooks.ts:12",
   }),
   entry("cli:agent installed", "read", {
-    reason: "Lists the agent CLIs installed on the host.",
-    source: "src/cli/specs/agent-launch.ts:36",
+    reason: `Lists the agent CLIs installed on the host, or on a workspace's host after worktree.show (preflight.installedAgents). On a runtime without that method it falls back to preflight.detectAgents, never with a project, and settings.getAgentLaunch, of which it keeps only the turned-off and default agents; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/agent-launch.ts:36; src/cli/agents/installed-agents.ts:16-83; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: AGENT_INSTALLED_RULE,
   }),
   entry("cli:agent launch", "exec", {
@@ -136,8 +140,8 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/agent-launch.ts:6",
   }),
   entry("cli:agent list", "read", {
-    reason: "Lists agents with their state and last message.",
-    source: "src/cli/specs/agent-conversations.ts:6",
+    reason: `Lists agents with their state and last message (agent.list), in one workspace after worktree.show; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/agent-conversations.ts:6; src/cli/agents/agent-conversations.ts:33-57; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: AGENT_LIST_RULE,
   }),
   entry("cli:agent models", "exec", {
@@ -147,8 +151,9 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
       "src/cli/agents/agent-models.ts:100-101; src/main/native-chat/agent-model-catalog/agent-model-catalog-service.ts:118-128; src/main/native-chat/agent-model-catalog/agent-model-catalog-probe-runner.ts:99; src/main/native-chat/agent-model-catalog/agent-model-catalog-entry-lifetime.ts:232,255; src/main/native-chat/agent-model-catalog/agent-model-catalog-persistence.ts:70-77",
   }),
   entry("cli:agent read", "read", {
-    reason: "Reads a conversation; never starts the agent.",
-    source: 'src/cli/specs/agent-conversations.ts:33 ("reading never starts it")',
+    reason: "Reads a conversation (agent.read); never starts the agent.",
+    source:
+      'src/cli/specs/agent-conversations.ts:33 ("reading never starts it"); src/cli/agents/agent-conversations.ts:64-76',
     argumentRule: AGENT_READ_RULE,
   }),
   entry("cli:agent send", "message", {
@@ -159,13 +164,13 @@ export const AGENT_ROWS: readonly ClassificationEntry[] = [
     argumentRule: AGENT_SEND_RULE,
   }),
   entry("cli:agent show", "read", {
-    reason: "Shows where one agent is.",
-    source: "src/cli/specs/agent-conversations.ts:21",
+    reason: "Shows where one agent is (agent.show).",
+    source: "src/cli/specs/agent-conversations.ts:21; src/cli/agents/agent-conversations.ts:58-63",
     argumentRule: AGENT_SHOW_RULE,
   }),
   entry("cli:agent wait", "read", {
-    reason: "Waits on the stored receipt of an earlier send; sends nothing.",
-    source: "src/cli/specs/agent-conversations.ts:67",
+    reason: "Waits on the stored receipt of an earlier send (agent.wait); sends nothing.",
+    source: "src/cli/specs/agent-conversations.ts:67; src/cli/agents/agent-send-wait.ts:43-58",
     argumentRule: AGENT_WAIT_RULE,
   }),
   self("cli:agent-teams-tmux", {

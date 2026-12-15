@@ -132,7 +132,8 @@ export async function authorize(
   };
   const refusal = findRefusal(request, { config: dependencies.config, catalog }, check);
   if (refusal !== undefined) {
-    return deny(refusal.reason, { ...context, detail: refusal.detail });
+    const { detail, refusedWhole } = refusal;
+    return deny(refusal.reason, { ...context, detail, refusedWhole });
   }
   if (request.classLimit !== undefined && operationClass !== request.classLimit) {
     return deny("class_limit", { ...context, classLimit: request.classLimit });

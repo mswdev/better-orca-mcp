@@ -64,13 +64,21 @@ describe("checkRpcCall", () => {
     expect(check("terminal.subscribe", {}).refusal?.reason).toBe("streaming_method");
   });
 
-  it("refuses a method refused outright, even without arguments", () => {
+  it("refuses a method refused outright, even without arguments, and says it is refused whole", () => {
     const result = check("plugins.panelAction");
 
     expect(result.refusal).toEqual({
       reason: "arguments_refused",
       detail: expect.stringContaining("plugins.panelAction is refused through this server"),
+      refusedWhole: true,
     });
+  });
+
+  it("never says a refusal of a method's parameters is a refusal of the whole method", () => {
+    const result = check("git.diff", { path: "a.txt" });
+
+    expect(result.refusal?.reason).toBe("arguments_refused");
+    expect(result.refusal).not.toHaveProperty("refusedWhole");
   });
 
   it("accepts a call without arguments, and one with declared parameters", () => {

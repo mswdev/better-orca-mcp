@@ -152,6 +152,33 @@ describe("the gate validates every CLI call's arguments", () => {
     });
   });
 
+  it("leads the message for a command or a method refused whole with that, not with the arguments", async () => {
+    const approve = buildCall({
+      tier: "full",
+      mode: "stdio",
+      target: LOCAL,
+      operation: parseOperationAddress("cli:orchestration approve"),
+      args: {},
+    });
+    const method = {
+      ...approve,
+      operation: parseOperationAddress("rpc:orchestration.approvalAnswer"),
+      args: { kind: "rpc", params: {} },
+    } as const;
+
+    const decisions = [
+      await authorize(approve, DEPENDENCIES),
+      await authorize(method, DEPENDENCIES),
+    ];
+
+    for (const decision of decisions) {
+      expect(decision).toMatchObject({ allowed: false, reason: "arguments_refused" });
+      expect(decision.allowed ? "" : decision.message).toMatch(
+        /^This server refuses this operation in every tier, whatever its arguments\. .*only through orca_agent_respond/,
+      );
+    }
+  });
+
   it("names a few refused arguments and counts the rest", async () => {
     const extra = Object.fromEntries(
       ["a-1", "a-2", "a-3", "a-4", "a-5"].map((name) => [name, "x"]),

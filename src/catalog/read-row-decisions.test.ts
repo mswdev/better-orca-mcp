@@ -33,17 +33,17 @@ function expectDecided(calls: readonly DecidedCall[]): void {
 }
 
 describe("computer wait", () => {
-  it("is a read only when it waits for a window title, and needs exec to poll the app's tree", () => {
+  it("needs exec whatever it waits for: a window title reads under desktop control, text polls the app's tree", () => {
     const calls: DecidedCall[] = [
       {
         command: "computer wait",
         flags: { app: "Mail", "window-title": "Inbox" },
-        expected: "read",
+        expected: "exec",
       },
       {
         command: "computer wait",
         flags: { app: "Mail", "window-title": "Inbox", session: "s1", timeout: "5000" },
-        expected: "read",
+        expected: "exec",
       },
       { command: "computer wait", flags: { app: "Mail", text: "e" }, expected: "exec" },
       { command: "computer wait", flags: { app: "Mail", enabled: "Send" }, expected: "exec" },

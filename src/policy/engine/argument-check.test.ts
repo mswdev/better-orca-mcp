@@ -68,6 +68,52 @@ describe("the arguments_refused message", () => {
       "The arguments do not fit this operation at the Orca release this server was built for.",
     );
   });
+
+  it("leads a refusal of the whole operation with that, not with the arguments", () => {
+    const detail = "Run `orca pair` on that machine itself.";
+
+    const message = describeDenial("arguments_refused", {
+      tier: "full",
+      column: "admin",
+      detail,
+      refusedWhole: true,
+    });
+
+    expect(message).toBe(
+      `This server refuses this operation in every tier, whatever its arguments. ${detail}`,
+    );
+  });
+});
+
+describe("checkCallArguments on a command refused whole", () => {
+  it("says the command is refused whole, with its refusal as the detail", () => {
+    const operation = parseOperationAddress("cli:pair");
+    const args = { kind: "cli", positionals: [], flags: {} } as const;
+
+    const check = checkCallArguments(
+      { mode: "stdio", target: createLocalTarget(), operation, args, tool: "orca_run_write" },
+      catalog,
+    );
+
+    expect(check.refusal).toEqual({
+      reason: "arguments_refused",
+      detail: expect.stringContaining("Run `orca pair` on that machine itself"),
+      refusedWhole: true,
+    });
+  });
+
+  it("never says a refusal of a command's arguments is a refusal of the whole command", () => {
+    const operation = parseOperationAddress("cli:pair devices");
+    const args = { kind: "cli", positionals: [], flags: { "not-a-flag": true } } as const;
+
+    const check = checkCallArguments(
+      { mode: "stdio", target: createLocalTarget(), operation, args, tool: "orca_run_write" },
+      catalog,
+    );
+
+    expect(check.refusal?.reason).toBe("arguments_refused");
+    expect(check.refusal).not.toHaveProperty("refusedWhole");
+  });
 });
 
 describe("the tool_only_method message", () => {
