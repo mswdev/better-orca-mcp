@@ -44,6 +44,14 @@
  * lengths are written as an exact count followed by `*`, because V8 overflows its stack on an
  * open-ended counted quantifier (`{16,}`) over a run of several megabytes.
  *
+ * One call redacts at most {@link ROW_BUDGET} rows, and at the strict level at most
+ * {@link STRICT_CHARACTER_BUDGET} characters (`redaction/call-budget.ts`): the row model keeps a
+ * few values per row, so a text dense in line feeds would otherwise cost memory and time out of
+ * proportion to its size, and the strict level's key-value rules cost heap per removal. A call over
+ * a budget is withheld whole, before any per-row work: a text becomes {@link WITHHELD} (too many
+ * rows) or {@link WITHHELD_TOO_LONG}, as does the first of a list of lines (the rest become
+ * empty), and a value becomes that marker, `[marker]` or `{ withheld: marker }`, after its kind.
+ *
  * Base64 runs are found by reading character codes (`redaction/base64-runs.ts`), not by one
  * pattern with a callback: a pattern that matched every word cost a match and a callback per
  * word, 50 to 90 bytes of heap per character of prose, and its repeated group overflowed the stack
@@ -52,6 +60,17 @@
  */
 
 import { ENCODED_JSON_START, replaceBase64Runs } from "./redaction/base64-runs.js";
+import {
+  type CallBudget,
+  linesOverBudget,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  ROW_BUDGET,
+  STRICT_CHARACTER_BUDGET,
+  valueOverBudget,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+} from "./redaction/call-budget.js";
 import { isEncodedOfferPiece } from "./redaction/encoded-pieces.js";
 import { REDACTED } from "./redaction/marker.js";
 import { removePiecesAcrossNarrowRows } from "./redaction/narrow-rows.js";
@@ -61,7 +80,15 @@ import {
   removeSecretsAcrossRowBreaks,
 } from "./redaction/row-breaks.js";
 
-export { REDACTED };
+export {
+  REDACTED,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  ROW_BUDGET,
+  STRICT_CHARACTER_BUDGET,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+};
 
 /** Where text is split into rows. A `\r` before it stays with its row as trailing whitespace. */
 const ROW_BREAK = "\n";
@@ -379,11 +406,13 @@ function redactedLike(value: string): string {
  * early and leave the rest of a secret behind.
  *
  * @param text - Any text that may leave the process and is not observed content.
- * @returns The text with every secret replaced by {@link REDACTED}.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @returns The text with every secret replaced by {@link REDACTED}; over the budget,
+ *   {@link WITHHELD} or {@link WITHHELD_TOO_LONG}.
  * @example redactText("pair with orca://pair?code=eyJ2IjoyfQ now") // "pair with [redacted] now"
  */
-export function redactText(text: string): string {
-  return redactLines([text], "strict")[0];
+export function redactText(text: string, budget = REDACTION_BUDGET): string {
+  return redactLines([text], "strict", budget)[0];
 }
 
 /**
@@ -399,11 +428,13 @@ export function redactText(text: string): string {
  * the module documentation). Idempotent and linear-time.
  *
  * @param text - Observed content: terminal output, file contents, diffs, session text.
- * @returns The text with every recognised secret replaced by {@link REDACTED}.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @returns The text with every recognised secret replaced by {@link REDACTED}, or
+ *   {@link WITHHELD} when it has more rows than the budget.
  * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
  */
-export function redactContentText(text: string): string {
-  return redactLines([text], "content")[0];
+export function redactContentText(text: string, budget = REDACTION_BUDGET): string {
+  return redactLines([text], "content", budget)[0];
 }
 
 /**
@@ -415,10 +446,38 @@ export function redactContentText(text: string): string {
  *
  * @param lines - The strings, in order.
  * @param level - `strict` (the default) or `content`, as for the single-text functions.
- * @returns One redacted string for each line, in order.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @returns One redacted string for each line, in order; over the budget, {@link WITHHELD} or
+ *   {@link WITHHELD_TOO_LONG} and then an empty string for each other line.
  * @example redactLines(["orca://pair?code=eyJ2Ijoy", "LCJlbmRwb2ludCI6IndzOi8v"], "content") // ["[redacted]", "[redacted]"]
  */
-export function redactLines(lines: readonly string[], level: RedactionLevel = "strict"): string[] {
+export function redactLines(
+  lines: readonly string[],
+  level: RedactionLevel = "strict",
+  budget = REDACTION_BUDGET,
+): string[] {
+  const marker = linesOverBudget(lines, callBudget(budget, level));
+  if (marker !== undefined) {
+    return withheldLines(lines.length, marker);
+  }
+  return redactLinesWithinBudget(lines, level);
+}
+
+/** The limits of one call at a level: characters count at the strict level only. */
+function callBudget(budget: RedactionBudget, level: RedactionLevel): CallBudget {
+  const characters = level === "strict" ? budget.strictCharacters : Number.POSITIVE_INFINITY;
+  return { rows: budget.rows, characters };
+}
+
+/** As many lines as were given: the marker, then empty strings. */
+function withheldLines(count: number, marker: string): string[] {
+  const lines = new Array<string>(count).fill("");
+  lines[0] = marker;
+  return lines;
+}
+
+/** {@link redactLines} for lines already known to be within the budget. */
+function redactLinesWithinBudget(lines: readonly string[], level: RedactionLevel): string[] {
   const rowsOfLines = lines.map((line) => line.split(ROW_BREAK));
   const redacted = redactRows(rowsOfLines.flat(), level);
   let next = 0;
@@ -584,13 +643,44 @@ function decodeBase64Prefix(run: string): string {
 /** Whether a base64 JSON run holds a credential, judged on its parsed JSON when it parses. */
 function holdsCredential(run: string): boolean {
   const text = decodeBase64Prefix(run);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
+  const parsed = parsedJson(text);
+  if (parsed === NOT_JSON) {
     return isEncodedOfferPiece(run) || showsCredential(run, text);
   }
   return hasCredentialAtAnyDepth(parsed);
+}
+
+/** What {@link parsedJson} gives for text that does not parse. */
+const NOT_JSON: unique symbol = Symbol("not JSON");
+
+/** JSON's white space, which may follow a value: space, tab, line feed and carriage return. */
+const JSON_WHITE_SPACE = new Set([" ", "\t", "\n", "\r"]);
+
+/**
+ * Decoded base64 JSON parsed, or {@link NOT_JSON}. Every run judged here starts with `eyJ`, which
+ * decodes to `{"`, so its text parses only as an object, whose last character before JSON's white
+ * space is `}`: text whose last such character is anything else would make the parse throw, and is
+ * refused without one. A parse that throws builds an error and its stack, which was most of the
+ * time spent on a text of millions of short base64 JSON words.
+ */
+function parsedJson(text: string): unknown {
+  if (lastCharacterBeforeJsonWhiteSpace(text) !== "}") {
+    return NOT_JSON;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return NOT_JSON;
+  }
+}
+
+/** The last character of a text that is not JSON's white space, or "" when there is none. */
+function lastCharacterBeforeJsonWhiteSpace(text: string): string {
+  let end = text.length - 1;
+  while (end >= 0 && JSON_WHITE_SPACE.has(text[end])) {
+    end -= 1;
+  }
+  return text.charAt(end);
 }
 
 /**
@@ -698,12 +788,19 @@ interface LevelRules {
   readonly isCredentialKey: (key: string) => boolean;
 }
 
-/** The rules of each level. */
+/**
+ * The rules of each level. Its text redactor skips the row budget: {@link redactValue} counts the
+ * rows of the whole value once, before it redacts any of it.
+ */
 const LEVEL_RULES: Readonly<Record<RedactionLevel, LevelRules>> = {
-  strict: { level: "strict", redactText, isCredentialKey: (key) => isCredentialKey(key, "strict") },
+  strict: {
+    level: "strict",
+    redactText: (text) => redactLinesWithinBudget([text], "strict")[0],
+    isCredentialKey: (key) => isCredentialKey(key, "strict"),
+  },
   content: {
     level: "content",
-    redactText: redactContentText,
+    redactText: (text) => redactLinesWithinBudget([text], "content")[0],
     isCredentialKey: (key) => isCredentialKey(key, "content"),
   },
 };
@@ -720,15 +817,127 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * or a list of output lines loses a secret wrapped across its rows. Numbers, booleans and null are
  * kept, so counts such as `inputTokens: 1200` survive. The input is not modified.
  *
+ * A value over the budget is withheld whole: see {@link withheldValue}.
+ *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
  *   payloads that carry observed content.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
  * @returns A redacted copy.
  * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
-export function redactValue(value: unknown, level: RedactionLevel = "strict"): unknown {
+export function redactValue(
+  value: unknown,
+  level: RedactionLevel = "strict",
+  budget = REDACTION_BUDGET,
+): unknown {
+  const marker = valueOverBudget(value, callBudget(budget, level));
+  if (marker !== undefined) {
+    return withheldValue(value, marker);
+  }
   const rules = LEVEL_RULES[level];
   return redactValueWith(value, rules.redactText, rules);
+}
+
+/**
+ * What a value over the budget becomes, of the same kind so a caller that reads an array or an
+ * object still gets one: the marker for a string or any other item, `[marker]` for an array, and
+ * `{ withheld: marker }` for an object. None of its text is kept.
+ */
+function withheldValue(value: unknown, marker: string): unknown {
+  if (Array.isArray(value)) {
+    return [marker];
+  }
+  if (value !== null && typeof value === "object") {
+    return { [WITHHELD_KEY]: marker };
+  }
+  return marker;
+}
+
+/** The one key of the stand-in for an object over the budget. */
+const WITHHELD_KEY = "withheld";
+
+/**
+ * Whether a value is exactly a stand-in {@link redactValue} gives for a whole value over the row
+ * budget: {@link WITHHELD}, `[WITHHELD]`, or an object whose one key `withheld` holds
+ * {@link WITHHELD}. Nothing looser counts. It matches the row marker only: answers are redacted at
+ * the content level, which has no character budget. A target can send that same value as its own
+ * answer; recognising it only lets a target make its own answer unreadable, which it always could.
+ *
+ * @param value - A redacted value.
+ * @returns True when the value is a withheld stand-in.
+ */
+export function isWithheldValue(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length === 1 && value[0] === WITHHELD;
+  }
+  if (value === null || typeof value !== "object") {
+    return value === WITHHELD;
+  }
+  const keys = Object.keys(value);
+  return keys.length === 1 && keys[0] === WITHHELD_KEY && Object.values(value)[0] === WITHHELD;
+}
+
+/**
+ * Which fields of an object hold fields of their own for {@link redactFieldByField} to redact one
+ * by one, and which of theirs in turn: a map from a field's key to the splits below it.
+ */
+export type FieldSplits = ReadonlyMap<string, FieldSplits>;
+
+/** No field is redacted apart from the rest of its value. */
+const NO_SPLITS: FieldSplits = new Map();
+
+/**
+ * Redacts an object at the strict level one field at a time, each as its own call on an object
+ * holding only that field, and the fields named in `splits` one level further down, so a field
+ * over the budget withholds only itself. For what this server writes about a call or an event
+ * (an audit record, a log line), where one field from a client or a target must not withhold the
+ * rest.
+ *
+ * Within the budget the output is the same as {@link redactValue} over the whole object: that
+ * redacts each value of an object on its own (the `Object.entries(value).map` in
+ * {@link redactValueWith}) and reads strings together as rows only inside one array, and each field
+ * keeps its key, so a credential-named key still replaces every string below it. A field named in
+ * `splits` must not be credential-named. A field over the budget becomes its key, redacted on its
+ * own, holding {@link WITHHELD} or {@link WITHHELD_TOO_LONG}.
+ *
+ * @param fields - An object of JSON-like values.
+ * @param splits - The fields whose own fields are redacted one by one; none by default.
+ * @param budget - The most to redact in one call: {@link REDACTION_BUDGET}, but for tests.
+ * @returns A redacted copy.
+ * @example redactFieldByField({ msg: "started", note: "\n".repeat(2_000_000) }) // { msg: "started", note: WITHHELD }
+ */
+export function redactFieldByField(
+  fields: Readonly<Record<string, unknown>>,
+  splits: FieldSplits = NO_SPLITS,
+  budget = REDACTION_BUDGET,
+): Record<string, unknown> {
+  // Each part is gathered as entries and built with `Object.fromEntries`, as `redactValue` builds
+  // an object: a key such as `__proto__` from parsed JSON stays an own field, where assigning it
+  // would set the result's prototype and drop the field.
+  const entries = Object.entries(fields).flatMap(([key, value]) => {
+    const below = splits.get(key);
+    if (below !== undefined && isPlainObject(value)) {
+      return [[key, redactFieldByField(value, below, budget)]];
+    }
+    return Object.entries(redactField(key, value, budget));
+  });
+  return Object.fromEntries(entries);
+}
+
+/** One field, redacted at the strict level as its own call; over the budget, its key and why. */
+function redactField(key: string, value: unknown, budget: RedactionBudget): object {
+  const field = { [key]: value };
+  const marker = valueOverBudget(field, callBudget(budget, "strict"));
+  if (marker !== undefined) {
+    return { [redactText(key, budget)]: marker };
+  }
+  return redactValueWith(field, LEVEL_RULES.strict.redactText, LEVEL_RULES.strict) as object;
+}
+
+/** Whether a value is an object that is not an array. */
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**
@@ -773,12 +982,26 @@ function redactItems(
       rows.push(item);
       continue;
     }
-    appendAll(redacted, redactLines(rows, rules.level));
+    appendRedactedRows(redacted, rows, rules.level);
     redacted.push(redactValueWith(item, redactString, rules));
     rows = [];
   }
-  appendAll(redacted, redactLines(rows, rules.level));
+  appendRedactedRows(redacted, rows, rules.level);
   return redacted;
+}
+
+/**
+ * Appends a stretch of strings, redacted as consecutive rows. An empty stretch, between two items
+ * that are not strings, adds nothing and costs no call.
+ */
+function appendRedactedRows(
+  target: unknown[],
+  rows: readonly string[],
+  level: RedactionLevel,
+): void {
+  if (rows.length > 0) {
+    appendAll(target, redactLinesWithinBudget(rows, level));
+  }
 }
 
 /** Appends items one by one: a spread of a long array would overflow the call stack. */

@@ -1,20 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { loadEnv } from "../../config/env.js";
+import { REDACTION_BUDGET, redactValue, WITHHELD } from "../../redaction.js";
 import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../test-support/cli-fakes.js";
 import {
   denied,
   FakePolicyGate,
+  FakeTargetRegistry,
   failed,
   manyWorktreesAnswer,
   pairedTarget,
   stdioAuth,
   succeeded,
 } from "../../test-support/gate/gate-fakes.js";
+import { connectToolClient, type ToolClient } from "../../test-support/gate/tool-client.js";
+import {
+  ORCA_WORKTREE_LIST_TOOL,
+  ORCA_WORKTREE_LIST_TOOL_NAME,
+} from "../../tools/worktrees/orca-worktree-list.js";
 import { createPolicyConfig } from "../engine/policy-config.js";
 import { AuditedPolicyGate } from "../engine/policy-gate.js";
 import type { PolicyGate } from "../gate.js";
@@ -208,6 +215,79 @@ describe("callGated", () => {
     expect(outcome.status === "failed" && outcome.failure.message).toMatch(
       /^Orca answered cli:status in a form this server does not read/,
     );
+  });
+
+  it.each([
+    ["an object", { withheld: WITHHELD }],
+    ["a list", [WITHHELD]],
+    ["a text", WITHHELD],
+  ])("says why an answer withheld for its rows cannot be read: %s", async (_name, stand) => {
+    const gate = new FakePolicyGate((call) => succeeded(call, stand));
+
+    const outcome = await callGated(callerFor(gate), { target: TARGET, operation: PING });
+
+    expect(outcome).toEqual({
+      status: "failed",
+      target: "alpha",
+      failure: {
+        code: "unexpected_answer",
+        message: WITHHELD_ANSWER_MESSAGE,
+        operation: STATUS,
+        retryable: false,
+      },
+    });
+  });
+});
+
+/** What a client is told of an answer withheld for its rows, for `cli:status`. */
+const WITHHELD_ANSWER_MESSAGE =
+  "Orca ran cli:status, but its answer has more rows than this server checks for secrets " +
+  "(1,048,576), so it was withheld. Ask for less: a narrower path, a limit or a page. If the call " +
+  "changes something, it has taken effect: check before you retry it.";
+
+describe("an answer withheld for its rows, through a typed tool", () => {
+  const opened: ToolClient[] = [];
+
+  afterEach(async () => {
+    for (const connection of opened.splice(0)) {
+      await connection.close();
+    }
+  });
+
+  it("is that target's error in orca_worktree_list, and the other target still lists", async () => {
+    const small = { ...REDACTION_BUDGET, rows: 3 };
+    const listing = manyWorktreesAnswer(2);
+    const gate = new FakePolicyGate((call) =>
+      succeeded(
+        call,
+        call.target.name === "alpha" ? redactValue(listing, "content", small) : listing,
+      ),
+    );
+    const connection = await connectToolClient({
+      tools: [ORCA_WORKTREE_LIST_TOOL],
+      gate,
+      targets: new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("beta")]),
+      variables: {},
+      tier: "observe",
+    });
+    opened.push(connection);
+
+    const result = await connection.client.callTool({ name: ORCA_WORKTREE_LIST_TOOL_NAME });
+
+    const output = result.structuredContent as { targets: Record<string, unknown>[] };
+    expect(output.targets).toEqual([
+      {
+        name: "alpha",
+        listed: false,
+        error: {
+          code: "unexpected_answer",
+          message: WITHHELD_ANSWER_MESSAGE.replace("cli:status", "cli:worktree ps"),
+          operation: "cli:worktree ps",
+          retryable: false,
+        },
+      },
+      { name: "beta", listed: true, complete: true, matchingCount: 2 },
+    ]);
   });
 });
 

@@ -16,7 +16,7 @@ import { createPolicyConfig } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
 import { type MatrixColumn, TIER_MATRIX } from "../../policy/engine/tier-matrix.js";
 import { TIERS, type Tier, type TransportMode } from "../../policy/tier.js";
-import { REDACTED } from "../../redaction.js";
+import { REDACTED, REDACTION_BUDGET, redactValue } from "../../redaction.js";
 import {
   FakeBackend,
   FakeTargetRegistry,
@@ -563,5 +563,42 @@ describe("the run tools' failures", () => {
     });
 
     expect(errorOf(result).message).toBe("A lone link is not a command.");
+  });
+});
+
+describe("the run tools and an answer withheld for its rows", () => {
+  /** A world whose every answer has more rows than a budget of 3, so the backend withheld it. */
+  function withheldWorld() {
+    const small = { ...REDACTION_BUDGET, rows: 3 };
+    return buildWorld(() => redactValue({ rows: ["a", "b", "c"] }, "content", small));
+  }
+
+  it("orca_run_read says the call ran and its answer was withheld, not that Orca sent it", async () => {
+    const result = await callToolOnce(setupFor(withheldWorld(), "full", "stdio"), "orca_run_read", {
+      target: "local",
+      ...CALL_FOR_COLUMN.read,
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "unexpected_answer" });
+    expect(errorOf(result).message).toMatch(
+      /^Orca ran cli:agent list, but its answer has more rows than this server checks for secrets/,
+    );
+  });
+
+  it("orca_run_write says too that the call has taken effect", async () => {
+    const result = await callToolOnce(
+      setupFor(withheldWorld(), "full", "stdio"),
+      "orca_run_write",
+      {
+        target: "local",
+        ...CALL_FOR_COLUMN.write,
+      },
+    );
+
+    expect(errorOf(result)).toMatchObject({ code: "unexpected_answer" });
+    expect(errorOf(result).message).toMatch(/^Orca ran cli:chat rename, but its answer/);
+    expect(errorOf(result).message).toContain(
+      "If the call changes something, it has taken effect: check before you retry it.",
+    );
   });
 });

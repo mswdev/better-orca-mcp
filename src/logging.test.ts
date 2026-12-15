@@ -6,7 +6,17 @@ import {
   formatFatalLine,
   redactLogLine,
 } from "./logging.js";
-import { clearSecretValues, REDACTED, registerSecretValues } from "./redaction.js";
+import {
+  clearSecretValues,
+  REDACTED,
+  ROW_BUDGET,
+  redactValue,
+  registerSecretValues,
+  STRICT_CHARACTER_BUDGET,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+} from "./redaction.js";
+import { FAKE_OFFERS, fakePairingLink, wrapRows } from "./test-support/redaction/fake-offers.js";
 
 const FAKE_LINK = "orca://pair?code=fake-pairing-code-for-tests";
 const FAKE_TOKEN = "fake-registered-token-value";
@@ -93,6 +103,52 @@ describe("redactLogLine", () => {
   it("redacts a line that is not JSON as plain text", () => {
     expect(redactLogLine(`not json ${FAKE_LINK}\n`)).toBe(`not json ${REDACTED}\n`);
   });
+
+  it("redacts a JSON line that is not an object as one value", () => {
+    expect(redactLogLine('["token=abc"]\n')).toBe(`["token=${REDACTED}"]\n`);
+  });
+
+  it.each([
+    ["a link in its message", { level: 30, time: 1, msg: `paste ${FAKE_LINK} here` }],
+    ["a credential-named key", { level: 30, time: 1, msg: "ok", auth: { token: "fake" } }],
+    ["a registered secret", { level: 30, time: 1, msg: `uses ${FAKE_TOKEN}` }],
+    [
+      "a pairing link wrapped across an error's stack",
+      { level: 50, time: 1, msg: "failed", err: { stack: wrapRows(WRAPPED, 20) } },
+    ],
+  ])("gives what one call over the whole line gives: %s", (_name, fields) => {
+    registerSecretValues([FAKE_TOKEN]);
+
+    const line = redactLogLine(`${JSON.stringify(fields)}\n`);
+
+    expect(line).toBe(`${JSON.stringify(redactValue(fields))}\n`);
+  });
+
+  it("keeps its level, time and message when one field has more rows than the redactor checks", () => {
+    const line = JSON.stringify({
+      level: 50,
+      time: 1,
+      msg: "failed",
+      err: "\n".repeat(ROW_BUDGET),
+    });
+
+    expect(JSON.parse(redactLogLine(line))).toEqual({
+      level: 50,
+      time: 1,
+      msg: "failed",
+      err: WITHHELD,
+    });
+  });
+
+  it("keeps its level and time when its message is longer than the redactor checks", () => {
+    const line = JSON.stringify({
+      level: 40,
+      time: 1,
+      msg: "a".repeat(STRICT_CHARACTER_BUDGET + 1),
+    });
+
+    expect(JSON.parse(redactLogLine(line))).toEqual({ level: 40, time: 1, msg: WITHHELD_TOO_LONG });
+  });
 });
 
 describe("formatFatalLine", () => {
@@ -117,3 +173,6 @@ describe("formatFatalLine", () => {
     expect(line).toContain(REDACTED);
   });
 });
+
+/** A pairing link, to wrap across rows. */
+const WRAPPED = fakePairingLink(FAKE_OFFERS[0]);

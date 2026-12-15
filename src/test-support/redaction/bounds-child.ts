@@ -1,10 +1,30 @@
-import { redactValue } from "../../redaction.js";
+import {
+  isWithheldValue,
+  redactValue,
+  registerSecretValues,
+  WITHHELD_TOO_LONG,
+} from "../../redaction.js";
+import {
+  type BoundsInput,
+  type BoundsLevel,
+  budgetFillingShapes,
+  denseRemovalShapes,
+  densestShapes,
+  INPUT_CAPS,
+  strictShapes,
+} from "./bounds-inputs.js";
+import { FAKE_REGISTERED_SECRETS } from "./random-text.js";
 
 /**
- * The child process of the redactor's bounds test: it redacts each large input below at both
- * levels, one at a time, and exits 0 when all are done. The test runs it with a fixed small heap,
- * so an input whose redaction costs too much memory ends it with a fatal error, and one that throws
- * ends it with exit code 1. It prints each input's name and time, never a value.
+ * The child process of the redactor's bounds test: it redacts each large input of one group at its
+ * levels, one at a time, and exits 0 when all are done. The groups are the texts below, the shapes
+ * of each cap in `bounds-inputs.ts` named by the cap's index, `removals` (rows dense with
+ * removals at the content level) and `strict` (the strict level's own shapes). The test runs it
+ * with a fixed small heap, so an input whose redaction costs too much memory ends it with a fatal
+ * error, one that throws ends it with exit code 1, and one the redactor must withhold but does not
+ * ends it with exit code 3. It prints each input's name, time and the peak memory of the process
+ * so far, never a value. Fake secrets are registered first, as the server always has some, so
+ * every input also pays for looking for them across its rows.
  */
 
 /** One mebibyte of characters. */
@@ -12,6 +32,15 @@ const MEBI = 1_048_576;
 
 /** Exit code for an input whose redaction threw. */
 const EXIT_THREW = 1;
+
+/** Exit code for a group that does not exist. */
+const EXIT_UNKNOWN_GROUP = 2;
+
+/** Exit code for an input the redactor had to withhold whole and did not. */
+const EXIT_NOT_WITHHELD = 3;
+
+/** Kibibytes in a mebibyte, for the peak memory `process.resourceUsage` gives in kibibytes. */
+const KIBI_PER_MEBI = 1024;
 
 /** A sentence of prose with a few words long enough to be judged as base64 runs. */
 const SENTENCE =
@@ -36,33 +65,79 @@ function repeatedTo(unit: string, length: number): string {
   return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
 }
 
-/** The inputs, each built only when its turn comes so one is in memory at a time. */
-const INPUTS: readonly (readonly [string, () => string])[] = [
-  ["an 8 MiB frame of one-letter words", () => repeatedTo("a ", FRAME_LENGTH)],
-  ["20 Mi characters of prose in one string", () => repeatedTo(SENTENCE, TEXT_LENGTH)],
-  ["20 Mi characters of short words", () => repeatedTo(SHORT_WORDS, TEXT_LENGTH)],
-  ["1,000,000 rows of 19 characters", () => `${RUN_ROW}\n`.repeat(ROW_COUNT)],
-  ...RUN_LENGTHS.map(
-    (length) =>
-      [`one base64 run of ${length / MEBI} Mi characters`, () => "A".repeat(length)] as const,
+/** Long texts, each built only when its turn comes so one is in memory at a time. */
+const TEXT_INPUTS: readonly BoundsInput[] = [
+  textInput("an 8 MiB frame of one-letter words", () => repeatedTo("a ", FRAME_LENGTH)),
+  textInput("20 Mi characters of prose in one string", () => repeatedTo(SENTENCE, TEXT_LENGTH)),
+  textInput("20 Mi characters of short words", () => repeatedTo(SHORT_WORDS, TEXT_LENGTH)),
+  textInput("1,000,000 rows of 19 characters", () => `${RUN_ROW}\n`.repeat(ROW_COUNT)),
+  ...RUN_LENGTHS.map((length) =>
+    textInput(`one base64 run of ${length / MEBI} Mi characters`, () => "A".repeat(length)),
   ),
 ];
 
-/** Redacts one input at one level, prints its time, and ends the process if it throws. */
-function redactTimed(name: string, level: "content" | "strict", text: string): void {
-  const started = performance.now();
-  try {
-    redactValue({ text }, level);
-  } catch (error) {
-    console.log(
-      `${name} at the ${level} level threw ${error instanceof Error ? error.name : "a value"}`,
-    );
-    process.exit(EXIT_THREW);
-  }
-  console.log(`${name} at the ${level} level: ${Math.round(performance.now() - started)} ms`);
+/** A text under the key `text`, redacted at both levels. */
+function textInput(name: string, build: () => string): BoundsInput {
+  return { name, build: () => ({ text: build() }), levels: ["content", "strict"] };
 }
 
-for (const [name, build] of INPUTS) {
-  redactTimed(name, "content", build());
-  redactTimed(name, "strict", build());
+/** The group the test names: `texts`, or a cap's index for that cap's shapes. */
+function inputsOf(group: string | undefined): readonly BoundsInput[] {
+  if (group === "texts") {
+    return TEXT_INPUTS;
+  }
+  if (group === "removals") {
+    return denseRemovalShapes();
+  }
+  if (group === "strict") {
+    return strictShapes();
+  }
+  const cap = INPUT_CAPS[Number(group)];
+  if (cap === undefined) {
+    console.log("no such group of inputs");
+    process.exit(EXIT_UNKNOWN_GROUP);
+  }
+  return [...densestShapes(cap), ...budgetFillingShapes(cap)];
+}
+
+/**
+ * Redacts one input at one level, prints its time and peak, and ends the process if it throws or
+ * was not withheld when it had to be.
+ */
+function redactTimed(input: BoundsInput, level: BoundsLevel, value: unknown): void {
+  const started = performance.now();
+  let redacted: unknown;
+  try {
+    redacted = redactValue(value, level);
+  } catch (error) {
+    const thrown = error instanceof Error ? error.name : "a value";
+    console.log(`${input.name} at the ${level} level threw ${thrown}`);
+    process.exit(EXIT_THREW);
+  }
+  const milliseconds = Math.round(performance.now() - started);
+  const peak = Math.round(process.resourceUsage().maxRSS / KIBI_PER_MEBI);
+  console.log(`${input.name} at the ${level} level: ${milliseconds} ms, peak ${peak} MiB so far`);
+  if (input.mustBeWithheld === true && !isWithheldWhole(redacted)) {
+    console.log(`${input.name} at the ${level} level was not withheld`);
+    process.exit(EXIT_NOT_WITHHELD);
+  }
+}
+
+/** Whether a redacted value is a stand-in for one withheld whole, for its rows or its length. */
+function isWithheldWhole(redacted: unknown): boolean {
+  return (
+    isWithheldValue(redacted) ||
+    JSON.stringify(redacted) === JSON.stringify({ withheld: WITHHELD_TOO_LONG })
+  );
+}
+
+registerSecretValues(FAKE_REGISTERED_SECRETS);
+
+// One value serves both levels: the redactor never changes its input, and two copies of the
+// largest inputs would not fit the heap together.
+for (const input of inputsOf(process.argv[2])) {
+  const value = input.build();
+  for (const level of input.levels) {
+    redactTimed(input, level, value);
+  }
 }

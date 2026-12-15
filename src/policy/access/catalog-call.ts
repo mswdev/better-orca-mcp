@@ -16,7 +16,7 @@ import {
   type OperationClass,
 } from "../../catalog/operation.js";
 import type { Target, TargetName } from "../../fleet/target.js";
-import { redactValue } from "../../redaction.js";
+import { isWithheldValue, redactValue } from "../../redaction.js";
 import type { ConfirmFn } from "../confirmation.js";
 import type { PolicyAllowed, PolicyCall, PolicyDenialReason } from "../gate.js";
 import {
@@ -24,6 +24,7 @@ import {
   fromBackendError,
   type GatedCaller,
   type GatedFailure,
+  withheldAnswer,
 } from "./gated-call.js";
 
 /** One call: where, which operation and with which arguments. */
@@ -95,7 +96,7 @@ export const CLI_TAKES_POSITIONALS_AND_FLAGS =
  * @returns The redacted answer with the class applied and the backend that answered, the gate's
  *   denial, or a client-safe failure: `invalid_arguments` for arguments of the other surface
  *   (they never reach the gate), and `unexpected_answer` for an answer larger than this server
- *   reads at once. Never rejects for any of these.
+ *   reads at once or with more rows than it checks for secrets. Never rejects for any of these.
  * @example
  * const outcome = await callCatalogOperation(caller, {
  *   target, operation: parseOperationAddress("cli:worktree list"), classLimit: "read",
@@ -171,7 +172,10 @@ function callOptions(caller: GatedCaller, request: CatalogCallRequest): BackendC
   };
 }
 
-/** A successful call's answer, redacted, or a failure when it was cut at the limit. */
+/**
+ * A successful call's answer, redacted, or a failure when it was cut at the limit or withheld
+ * whole for its rows: the stand-in is never handed on as Orca's value.
+ */
 function readAnswer(
   decision: PolicyAllowed,
   result: BackendResult,
@@ -183,11 +187,19 @@ function readAnswer(
     return {
       status: "failed",
       ...where,
-      failure: tooLarge(request.operation),
+      failure: tooLarge(where.operation),
       ...withClass(operationClass),
     };
   }
   const data = redactValue(result.data, "content");
+  if (isWithheldValue(data)) {
+    return {
+      status: "failed",
+      ...where,
+      failure: withheldAnswer(where.operation),
+      ...withClass(operationClass),
+    };
+  }
   const backend = result.meta.backend;
   return { status: "succeeded", ...where, operationClass, confirmedByHuman, backend, data };
 }

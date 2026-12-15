@@ -4,6 +4,12 @@ import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
 import { redactLogLine } from "../../logging.js";
+import {
+  ROW_BUDGET,
+  STRICT_CHARACTER_BUDGET,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+} from "../../redaction.js";
 import type {
   AuditDecisionEvent,
   AuditedCall,
@@ -287,4 +293,70 @@ describe("buildAuditRecord for a read of the journal", () => {
       ],
     });
   });
+
+  it("keeps what this server wrote when one argument has more rows than the redactor checks", () => {
+    const event = decisionEvent({
+      args: {
+        kind: "cli",
+        positionals: ["\n".repeat(ROW_BUDGET)],
+        flags: { terminal: "term_fake" },
+      },
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toEqual({
+      ...ENVELOPE_OF_DECISION,
+      args: { kind: "cli", positionals: WITHHELD, flags: { terminal: "term_fake" } },
+    });
+  });
+
+  it("keeps what this server wrote when one argument is longer than the redactor checks", () => {
+    const event = decisionEvent({
+      args: {
+        kind: "cli",
+        positionals: ["ls"],
+        flags: { terminal: "term_fake", text: "a".repeat(STRICT_CHARACTER_BUDGET + 1) },
+      },
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record).toEqual({
+      ...ENVELOPE_OF_DECISION,
+      args: {
+        kind: "cli",
+        positionals: ["ls"],
+        flags: { terminal: "term_fake", text: WITHHELD_TOO_LONG },
+      },
+    });
+  });
+
+  it("keeps the other parameters of a runtime call when one is over the budget", () => {
+    const event = decisionEvent({
+      args: { kind: "rpc", params: { path: "/path/to/data", content: "\n".repeat(ROW_BUDGET) } },
+    });
+
+    const record = buildAuditRecord(event);
+
+    expect(record.args).toEqual({
+      kind: "rpc",
+      params: { path: "/path/to/data", content: WITHHELD },
+    });
+  });
 });
+
+/** The fields of the default decision event's record that this server writes itself. */
+const ENVELOPE_OF_DECISION = {
+  time: "2026-01-02T03:04:05.006Z",
+  event: "decision",
+  callId: "call-1",
+  client: { id: "client-1", scheme: "oauth", name: "Test client" },
+  tool: "orca_terminal_send",
+  origin: "tool",
+  target: "build-server",
+  operation: "cli:terminal send",
+  class: "exec",
+  decision: "allowed",
+  confirmedByHuman: false,
+};

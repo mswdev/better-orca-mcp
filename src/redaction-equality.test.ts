@@ -1,7 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REDACTED, redactContentText, redactValue } from "./redaction.js";
+import {
+  REDACTED,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  redactContentText,
+  redactValue,
+} from "./redaction.js";
 import { LARGE_TEXTS, MUST_GO, MUST_SURVIVE, SHORT_ROWS } from "./test-support/redaction/corpus.js";
 import {
   FAKE_OFFERS,
@@ -124,6 +130,37 @@ function boundaryBodies(): string[] {
   ];
 }
 
+/** JSON objects, short and long, one holding a credential, for the white-space cases. */
+const WHITE_SPACE_OBJECTS = [
+  '{"a":1}',
+  '{"page":2,"note":"hello there"}',
+  '{"token":"fake-token-value-0001","page":2}',
+];
+
+/** What may follow a JSON object: JSON's own white space, and other text. */
+const AFTER_OBJECT = ["\n", "  ", "\r\n", "\t", " \n\t\r ", "x", " trailing words", "}"];
+
+/** How many characters to cut from the end of an object, so it is cut before it ends. */
+const OBJECT_CUTS = [1, 2, 5];
+
+/**
+ * Base64 JSON whose decoded text ends in white space or other text after the object, or is cut
+ * before the object ends, in both alphabets, alone and inside longer text: a random generator does
+ * not make these, and they decide whether the decoded text is parsed at all.
+ */
+function whiteSpaceJsonTexts(): string[] {
+  const payloads = WHITE_SPACE_OBJECTS.flatMap((object) => [
+    ...AFTER_OBJECT.map((after) => `${object}${after}`),
+    ...OBJECT_CUTS.map((cut) => object.slice(0, object.length - cut)),
+    `{}${object}`,
+  ]);
+  const encoded = payloads.flatMap((payload) => [
+    Buffer.from(payload).toString("base64"),
+    Buffer.from(payload).toString("base64url"),
+  ]);
+  return encoded.flatMap((run) => [run, `see ${run} and more`, `x=${run}&next=1`]);
+}
+
 /** Orca's page cursors at the pinned commit, by prefix, with fake values (see their encoders). */
 const CURSOR_PAYLOADS: readonly { prefix: string; payload: Record<string, unknown> }[] = [
   {
@@ -149,110 +186,153 @@ function cutsFrom(code: string, start: number): string[] {
   return Array.from({ length: longest }, (_unused, index) => code.slice(start, start + 1 + index));
 }
 
-/** Expects a report with nothing different, and shows the first difference when there is one. */
+/**
+ * The budgets the redactor is compared at: its own, which no input here reaches; two row budgets
+ * so small that the boundary falls inside most inputs, where a call over it must be withheld; and
+ * a strict character budget that does the same.
+ */
+const BUDGETS: ReadonlyArray<readonly [string, RedactionBudget]> = [
+  ["its own budget", REDACTION_BUDGET],
+  ["a row budget of 3", { ...REDACTION_BUDGET, rows: 3 }],
+  ["a row budget of 7", { ...REDACTION_BUDGET, rows: 7 }],
+  ["a strict character budget of 64", { ...REDACTION_BUDGET, strictCharacters: 64 }],
+];
+
+/**
+ * Expects a report with nothing different, and shows the first difference when there is one.
+ * Under the redactor's own budget nothing is withheld; under a small one, something is.
+ */
 function expectNoDifferences(report: ComparisonReport): void {
   expect(report.differences).toEqual([]);
+  if (report.budget === REDACTION_BUDGET) {
+    expect(report.withheld).toBe(0);
+  }
 }
 
-describe("the redactor, against the copy of the one before it", () => {
-  beforeAll(() => {
-    registerSecretsInBoth(FAKE_REGISTERED_SECRETS);
-  });
+/**
+ * Expects a comparison under a small budget to have met the boundary: some calls withheld, and
+ * some redacted as before.
+ */
+function expectBoundaryInside(report: ComparisonReport): void {
+  if (report.budget !== REDACTION_BUDGET) {
+    expect(report.withheld).toBeGreaterThan(0);
+    expect(report.withheld).toBeLessThan(report.calls);
+  }
+}
 
-  afterAll(() => {
-    clearSecretsInBoth();
-  });
+describe.each(BUDGETS)(
+  "the redactor at %s, against the copy of the one before it",
+  (_name, budget) => {
+    beforeAll(() => {
+      registerSecretsInBoth(FAKE_REGISTERED_SECRETS);
+    });
 
-  it(
-    "gives the same output on the corpus",
-    () => {
-      const report = emptyReport();
-      const lines = [...MUST_SURVIVE.map(([, line]) => line), ...MUST_GO.map(([, line]) => line)];
+    afterAll(() => {
+      clearSecretsInBoth();
+    });
 
-      compareOnTexts(lines, report);
-      compareEachText(
-        LARGE_TEXTS.map(([, text]) => text),
-        report,
+    it(
+      "gives the same output on the corpus",
+      () => {
+        const report = emptyReport(budget);
+        const lines = [...MUST_SURVIVE.map(([, line]) => line), ...MUST_GO.map(([, line]) => line)];
+
+        compareOnTexts(lines, report);
+        compareEachText(
+          LARGE_TEXTS.map(([, text]) => text),
+          report,
+        );
+        compareRows(SHORT_ROWS, report);
+        compareRows([...FAKE_QR_UTF8_ROWS, ...FAKE_QR_TERMINAL_ROWS], report);
+
+        expectNoDifferences(report);
+        expectBoundaryInside(report);
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    it("gives the same output on every recorded fixture, as text, rows, each line and values", () => {
+      const report = emptyReport(budget);
+      const files = FIXTURE_DIRECTORIES.flatMap((directory) =>
+        readdirSync(join(SOURCE_ROOT, directory)).map((name) => join(SOURCE_ROOT, directory, name)),
       );
-      compareRows(SHORT_ROWS, report);
-      compareRows([...FAKE_QR_UTF8_ROWS, ...FAKE_QR_TERMINAL_ROWS], report);
 
-      expectNoDifferences(report);
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it("gives the same output on every recorded fixture, as text, rows and values", () => {
-    const report = emptyReport();
-    const files = FIXTURE_DIRECTORIES.flatMap((directory) =>
-      readdirSync(join(SOURCE_ROOT, directory)).map((name) => join(SOURCE_ROOT, directory, name)),
-    );
-
-    for (const file of files) {
-      const text = readFileSync(file, "utf8");
-      compareEachText([text], report);
-      compareRows(text.split("\n"), report);
-      compareValue(JSON.parse(text), report);
-    }
-
-    expect(files.length).toBeGreaterThan(0);
-    expectNoDifferences(report);
-  });
-
-  it("gives the same output at every lead, length and tail around the thresholds", () => {
-    const texts = LEADS.flatMap((lead) =>
-      boundaryBodies().flatMap((body) => TAILS.map((tail) => `${lead}${body}${tail}`)),
-    );
-
-    const report = compareOnTexts(texts, emptyReport());
-
-    expectNoDifferences(report);
-  });
-
-  it.each(FAKE_OFFERS)(
-    "gives the same output on the cuts of $name",
-    (fake) => {
-      const code = fakePairingCode(fake);
-      const texts: string[] = [];
-      for (let start = 0; start < code.length; start += 1) {
-        texts.push(cutsFrom(code, start).join(" "), code.slice(0, start + 1), code.slice(start));
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        compareEachText([text], report);
+        compareRows(text.split("\n"), report);
+        compareEachText(text.split("\n"), report);
+        compareValue(JSON.parse(text), report);
       }
 
-      const report = compareEachText(texts, emptyReport());
+      expect(files.length).toBeGreaterThan(0);
+      expectNoDifferences(report);
+      expectBoundaryInside(report);
+    });
+
+    it("gives the same output at every lead, length and tail around the thresholds", () => {
+      const texts = LEADS.flatMap((lead) =>
+        boundaryBodies().flatMap((body) => TAILS.map((tail) => `${lead}${body}${tail}`)),
+      );
+
+      const report = compareOnTexts(texts, emptyReport(budget));
 
       expectNoDifferences(report);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it.each(FAKE_OFFERS)("gives the same output on every wrap of $name", (fake) => {
-    const report = emptyReport();
-    const text = `$ orca pair: ${fakePairingLink(fake)} done`;
-
-    for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
-      const rows = wrapRows(text, width);
-      compareRows(rows, report);
-      compareOnTexts([rows.join("\n")], report);
-    }
-
-    expectNoDifferences(report);
-  });
-
-  it(
-    `gives the same output on ${RANDOM_STRINGS} random strings`,
-    () => {
-      const random = seededRandom(RANDOM_SEED);
-      const texts = Array.from({ length: RANDOM_STRINGS }, () => randomRedactionInput(random));
-
-      const report = compareOnTexts(texts, emptyReport());
+    it("gives the same output on base64 JSON with white space or text after it, or cut short", () => {
+      const report = compareOnTexts(whiteSpaceJsonTexts(), emptyReport(budget));
 
       expectNoDifferences(report);
-      expect(report.changed.content).toBeGreaterThan(RANDOM_STRINGS / 2);
-      expect(report.changed.content).toBeLessThan(RANDOM_STRINGS);
-    },
-    Math.max(TEST_TIMEOUT_MS, RANDOM_STRINGS * MILLISECONDS_PER_RANDOM_STRING),
-  );
-});
+    });
+
+    it.each(FAKE_OFFERS)(
+      "gives the same output on the cuts of $name",
+      (fake) => {
+        const code = fakePairingCode(fake);
+        const texts: string[] = [];
+        for (let start = 0; start < code.length; start += 1) {
+          texts.push(cutsFrom(code, start).join(" "), code.slice(0, start + 1), code.slice(start));
+        }
+
+        const report = compareEachText(texts, emptyReport(budget));
+
+        expectNoDifferences(report);
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    it.each(FAKE_OFFERS)("gives the same output on every wrap of $name", (fake) => {
+      const report = emptyReport(budget);
+      const text = `$ orca pair: ${fakePairingLink(fake)} done`;
+
+      for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
+        const rows = wrapRows(text, width);
+        compareRows(rows, report);
+        compareOnTexts([rows.join("\n")], report);
+      }
+
+      expectNoDifferences(report);
+      expectBoundaryInside(report);
+    });
+
+    it(
+      `gives the same output on ${RANDOM_STRINGS} random strings`,
+      () => {
+        const random = seededRandom(RANDOM_SEED);
+        const texts = Array.from({ length: RANDOM_STRINGS }, () => randomRedactionInput(random));
+
+        const report = compareOnTexts(texts, emptyReport(budget));
+
+        expectNoDifferences(report);
+        expect(report.changed.content).toBeGreaterThan(RANDOM_STRINGS / 2);
+        expect(report.changed.content).toBeLessThan(RANDOM_STRINGS);
+        expectBoundaryInside(report);
+      },
+      Math.max(TEST_TIMEOUT_MS, RANDOM_STRINGS * MILLISECONDS_PER_RANDOM_STRING),
+    );
+  },
+);
 
 describe.each(CURSOR_PAYLOADS)("a page cursor that starts '$prefix'", ({ prefix, payload }) => {
   const clean = `${prefix}${base64urlJson(payload)}`;
