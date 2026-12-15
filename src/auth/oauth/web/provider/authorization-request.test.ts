@@ -390,6 +390,41 @@ describe("the handler", () => {
     expect(response.statusCode).toBe(400);
   });
 
+  it("refuses on this server a known client whose lookup outlasted the last server-wide slot", async () => {
+    let finishLookups = () => {};
+    const lookupsWait = new Promise<void>((resolve) => {
+      finishLookups = resolve;
+    });
+    const provider = {
+      Client: { find: async () => lookupsWait.then(() => ({ scope: undefined })) },
+    } as unknown as Provider;
+    const ceiling = new SourceCeiling({ perSource: 1, perServer: 1 }, Date.now);
+    const handler = createAuthorizationHandler({
+      provider,
+      forward: async () => undefined,
+      redirects: new RedirectAllowList(),
+      ceiling,
+      sourceOf: (request) => String(request.headers["x-forwarded-for"]),
+      serverTier: "full",
+      origin: new URL("http://127.0.0.1:1"),
+    });
+    const target = "/oauth/authorize?client_id=known&redirect_uri=http://localhost/callback";
+    const responses = [new FakeResponse(), new FakeResponse()];
+
+    const both = responses.map((response, index) =>
+      handler(
+        fakeRequest(target, { "x-forwarded-for": `192.0.2.${index + 1}` }),
+        response.asServerResponse(),
+      ),
+    );
+    finishLookups();
+    await Promise.all(both);
+
+    expect(responses[0]?.statusCode).not.toBe(429);
+    expect(responses[1]?.statusCode).toBe(429);
+    expect(responses[1]?.body).toContain("started on this server");
+  });
+
   it("refuses a resume step without a target", async () => {
     const provider = { Interaction: { find: async () => undefined } } as unknown as Provider;
     const request = fakeRequest("/");

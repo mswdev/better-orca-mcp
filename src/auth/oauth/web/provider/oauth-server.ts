@@ -15,7 +15,6 @@ import { createModelAdapterFactory } from "../../model-adapter.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
 import {
   type DocumentFetch,
-  type DocumentFetchLimits,
   limitDocumentFetches,
   RememberedDocuments,
 } from "../document-fetches.js";
@@ -178,14 +177,15 @@ function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions
 const globalFetch: DocumentFetch = (input, init) => globalThis.fetch(input, init);
 
 /**
- * The fetch ceiling and the memory of good answers, on one clock. Each fetch is counted against
- * the source of the request it runs for, and a fetch with no request against one shared key. The
- * memory keeps the documents of clients that hold a grant in the store before any other.
+ * The library's document fetch, under the fetch ceiling and with the memory of good answers, on
+ * one clock. Each fetch is counted against the source of the request it runs for, and a fetch
+ * with no request against one shared key. The memory keeps the documents of clients that hold a
+ * grant in the store before any other.
  */
-function documentFetchLimits(
+function limitedDocumentFetch(
   options: OAuthServerOptions,
   requestSources: RequestSourceContext,
-): DocumentFetchLimits {
+): DocumentFetch {
   const now = options.now ?? Date.now;
   const isApproved = (url: string) => clientHoldsGrant(options.database, url, now());
   const limits = {
@@ -193,10 +193,10 @@ function documentFetchLimits(
     perServer: MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
   };
   const currentSource = () => requestSources.sourceOfCurrentRequest();
-  return {
+  return limitDocumentFetches(options.fetch ?? globalFetch, {
     ceiling: ceilingForCurrentSource(new SourceCeiling(limits, now), currentSource),
     memory: new RememberedDocuments({ now, isApproved }),
-  };
+  });
 }
 
 /** The library, configured, trusting the forwarding headers the mount pins. */
@@ -216,10 +216,7 @@ function createProvider(
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
     renderError: renderLibraryError,
-    fetch: limitDocumentFetches(
-      options.fetch ?? globalFetch,
-      documentFetchLimits(options, requestSources),
-    ),
+    fetch: limitedDocumentFetch(options, requestSources),
   });
   const provider = new Provider(urls.issuer, configuration);
   provider.proxy = true;

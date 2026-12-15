@@ -41,6 +41,23 @@ describe("RequestCeiling", () => {
   it("uses the real clock by default", () => {
     expect(new RequestCeiling(1).tryTake()).toBe(true);
   });
+
+  it("tells whether it has room without counting, until the window ends", () => {
+    let now = 0;
+    const ceiling = new RequestCeiling(LIMIT, () => now);
+    ceiling.tryTake();
+    ceiling.tryTake();
+
+    const withOneLeft = [ceiling.hasRoom(), ceiling.hasRoom()];
+    ceiling.tryTake();
+    const full = ceiling.hasRoom();
+    now = CEILING_WINDOW_MS;
+    const afterEnd = ceiling.hasRoom();
+
+    expect(withOneLeft).toEqual([true, true]);
+    expect(full).toBe(false);
+    expect(afterEnd).toBe(true);
+  });
 });
 
 describe("SourceCeiling", () => {
@@ -141,8 +158,21 @@ describe("SourceCeiling", () => {
       const taken = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
       const combined = ceiling.tryTake("a");
 
-      expect(taken).toEqual([true, true, false]);
+      expect(taken).toEqual([undefined, undefined, "source"]);
       expect(combined).toBe("source");
+    });
+
+    it("refuses a source's slot, counting nothing, while the server-wide window is full", () => {
+      let time = 0;
+      const ceiling = new SourceCeiling(LIMITS, () => time);
+      [1, 2, 3].map(() => ceiling.tryTakeServer());
+
+      const whileFull = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
+      time += CEILING_WINDOW_MS;
+      const afterwards = [1, 2, 3].map(() => ceiling.tryTakeSource("a"));
+
+      expect(whileFull).toEqual(["server", "server", "server"]);
+      expect(afterwards).toEqual([undefined, undefined, "source"]);
     });
 
     it("takes nothing server-wide for a source's slot", () => {

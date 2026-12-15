@@ -14,8 +14,10 @@ import { messagePage } from "./interaction-page.js";
  *
  * 1. its redirect URI is on the operator's allow-list (the library checks it only against the
  *    client's own list);
- * 2. its source's ceiling on new authorizations has room. This slot pays for the client lookup,
- *    which may fetch a metadata document, and stays spent whatever follows;
+ * 2. its source's ceiling on new authorizations has room, and the server-wide one is not already
+ *    full (a request refused then spends nothing, so retrying while someone holds the
+ *    server-wide ceiling does not use up the source's own). The source's slot pays for the client
+ *    lookup, which may fetch a metadata document, and stays spent whatever follows;
  * 3. the client is known: a registered client, or a metadata document from an allowed host;
  * 4. it asks for at least one tier the operator could give it. A client that asks for none (or
  *    only `offline_access`) is given every tier it may have, so that the page always offers a
@@ -180,8 +182,9 @@ function checkEntry(
       "This client asked to return to an address that this server does not allow.",
     );
   }
-  if (!options.ceiling.tryTakeSource(source)) {
-    return refuse(HTTP_TOO_MANY_REQUESTS, "Too many sign-ins", CEILING_MESSAGES.source);
+  const refusal = options.ceiling.tryTakeSource(source);
+  if (refusal !== undefined) {
+    return refuse(HTTP_TOO_MANY_REQUESTS, "Too many sign-ins", CEILING_MESSAGES[refusal]);
   }
   return undefined;
 }

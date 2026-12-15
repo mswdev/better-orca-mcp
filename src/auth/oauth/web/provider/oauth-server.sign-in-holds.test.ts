@@ -21,6 +21,7 @@ import {
 import { OAUTH_PATHS } from "../oauth-urls.js";
 import { RedirectAllowList } from "../redirect-allow-list.js";
 import {
+  CEILING_WINDOW_MS,
   MAX_COUNTED_SOURCES,
   MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
   MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE,
@@ -48,6 +49,8 @@ const SOURCES_TO_FILL_FETCHES = Math.ceil(
 const SOURCES_TO_FILL_REGISTRATIONS = Math.ceil(
   MAX_NEW_REGISTRATIONS_PER_MINUTE / MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE,
 );
+/** How long the operator waits between retries while sign-ins are refused. */
+const RETRY_INTERVAL_MS = 10_000;
 /** The operator's own address, which the stranger does not share. */
 const OPERATOR = "192.0.2.20";
 /** The callback of the hosted test client, on the default allow-list. */
@@ -89,19 +92,32 @@ function unknownDocumentId(): string {
   return `https://${CLIENT_METADATA_HOST}/oauth/unknown-${documentIndex}.json`;
 }
 
-/** Opens an authorization for a client, from an address; returns the status. */
+/** Opens an authorization for a client that returns to the local callback; returns the status. */
 async function authorize(
   server: OAuthTestServer,
   clientId: string,
   address: string,
-  redirectUri = LOCAL_REDIRECT_URI,
 ): Promise<number> {
-  const params = { client_id: clientId, redirect_uri: redirectUri };
-  const response = await fetch(authorizationUrl(server.origin, pkcePair(), params), {
+  const params = { client_id: clientId, redirect_uri: LOCAL_REDIRECT_URI };
+  return (await openAuthorization(server, params, address)).status;
+}
+
+/** Opens an authorization for the hosted client, whose document is not yet fetched. */
+async function authorizeHostedClient(server: OAuthTestServer, address: string): Promise<number> {
+  const params = { client_id: HOSTED_CLIENT_ID, redirect_uri: HOSTED_REDIRECT_URI };
+  return (await openAuthorization(server, params, address)).status;
+}
+
+/** Opens an authorization with these parameters, from an address, following no redirect. */
+async function openAuthorization(
+  server: OAuthTestServer,
+  params: Record<string, string>,
+  address: string,
+): Promise<Response> {
+  return await fetch(authorizationUrl(server.origin, pkcePair(), params), {
     redirect: "manual",
     headers: { "x-forwarded-for": address },
   });
-  return response.status;
 }
 
 /** Exchanges a made-up code at the token endpoint naming a client; returns the status. */
@@ -239,25 +255,26 @@ describe("a stranger who names a client the server knows", () => {
     expect(operator).toBe(HTTP_TOO_MANY_REQUESTS);
   });
 
-  it("spends its address's slot even when the server-wide ceiling refuses it", async () => {
-    const server = await start();
+  it("costs the operator nothing to retry while it is held, as before", async () => {
+    let time = Date.now();
+    const server = await start({ now: () => time });
     await fromEach(
       SOURCES_TO_FILL_SIGN_INS,
       MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
       (address) => authorize(server, LOCAL_CLIENT_ID, address),
     );
 
-    const refusedByServer: number[] = [];
-    for (let sent = 0; sent < MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE; sent += 1) {
-      refusedByServer.push(await authorize(server, LOCAL_CLIENT_ID, OPERATOR));
+    const retries: string[] = [];
+    for (let sent = 0; sent <= MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE; sent += 1) {
+      time += RETRY_INTERVAL_MS;
+      const params = { client_id: LOCAL_CLIENT_ID, redirect_uri: LOCAL_REDIRECT_URI };
+      retries.push(await (await openAuthorization(server, params, OPERATOR)).text());
     }
-    const afterwards = await fetch(
-      authorizationUrl(server.origin, pkcePair(), { client_id: LOCAL_CLIENT_ID }),
-      { headers: { "x-forwarded-for": OPERATOR } },
-    );
+    time += CEILING_WINDOW_MS;
+    const onceStopped = await authorize(server, LOCAL_CLIENT_ID, OPERATOR);
 
-    expect(refusedByServer.every((status) => status === HTTP_TOO_MANY_REQUESTS)).toBe(true);
-    expect(await afterwards.text()).toContain("started from your address");
+    expect(retries.every((page) => page.includes("started on this server"))).toBe(true);
+    expect(onceStopped).toBe(HTTP_SEE_OTHER);
   });
 });
 
@@ -272,7 +289,7 @@ describe("a stranger who makes the server fetch documents", () => {
     await fromEach(1, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, (address) =>
       send(server, unknownDocumentId(), address),
     );
-    const newClient = await authorize(server, HOSTED_CLIENT_ID, OPERATOR, HOSTED_REDIRECT_URI);
+    const newClient = await authorizeHostedClient(server, OPERATOR);
 
     expect(server.documents.fetched).toHaveLength(
       MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE + 1,
@@ -289,7 +306,7 @@ describe("a stranger who makes the server fetch documents", () => {
       MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE,
       (address) => exchangeCode(server, unknownDocumentId(), address),
     );
-    const newClient = await authorize(server, HOSTED_CLIENT_ID, OPERATOR, HOSTED_REDIRECT_URI);
+    const newClient = await authorizeHostedClient(server, OPERATOR);
     const cachedClient = await authorize(server, LOCAL_CLIENT_ID, OPERATOR);
 
     expect(server.documents.fetched).toHaveLength(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE);
@@ -305,7 +322,7 @@ describe("a stranger who makes the server fetch documents", () => {
       MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE,
       (address) => exchangeCode(server, unknownDocumentId(), address),
     );
-    const newClient = await authorize(server, HOSTED_CLIENT_ID, OPERATOR, HOSTED_REDIRECT_URI);
+    const newClient = await authorizeHostedClient(server, OPERATOR);
 
     expect(newClient).toBe(HTTP_SEE_OTHER);
   });

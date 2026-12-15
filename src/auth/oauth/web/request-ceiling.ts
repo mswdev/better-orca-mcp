@@ -9,6 +9,8 @@
  * one source cannot fill the server-wide ceiling alone.
  */
 
+import type { FetchCeiling } from "./document-fetches.js";
+
 /**
  * New authorizations allowed per window, for every source together. With the interaction
  * lifetime of 10 minutes, at most 11 windows' worth (330) are alive at once, under the store's
@@ -98,6 +100,15 @@ export class RequestCeiling {
     this.taken += 1;
     return true;
   }
+
+  /**
+   * Tells whether a request would be counted now, without counting it.
+   *
+   * @returns True when the window has room or has ended.
+   */
+  hasRoom(): boolean {
+    return this.now() - this.windowStart >= CEILING_WINDOW_MS || this.taken < this.limit;
+  }
 }
 
 /** One source's window: when it started and how many requests it let through. */
@@ -153,26 +164,33 @@ export class SourceCeiling {
   }
 
   /**
-   * Counts one request against its source's ceiling only. The slot stays spent whatever the
-   * request does next.
+   * Counts one request against its source's ceiling only, for a request that takes the
+   * server-wide slot at a later step ({@link SourceCeiling.tryTakeServer}). A request is refused,
+   * with nothing counted, when the server-wide window is already full, so that retrying while
+   * someone else holds the server-wide ceiling does not use up the source's own. The slot it does
+   * take stays spent whatever the request does next.
    *
    * @param source - The source's key (`ClientSourceResolver.sourceOf`).
-   * @returns True when the source's window had room; false when it is full.
+   * @returns `undefined` when the source's slot was taken; otherwise which ceiling refused it.
    */
-  tryTakeSource(source: string): boolean {
+  tryTakeSource(source: string): CeilingRefusal | undefined {
+    if (!this.server.hasRoom()) {
+      return "server";
+    }
     const now = this.now();
     const key = this.keyFor(source, now);
     const window = this.currentWindow(key, now);
     if (window.taken >= this.limits.perSource) {
-      return false;
+      return "source";
     }
     this.count(key, window);
-    return true;
+    return undefined;
   }
 
   /**
    * Counts one request against the server-wide ceiling only, for a request whose source's slot
-   * was taken at an earlier step ({@link SourceCeiling.tryTakeSource}).
+   * was taken at an earlier step ({@link SourceCeiling.tryTakeSource}). It can be full here only
+   * when other requests filled it while this one looked its client up.
    *
    * @returns True when the server-wide window had room; false when it is full.
    */
@@ -208,12 +226,6 @@ export class SourceCeiling {
   }
 }
 
-/** A ceiling taken without naming a source. */
-export interface ContextCeiling {
-  /** Takes one slot; false when the window is full. */
-  tryTake(): boolean;
-}
-
 /**
  * A {@link SourceCeiling} for code that is not handed its request, such as the OAuth library's
  * document fetches: each take is counted against the source the caller's context gives, which
@@ -227,6 +239,6 @@ export interface ContextCeiling {
 export function ceilingForCurrentSource(
   ceiling: SourceCeiling,
   currentSource: () => string,
-): ContextCeiling {
+): FetchCeiling {
   return { tryTake: () => ceiling.tryTake(currentSource()) === undefined };
 }
