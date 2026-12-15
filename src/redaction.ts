@@ -44,6 +44,12 @@
  * lengths are written as an exact count followed by `*`, because V8 overflows its stack on an
  * open-ended counted quantifier (`{16,}`) over a run of several megabytes.
  *
+ * One call redacts at most {@link ROW_BUDGET} rows (`redaction/row-budget.ts`): the row model keeps
+ * a few values per row, so a text dense in line feeds would otherwise cost memory and time out of
+ * proportion to its size. A call over the budget is withheld whole, before any per-row work: a text
+ * becomes {@link WITHHELD}, as does the first of a list of lines (the rest become empty), and a
+ * value becomes {@link WITHHELD}, `[WITHHELD]` or `{ withheld: WITHHELD }`, after its kind.
+ *
  * Base64 runs are found by reading character codes (`redaction/base64-runs.ts`), not by one
  * pattern with a callback: a pattern that matched every word cost a match and a callback per
  * word, 50 to 90 bytes of heap per character of prose, and its repeated group overflowed the stack
@@ -60,8 +66,14 @@ import {
   extendRemovalsAcrossRowBreaks,
   removeSecretsAcrossRowBreaks,
 } from "./redaction/row-breaks.js";
+import {
+  linesExceedRowBudget,
+  ROW_BUDGET,
+  valueExceedsRowBudget,
+  WITHHELD,
+} from "./redaction/row-budget.js";
 
-export { REDACTED };
+export { REDACTED, ROW_BUDGET, WITHHELD };
 
 /** Where text is split into rows. A `\r` before it stays with its row as trailing whitespace. */
 const ROW_BREAK = "\n";
@@ -379,11 +391,13 @@ function redactedLike(value: string): string {
  * early and leave the rest of a secret behind.
  *
  * @param text - Any text that may leave the process and is not observed content.
- * @returns The text with every secret replaced by {@link REDACTED}.
+ * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
+ * @returns The text with every secret replaced by {@link REDACTED}, or {@link WITHHELD} when it
+ *   has more rows than the budget.
  * @example redactText("pair with orca://pair?code=eyJ2IjoyfQ now") // "pair with [redacted] now"
  */
-export function redactText(text: string): string {
-  return redactLines([text], "strict")[0];
+export function redactText(text: string, rowBudget = ROW_BUDGET): string {
+  return redactLines([text], "strict", rowBudget)[0];
 }
 
 /**
@@ -399,11 +413,13 @@ export function redactText(text: string): string {
  * the module documentation). Idempotent and linear-time.
  *
  * @param text - Observed content: terminal output, file contents, diffs, session text.
- * @returns The text with every recognised secret replaced by {@link REDACTED}.
+ * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
+ * @returns The text with every recognised secret replaced by {@link REDACTED}, or
+ *   {@link WITHHELD} when it has more rows than the budget.
  * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
  */
-export function redactContentText(text: string): string {
-  return redactLines([text], "content")[0];
+export function redactContentText(text: string, rowBudget = ROW_BUDGET): string {
+  return redactLines([text], "content", rowBudget)[0];
 }
 
 /**
@@ -415,10 +431,31 @@ export function redactContentText(text: string): string {
  *
  * @param lines - The strings, in order.
  * @param level - `strict` (the default) or `content`, as for the single-text functions.
- * @returns One redacted string for each line, in order.
+ * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
+ * @returns One redacted string for each line, in order; over the budget, {@link WITHHELD} and then
+ *   an empty string for each other line.
  * @example redactLines(["orca://pair?code=eyJ2Ijoy", "LCJlbmRwb2ludCI6IndzOi8v"], "content") // ["[redacted]", "[redacted]"]
  */
-export function redactLines(lines: readonly string[], level: RedactionLevel = "strict"): string[] {
+export function redactLines(
+  lines: readonly string[],
+  level: RedactionLevel = "strict",
+  rowBudget = ROW_BUDGET,
+): string[] {
+  if (linesExceedRowBudget(lines, rowBudget)) {
+    return withheldLines(lines.length);
+  }
+  return redactLinesWithinBudget(lines, level);
+}
+
+/** As many lines as were given: {@link WITHHELD}, then empty strings. */
+function withheldLines(count: number): string[] {
+  const lines = new Array<string>(count).fill("");
+  lines[0] = WITHHELD;
+  return lines;
+}
+
+/** {@link redactLines} for lines already known to be within the budget. */
+function redactLinesWithinBudget(lines: readonly string[], level: RedactionLevel): string[] {
   const rowsOfLines = lines.map((line) => line.split(ROW_BREAK));
   const redacted = redactRows(rowsOfLines.flat(), level);
   let next = 0;
@@ -698,12 +735,19 @@ interface LevelRules {
   readonly isCredentialKey: (key: string) => boolean;
 }
 
-/** The rules of each level. */
+/**
+ * The rules of each level. Its text redactor skips the row budget: {@link redactValue} counts the
+ * rows of the whole value once, before it redacts any of it.
+ */
 const LEVEL_RULES: Readonly<Record<RedactionLevel, LevelRules>> = {
-  strict: { level: "strict", redactText, isCredentialKey: (key) => isCredentialKey(key, "strict") },
+  strict: {
+    level: "strict",
+    redactText: (text) => redactLinesWithinBudget([text], "strict")[0],
+    isCredentialKey: (key) => isCredentialKey(key, "strict"),
+  },
   content: {
     level: "content",
-    redactText: redactContentText,
+    redactText: (text) => redactLinesWithinBudget([text], "content")[0],
     isCredentialKey: (key) => isCredentialKey(key, "content"),
   },
 };
@@ -720,15 +764,40 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * or a list of output lines loses a secret wrapped across its rows. Numbers, booleans and null are
  * kept, so counts such as `inputTokens: 1200` survive. The input is not modified.
  *
+ * A value with more rows than the budget is withheld whole: see {@link withheldValue}.
+ *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
  *   payloads that carry observed content.
+ * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
  * @returns A redacted copy.
  * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
-export function redactValue(value: unknown, level: RedactionLevel = "strict"): unknown {
+export function redactValue(
+  value: unknown,
+  level: RedactionLevel = "strict",
+  rowBudget = ROW_BUDGET,
+): unknown {
+  if (valueExceedsRowBudget(value, rowBudget)) {
+    return withheldValue(value);
+  }
   const rules = LEVEL_RULES[level];
   return redactValueWith(value, rules.redactText, rules);
+}
+
+/**
+ * What a value over the row budget becomes, of the same kind so a caller that reads an array or an
+ * object still gets one: {@link WITHHELD} for a string or any other item, `[WITHHELD]` for an
+ * array, and `{ withheld: WITHHELD }` for an object. None of its text is kept.
+ */
+function withheldValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return [WITHHELD];
+  }
+  if (value !== null && typeof value === "object") {
+    return { withheld: WITHHELD };
+  }
+  return WITHHELD;
 }
 
 /**
@@ -773,12 +842,26 @@ function redactItems(
       rows.push(item);
       continue;
     }
-    appendAll(redacted, redactLines(rows, rules.level));
+    appendRedactedRows(redacted, rows, rules.level);
     redacted.push(redactValueWith(item, redactString, rules));
     rows = [];
   }
-  appendAll(redacted, redactLines(rows, rules.level));
+  appendRedactedRows(redacted, rows, rules.level);
   return redacted;
+}
+
+/**
+ * Appends a stretch of strings, redacted as consecutive rows. An empty stretch, between two items
+ * that are not strings, adds nothing and costs no call.
+ */
+function appendRedactedRows(
+  target: unknown[],
+  rows: readonly string[],
+  level: RedactionLevel,
+): void {
+  if (rows.length > 0) {
+    appendAll(target, redactLinesWithinBudget(rows, level));
+  }
 }
 
 /** Appends items one by one: a spread of a long array would overflow the call stack. */

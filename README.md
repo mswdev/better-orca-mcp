@@ -313,6 +313,8 @@ A terminal screen shows a pairing link differently from how Orca prints it, so t
 
 Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are kept, so a client can send them back. A secret inside one is still removed.
 
+One answer, text or log line is checked as at most 1,048,576 rows: every line of every string, every key and every other value count one each. One with more is withheld whole, so nothing in it is returned: a text becomes `[withheld: too many rows to check for secrets]`, and a list or an object becomes one that holds only those words. Orca's own answers stay far below this, except a diff of a file of about a million lines or more on this machine, where Orca does not cut a diff's size.
+
 The redactor cannot catch:
 
 - up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;

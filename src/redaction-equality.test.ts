@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REDACTED, redactContentText, redactValue } from "./redaction.js";
+import { REDACTED, ROW_BUDGET, redactContentText, redactValue } from "./redaction.js";
 import { LARGE_TEXTS, MUST_GO, MUST_SURVIVE, SHORT_ROWS } from "./test-support/redaction/corpus.js";
 import {
   FAKE_OFFERS,
@@ -149,110 +149,141 @@ function cutsFrom(code: string, start: number): string[] {
   return Array.from({ length: longest }, (_unused, index) => code.slice(start, start + 1 + index));
 }
 
-/** Expects a report with nothing different, and shows the first difference when there is one. */
+/**
+ * The row budgets the redactor is compared at: its own, which no input here reaches, and two so
+ * small that the boundary falls inside most inputs, where a call over it must be withheld.
+ */
+const ROW_BUDGETS = [ROW_BUDGET, 3, 7];
+
+/**
+ * Expects a report with nothing different, and shows the first difference when there is one.
+ * Under the redactor's own budget nothing is withheld; under a small one, something is.
+ */
 function expectNoDifferences(report: ComparisonReport): void {
   expect(report.differences).toEqual([]);
+  if (report.rowBudget === ROW_BUDGET) {
+    expect(report.withheld).toBe(0);
+  }
 }
 
-describe("the redactor, against the copy of the one before it", () => {
-  beforeAll(() => {
-    registerSecretsInBoth(FAKE_REGISTERED_SECRETS);
-  });
+/**
+ * Expects a comparison under a small budget to have met the boundary: some calls withheld, and
+ * some redacted as before.
+ */
+function expectBoundaryInside(report: ComparisonReport): void {
+  if (report.rowBudget !== ROW_BUDGET) {
+    expect(report.withheld).toBeGreaterThan(0);
+    expect(report.withheld).toBeLessThan(report.calls);
+  }
+}
 
-  afterAll(() => {
-    clearSecretsInBoth();
-  });
+describe.each(ROW_BUDGETS)(
+  "the redactor at a row budget of %i, against the copy of the one before it",
+  (rowBudget) => {
+    beforeAll(() => {
+      registerSecretsInBoth(FAKE_REGISTERED_SECRETS);
+    });
 
-  it(
-    "gives the same output on the corpus",
-    () => {
-      const report = emptyReport();
-      const lines = [...MUST_SURVIVE.map(([, line]) => line), ...MUST_GO.map(([, line]) => line)];
+    afterAll(() => {
+      clearSecretsInBoth();
+    });
 
-      compareOnTexts(lines, report);
-      compareEachText(
-        LARGE_TEXTS.map(([, text]) => text),
-        report,
+    it(
+      "gives the same output on the corpus",
+      () => {
+        const report = emptyReport(rowBudget);
+        const lines = [...MUST_SURVIVE.map(([, line]) => line), ...MUST_GO.map(([, line]) => line)];
+
+        compareOnTexts(lines, report);
+        compareEachText(
+          LARGE_TEXTS.map(([, text]) => text),
+          report,
+        );
+        compareRows(SHORT_ROWS, report);
+        compareRows([...FAKE_QR_UTF8_ROWS, ...FAKE_QR_TERMINAL_ROWS], report);
+
+        expectNoDifferences(report);
+        expectBoundaryInside(report);
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    it("gives the same output on every recorded fixture, as text, rows, each line and values", () => {
+      const report = emptyReport(rowBudget);
+      const files = FIXTURE_DIRECTORIES.flatMap((directory) =>
+        readdirSync(join(SOURCE_ROOT, directory)).map((name) => join(SOURCE_ROOT, directory, name)),
       );
-      compareRows(SHORT_ROWS, report);
-      compareRows([...FAKE_QR_UTF8_ROWS, ...FAKE_QR_TERMINAL_ROWS], report);
 
-      expectNoDifferences(report);
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it("gives the same output on every recorded fixture, as text, rows and values", () => {
-    const report = emptyReport();
-    const files = FIXTURE_DIRECTORIES.flatMap((directory) =>
-      readdirSync(join(SOURCE_ROOT, directory)).map((name) => join(SOURCE_ROOT, directory, name)),
-    );
-
-    for (const file of files) {
-      const text = readFileSync(file, "utf8");
-      compareEachText([text], report);
-      compareRows(text.split("\n"), report);
-      compareValue(JSON.parse(text), report);
-    }
-
-    expect(files.length).toBeGreaterThan(0);
-    expectNoDifferences(report);
-  });
-
-  it("gives the same output at every lead, length and tail around the thresholds", () => {
-    const texts = LEADS.flatMap((lead) =>
-      boundaryBodies().flatMap((body) => TAILS.map((tail) => `${lead}${body}${tail}`)),
-    );
-
-    const report = compareOnTexts(texts, emptyReport());
-
-    expectNoDifferences(report);
-  });
-
-  it.each(FAKE_OFFERS)(
-    "gives the same output on the cuts of $name",
-    (fake) => {
-      const code = fakePairingCode(fake);
-      const texts: string[] = [];
-      for (let start = 0; start < code.length; start += 1) {
-        texts.push(cutsFrom(code, start).join(" "), code.slice(0, start + 1), code.slice(start));
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        compareEachText([text], report);
+        compareRows(text.split("\n"), report);
+        compareEachText(text.split("\n"), report);
+        compareValue(JSON.parse(text), report);
       }
 
-      const report = compareEachText(texts, emptyReport());
+      expect(files.length).toBeGreaterThan(0);
+      expectNoDifferences(report);
+      expectBoundaryInside(report);
+    });
+
+    it("gives the same output at every lead, length and tail around the thresholds", () => {
+      const texts = LEADS.flatMap((lead) =>
+        boundaryBodies().flatMap((body) => TAILS.map((tail) => `${lead}${body}${tail}`)),
+      );
+
+      const report = compareOnTexts(texts, emptyReport(rowBudget));
 
       expectNoDifferences(report);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it.each(FAKE_OFFERS)("gives the same output on every wrap of $name", (fake) => {
-    const report = emptyReport();
-    const text = `$ orca pair: ${fakePairingLink(fake)} done`;
+    it.each(FAKE_OFFERS)(
+      "gives the same output on the cuts of $name",
+      (fake) => {
+        const code = fakePairingCode(fake);
+        const texts: string[] = [];
+        for (let start = 0; start < code.length; start += 1) {
+          texts.push(cutsFrom(code, start).join(" "), code.slice(0, start + 1), code.slice(start));
+        }
 
-    for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
-      const rows = wrapRows(text, width);
-      compareRows(rows, report);
-      compareOnTexts([rows.join("\n")], report);
-    }
+        const report = compareEachText(texts, emptyReport(rowBudget));
 
-    expectNoDifferences(report);
-  });
+        expectNoDifferences(report);
+      },
+      TEST_TIMEOUT_MS,
+    );
 
-  it(
-    `gives the same output on ${RANDOM_STRINGS} random strings`,
-    () => {
-      const random = seededRandom(RANDOM_SEED);
-      const texts = Array.from({ length: RANDOM_STRINGS }, () => randomRedactionInput(random));
+    it.each(FAKE_OFFERS)("gives the same output on every wrap of $name", (fake) => {
+      const report = emptyReport(rowBudget);
+      const text = `$ orca pair: ${fakePairingLink(fake)} done`;
 
-      const report = compareOnTexts(texts, emptyReport());
+      for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
+        const rows = wrapRows(text, width);
+        compareRows(rows, report);
+        compareOnTexts([rows.join("\n")], report);
+      }
 
       expectNoDifferences(report);
-      expect(report.changed.content).toBeGreaterThan(RANDOM_STRINGS / 2);
-      expect(report.changed.content).toBeLessThan(RANDOM_STRINGS);
-    },
-    Math.max(TEST_TIMEOUT_MS, RANDOM_STRINGS * MILLISECONDS_PER_RANDOM_STRING),
-  );
-});
+      expectBoundaryInside(report);
+    });
+
+    it(
+      `gives the same output on ${RANDOM_STRINGS} random strings`,
+      () => {
+        const random = seededRandom(RANDOM_SEED);
+        const texts = Array.from({ length: RANDOM_STRINGS }, () => randomRedactionInput(random));
+
+        const report = compareOnTexts(texts, emptyReport(rowBudget));
+
+        expectNoDifferences(report);
+        expect(report.changed.content).toBeGreaterThan(RANDOM_STRINGS / 2);
+        expect(report.changed.content).toBeLessThan(RANDOM_STRINGS);
+        expectBoundaryInside(report);
+      },
+      Math.max(TEST_TIMEOUT_MS, RANDOM_STRINGS * MILLISECONDS_PER_RANDOM_STRING),
+    );
+  },
+);
 
 describe.each(CURSOR_PAYLOADS)("a page cursor that starts '$prefix'", ({ prefix, payload }) => {
   const clean = `${prefix}${base64urlJson(payload)}`;
