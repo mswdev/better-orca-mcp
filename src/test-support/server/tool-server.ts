@@ -121,14 +121,22 @@ function operationsOf(lines: readonly AuditLine[]): string[] {
 }
 
 /**
- * The operations the gate allowed or ran, such as `cli:terminal send`, in order: every audit
- * record but a denial. The gate also records a denial, including one at a tool's pre-check.
+ * The operations the gate allowed, such as `cli:terminal send`, in order: every audit record but
+ * a denial and an outcome. The gate also records a denial, including one at a tool's pre-check.
+ * Outcomes are left out because the server queues them and writes them after the call's result
+ * may have reached the client, whereas an allowed call's decision is on disk before the call runs:
+ * read right after a call, this list is already complete.
  *
  * @param dataPath - The server's data directory.
- * @returns One entry per allowed decision or outcome that names an operation.
+ * @returns One entry per allowed decision, or other record but an outcome, that names an operation.
  */
 export function actedOperations(dataPath: string): string[] {
-  return operationsOf(auditLines(dataPath).filter((line) => !isDenial(line)));
+  return operationsOf(auditLines(dataPath).filter((line) => !isDenial(line) && !isOutcome(line)));
+}
+
+/** True for a call's outcome record, which the server writes after the call's result. */
+function isOutcome(line: AuditLine): boolean {
+  return line.event === "outcome";
 }
 
 /**
