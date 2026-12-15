@@ -34,12 +34,13 @@ export type BoundsLevel = "content" | "strict";
 const BOTH_LEVELS: readonly BoundsLevel[] = ["content", "strict"];
 
 /**
- * The caps: this server's limit on a CLI call's output (`MAX_CLI_STDOUT_BYTES`), a native answer
- * staged in parts (`MAX_STAGED_REPLY_LENGTH`), and one frame of a stream.
+ * The caps: this server's limit on one answer, from the CLI or a runtime (`MAX_ANSWER_BYTES` and
+ * `MAX_STAGED_REPLY_LENGTH`, 16 MiB and 16 Mi characters), and one frame of a stream; and 64 MiB,
+ * four times past every cap, so the redactor's own bounds do not lean on the backends' caps.
  */
 export const INPUT_CAPS: readonly InputCap[] = [
-  { name: "64 MiB of CLI output", size: 64 * MEBI, canParseNestedArrays: false },
-  { name: "20 Mi characters of a native answer", size: 20 * MEBI, canParseNestedArrays: true },
+  { name: "64 MiB, past every cap", size: 64 * MEBI, canParseNestedArrays: false },
+  { name: "16 MiB of an answer", size: 16 * MEBI, canParseNestedArrays: true },
   { name: "an 8 MiB frame", size: 8 * MEBI, canParseNestedArrays: true },
 ];
 
