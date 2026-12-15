@@ -142,7 +142,7 @@ export const REVIEWED_RUNTIME_CLIENTS: readonly ReviewedRuntimeClient[] = [
     scope: "createClient",
     call: "new RuntimeClient(undefined, timeoutMs, null, environmentId)",
     reason:
-      "Reads worktree.ps from each saved environment the answering runtime leaves out (readWorktreePsAcrossServers). Its callers: worktree ps --since, refused by the pinning table; bot work list, refused unless every saved environment is allowed; bot create --worktree, which runs only from a bot's chat (ORCA_AGENT_SESSION_ID, src/cli/bots/bot-create.ts:125-129), and the backend passes no such variable.",
+      "Reads worktree.ps from each saved environment the answering runtime leaves out (readWorktreePsAcrossServers). Its callers: worktree ps --since, refused by the pinning table; bot work list, refused unless every saved environment is allowed; bot create --worktree, which Orca refuses through this server (its note in src/catalog/describe/bot-chat-notes.ts): without --offer its CLI refuses it everywhere, and with --offer it runs only from a bot's chat (ORCA_AGENT_SESSION_ID, src/cli/bots/bot-create.ts:125-129, 175-187), a variable the backend never passes.",
     secondRuntimeCommands: ["bot work list"],
     withheldVariables: ["ORCA_AGENT_SESSION_ID"],
   },

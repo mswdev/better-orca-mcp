@@ -18,6 +18,7 @@ import {
 import { findBotChatNotes } from "./bot-chat-notes.js";
 import { findOperationNotes, type OperationNote } from "./operation-notes.js";
 import { findSenderNotes } from "./orchestration-sender-notes.js";
+import { findSecondRuntimeNotes } from "./second-runtime-notes.js";
 
 /** Everything the catalog knows about one operation. */
 export interface OperationDescription {
@@ -133,6 +134,7 @@ function describeCommand(
       ...findOperationNotes(command),
       ...findBotChatNotes(command),
       ...findSenderNotes(command),
+      ...findSecondRuntimeNotes(command),
     ],
   };
 }

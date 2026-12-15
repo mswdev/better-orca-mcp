@@ -32,17 +32,6 @@ const TERMINAL_REVEAL_NOTE: OperationNote = {
   source: "src/cli/terminals/terminal.ts:61; src/cli/terminals/paired-terminal-desktop-reveal.ts:8",
 };
 
-const BOT_WORK_FLEET_NOTE: OperationNote = {
-  text: "Besides the target, the CLI reads worktrees (worktree.ps) from every saved environment of this machine that the answering runtime leaves out, and the audit record names only the target of the call. So this server refuses it when ORCA_MCP_TARGETS is set and leaves out a saved environment.",
-  source: "src/cli/bots/bot-work.ts:17; src/cli/workspaces/worktree-ps-fleet.ts:47,101",
-};
-
-const RECIPE_VM_WAKE_NOTE: OperationNote = {
-  text: "On a paired target whose saved environment is a recipe VM, the CLI asks the Orca app on the machine running this server to wake that VM, whether or not this server serves that Orca as the local target. Where no app answers there, as in a container over HTTP, a sleeping VM is not woken and the call fails saying nothing here can wake it. When the wake fails, this server says so in its own words; any other failure on the way, such as that app not finding the environment, comes from that app, not from the target, and its text can appear in the error as untrusted text, redacted; it can name things on that machine, such as a recipe's command or a path.",
-  source:
-    "src/cli/runtime/connection/remote-runtime-compat-gate.ts:50-64; src/cli/runtime/pairing/recipe-vm-wake-gate.ts:33-110",
-};
-
 const BROWSER_SCREENSHOT_NOTE: OperationNote = {
   text: "The CLI saves the picture as a file in a temporary folder on the machine running this server (owner-only, kept for a day and removed only when a later screenshot sweeps the folder) and answers with its path there, not the picture.",
   source:
@@ -60,8 +49,6 @@ const NOTES_BY_COMMAND: Readonly<Record<string, readonly OperationNote[]>> = {
   "automations create": [AUTOMATION_TRIGGER_NOTE, MANAGED_SSH_AUTOMATION_NOTE],
   "automations edit": [AUTOMATION_TRIGGER_NOTE],
   "terminal switch": [TERMINAL_REVEAL_NOTE],
-  "bot work list": [BOT_WORK_FLEET_NOTE],
-  "worktree activate": [RECIPE_VM_WAKE_NOTE],
   screenshot: [BROWSER_SCREENSHOT_NOTE],
   "full-screenshot": [BROWSER_SCREENSHOT_NOTE],
 };

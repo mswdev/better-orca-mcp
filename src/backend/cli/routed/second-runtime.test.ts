@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getCliCatalog } from "../../../catalog/cli-catalog.js";
-import { findOperationNotes } from "../../../catalog/describe/operation-notes.js";
+import { describeOperation } from "../../../catalog/describe/operation-description.js";
 import type { TargetInventory } from "../../../fleet/saved-target-registry.js";
 import {
   createLocalTarget,
@@ -206,11 +206,11 @@ describe("SECOND_RUNTIME_ROWS and orca_describe", () => {
   it.each(SECOND_RUNTIME_ROWS.flatMap((row) => row.commands))(
     "%s: its description says when this server refuses it",
     (command) => {
-      const entry = getCliCatalog().findCommand(command);
+      const description = describeOperation({ surface: "cli", name: command });
 
-      const notes = findOperationNotes(entry).map((note) => note.text);
+      const notes = description?.notes.map((note) => note.text) ?? [];
 
-      expect(entry).toBeDefined();
+      expect(description).toBeDefined();
       expect(notes.filter((text) => text.includes("ORCA_MCP_TARGETS"))).toHaveLength(1);
     },
   );
