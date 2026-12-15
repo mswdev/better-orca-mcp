@@ -25,7 +25,7 @@ import {
 } from "../limits.js";
 import { SandboxEngine } from "./engine.js";
 import { failure } from "./run-result.js";
-import { ScriptSlots } from "./script-slots.js";
+import { ScriptSlots, SERVER_SCRIPT_SLOTS } from "./script-slots.js";
 import { createWorkerLauncher } from "./worker-launcher.js";
 
 /** A short deadline for the tests that wait for one. */
@@ -562,6 +562,50 @@ describe("SandboxEngine: limits, each hit", () => {
         Array(MAX_CONCURRENT_SCRIPTS).fill(failure("cancelled")),
       );
       expect(slots.runningCount).toBe(0);
+    },
+    WORKER_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("SandboxEngine: the server's script slots, shared by every engine", () => {
+  it(
+    "refuses a fifth script on another engine built as orca_execute builds it, then runs it once a slot frees",
+    async () => {
+      const first = new SandboxEngine({ launcher: sourceWorkerLauncher });
+      const controllers = Array.from(
+        { length: MAX_CONCURRENT_SCRIPTS },
+        () => new AbortController(),
+      );
+      const host = new FakeSandboxHost(NEVER);
+      const running = controllers.map((controller) =>
+        first.run("await orca.targets()", host, controller.signal),
+      );
+      // `orca_execute` builds one engine per call, with no slots of its own and its own limits.
+      const fifth = new SandboxEngine({
+        launcher: sourceWorkerLauncher,
+        limits: { resultBytes: MAX_RESULT_BYTES },
+      });
+
+      const refused = await fifth.run("return 1", new FakeSandboxHost());
+      controllers[0]?.abort();
+      const freed = await running[0];
+      const ran = await fifth.run("return 1", new FakeSandboxHost());
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      const others = await Promise.all(running);
+
+      expect(refused.outcome).toEqual({
+        status: "failed",
+        code: "busy",
+        message: "The server is running as many scripts as it allows. Try again shortly.",
+      });
+      expect(freed?.outcome).toEqual(failure("cancelled"));
+      expect(ran.outcome).toEqual({ status: "completed", result: 1 });
+      expect(others.map((result) => result.outcome.status)).toEqual(
+        Array(MAX_CONCURRENT_SCRIPTS).fill("failed"),
+      );
+      expect(SERVER_SCRIPT_SLOTS.runningCount).toBe(0);
     },
     WORKER_TEST_TIMEOUT_MS,
   );

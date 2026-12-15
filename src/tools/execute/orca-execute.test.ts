@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OrcaBackendError } from "../../backend/errors.js";
 import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
 import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { type AuditDecisionEvent, type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
+import { SERVER_SCRIPT_SLOTS } from "../../sandbox/engine/script-slots.js";
+import { MAX_CONCURRENT_SCRIPTS } from "../../sandbox/limits.js";
 import {
   FakePolicyGate,
   FakeTargetRegistry,
@@ -77,6 +79,9 @@ describe("orca_execute and a pairing link on a screen", () => {
   );
 });
 
+/** A script whose one call never answers until it is cancelled. */
+const HANGING_SCRIPT = `await orca.run("alpha", "cli:worktree list");`;
+
 /** The script that runs one write and returns what it caught. */
 const CATCH_ONE_WRITE = `
   try { await orca.run("alpha", "cli:repo hide"); }
@@ -141,6 +146,51 @@ describe("orca_execute and the words of a failed call", () => {
       expect(output?.untrusted.result).toEqual(error);
       expect(output?.calls[0]?.error).toEqual(error);
       expect(auditedErrorCodes(world.audit)).toEqual([code]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("orca_execute and the server's limit on scripts at once", () => {
+  it(
+    "refuses a fifth call while four run, and runs the next once one ends",
+    async () => {
+      const world = await connect({ answer: hangUntilAborted });
+      const controllers = Array.from(
+        { length: MAX_CONCURRENT_SCRIPTS },
+        () => new AbortController(),
+      );
+      const running = controllers.map((controller) =>
+        world.connection.client
+          .callTool(
+            { name: ORCA_EXECUTE_TOOL_NAME, arguments: { script: HANGING_SCRIPT } },
+            { signal: controller.signal },
+          )
+          .catch(() => "cancelled by the client"),
+      );
+      await vi.waitFor(() => expect(world.backend.requests).toHaveLength(MAX_CONCURRENT_SCRIPTS));
+
+      const fifth = await executeScript(world, "return 5;");
+      controllers[0]?.abort();
+      await vi.waitFor(() =>
+        expect(SERVER_SCRIPT_SLOTS.runningCount).toBe(MAX_CONCURRENT_SCRIPTS - 1),
+      );
+      const next = await executeScript(world, "return 6;");
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      await Promise.all(running);
+
+      expect(fifth.output).toMatchObject({
+        status: "failed",
+        error: {
+          code: "busy",
+          message: "The server is running as many scripts as it allows. Try again shortly.",
+        },
+        calls: [],
+      });
+      expect(next.output).toMatchObject({ status: "completed", untrusted: { result: 6 } });
+      await vi.waitFor(() => expect(SERVER_SCRIPT_SLOTS.runningCount).toBe(0));
     },
     TEST_TIMEOUT_MS,
   );
