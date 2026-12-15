@@ -26,6 +26,7 @@ import {
   type ServerConnection,
   serverVariables,
   settledAuditRecords,
+  settledSubscriptionEnds,
   startHttpServer,
 } from "../test-support/server/server-process.js";
 
@@ -95,6 +96,20 @@ function auditLines(dataPath: string): AuditLine[] {
 /** Whether a record is the opening of one of the server's subscriptions. */
 function isOpening(line: AuditLine): boolean {
   return line.event === "subscription" && line.phase === "opening";
+}
+
+/** Whether a record is the end of one of the server's subscriptions. */
+function isEnd(line: AuditLine): boolean {
+  return line.event === "subscription" && line.phase === "ended";
+}
+
+/** The subscriptions among these openings that a later opening of the same stream replaced. */
+function supersededIds(openings: readonly AuditLine[]): (string | undefined)[] {
+  return openings
+    .filter((opening, index) =>
+      openings.slice(index + 1).some((later) => later.operation === opening.operation),
+    )
+    .map((opening) => opening.subscriptionId);
 }
 
 /** Whether an opening re-opens a stream that had ended before it: a retry. */
@@ -307,19 +322,21 @@ describe("live events over Streamable HTTP at the observe tier", () => {
   });
 
   it("records each subscription's opening, and its end when the server shuts down", async () => {
-    const opened = auditLines(data.path).filter(
-      (line) => line.event === "subscription" && line.phase === "opening",
-    );
+    const opened = auditLines(data.path).filter(isOpening);
+    // A stream opened again had ended first, and the gate writes an end without awaiting it.
+    await settledSubscriptionEnds(data.path, supersededIds(opened));
     const endedBefore = new Set(
       auditLines(data.path)
-        .filter((line) => line.event === "subscription" && line.phase === "ended")
+        .filter(isEnd)
         .map((line) => line.subscriptionId),
     );
 
     await stopServer();
-    const ended = auditLines(data.path).filter(
-      (line) => line.event === "subscription" && line.phase === "ended",
+    await settledSubscriptionEnds(
+      data.path,
+      opened.map((line) => line.subscriptionId),
     );
+    const ended = auditLines(data.path).filter(isEnd);
     const endedAtShutdown = ended.filter((line) => !endedBefore.has(line.subscriptionId));
 
     expect(opened.length).toBeGreaterThan(0);
