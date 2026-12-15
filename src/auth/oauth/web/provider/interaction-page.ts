@@ -15,7 +15,7 @@ export const TIER_DESCRIPTIONS: Readonly<Record<Tier, string>> = {
   observe: "Observe: read what Orca shows on every paired machine, and change nothing.",
   message: "Message: everything Observe allows, and send messages to agents.",
   "full-confirm":
-    "Full with confirmation: run commands and change worktrees on every paired machine; destructive actions wait for your confirmation in the client.",
+    "Full with confirmation: run commands and change worktrees on every paired machine; destructive actions wait for a confirmation the client asks for, which guards against the model, not against the client itself.",
   full: "Full: everything, including running commands on every paired machine, without asking.",
 };
 
