@@ -7,6 +7,7 @@ export const HTTP_STATUS = {
   forbidden: 403,
   notFound: 404,
   methodNotAllowed: 405,
+  payloadTooLarge: 413,
   internalServerError: 500,
 } as const;
 
@@ -36,13 +37,22 @@ export interface HttpRefusal {
  * @param refusal - Status, message and headers.
  */
 export function writeRefusal(response: ServerResponse, refusal: HttpRefusal): void {
-  const body = JSON.stringify({
+  response.writeHead(refusal.status, { ...refusal.headers, "content-type": "application/json" });
+  response.end(refusalBody(refusal));
+}
+
+/**
+ * The JSON-RPC error body of a refusal, as {@link writeRefusal} writes it.
+ *
+ * @param refusal - The message and JSON-RPC code.
+ * @returns The body.
+ */
+export function refusalBody(refusal: HttpRefusal): string {
+  return JSON.stringify({
     jsonrpc: "2.0",
     error: { code: refusal.code ?? JSON_RPC_SERVER_ERROR, message: refusal.message },
     id: null,
   });
-  response.writeHead(refusal.status, { ...refusal.headers, "content-type": "application/json" });
-  response.end(body);
 }
 
 /**

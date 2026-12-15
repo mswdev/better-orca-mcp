@@ -7,11 +7,8 @@ import { loadEnv } from "../../config/env.js";
 import { buildServer } from "../../server.js";
 import type { RequestAuthenticator } from "../authenticator.js";
 import { createServerEvents } from "../server-events.js";
-import {
-  type HttpTransportOptions,
-  MAX_REQUEST_BODY_BYTES,
-  startHttpTransport,
-} from "./http-transport.js";
+import { MAX_REQUEST_BODY_BYTES } from "./http-limits.js";
+import { type HttpTransportOptions, startHttpTransport } from "./http-transport.js";
 import { HttpRouteTable } from "./route-registry.js";
 
 /** Obviously fake, and as long as the configuration requires. */

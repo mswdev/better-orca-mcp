@@ -104,6 +104,10 @@ The HTTP transport refuses to start without one of these:
 
 Against DNS rebinding, the server answers only requests whose `Host` (and a browser's `Origin`) names an allowed host. By default that is `localhost`, `127.0.0.1` and `[::1]`, plus the host of `MCP_PUBLIC_URL`. Behind a proxy, or when clients reach the server by another name, list every name in `MCP_HTTP_ALLOWED_HOSTS` (host names only, no ports). Other hosts get `403`.
 
+### Connection limits
+
+The server holds at most 512 connections at once and closes a new one past that at once: room for 256 `subscriptions/listen` streams, the server-wide cap (one more gets "Subscription limit reached"), and 256 for calls, idle keep-alive connections and the OAuth pages. A request must send its headers within 10 seconds and its whole body within 30 seconds; otherwise it gets `408` and the connection closes (checked every second). An idle keep-alive connection closes after 5 seconds. No limit applies to an answer: a long call or a listen stream stays open as long as it needs, so there is no inactivity timeout. A body declared over 1 MiB gets `413` once the client has sent it (the server reads at most 4 MiB of it, for at most 5 seconds), so the client sees the answer rather than a reset. A body declared over 4 MiB, a chunked body past 1 MiB, and an OAuth form past 16 KiB get their `413` and an immediate close, which a client still sending may see as a reset. A server reached directly has only these limits, all server-wide: one client can hold every connection or every listen stream. Limits per address, and rates, belong in the proxy in front of it.
+
 ## OAuth
 
 Hosted MCP clients such as Claude (claude.ai, Claude Desktop, Claude Code) and ChatGPT sign in with OAuth instead of a static token. With OAuth on, the server is its own authorization server: one operator, one password, no user accounts and no identity provider. You approve each client once in your browser and choose its tier there; the client then refreshes its tokens on its own.
