@@ -14,11 +14,13 @@ import {
   compatibleStatus,
   failedReply,
   okReply,
+  StagedReplyServer,
   tooOldStatus,
 } from "../../../test-support/native/fake-replies.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
+import { MAX_STAGED_REPLY_LENGTH } from "../paired-channel.js";
 import { NativeBackend, type NativeBackendOptions } from "./native-backend.js";
 import { DEFAULT_SUBSCRIPTION_LIMITS } from "./subscription-limits.js";
 
@@ -162,6 +164,44 @@ describe("NativeBackend.call", () => {
     expect(first.meta.truncated).toBe(true);
     expect(typeof second.data).toBe("string");
     expect(methodsSent(client)).toEqual(["status.get", "files.read"]);
+  });
+
+  it("refuses a staged answer over 20 Mi characters unread, whatever the output limit", async () => {
+    const client = new FakeOrcaClient();
+    const handle = { replyId: "staged-1", length: MAX_STAGED_REPLY_LENGTH + 1 };
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : failedReply("reply_staged", "staged", handle);
+    const backend = backendWith(client, {
+      defaults: { ...DEFAULTS, outputLimitBytes: 16 * 1024 * 1024 },
+    });
+
+    const calling = backend.call(rpc("files.list"));
+
+    await expect(calling).rejects.toMatchObject({
+      code: "internal",
+      orcaCode: "reply_too_large",
+      retryable: false,
+      message: expect.stringContaining("Ask for less"),
+    });
+    expect(methodsSent(client)).toEqual(["status.get", "files.list"]);
+  });
+
+  it("reads a staged answer many times the output limit, and pages it", async () => {
+    const client = new FakeOrcaClient();
+    const text = "x".repeat(100 * DEFAULTS.outputLimitBytes);
+    const staged = new StagedReplyServer(okReply({ text }), 3);
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : (staged.answerPart(request.method, request.params) ?? staged.stagedAnswer());
+
+    const result = await backendWith(client).call(rpc("files.list"));
+
+    expect(result.meta.truncated).toBe(true);
+    expect(result.meta.nextCursor).toEqual(expect.any(String));
+    expect(staged.partsRead).toHaveLength(3);
   });
 
   it("refuses a streaming method without contacting Orca", async () => {

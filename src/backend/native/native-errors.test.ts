@@ -3,7 +3,7 @@ import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
 import { OrcaBackendError } from "../errors.js";
-import { mapOrcaFailure, mapThrown } from "./native-errors.js";
+import { mapOrcaFailure, mapThrown, StagedReplyTooLargeError } from "./native-errors.js";
 import { RemoteRuntimeClientError, RuntimeClientError } from "./orca-client.js";
 
 const CONTEXT: CallContext = {
@@ -107,6 +107,22 @@ describe("mapThrown", () => {
       code: "target_unauthenticated",
       orcaData: { requestSent: false },
     });
+  });
+
+  it("maps a staged answer too long to read to a clear internal error", () => {
+    const error = mapThrown(new StagedReplyTooLargeError(), CONTEXT);
+
+    expect(error).toMatchObject({
+      code: "internal",
+      orcaCode: "reply_too_large",
+      retryable: false,
+      target: CONTEXT.target,
+      operation: CONTEXT.operation,
+    });
+    expect(error.message).toContain("longer than this server reads");
+    expect(error.message).toContain("Ask for less: a narrower path, a limit or a page");
+    expect(error.message).toContain("If the call changes something, it has taken effect");
+    expect(error.message).not.toMatch(/ORCA_MCP_OUTPUT_LIMIT_BYTES|no effect|nothing changed/i);
   });
 
   it("maps Orca's local client error", () => {

@@ -67,7 +67,28 @@ export {
   RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
   RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY,
   RuntimeClientError,
-  readRuntimeRpcStagedReply,
   redactOrchestrationCompatibilitySecrets,
   structuredAgentSessionPayloadFingerprint,
 } from "./vendored/orca-client.js";
+
+/** How {@link readRuntimeRpcStagedReply} reads; the options this backend uses. */
+export interface StagedReplyReadOptions {
+  /**
+   * The longest reply read, in UTF-16 code units of its JSON text, as the reply's handle counts
+   * it. A longer one answers `reply_too_large` before any part is requested.
+   */
+  readonly maxLength?: number;
+}
+
+/**
+ * Orca's staged-reply reader: swaps a `reply_staged` answer for the reply it names, read in
+ * parts; any other answer is returned as it is. Orca's function takes an options argument
+ * (`src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts:17-24,27-34` at the
+ * pinned commit; `orca-client.js:4335` in the bundle) that the vendored declaration leaves out,
+ * so it is typed here; a function of fewer parameters is assignable to this type.
+ */
+export const readRuntimeRpcStagedReply: <TResult>(
+  response: vendored.RuntimeRpcResponse<TResult>,
+  readPart: (params: unknown) => Promise<vendored.RuntimeRpcResponse<unknown>>,
+  options: StagedReplyReadOptions,
+) => Promise<vendored.RuntimeRpcResponse<TResult>> = vendored.readRuntimeRpcStagedReply;

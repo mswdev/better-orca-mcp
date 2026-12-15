@@ -1,16 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { parseTargetName } from "../../fleet/target.js";
-import { FakeOrcaClient } from "../../test-support/native/fake-orca-client.js";
-import { okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
-import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
+import { parseTargetName, type TargetName } from "../../fleet/target.js";
+import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake-orca-client.js";
+import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
+import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { CallDeadline } from "./call-deadline.js";
 import {
   NATIVE_CLIENT_CAPABILITIES,
   STRUCTURED_SESSION_CAPABILITY,
 } from "./client-capabilities.js";
-import { PairedRuntimeChannel } from "./paired-channel.js";
+import { StagedReplyTooLargeError } from "./native-errors.js";
+import type { RuntimeRpcResponse } from "./orca-client.js";
+import {
+  MAX_STAGED_REPLY_LENGTH,
+  PairedRuntimeChannel,
+  STAGED_READS_PER_SERVER,
+  STAGED_READS_PER_TARGET,
+  StagedReplyLimits,
+} from "./paired-channel.js";
 
 const TARGET = parseTargetName("harness");
+/** A read limit far above every answer these tests stage, unless a test says otherwise. */
+const ROOMY_LENGTH = 1_000_000;
+const MEBI = 1024 * 1024;
 const TIMEOUT_MS = 5_000;
 const CONNECTION = {
   endpoint: "wss://orca.example.com:6768",
@@ -18,14 +29,69 @@ const CONNECTION = {
   credential: { deviceToken: "fake-token" },
 };
 
-/** A channel over a fake client, with a dial limit of one. */
-function channelWith(client: FakeOrcaClient): PairedRuntimeChannel {
+/** What a test channel shares with others, and which target it sends to. */
+interface ChannelSetup {
+  readonly target?: TargetName;
+  readonly stagedReplies?: StagedReplyLimits;
+  readonly limiter?: ConcurrencyLimiter;
+}
+
+/** A channel over a fake client, with a dial limit of one and a roomy read limit by default. */
+function channelWith(client: FakeOrcaClient, setup: ChannelSetup = {}): PairedRuntimeChannel {
   return new PairedRuntimeChannel({
     client,
-    limiter: new ConcurrencyLimiter(1),
-    target: TARGET,
+    limiter: setup.limiter ?? new ConcurrencyLimiter(1),
+    target: setup.target ?? TARGET,
     connection: CONNECTION,
+    stagedReplies: setup.stagedReplies ?? new StagedReplyLimits(ROOMY_LENGTH),
   });
+}
+
+/** A whole answer of about `length` characters of JSON. */
+function answerOfLength(length: number): ReturnType<typeof okReply> {
+  return okReply({ text: "x".repeat(length) });
+}
+
+/**
+ * A client whose part reads wait until the test lets them go, counting how many wait at once:
+ * each staged answer is one part, so that is how many staged answers are being read at once.
+ */
+class HeldParts {
+  readonly client = new FakeOrcaClient();
+  private readonly waiting: (() => void)[] = [];
+  private inFlight = 0;
+  /** The most part reads that were waiting at the same time. */
+  most = 0;
+
+  constructor(private readonly staged: StagedReplyServer) {
+    this.client.responder = (request) => this.answer(request);
+  }
+
+  /** Lets every waiting part read go, until the sends are all settled. */
+  async releaseUntilSettled(sends: Promise<unknown>[]): Promise<void> {
+    let isSettled = false;
+    void Promise.allSettled(sends).then(() => {
+      isSettled = true;
+    });
+    while (!isSettled) {
+      await new Promise((resolve) => setImmediate(resolve));
+      for (const release of this.waiting.splice(0)) {
+        release();
+      }
+    }
+  }
+
+  private async answer(request: SentRequest): Promise<RuntimeRpcResponse<unknown>> {
+    const part = this.staged.answerPart(request.method, request.params);
+    if (part === undefined) {
+      return this.staged.stagedAnswer();
+    }
+    this.inFlight += 1;
+    this.most = Math.max(this.most, this.inFlight);
+    await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.inFlight -= 1;
+    return part;
+  }
 }
 
 describe("PairedRuntimeChannel", () => {
@@ -96,5 +162,167 @@ describe("PairedRuntimeChannel", () => {
 
     await expect(sending).rejects.toBeDefined();
     deadline.dispose();
+  });
+});
+
+describe("PairedRuntimeChannel: staged answers too long to read", () => {
+  it("refuses one over the read limit before it requests any part", async () => {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(answerOfLength(2_000), 3);
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer();
+    const stagedReplies = new StagedReplyLimits(1_000);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client, { stagedReplies }).send("files.list", undefined, deadline);
+
+    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    deadline.dispose();
+    expect(client.requests.map((request) => request.method)).toEqual(["files.list"]);
+    expect(staged.partsRead).toEqual([]);
+  });
+
+  it("refuses one over 20 Mi characters at once, though every staged-read slot is taken", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () =>
+      failedReply("reply_staged", "staged", {
+        replyId: "staged-1",
+        length: MAX_STAGED_REPLY_LENGTH + 1,
+      });
+    const stagedReplies = new StagedReplyLimits();
+    const never = () => new Promise<never>(() => undefined);
+    const holder = new AbortController();
+    void stagedReplies.run(TARGET, never, holder.signal);
+    void stagedReplies.run(parseTargetName("other"), never, holder.signal);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client, { stagedReplies }).send("git.diff", {}, deadline);
+
+    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    deadline.dispose();
+    expect(client.requests.map((request) => request.method)).toEqual(["git.diff"]);
+  });
+
+  it.each([
+    ["no object", "not a handle"],
+    ["null", null],
+    ["no numeric length", { replyId: "staged-1", length: "huge" }],
+  ])("leaves a handle with %s to Orca's reader, which refuses it as invalid", async (_, data) => {
+    const client = new FakeOrcaClient();
+    client.responder = () => failedReply("reply_staged", "staged", data);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client).send("files.list", undefined, deadline);
+
+    await expect(sending).rejects.toMatchObject({ code: "invalid_runtime_response" });
+    deadline.dispose();
+    expect(client.requests).toHaveLength(1);
+  });
+
+  it("reads one exactly at the read limit", async () => {
+    const client = new FakeOrcaClient();
+    const whole = answerOfLength(500);
+    const staged = new StagedReplyServer(whole, 2);
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer();
+    const length = JSON.stringify(whole).length;
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const stagedReplies = new StagedReplyLimits(length);
+    const reply = await channelWith(client, { stagedReplies }).send("files.list", {}, deadline);
+
+    deadline.dispose();
+    expect(reply).toEqual(whole);
+  });
+
+  it("returns Orca's own too-large answer to a part as it is", async () => {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(answerOfLength(500), 2);
+    const refusal = failedReply("reply_too_large", "The part is too large.");
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) === undefined
+        ? staged.stagedAnswer()
+        : refusal;
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const reply = await channelWith(client).send("files.list", undefined, deadline);
+
+    deadline.dispose();
+    expect(reply).toEqual(refusal);
+  });
+
+  it("returns an answer that is not staged without taking a staged-read slot", async () => {
+    const client = new FakeOrcaClient();
+    const refusal = failedReply("reply_too_large", "The result is too large to carry.");
+    client.responder = () => refusal;
+    const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
+    const held = stagedReplies.run(
+      TARGET,
+      () => new Promise(() => undefined),
+      new AbortController().signal,
+    );
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const reply = await channelWith(client, { stagedReplies }).send("files.list", {}, deadline);
+
+    deadline.dispose();
+    void held;
+    expect(reply).toEqual(refusal);
+  });
+});
+
+describe("PairedRuntimeChannel: staged answers read at once", () => {
+  it(`reads at most ${STAGED_READS_PER_TARGET} staged answer at once for one target`, async () => {
+    const held = new HeldParts(new StagedReplyServer(answerOfLength(100), 1));
+    const setup = {
+      stagedReplies: new StagedReplyLimits(ROOMY_LENGTH),
+      limiter: new ConcurrencyLimiter(8),
+    };
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    const channel = channelWith(held.client, setup);
+
+    const sends = [1, 2, 3].map(() => channel.send("files.list", undefined, deadline));
+    await held.releaseUntilSettled(sends);
+
+    deadline.dispose();
+    expect(held.most).toBe(STAGED_READS_PER_TARGET);
+    await expect(Promise.all(sends)).resolves.toHaveLength(3);
+  });
+
+  it(`reads at most ${STAGED_READS_PER_SERVER} staged answers at once across targets`, async () => {
+    const held = new HeldParts(new StagedReplyServer(answerOfLength(100), 1));
+    const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
+    const limiter = new ConcurrencyLimiter(8);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    const targets = ["one", "two", "three", "four"].map((name) => parseTargetName(name));
+
+    const sends = targets.map((target) =>
+      channelWith(held.client, { target, stagedReplies, limiter }).send("files.list", {}, deadline),
+    );
+    await held.releaseUntilSettled(sends);
+
+    deadline.dispose();
+    expect(held.most).toBe(STAGED_READS_PER_SERVER);
+  });
+});
+
+describe("StagedReplyLimits", () => {
+  it("gives up waiting for a slot when the signal aborts", async () => {
+    const limits = new StagedReplyLimits(ROOMY_LENGTH);
+    const signal = new AbortController().signal;
+    void limits.run(TARGET, () => new Promise(() => undefined), signal);
+    const caller = new AbortController();
+
+    const waiting = limits.run(TARGET, async () => "read", caller.signal);
+    caller.abort();
+
+    await expect(waiting).rejects.toBeInstanceOf(QueueWaitAbortedError);
+  });
+});
+
+describe("MAX_STAGED_REPLY_LENGTH", () => {
+  it("is 20 Mi characters, the limit a backend's staged reads keep to", () => {
+    expect(MAX_STAGED_REPLY_LENGTH).toBe(20 * MEBI);
+    expect(new StagedReplyLimits().maxLength).toBe(MAX_STAGED_REPLY_LENGTH);
   });
 });

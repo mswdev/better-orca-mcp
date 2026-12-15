@@ -1,8 +1,22 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+import {
+  DirectChild,
+  ProcessGroup,
+  type ProcessTree,
+  RUNNING_PROCESSES,
+  type RunningProcesses,
+  type SignalSender,
+} from "./process-groups.js";
 
 /** How long a process has to exit after SIGTERM before it is killed with SIGKILL. */
 export const KILL_GRACE_PERIOD_MS = 2000;
+/**
+ * How long a run waits for its output pipes to close once its process has exited. Whatever the
+ * process wrote before it exited is read within it; pipes still open after it are held by a
+ * process it started, which the run then stops instead of waiting for.
+ */
+export const PIPE_DRAIN_MS = 500;
 /** The most stderr kept from one run; the rest is ignored. Only error codes are read from it. */
 export const MAX_STDERR_BYTES = 64 * 1024;
 
@@ -46,18 +60,49 @@ export type ProcessRunner = (request: ProcessRunRequest) => Promise<ProcessRunRe
 
 type CliChild = ChildProcessByStdio<null, Readable, Readable>;
 
+/** Where processes run; the platform decides how a run's processes are stopped. */
+export interface ProcessHost {
+  /** `process.platform` outside tests. */
+  readonly platform: NodeJS.Platform;
+  /** Lists every run's processes until they need no stopping; stops them at exit. */
+  readonly running: RunningProcesses;
+  /** Signals a process group; `process.kill` by default. */
+  readonly send?: SignalSender;
+}
+
+/** The real host. */
+const THIS_PROCESS: ProcessHost = { platform: process.platform, running: RUNNING_PROCESSES };
+
 /**
  * Runs a process with stdin closed, collecting its output, and stops it on timeout, abort or
  * excess output. Never throws: a process that cannot start ends as `spawn_failed`, and Node's own
  * spawn error (which carries the whole argument list) is discarded.
  *
+ * Stopping reaches everything the run started. On POSIX the child starts `detached`, as the leader
+ * of a process group of its own, and a stop signals the whole group: SIGTERM, then SIGKILL after
+ * {@link KILL_GRACE_PERIOD_MS} (sent even when the run has settled by then). A stopped run settles
+ * when its pipes close, or once its process has exited and {@link PIPE_DRAIN_MS} has passed, and at
+ * the latest {@link KILL_GRACE_PERIOD_MS} plus {@link PIPE_DRAIN_MS} after the stop, whatever
+ * still holds its pipes. A process that exits by itself settles the same way; when something it
+ * started still holds the pipes after the drain, that group is stopped too. Every group not yet
+ * stopped gets SIGKILL when the server's process exits (`RunningProcesses`).
+ *
+ * On Windows Node cannot signal a group, so the child is not detached and a stop reaches the
+ * child alone (Node terminates it at once for either signal); the same bounds release the call,
+ * but a process the child started may outlive it.
+ *
  * @param request - The program, its arguments, environment, directory and limits.
+ * @param host - The platform and the registry of running processes; this process's by default.
  * @returns How it ended, its exit code and its output.
  */
-export async function runProcess(request: ProcessRunRequest): Promise<ProcessRunResult> {
+export async function runProcess(
+  request: ProcessRunRequest,
+  host: ProcessHost = THIS_PROCESS,
+): Promise<ProcessRunResult> {
   if (request.signal?.aborted) {
     return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
   }
+  const usesGroups = host.platform !== "win32";
   let child: CliChild;
   try {
     child = spawn(request.executable, request.args, {
@@ -65,12 +110,19 @@ export async function runProcess(request: ProcessRunRequest): Promise<ProcessRun
       cwd: request.workingDirectory,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      detached: usesGroups,
     });
   } catch {
     // Synchronous refusals (such as a NUL byte) also carry the argument list; drop the error.
     return { outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" };
   }
-  return new ProcessRun(child, request).finished;
+  const tree = usesGroups ? groupOf(child, host.send) : new DirectChild(child);
+  return new ProcessRun(child, request, { tree, host }).finished;
+}
+
+/** The child's process group; the child alone when it could not start, which leaves no group. */
+function groupOf(child: CliChild, send: SignalSender | undefined): ProcessTree {
+  return child.pid === undefined ? new DirectChild(child) : new ProcessGroup(child.pid, send);
 }
 
 /** Collects one stream's bytes up to a limit. */
@@ -101,30 +153,49 @@ class ByteCollector {
   }
 }
 
+/** What a {@link ProcessRun} stops and where it lists it. */
+interface RunControl {
+  readonly tree: ProcessTree;
+  readonly host: ProcessHost;
+}
+
 /** One running process and the timers and listeners that stop it. */
 class ProcessRun {
-  /** Resolves once the process has ended and its streams have closed. */
+  /** Resolves once the run has settled: see {@link runProcess} for when. */
   readonly finished: Promise<ProcessRunResult>;
   private outcome: ProcessOutcome = "exited";
+  private hasExited = false;
+  private isTerminating = false;
+  private isSettled = false;
+  private exitCode: number | null = null;
+  // Assigned by the promise's executor, which runs at once in the constructor.
+  private resolve!: (result: ProcessRunResult) => void;
   private readonly stdout: ByteCollector;
   private readonly stderr = new ByteCollector(MAX_STDERR_BYTES);
+  /** The deadline and drain timers; cleared when the run settles. */
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly onAbort = () => this.stop("cancelled");
 
   /**
    * @param child - The spawned process.
    * @param request - Its limits.
+   * @param control - What a stop reaches, and the registry to list it in.
    */
   constructor(
     private readonly child: CliChild,
     private readonly request: ProcessRunRequest,
+    private readonly control: RunControl,
   ) {
     this.stdout = new ByteCollector(request.maxStdoutBytes);
-    this.finished = new Promise((resolve) => this.watch(resolve));
+    this.finished = new Promise((resolve) => {
+      this.resolve = resolve;
+    });
+    control.host.running.add(control.tree);
+    this.watch();
   }
 
   /** Wires output, limits and the end of the process. */
-  private watch(resolve: (result: ProcessRunResult) => void): void {
+  private watch(): void {
     this.child.stdout.on("data", (chunk: Buffer) => {
       if (!this.stdout.add(chunk)) {
         this.stop("output_overflow");
@@ -134,27 +205,80 @@ class ProcessRun {
     this.timers.push(setTimeout(() => this.stop("timed_out"), this.request.timeoutMs));
     this.request.signal?.addEventListener("abort", this.onAbort, { once: true });
     // Node's error carries the whole argument list, so it is dropped. 'close' always follows
-    // 'error' when the process could not start, and finish() tells that case apart by the pid.
+    // 'error' when the process could not start, and result() tells that case apart by the pid.
     this.child.on("error", () => {});
-    this.child.on("close", (exitCode: number | null) => resolve(this.finish(exitCode)));
+    this.child.on("exit", (exitCode: number | null) => this.onExit(exitCode));
+    this.child.on("close", (exitCode: number | null) => this.settle(exitCode));
   }
 
-  /** Stops the process once: SIGTERM now, SIGKILL after the grace period. */
+  /**
+   * Stops a run still in progress, once: everything it started gets SIGTERM, then SIGKILL. It
+   * settles when its pipes close, and at the latest once the SIGKILL had time to free them.
+   */
   private stop(outcome: ProcessOutcome): void {
-    if (this.outcome !== "exited") {
+    if (this.outcome !== "exited" || this.hasExited) {
       return;
     }
     this.outcome = outcome;
-    this.child.kill("SIGTERM");
-    this.timers.push(setTimeout(() => this.child.kill("SIGKILL"), KILL_GRACE_PERIOD_MS));
+    this.terminate();
+    const latestMs = KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS;
+    this.timers.push(setTimeout(() => this.settle(this.exitCode), latestMs));
   }
 
-  /** Releases timers and listeners and builds the result. */
-  private finish(exitCode: number | null): ProcessRunResult {
+  /** The process exited: whatever it wrote is read within the drain, then the run settles. */
+  private onExit(exitCode: number | null): void {
+    this.hasExited = true;
+    this.exitCode = exitCode;
+    this.timers.push(
+      setTimeout(() => {
+        // The pipes are still open: a process the child started holds them.
+        this.terminate();
+        this.settle(exitCode);
+      }, PIPE_DRAIN_MS),
+    );
+  }
+
+  /**
+   * SIGTERM to every process the run started, then SIGKILL after the grace period, even when
+   * the run has settled by then, so a process that ignores SIGTERM is not left behind. The
+   * kernel does not reuse a group's id while any process of it is alive. Once all are gone the
+   * SIGKILL finds no group, unless a new process has taken the same id and made itself a group
+   * leader within the grace period, which pid allocation makes very unlikely.
+   */
+  private terminate(): void {
+    if (this.isTerminating) {
+      return;
+    }
+    this.isTerminating = true;
+    const { tree, host } = this.control;
+    tree.signal("SIGTERM");
+    setTimeout(() => {
+      tree.signal("SIGKILL");
+      host.running.remove(tree);
+    }, KILL_GRACE_PERIOD_MS);
+  }
+
+  /** Settles once: releases timers, listeners and pipes, and resolves with the result. */
+  private settle(exitCode: number | null): void {
+    if (this.isSettled) {
+      return;
+    }
+    this.isSettled = true;
     for (const timer of this.timers) {
       clearTimeout(timer);
     }
     this.request.signal?.removeEventListener("abort", this.onAbort);
+    if (!this.isTerminating) {
+      this.control.host.running.remove(this.control.tree);
+    }
+    // A process that still holds the other ends keeps them; this side no longer waits on them.
+    this.child.stdout.destroy();
+    this.child.stderr.destroy();
+    this.resolve(this.result(exitCode));
+  }
+
+  /** The result as the run ended. */
+  private result(exitCode: number | null): ProcessRunResult {
     const hasStarted = this.child.pid !== undefined;
     return {
       outcome: hasStarted ? this.outcome : "spawn_failed",

@@ -18,7 +18,7 @@ import {
   type RuntimeRpcSuccess,
   VENDORED_ORCA_CLIENT,
 } from "../orca-client.js";
-import { PairedRuntimeChannel } from "../paired-channel.js";
+import { PairedRuntimeChannel, StagedReplyLimits } from "../paired-channel.js";
 import { PairedConnections } from "../paired-connections.js";
 import type { RuntimeChannel } from "../runtime-channel.js";
 import { RuntimeCompatCheck } from "../runtime-compat-check.js";
@@ -78,6 +78,7 @@ export class NativeBackend implements OrcaBackend {
   readonly kind = "native" as const;
   private readonly client: OrcaClient;
   private readonly limiter: ConcurrencyLimiter;
+  private readonly stagedReplies: StagedReplyLimits;
   private readonly connections: PairedConnections;
   private readonly compatCheck = new RuntimeCompatCheck();
   private readonly results: CallResults;
@@ -90,6 +91,7 @@ export class NativeBackend implements OrcaBackend {
   constructor(private readonly options: NativeBackendOptions) {
     this.client = options.client ?? VENDORED_ORCA_CLIENT;
     this.limiter = new ConcurrencyLimiter(options.dialConcurrency);
+    this.stagedReplies = new StagedReplyLimits();
     const warn = options.warn ?? ignore;
     this.connections = new PairedConnections(this.client, options.orcaUserDataPath, warn);
     this.results = new CallResults(options.pages ?? new OutputPageStore());
@@ -192,6 +194,7 @@ export class NativeBackend implements OrcaBackend {
       limiter: this.limiter,
       target: target.name,
       connection,
+      stagedReplies: this.stagedReplies,
     });
   }
 

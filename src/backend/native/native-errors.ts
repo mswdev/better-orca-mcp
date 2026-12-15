@@ -18,6 +18,29 @@ export interface OrcaFailure {
   readonly pairingStage?: string;
 }
 
+/**
+ * Orca's code for a reply a client will not read (`RUNTIME_RPC_REPLY_TOO_LARGE_CODE`,
+ * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:11` at the pinned commit).
+ */
+export const REPLY_TOO_LARGE_CODE = "reply_too_large";
+
+/**
+ * Orca ran a call and staged its answer, and the answer is longer than this server reads
+ * (`MAX_STAGED_REPLY_LENGTH` in `paired-channel.ts`): it was refused before any part was read.
+ * Orca has finished the call by the time it stages the answer, so a call that changes something
+ * has taken effect.
+ */
+export class StagedReplyTooLargeError extends Error {
+  constructor() {
+    super(
+      "Orca ran the call, but its answer is longer than this server reads. Ask for less: a " +
+        "narrower path, a limit or a page. If the call changes something, it has taken effect: " +
+        "check before you retry it.",
+    );
+    this.name = "StagedReplyTooLargeError";
+  }
+}
+
 /** One row of the failure table: which failures it matches, and what they become. */
 interface FailureRule {
   /** Orca reference (pinned commit) for the codes this row matches. */
@@ -103,8 +126,9 @@ export function mapOrcaFailure(failure: OrcaFailure, context: CallContext): Orca
 
 /**
  * Turns anything thrown while talking to Orca into the backend's error. Orca's client errors go
- * through {@link mapOrcaFailure}; a backend error passes through; anything else is `internal`,
- * with no detail, because its text was never checked.
+ * through {@link mapOrcaFailure}; a backend error passes through; a staged answer too long to read
+ * is `internal`, as the CLI's excess output is, with its own message; anything else is
+ * `internal`, with no detail, because its text was never checked.
  *
  * @param error - What was thrown.
  * @param context - The call it belongs to.
@@ -113,6 +137,17 @@ export function mapOrcaFailure(failure: OrcaFailure, context: CallContext): Orca
 export function mapThrown(error: unknown, context: CallContext): OrcaBackendError {
   if (error instanceof OrcaBackendError) {
     return error;
+  }
+  if (error instanceof StagedReplyTooLargeError) {
+    // Its message is this server's own; nothing Orca wrote.
+    const { target, operation } = context;
+    return new OrcaBackendError({
+      code: "internal",
+      message: error.message,
+      target,
+      operation,
+      orcaCode: REPLY_TOO_LARGE_CODE,
+    });
   }
   if (error instanceof RemoteRuntimeClientError || error instanceof RuntimeClientError) {
     return mapOrcaFailure(orcaFailureOf(error), context);

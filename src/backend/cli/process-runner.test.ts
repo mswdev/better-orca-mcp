@@ -1,5 +1,61 @@
-import { describe, expect, it } from "vitest";
-import { KILL_GRACE_PERIOD_MS, type ProcessRunRequest, runProcess } from "./process-runner.js";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { waitFor } from "../../test-support/_shared/wait-for.js";
+import {
+  holdingScript,
+  isAlive,
+  killLeftover,
+  pidsFrom,
+  waitUntilGone,
+} from "../../test-support/processes/process-scripts.js";
+import { RunningProcesses } from "./process-groups.js";
+import {
+  KILL_GRACE_PERIOD_MS,
+  PIPE_DRAIN_MS,
+  type ProcessHost,
+  type ProcessRunRequest,
+  runProcess,
+} from "./process-runner.js";
+
+/** A deadline of a few hundred milliseconds, as a slow CLI call would hit. */
+const SHORT_TIMEOUT_MS = 300;
+/** Room for a loaded machine on top of the bounds the runner promises. */
+const SCHEDULING_SLACK_MS = 1_500;
+/** The latest a stopped run settles after its stop, whatever holds its pipes. */
+const STOPPED_RUN_BOUND_MS = KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS + SCHEDULING_SLACK_MS;
+/** A test that waits out the grace period needs more than vitest's default five seconds. */
+const LONG_TEST_MS = 15_000;
+
+/** Processes a test leaves alive on purpose, killed after it. */
+const leftovers: number[] = [];
+
+afterEach(() => {
+  for (const pid of leftovers.splice(0)) {
+    killLeftover(pid);
+  }
+});
+
+/** The pids a holding script printed, kept for cleanup before anything is asserted. */
+function trackedPids(stdout: string): ReturnType<typeof pidsFrom> {
+  const pids = pidsFrom(stdout);
+  leftovers.push(pids.child, pids.grandchild);
+  return pids;
+}
+
+/** A host on this platform with a registry of its own, whose exit hook is never called. */
+function ownHost(platform: NodeJS.Platform = process.platform): ProcessHost {
+  return { platform, running: new RunningProcesses({ on: () => undefined }) };
+}
+
+/** Runs a request and measures how long it took to settle. */
+async function timed(request: ProcessRunRequest, host = ownHost()) {
+  const started = performance.now();
+  const result = await runProcess(request, host);
+  return { result, elapsedMs: performance.now() - started };
+}
 
 /** Runs a short Node script as the child process: no Orca involved. */
 function nodeScript(script: string, overrides: Partial<ProcessRunRequest> = {}): ProcessRunRequest {
@@ -128,6 +184,17 @@ describe("runProcess", () => {
     expect(result).toEqual({ outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" });
   });
 
+  it("lists the run's group while it runs, and forgets it once it exits by itself", async () => {
+    const host = ownHost();
+
+    const running = runProcess(nodeScript("setTimeout(() => {}, 100)"), host);
+    const sizeWhileRunning = host.running.size;
+    await running;
+
+    expect(sizeWhileRunning).toBe(1);
+    expect(host.running.size).toBe(0);
+  });
+
   it("reports a synchronous refusal as spawn_failed", async () => {
     const request = nodeScript("", { args: ["with\u0000nul"] });
 
@@ -135,4 +202,145 @@ describe("runProcess", () => {
 
     expect(result.outcome).toBe("spawn_failed");
   });
+});
+
+describe("runProcess when a process the child started holds its output", () => {
+  it(
+    "times out within the bound and leaves neither process behind",
+    async () => {
+      const host = ownHost();
+      const request = nodeScript(holdingScript(), { timeoutMs: SHORT_TIMEOUT_MS });
+
+      const { result, elapsedMs } = await timed(request, host);
+
+      const pids = trackedPids(result.stdout);
+      expect(result.outcome).toBe("timed_out");
+      expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
+      await waitUntilGone([pids.child, pids.grandchild]);
+    },
+    LONG_TEST_MS,
+  );
+
+  it(
+    "kills both with SIGKILL when they ignore SIGTERM, and settles by the bound",
+    async () => {
+      const host = ownHost();
+      const script = holdingScript({ childIgnoresTerm: true, grandchildIgnoresTerm: true });
+      const request = nodeScript(script, { timeoutMs: SHORT_TIMEOUT_MS });
+
+      const { result, elapsedMs } = await timed(request, host);
+
+      const pids = trackedPids(result.stdout);
+      expect(result).toMatchObject({ outcome: "timed_out", exitCode: null });
+      expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
+      await waitUntilGone([pids.child, pids.grandchild]);
+      expect(host.running.size).toBe(0);
+    },
+    LONG_TEST_MS,
+  );
+
+  it(
+    "stops at the caller's cancellation within the bound",
+    async () => {
+      const controller = new AbortController();
+      const request = nodeScript(holdingScript({ grandchildIgnoresTerm: true }), {
+        signal: controller.signal,
+      });
+
+      setTimeout(() => controller.abort(), SHORT_TIMEOUT_MS);
+      const { result, elapsedMs } = await timed(request);
+
+      const pids = trackedPids(result.stdout);
+      expect(result.outcome).toBe("cancelled");
+      expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
+      await waitUntilGone([pids.child, pids.grandchild]);
+    },
+    LONG_TEST_MS,
+  );
+
+  it("settles a child that exits by itself after the drain, with its whole output", async () => {
+    const request = nodeScript(holdingScript({ childExits: true }));
+
+    const { result, elapsedMs } = await timed(request);
+
+    const pids = trackedPids(result.stdout);
+    expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(result.stdout.endsWith("done")).toBe(true);
+    expect(elapsedMs).toBeLessThan(PIPE_DRAIN_MS + SCHEDULING_SLACK_MS);
+    await waitUntilGone([pids.grandchild]);
+  });
+
+  it(
+    "on Windows stops the child alone, and still settles within the bound",
+    async () => {
+      const host = ownHost("win32");
+      const request = nodeScript(holdingScript(), { timeoutMs: SHORT_TIMEOUT_MS });
+
+      const { result, elapsedMs } = await timed(request, host);
+
+      const pids = trackedPids(result.stdout);
+      expect(result.outcome).toBe("timed_out");
+      expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
+      await waitUntilGone([pids.child]);
+      // Without a process group the grandchild is out of reach: Windows' known weaker bound.
+      expect(isAlive(pids.grandchild)).toBe(true);
+    },
+    LONG_TEST_MS,
+  );
+});
+
+describe("runProcess when a stop reaches nothing", () => {
+  it(
+    "still settles once the SIGKILL had time to free the pipes",
+    async () => {
+      const host = { ...ownHost(), send: () => undefined };
+      const script = "process.stdout.write(String(process.pid)); setInterval(() => {}, 1000)";
+      const request = nodeScript(script, { timeoutMs: SHORT_TIMEOUT_MS });
+
+      const { result, elapsedMs } = await timed(request, host);
+
+      leftovers.push(Number(result.stdout));
+      expect(result).toMatchObject({ outcome: "timed_out", exitCode: null });
+      expect(elapsedMs).toBeGreaterThanOrEqual(KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS);
+      expect(elapsedMs).toBeLessThan(SHORT_TIMEOUT_MS + STOPPED_RUN_BOUND_MS);
+    },
+    LONG_TEST_MS,
+  );
+});
+
+describe("runProcess when the server stops", () => {
+  let directory = "";
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it.each(["SIGTERM", "SIGINT"] as const)(
+    "leaves no process of a running call behind after %s",
+    async (signal) => {
+      directory = await mkdtemp(join(tmpdir(), "shutdown-"));
+      const pidsFile = join(directory, "pids.json");
+      const server = spawn(
+        process.execPath,
+        ["--import", "tsx", "src/test-support/processes/shutdown-harness.ts", pidsFile],
+        { stdio: "ignore" },
+      );
+      if (server.pid !== undefined) {
+        leftovers.push(server.pid);
+      }
+      const exited = new Promise((resolve) => server.once("exit", resolve));
+      const pids = await waitFor(async () => readFile(pidsFile, "utf8").catch(() => undefined), {
+        waitingFor: "the harness's call to start its processes",
+        timeoutMs: LONG_TEST_MS,
+        intervalMs: 50,
+      });
+      const { child, grandchild } = trackedPids(pids);
+
+      server.kill(signal);
+      await exited;
+
+      await waitUntilGone([child, grandchild]);
+    },
+    LONG_TEST_MS * 2,
+  );
 });

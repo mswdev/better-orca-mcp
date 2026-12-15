@@ -201,10 +201,10 @@ function withClass(operationClass: OperationClass | undefined): {
 
 /**
  * An answer cut at the output limit. The limit is the CLI backend's own cap on what the CLI may
- * print, and the native backend reassembles a staged answer whole up to the same limit, so this
- * happens only when the answer is larger than this server reads at all; a string page of it is
- * never returned, because a page boundary could split a secret the redactor would otherwise
- * remove.
+ * print (64 MiB), and the native backend refuses, unread, a staged answer over 20 Mi characters
+ * (at most 60 MiB in UTF-8), so this happens only when the answer is larger than this server
+ * reads at all; a string page of it is never returned, because a page boundary could split a
+ * secret the redactor would otherwise remove.
  */
 function tooLarge(operation: OperationAddress): GatedFailure {
   const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;
