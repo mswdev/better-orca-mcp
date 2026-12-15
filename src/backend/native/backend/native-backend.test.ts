@@ -20,7 +20,7 @@ import {
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
-import { STAGED_REPLY_OUTPUT_MULTIPLE } from "../paired-channel.js";
+import { MAX_STAGED_REPLY_LENGTH } from "../paired-channel.js";
 import { NativeBackend, type NativeBackendOptions } from "./native-backend.js";
 import { DEFAULT_SUBSCRIPTION_LIMITS } from "./subscription-limits.js";
 
@@ -166,32 +166,32 @@ describe("NativeBackend.call", () => {
     expect(methodsSent(client)).toEqual(["status.get", "files.read"]);
   });
 
-  it("refuses a staged answer over four times the default output limit, whatever the request's", async () => {
+  it("refuses a staged answer over 20 Mi characters unread, whatever the output limit", async () => {
     const client = new FakeOrcaClient();
-    const longest = STAGED_REPLY_OUTPUT_MULTIPLE * DEFAULTS.outputLimitBytes;
-    const staged = new StagedReplyServer(okReply({ text: "x".repeat(longest) }), 3);
+    const handle = { replyId: "staged-1", length: MAX_STAGED_REPLY_LENGTH + 1 };
     client.responder = (request) =>
       request.method === "status.get"
         ? okReply(compatibleStatus())
-        : (staged.answerPart(request.method, request.params) ?? staged.stagedAnswer());
-    const backend = backendWith(client);
+        : failedReply("reply_staged", "staged", handle);
+    const backend = backendWith(client, {
+      defaults: { ...DEFAULTS, outputLimitBytes: 16 * 1024 * 1024 },
+    });
 
-    const calling = backend.call(rpc("files.list", undefined, { outputLimitBytes: 64 * longest }));
+    const calling = backend.call(rpc("files.list"));
 
     await expect(calling).rejects.toMatchObject({
       code: "internal",
       orcaCode: "reply_too_large",
-      message: expect.stringContaining(`(${longest} characters`),
+      retryable: false,
+      message: expect.stringContaining("Ask for less"),
     });
     expect(methodsSent(client)).toEqual(["status.get", "files.list"]);
   });
 
-  it("reads a staged answer within four times the default output limit, and pages it", async () => {
+  it("reads a staged answer many times the output limit, and pages it", async () => {
     const client = new FakeOrcaClient();
-    const staged = new StagedReplyServer(
-      okReply({ text: "x".repeat(DEFAULTS.outputLimitBytes) }),
-      3,
-    );
+    const text = "x".repeat(100 * DEFAULTS.outputLimitBytes);
+    const staged = new StagedReplyServer(okReply({ text }), 3);
     client.responder = (request) =>
       request.method === "status.get"
         ? okReply(compatibleStatus())
@@ -200,6 +200,7 @@ describe("NativeBackend.call", () => {
     const result = await backendWith(client).call(rpc("files.list"));
 
     expect(result.meta.truncated).toBe(true);
+    expect(result.meta.nextCursor).toEqual(expect.any(String));
     expect(staged.partsRead).toHaveLength(3);
   });
 

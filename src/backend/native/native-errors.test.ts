@@ -110,7 +110,7 @@ describe("mapThrown", () => {
   });
 
   it("maps a staged answer too long to read to a clear internal error", () => {
-    const error = mapThrown(new StagedReplyTooLargeError(262_144), CONTEXT);
+    const error = mapThrown(new StagedReplyTooLargeError(), CONTEXT);
 
     expect(error).toMatchObject({
       code: "internal",
@@ -119,9 +119,10 @@ describe("mapThrown", () => {
       target: CONTEXT.target,
       operation: CONTEXT.operation,
     });
-    expect(error.message).toContain("262144 characters, set by ORCA_MCP_OUTPUT_LIMIT_BYTES");
+    expect(error.message).toContain("longer than this server reads");
+    expect(error.message).toContain("Ask for less: a narrower path, a limit or a page");
     expect(error.message).toContain("If the call changes something, it has taken effect");
-    expect(error.message).not.toMatch(/no effect|nothing changed/i);
+    expect(error.message).not.toMatch(/ORCA_MCP_OUTPUT_LIMIT_BYTES|no effect|nothing changed/i);
   });
 
   it("maps Orca's local client error", () => {

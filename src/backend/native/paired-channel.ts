@@ -2,7 +2,7 @@ import type { TargetName } from "../../fleet/target.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { clientCapabilitiesFor } from "./client-capabilities.js";
-import { REPLY_TOO_LARGE_CODE, StagedReplyTooLargeError } from "./native-errors.js";
+import { StagedReplyTooLargeError } from "./native-errors.js";
 import type { OrcaClient } from "./orca-client.js";
 import {
   type PairedRuntimeConnection,
@@ -19,17 +19,22 @@ import type { RuntimeChannel } from "./runtime-channel.js";
 const REPLY_STAGED_CODE = "reply_staged";
 
 /**
- * How many times `ORCA_MCP_OUTPUT_LIMIT_BYTES` a staged answer may be. A result longer than the
- * output limit is cut into pages; an answer up to four pages long is read and paged, and a longer
- * one is refused before any part is read.
- */
-export const STAGED_REPLY_OUTPUT_MULTIPLE = 4;
-
-/**
- * The longest staged answer read, whatever the output limit, in characters: 20 Mi, the largest
- * output limit (16 MiB) plus 4 Mi for the answer's envelope, so a result up to the largest limit
- * still arrives whole. Orca itself stages answers up to 64 Mi characters
- * (`RUNTIME_RPC_MAX_STAGED_REPLY_BYTES`, `runtime-rpc-staged-reply.ts:24`).
+ * The longest staged answer read, in characters: 20 Mi, whatever `ORCA_MCP_OUTPUT_LIMIT_BYTES` is
+ * (that setting is the size of a page, and a longer answer is read and paged). A longer answer is
+ * refused before it waits for a slot or any part is read. Orca itself stages answers up to 64 Mi
+ * characters (`RUNTIME_RPC_MAX_STAGED_REPLY_BYTES`,
+ * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:24` at the pinned commit).
+ *
+ * Orca counts an answer's length in UTF-16 code units of its JSON text (`:28-29`), and a code unit
+ * takes at least one byte in UTF-8, so every answer of 20 MiB or less is read; in UTF-8 a read
+ * answer is at most 60 MiB, under the CLI backend's 64 MiB. In memory V8 keeps a character in one
+ * byte, or two when the text needs them.
+ *
+ * With the slots below it bounds what staged reads hold. One read holds its parts, at most 20 Mi
+ * characters, and while it joins and parses them a joined copy as well: at most 40 Mi. Across the
+ * server ({@link STAGED_READS_PER_SERVER}) that is at most 40 Mi characters of parts in flight
+ * (80 MiB as two-byte text) and at most 80 Mi characters while both reads join and parse at once
+ * (160 MiB as two-byte text), plus the parsed values, which outlive the slot and are paged.
  */
 export const MAX_STAGED_REPLY_LENGTH = 20 * 1024 * 1024;
 
@@ -38,27 +43,12 @@ export const STAGED_READS_PER_TARGET = 1;
 
 /**
  * Staged answers the whole server reads at once. With {@link MAX_STAGED_REPLY_LENGTH} it bounds the
- * text all staged reads hold together: at most 2 × the read limit in parts, 40 Mi characters at the
- * largest output limit and 512 Ki at the default.
+ * text all staged reads hold together: at most 40 Mi characters in parts, 80 Mi while joining.
  */
 export const STAGED_READS_PER_SERVER = 2;
 
 /** The one key of the server-wide queue. */
 const SERVER_KEY = "server";
-
-/**
- * The longest staged answer read for an output limit. Orca counts an answer's length in UTF-16
- * code units of its JSON text, and a code unit takes at least one byte in UTF-8, so a limit of N
- * characters admits every answer of N bytes or fewer. In memory V8 keeps a string's character in
- * one byte, or two when the text needs them.
- *
- * @param outputLimitBytes - `ORCA_MCP_OUTPUT_LIMIT_BYTES`.
- * @returns {@link STAGED_REPLY_OUTPUT_MULTIPLE} times the limit, at most
- *   {@link MAX_STAGED_REPLY_LENGTH}.
- */
-export function stagedReplyMaxLength(outputLimitBytes: number): number {
-  return Math.min(STAGED_REPLY_OUTPUT_MULTIPLE * outputLimitBytes, MAX_STAGED_REPLY_LENGTH);
-}
 
 /**
  * What one backend allows staged answers: how long one may be, and how many are read at once, per
@@ -69,9 +59,10 @@ export class StagedReplyLimits {
   private readonly perServer = new ConcurrencyLimiter(STAGED_READS_PER_SERVER);
 
   /**
-   * @param maxLength - The longest answer read, in characters; {@link stagedReplyMaxLength}.
+   * @param maxLength - The longest answer read, in characters; {@link MAX_STAGED_REPLY_LENGTH}
+   *   outside tests.
    */
-  constructor(readonly maxLength: number) {}
+  constructor(readonly maxLength: number = MAX_STAGED_REPLY_LENGTH) {}
 
   /**
    * Runs one staged read once its target and the server both have a free slot. The target's slot
@@ -110,8 +101,8 @@ export interface PairedChannelOptions {
  *
  * An answer over 4 MiB arrives staged and is read back in parts with Orca's own reader, each part
  * on its own socket under the same deadline, within the backend's {@link StagedReplyLimits}: an
- * answer longer than their read limit is refused before any part is read, and only a few staged
- * answers are read at once.
+ * answer whose handle names a length over their read limit is refused at once, before it waits
+ * for a slot or any part is read, and only a few staged answers are read at once.
  */
 export class PairedRuntimeChannel implements RuntimeChannel {
   /**
@@ -134,28 +125,25 @@ export class PairedRuntimeChannel implements RuntimeChannel {
       return reply;
     }
     const { stagedReplies, target } = this.options;
+    if (isLongerThan(reply.error.data, stagedReplies.maxLength)) {
+      throw new StagedReplyTooLargeError();
+    }
     const read = () => this.readStaged(reply, deadline);
     return stagedReplies.run(target, read, deadline.signal);
   }
 
-  /** Reads a staged answer in parts, or refuses it, unread, when it is too long. */
-  private async readStaged(
+  /**
+   * Reads a staged answer in parts with Orca's reader. It gets the read limit too, though the
+   * handle's length was checked already, so it never reads past it.
+   */
+  private readStaged(
     reply: RuntimeRpcResponse<unknown>,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { maxLength } = this.options.stagedReplies;
-    let partsRequested = 0;
-    const readPart = (partParams: unknown) => {
-      partsRequested += 1;
-      return this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline);
-    };
-    const whole = await readRuntimeRpcStagedReply(reply, readPart, { maxLength });
-    // The reader answers this code unread only for an answer over the limit; after a part was
-    // read, the code is Orca's own answer to that part.
-    if (!whole.ok && whole.error.code === REPLY_TOO_LARGE_CODE && partsRequested === 0) {
-      throw new StagedReplyTooLargeError(maxLength);
-    }
-    return whole;
+    const readPart = (partParams: unknown) =>
+      this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline);
+    return readRuntimeRpcStagedReply(reply, readPart, { maxLength });
   }
 
   /** One request on its own socket, once the target has a free slot. */
@@ -178,4 +166,16 @@ export class PairedRuntimeChannel implements RuntimeChannel {
       );
     return limiter.run(target, sendOnSocket, deadline.signal);
   }
+}
+
+/**
+ * Whether a `reply_staged` handle names a length over the limit. A handle without a numeric
+ * length is left to Orca's reader, which refuses it as invalid.
+ */
+function isLongerThan(handle: unknown, maxLength: number): boolean {
+  if (typeof handle !== "object" || handle === null) {
+    return false;
+  }
+  const { length } = handle as { readonly length?: unknown };
+  return typeof length === "number" && length > maxLength;
 }

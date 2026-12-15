@@ -16,14 +16,12 @@ import {
   STAGED_READS_PER_SERVER,
   STAGED_READS_PER_TARGET,
   StagedReplyLimits,
-  stagedReplyMaxLength,
 } from "./paired-channel.js";
 
 const TARGET = parseTargetName("harness");
 /** A read limit far above every answer these tests stage, unless a test says otherwise. */
 const ROOMY_LENGTH = 1_000_000;
-const KIBIBYTE = 1024;
-const MEBIBYTE = 1024 * KIBIBYTE;
+const MEBI = 1024 * 1024;
 const TIMEOUT_MS = 5_000;
 const CONNECTION = {
   endpoint: "wss://orca.example.com:6768",
@@ -178,10 +176,47 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
 
     const sending = channelWith(client, { stagedReplies }).send("files.list", undefined, deadline);
 
-    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError(1_000));
+    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
     deadline.dispose();
     expect(client.requests.map((request) => request.method)).toEqual(["files.list"]);
     expect(staged.partsRead).toEqual([]);
+  });
+
+  it("refuses one over 20 Mi characters at once, though every staged-read slot is taken", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () =>
+      failedReply("reply_staged", "staged", {
+        replyId: "staged-1",
+        length: MAX_STAGED_REPLY_LENGTH + 1,
+      });
+    const stagedReplies = new StagedReplyLimits();
+    const never = () => new Promise<never>(() => undefined);
+    const holder = new AbortController();
+    void stagedReplies.run(TARGET, never, holder.signal);
+    void stagedReplies.run(parseTargetName("other"), never, holder.signal);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client, { stagedReplies }).send("git.diff", {}, deadline);
+
+    await expect(sending).rejects.toEqual(new StagedReplyTooLargeError());
+    deadline.dispose();
+    expect(client.requests.map((request) => request.method)).toEqual(["git.diff"]);
+  });
+
+  it.each([
+    ["no object", "not a handle"],
+    ["null", null],
+    ["no numeric length", { replyId: "staged-1", length: "huge" }],
+  ])("leaves a handle with %s to Orca's reader, which refuses it as invalid", async (_, data) => {
+    const client = new FakeOrcaClient();
+    client.responder = () => failedReply("reply_staged", "staged", data);
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const sending = channelWith(client).send("files.list", undefined, deadline);
+
+    await expect(sending).rejects.toMatchObject({ code: "invalid_runtime_response" });
+    deadline.dispose();
+    expect(client.requests).toHaveLength(1);
   });
 
   it("reads one exactly at the read limit", async () => {
@@ -285,13 +320,9 @@ describe("StagedReplyLimits", () => {
   });
 });
 
-describe("stagedReplyMaxLength", () => {
-  it.each([
-    [64 * KIBIBYTE, 256 * KIBIBYTE],
-    [4 * MEBIBYTE, 16 * MEBIBYTE],
-    [5 * MEBIBYTE, MAX_STAGED_REPLY_LENGTH],
-    [16 * MEBIBYTE, MAX_STAGED_REPLY_LENGTH],
-  ])("reads up to four times an output limit of %i bytes, at most 20 Mi: %i", (limit, length) => {
-    expect(stagedReplyMaxLength(limit)).toBe(length);
+describe("MAX_STAGED_REPLY_LENGTH", () => {
+  it("is 20 Mi characters, the limit a backend's staged reads keep to", () => {
+    expect(MAX_STAGED_REPLY_LENGTH).toBe(20 * MEBI);
+    expect(new StagedReplyLimits().maxLength).toBe(MAX_STAGED_REPLY_LENGTH);
   });
 });
