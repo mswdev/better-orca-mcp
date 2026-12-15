@@ -164,7 +164,10 @@ export type AnswerMessage =
       readonly sequence: number;
       readonly ok: false;
       readonly code: string;
+      /** The server's own words. */
       readonly message: string;
+      /** The target's own explanation, when there is one: the script sees it apart. */
+      readonly untrusted?: { readonly message: string };
     };
 
 /** Any message the server sends a worker. `stop` wakes a worker that waits for an answer. */

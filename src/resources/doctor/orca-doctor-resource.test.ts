@@ -231,7 +231,8 @@ describe("orca://doctor", () => {
       targets: [],
       targetsUnavailable: {
         code: "target_unreachable",
-        words: "The targets could not be listed. The target's Orca could not be reached.",
+        words:
+          "The targets could not be listed. The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect.",
       },
     });
     expect(text).not.toContain(HOME_PATH);

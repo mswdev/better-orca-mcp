@@ -6,7 +6,7 @@
  * milliseconds.
  */
 import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
-import { toErrorMessage } from "../../policy/access/untrusted-text.js";
+import { type ErrorText, toErrorText } from "../../policy/access/untrusted-text.js";
 import { RPC_VALUE_NOT_RECORDED } from "../../policy/engine/policy-gate.js";
 import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../policy/gate.js";
 import { redactValue } from "../../redaction.js";
@@ -64,7 +64,7 @@ export function toExecuteCall(record: HostCallRecord): ExecuteCall {
     ...noteFields(record.note),
     ...(record.error === undefined
       ? {}
-      : { error: { code: record.error.code, message: toErrorMessage(record.error.message) } }),
+      : { error: { code: record.error.code, ...callErrorText(record.error) } }),
     startedAfterMs: Math.round(record.startedAfterMs),
     ...(record.durationMs === undefined ? {} : { durationMs: Math.round(record.durationMs) }),
     ...(record.arguments === undefined
@@ -97,4 +97,9 @@ function withParameterNamesOnly(value: unknown): unknown {
 /** True for a plain JSON object. */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A call's error text: the host's words, and the target's own explanation apart from them. */
+function callErrorText(error: NonNullable<HostCallRecord["error"]>): ErrorText {
+  return toErrorText(error.message, error.untrusted?.message);
 }

@@ -92,5 +92,9 @@ function describeOne(health: TargetHealth): string {
   if (health.error !== undefined) {
     parts.push(`${health.error.code}: ${printable(health.error.message)}`);
   }
+  if (health.error?.untrustedMessage !== undefined) {
+    // The operator's own terminal: Orca's words are shown, marked as the target's.
+    parts.push(`the target's Orca says: ${printable(health.error.untrustedMessage)}`);
+  }
   return `${health.target}: ${parts.join(", ")}`;
 }

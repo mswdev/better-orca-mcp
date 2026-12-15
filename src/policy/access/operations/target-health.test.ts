@@ -84,7 +84,7 @@ describe("checkTargetHealth", () => {
         authenticated: false,
         error: {
           code: "target_unauthenticated",
-          message: "The target's Orca refused this server's pairing.",
+          message: "The target's Orca refused this server's pairing, so the call did not run.",
         },
       },
     });

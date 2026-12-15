@@ -151,7 +151,8 @@ describe("orca://targets", () => {
     expect(body).toEqual({
       error: {
         code: "backend_unavailable",
-        message: "The targets could not be listed. No Orca backend is available for this call.",
+        message:
+          "The targets could not be listed. No Orca backend is available for this call, so it did not run.",
         retryable: true,
       },
     });

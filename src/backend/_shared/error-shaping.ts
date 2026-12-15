@@ -17,6 +17,15 @@ export const MAX_ORCA_DATA_BYTES = 4096;
 export const MAX_ORCA_MESSAGE_LENGTH = 1000;
 
 /**
+ * What an Orca error code may look like to be passed on: a lower-case word of letters, digits and
+ * underscores, at most 48 characters. A runtime may answer any string as its code (`code:
+ * z.string()` in `src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts` at the pinned commit), so
+ * free text there would reach a client outside `untrusted`. Every code Orca's own runtime and CLI
+ * answer with at the pinned commit has this form.
+ */
+export const ORCA_CODE_PATTERN = /^[a-z][a-z0-9_]{0,47}$/;
+
+/**
  * Keys of Orca's error `data` kept when the whole of it is too large: the ones a caller needs to
  * retry safely. Orca reference (pinned commit): `attachMutationRecovery`, `hasNoEffects` and
  * `isRequestUnsent` in `src/cli/runtime/connection/client-error-recovery.ts`.
@@ -53,16 +62,28 @@ export function callError(
 }
 
 /**
- * Orca's message, redacted at the strict level and cut to {@link MAX_ORCA_MESSAGE_LENGTH}.
+ * Orca's message, redacted at the strict level and cut to {@link MAX_ORCA_MESSAGE_LENGTH}. It is
+ * still the target's words: it belongs in an error's `orcaMessage`, never its `message`.
  *
  * @param message - Orca's message.
- * @returns The safe message, or `undefined` (use the code's default) when Orca gave none.
+ * @returns The redacted message, or `undefined` when Orca gave none.
  */
 export function clientSafeMessage(message: string | undefined): string | undefined {
   if (message === undefined || message.trim() === "") {
     return undefined;
   }
   return redactText(message).slice(0, MAX_ORCA_MESSAGE_LENGTH);
+}
+
+/**
+ * Orca's error code, when it is a plain code ({@link ORCA_CODE_PATTERN}).
+ *
+ * @param code - The code Orca answered with, if any.
+ * @returns The code, or `undefined` when there is none or it is not a plain code.
+ * @example boundedOrcaCode("worktree_not_found") // "worktree_not_found"
+ */
+export function boundedOrcaCode(code: string | undefined): string | undefined {
+  return code !== undefined && ORCA_CODE_PATTERN.test(code) ? code : undefined;
 }
 
 /**

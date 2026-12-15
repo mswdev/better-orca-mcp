@@ -1,29 +1,22 @@
 /**
  * The words a script, and the tool's list of calls, get when a host call gives no value. Every
  * sentence here is fixed. An error's own text can carry a path, a host name or Orca's words, so
- * it never passes through: not a backend message, not Orca's error text, not a listing's detail.
- * The gate's denial messages are fixed sentences too (`policy/engine/denial-messages.ts`), and
- * they are the only text taken from an outcome.
+ * it never passes as the server's words: a failure of a call to Orca gets the same fixed sentence
+ * for its code as a tool reports (`GATED_FAILURE_WORDS`), and Orca's own explanation reaches the
+ * script only apart from them, as `error.untrusted.message`. The gate's denial messages are fixed
+ * sentences too (`policy/engine/denial-messages.ts`), and they are the only text taken from an
+ * outcome.
  */
-import type { GatedFailureCode } from "../../policy/access/gated-call.js";
+import {
+  GATED_FAILURE_WORDS,
+  type GatedFailure,
+  type GatedFailureCode,
+} from "../../policy/access/gated-call.js";
+import { toOrcaCode } from "../../policy/access/untrusted-text.js";
 import type { HostAnswer, HostCallNote } from "../../sandbox/host.js";
 
-/** One fixed sentence per code a call to Orca can fail with. */
-export const FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = {
-  target_unreachable: "The target's Orca could not be reached.",
-  target_unauthenticated: "The target's Orca refused this server's pairing.",
-  timeout: "The call to Orca did not finish in time.",
-  cancelled: "The call to Orca was cancelled.",
-  not_supported: "The target's Orca does not support this operation.",
-  incompatible_protocol: "The target's Orca speaks an incompatible protocol version.",
-  invalid_arguments: "Orca did not accept the arguments for this operation.",
-  target_selection_rejected: "The arguments tried to choose a target; only this server does that.",
-  backend_unavailable: "This server cannot reach Orca right now.",
-  orca_error: "Orca reported an error for this operation.",
-  internal: "The call failed inside this server.",
-  unexpected_answer:
-    "Orca answered in a form this server does not read, or with more than it reads at once.",
-};
+/** One fixed sentence per code a call to Orca can fail with: the tools' words for the code. */
+export const FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = GATED_FAILURE_WORDS;
 
 /** A target the caller may not use: one sentence for a name no target has and one not allowed. */
 export const UNKNOWN_TARGET_WORDS =
@@ -46,22 +39,6 @@ export const INVALID_SEARCH_OPTIONS_WORDS =
   "orca.search takes { limit: 1 to 50, includeHidden: boolean, includeRefused: boolean, includeMethods: boolean } as its options.";
 
 /**
- * Orca's own error code, when it is a plain lower-case word joined by underscores (such as
- * `worktree_not_found`): such a word cannot hold a path or a host name. Anything else is dropped.
- */
-const ORCA_CODE_PATTERN = /^[a-z][a-z0-9_]{0,47}$/;
-
-/**
- * Orca's error code, when it is safe to repeat.
- *
- * @param orcaCode - The code Orca answered with, if any.
- * @returns The code, or `undefined` when there is none or it is not a plain code.
- */
-export function safeOrcaCode(orcaCode: string | undefined): string | undefined {
-  return orcaCode !== undefined && ORCA_CODE_PATTERN.test(orcaCode) ? orcaCode : undefined;
-}
-
-/**
  * A refusal: nothing ran, and no Orca was asked.
  *
  * @param code - A short lower-case code.
@@ -74,23 +51,27 @@ export function refusal(code: string, message: string, note?: HostCallNote): Hos
 }
 
 /**
- * A failure of a call to Orca, in fixed words, with Orca's code when it is safe to repeat.
+ * A failure of a call to Orca, in fixed words, with Orca's code when it is a plain code, and
+ * Orca's own explanation apart from the words, for the script to read as `untrusted.message`.
  *
- * @param code - The failure's code.
- * @param orcaCode - Orca's own error code, if any.
+ * @param failure - The failure: its code, Orca's code and Orca's explanation, if any.
  * @param note - Facts for the call record.
  * @returns The answer.
  */
 export function failed(
-  code: GatedFailureCode,
-  orcaCode: string | undefined,
+  failure: Pick<GatedFailure, "code" | "orcaCode" | "untrustedMessage">,
   note: HostCallNote,
 ): HostAnswer {
-  const safeCode = safeOrcaCode(orcaCode);
-  const words = FAILURE_WORDS[code];
+  const safeCode = toOrcaCode(failure.orcaCode);
+  const words = FAILURE_WORDS[failure.code];
+  const untrusted =
+    failure.untrustedMessage === undefined
+      ? {}
+      : { untrusted: { message: failure.untrustedMessage } };
   if (safeCode === undefined) {
-    return { status: "failed", code, message: words, note };
+    return { status: "failed", code: failure.code, message: words, ...untrusted, note };
   }
   const message = `${words} Orca's code: ${safeCode}.`;
-  return { status: "failed", code, message, note: { ...note, orcaCode: safeCode } };
+  const codeNote = { ...note, orcaCode: safeCode };
+  return { status: "failed", code: failure.code, message, ...untrusted, note: codeNote };
 }

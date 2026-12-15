@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
-import { OrcaBackendError } from "../errors.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../errors.js";
 import { mapOrcaFailure, mapThrown, StagedReplyTooLargeError } from "./native-errors.js";
 import { RemoteRuntimeClientError, RuntimeClientError } from "./orca-client.js";
 
@@ -58,8 +58,9 @@ describe("mapOrcaFailure", () => {
       CONTEXT,
     );
 
-    expect(short.message).toBe(`token ${REDACTED}`);
-    expect(long.message).toHaveLength(MAX_ORCA_MESSAGE_LENGTH);
+    expect(short.orcaMessage).toBe(`token ${REDACTED}`);
+    expect(long.orcaMessage).toHaveLength(MAX_ORCA_MESSAGE_LENGTH);
+    expect(short.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error);
   });
 
   it("scrubs data with Orca's evidence redaction, then the content level", () => {

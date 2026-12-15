@@ -68,6 +68,12 @@ export type HostAnswer =
        * those out is the host's duty. A host that throws instead gets fixed words.
        */
       readonly message: string;
+      /**
+       * The target's own explanation of a failure (Orca's message), when it gave one. A target
+       * chooses this text, so it never goes in `message`: the script sees it as
+       * `error.untrusted.message`, and the call record keeps it apart from the host's words.
+       */
+      readonly untrusted?: { readonly message: string };
       readonly note?: HostCallNote;
     };
 

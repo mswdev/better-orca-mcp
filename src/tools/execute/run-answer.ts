@@ -2,7 +2,7 @@
  * What a script gets for one `orca.run` call, and what the call record keeps of it. The value is
  * Orca's answer, which `callCatalogOperation` has already cleared of secrets at the content level.
  * A denial keeps the gate's own fixed sentence; a failure gets this tool's fixed words, never the
- * backend's message.
+ * backend's message, and Orca's own explanation only apart from them, under `untrusted`.
  */
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findCliCommand } from "../../catalog/cli-catalog.js";
@@ -66,7 +66,7 @@ export function toRunAnswer(outcome: CatalogCallOutcome): HostAnswer {
       const decided: HostCallNote =
         outcome.operationClass === undefined ? {} : { decision: "allowed" };
       const failedNote = { ...note, ...classNote(outcome.operationClass), ...decided };
-      return failed(outcome.failure.code, outcome.failure.orcaCode, failedNote);
+      return failed(outcome.failure, failedNote);
     }
   }
 }

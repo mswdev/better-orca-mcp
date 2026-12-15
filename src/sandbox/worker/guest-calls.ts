@@ -164,7 +164,7 @@ function settleDeferred(
   answer: AnswerMessage,
 ): void {
   if (!answer.ok) {
-    const error = prelude.fail(answer.code, answer.message);
+    const error = prelude.fail(answer.code, answer.message, answer.untrusted?.message);
     deferred.reject(error);
     error.dispose();
     return;

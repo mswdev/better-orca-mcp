@@ -173,7 +173,7 @@ describe("callGated", () => {
       target: "alpha",
       failure: {
         code: "timeout",
-        message: "The call to Orca did not finish in time.",
+        message: "The call to Orca did not finish in time; it may have taken effect.",
         retryable: true,
       },
     });

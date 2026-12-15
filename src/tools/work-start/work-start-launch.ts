@@ -145,15 +145,22 @@ async function failedLaunchResult(failure: {
   if (row === undefined) {
     throw explainNothingFound(error, after, isUnknown ? "unknown" : "none");
   }
-  const { code, orcaCode, message } = error.details;
   return {
     ...placeFields(plan, findings),
     worktree: worktreeFields(plan, row, row.worktreeId),
-    launch: {
-      status: isUnknown ? "unconfirmed" : "failed",
-      error: { code, ...(orcaCode === undefined ? {} : { orcaCode }), message },
-    },
+    launch: { status: isUnknown ? "unconfirmed" : "failed", error: launchError(error) },
     check: after.check,
+  };
+}
+
+/** A failed launch's error as the step reports it: the code, and Orca's code and words apart. */
+function launchError(error: ToolError): NonNullable<WorkStartOutput["launch"]["error"]> {
+  const { code, orcaCode, message, untrusted } = error.details;
+  return {
+    code,
+    ...(orcaCode === undefined ? {} : { orcaCode }),
+    message,
+    ...(untrusted === undefined ? {} : { untrusted }),
   };
 }
 

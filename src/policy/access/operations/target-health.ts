@@ -7,11 +7,11 @@
 import { z } from "zod";
 import { parseOperationAddress } from "../../../catalog/operation.js";
 import type { Target, TargetName } from "../../../fleet/target.js";
-import type { TargetHealth } from "../../../fleet/target-health.js";
+import type { TargetHealth, TargetHealthError } from "../../../fleet/target-health.js";
 import { healthFromFailure, healthFromStatus } from "../../../fleet/target-health-check.js";
 import type { PolicyDenialReason } from "../../gate.js";
 import type { CuratedOperation } from "../curated-operation.js";
-import type { GatedCaller, GatedOutcome } from "../gated-call.js";
+import type { GatedCaller, GatedFailure, GatedOutcome } from "../gated-call.js";
 import { fanOutGated } from "../gated-fan-out.js";
 
 /**
@@ -78,6 +78,12 @@ function toHealthCheck(outcome: GatedOutcome<unknown>, pinnedVersion: string): T
   const health =
     outcome.status === "succeeded"
       ? healthFromStatus(target, outcome.answer, pinnedVersion)
-      : healthFromFailure(target, { code: outcome.failure.code, message: outcome.failure.message });
+      : healthFromFailure(target, toHealthError(outcome.failure));
   return { target, checked: true, health };
+}
+
+/** A failed status call as a health error: this server's words, and Orca's apart from them. */
+function toHealthError(failure: GatedFailure): TargetHealthError {
+  const { code, message, untrustedMessage } = failure;
+  return { code, message, ...(untrustedMessage === undefined ? {} : { untrustedMessage }) };
 }

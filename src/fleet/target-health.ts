@@ -25,6 +25,11 @@ export interface TargetHealth {
 export interface TargetHealthError {
   /** Stable machine-readable code, for example an `OrcaBackendError` code. */
   readonly code: string;
-  /** Human-readable explanation; never raw process output. */
+  /** This server's own words for the failure; never raw process output or Orca's text. */
   readonly message: string;
+  /**
+   * Orca's own explanation, as the target worded it, when it gave one: shown to a client only
+   * under an `untrusted` key, and to the operator marked as Orca's.
+   */
+  readonly untrustedMessage?: string;
 }

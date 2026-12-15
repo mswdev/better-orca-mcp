@@ -23,7 +23,8 @@ const MAX_GLOBAL_NAMES_LENGTH = 4_096;
  * The prelude, a function of the two raw host functions and the longest console line. `orca.*`
  * passes its arguments to `rawCall` as one JSON array (or `undefined` when they are not JSON
  * data); `console.log` passes one line of text to `rawLog`. Errors it builds for refused or failed
- * calls are plain `Error`s with `name` "OrcaError", a `code` and a `message`, and no stack.
+ * calls are plain `Error`s with `name` "OrcaError", a `code`, a `message` in the server's words,
+ * the target's own explanation as a frozen `untrusted: { message }` when it gave one, and no stack.
  */
 const PRELUDE_SOURCE = `(function (rawCall, rawLog, maxLineLength) {
   "use strict";
@@ -83,12 +84,16 @@ const PRELUDE_SOURCE = `(function (rawCall, rawLog, maxLineLength) {
     defineProperty(call, "name", { value: name });
     return call;
   }
-  function fail(code, message) {
+  function fail(code, message, untrustedMessage) {
     const error = new ErrorType(message);
     // An empty stack: QuickJS would add the script's frames to an error thrown without one.
     defineProperty(error, "stack", { value: "", writable: true, configurable: true });
     defineProperty(error, "name", { value: "OrcaError", writable: true, configurable: true });
     defineProperty(error, "code", { value: code, writable: true, enumerable: true, configurable: true });
+    if (typeof untrustedMessage === "string") {
+      const untrusted = freeze({ message: untrustedMessage });
+      defineProperty(error, "untrusted", { value: untrusted, writable: true, enumerable: true, configurable: true });
+    }
     return error;
   }
   function log(...args) {
@@ -213,16 +218,20 @@ export class GuestPrelude {
    * Builds the error a refused or failed call rejects with.
    *
    * @param code - A short code.
-   * @param message - Client-safe words.
+   * @param message - Client-safe words: the server's own.
+   * @param untrustedMessage - The target's own explanation, if any, set as `untrusted.message`.
    * @returns The error, or whatever the engine threw while building it; either works as a
    *   rejection reason.
    */
-  fail(code: string, message: string): QuickJSHandle {
-    const codeHandle = this.vm.newString(code);
-    const messageHandle = this.vm.newString(message);
-    const result = this.call("fail", [codeHandle, messageHandle]);
-    codeHandle.dispose();
-    messageHandle.dispose();
+  fail(code: string, message: string, untrustedMessage?: string): QuickJSHandle {
+    const handles = [code, message].map((text) => this.vm.newString(text));
+    if (untrustedMessage !== undefined) {
+      handles.push(this.vm.newString(untrustedMessage));
+    }
+    const result = this.call("fail", handles);
+    for (const handle of handles) {
+      handle.dispose();
+    }
     return "value" in result ? result.value : result.error;
   }
 

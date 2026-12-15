@@ -192,7 +192,8 @@ describe("orca_worktree_list", () => {
     expect(result.isError).toBe(true);
     expect(errorOf(result)).toEqual({
       code: "target_unreachable",
-      message: "The target's Orca could not be reached.",
+      message:
+        "The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect.",
       target: "alpha",
       retryable: true,
     });
@@ -236,7 +237,7 @@ describe("orca_worktree_list", () => {
         listed: false,
         error: {
           code: "timeout",
-          message: "The call to Orca did not finish in time.",
+          message: "The call to Orca did not finish in time; it may have taken effect.",
           retryable: true,
         },
       },

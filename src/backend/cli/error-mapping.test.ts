@@ -8,6 +8,7 @@ import {
   MAX_ORCA_DATA_BYTES,
   MAX_ORCA_MESSAGE_LENGTH,
 } from "../_shared/error-shaping.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES } from "../errors.js";
 import { type CliFailure, parseCliEnvelope } from "./envelope.js";
 import { mapCliFailure } from "./error-mapping.js";
 
@@ -69,10 +70,12 @@ describe("mapCliFailure: recorded failures", () => {
     expect(mapped.orcaData).toEqual({ knownSshTargets: [] });
   });
 
-  it("keeps Orca's message for an ordinary argument error", () => {
+  it("keeps Orca's message for an ordinary argument error apart from the server's words", () => {
     const mapped = mapCliFailure(recordedFailure("unknown-flag"), CONTEXT);
 
-    expect(mapped.message).toBe("Unknown flag --bogus for command: worktree list");
+    expect(mapped.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.invalid_arguments);
+    expect(mapped.orcaMessage).toBe("Unknown flag --bogus for command: worktree list");
+    expect(mapped.toClientError().untrusted).toEqual({ message: mapped.orcaMessage });
     expect(mapped.orcaData).toMatchObject({ validFlags: expect.any(Array) });
   });
 
@@ -148,13 +151,16 @@ describe("mapCliFailure: failures from Orca's source", () => {
 
     expect(mapped.code).toBe("orca_error");
     expect(mapped.orcaCode).toBeUndefined();
-    expect(mapped.message).toBe("Orca reported an error.");
+    expect(mapped.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error);
+    expect(mapped.orcaMessage).toBeUndefined();
   });
 
-  it("uses the default message for an empty one", () => {
-    expect(mapCliFailure(failure("x_failed", "  "), CONTEXT).message).toBe(
-      "Orca reported an error.",
-    );
+  it("keeps no Orca message for an empty one", () => {
+    const mapped = mapCliFailure(failure("x_failed", "  "), CONTEXT);
+
+    expect(mapped.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error);
+    expect(mapped.orcaMessage).toBeUndefined();
+    expect(mapped.toClientError()).not.toHaveProperty("untrusted");
   });
 });
 
@@ -165,9 +171,10 @@ describe("mapCliFailure: redaction and bounds", () => {
 
     const mapped = mapCliFailure(failure("bad_pairing", long), CONTEXT);
 
-    expect(mapped.message).toContain(REDACTED);
-    expect(mapped.message).not.toContain("fake-pairing-secret");
-    expect(mapped.message.length).toBe(MAX_ORCA_MESSAGE_LENGTH);
+    expect(mapped.orcaMessage).toContain(REDACTED);
+    expect(mapped.orcaMessage).not.toContain("fake-pairing-secret");
+    expect(mapped.orcaMessage?.length).toBe(MAX_ORCA_MESSAGE_LENGTH);
+    expect(mapped.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error);
   });
 
   it("redacts Orca's data at the content level, keeping ids and cursors", () => {
@@ -235,7 +242,7 @@ describe("callError", () => {
   it("uses the code's default message and allows no target", () => {
     const error = callError({ operation: CONTEXT.operation }, "cancelled");
 
-    expect(error.message).toBe("The call to Orca was cancelled.");
+    expect(error.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.cancelled);
     expect(error.target).toBeUndefined();
   });
 });

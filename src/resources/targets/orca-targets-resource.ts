@@ -7,14 +7,14 @@
  */
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import type { Target } from "../../fleet/target.js";
-import type { TargetHealth } from "../../fleet/target-health.js";
+import type { TargetHealth, TargetHealthError } from "../../fleet/target-health.js";
 import { isHealthy } from "../../fleet/target-health-check.js";
 import {
   checkTargetHealth,
   type TargetHealthCheck,
 } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
-import { toErrorMessage } from "../../policy/access/untrusted-text.js";
+import { type ErrorText, toErrorText } from "../../policy/access/untrusted-text.js";
 import { defineResource, type ResourceRead } from "../_shared/define-resource.js";
 import { fitItems } from "../_shared/fit-items.js";
 
@@ -31,7 +31,8 @@ interface TargetHealthItem {
   readonly protocolCompatible?: boolean;
   readonly orcaVersion?: string;
   readonly newerThanPinnedRelease?: boolean;
-  readonly error?: { readonly code: string; readonly message: string };
+  /** This server's words for why, and the target's own explanation under `untrusted`. */
+  readonly error?: { readonly code: string } & ErrorText;
 }
 
 /** One target, as `orca_targets` lists it. */
@@ -120,8 +121,11 @@ function toHealth(health: TargetHealth): TargetHealthItem {
     ...(health.catalogOlderThanRuntime === undefined
       ? {}
       : { newerThanPinnedRelease: health.catalogOlderThanRuntime }),
-    ...(health.error === undefined
-      ? {}
-      : { error: { code: health.error.code, message: toErrorMessage(health.error.message) } }),
+    ...(health.error === undefined ? {} : { error: toHealthError(health.error) }),
   };
+}
+
+/** A health error with this server's words, and the target's own explanation apart from them. */
+function toHealthError(error: TargetHealthError): NonNullable<TargetHealthItem["error"]> {
+  return { code: error.code, ...toErrorText(error.message, error.untrustedMessage) };
 }
