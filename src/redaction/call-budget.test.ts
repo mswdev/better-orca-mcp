@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type CallBudget,
+  countValue,
   linesOverBudget,
   valueOverBudget,
   WITHHELD,
@@ -54,6 +55,24 @@ describe("linesOverBudget", () => {
   it("stops at the first line past the budget", () => {
     expect(linesOverBudget(unreadableAfter(["a\nb", "c"]), rowsOnly(2))).toBe(WITHHELD);
     expect(linesOverBudget(unreadableAfter(["abcd"]), charactersOnly(3))).toBe(WITHHELD_TOO_LONG);
+  });
+});
+
+describe("countValue", () => {
+  it("counts a value's rows and characters as the budget counts them", () => {
+    const value = { ab: ["c\nd", 7] };
+
+    const counted = countValue(value, rowsOnly(10));
+
+    expect(counted).toEqual({ rows: 6, characters: 5 });
+  });
+
+  it("names the count that passed its budget, and stops soon after", () => {
+    const rows = countValue(["a", "b", "c", "d"], rowsOnly(2));
+    const characters = countValue(["ab", "cd", "ef"], charactersOnly(3));
+
+    expect(rows).toEqual({ rows: 5, characters: 0, withheld: WITHHELD });
+    expect(characters).toEqual({ rows: 4, characters: 4, withheld: WITHHELD_TOO_LONG });
   });
 });
 

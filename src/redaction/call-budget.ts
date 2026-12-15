@@ -123,9 +123,32 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
  * @returns {@link WITHHELD} or {@link WITHHELD_TOO_LONG}, or `undefined` within the budget.
  */
 export function valueOverBudget(value: unknown, budget: CallBudget): string | undefined {
+  return countValue(value, budget).withheld;
+}
+
+/** What {@link countValue} counted of a value. */
+export interface ValueCount {
+  /** Its rows, counted as {@link valueOverBudget} counts them; past the budget, where it stopped. */
+  readonly rows: number;
+  /** Its characters, keys included; past the budget, where it stopped. */
+  readonly characters: number;
+  /** {@link WITHHELD} or {@link WITHHELD_TOO_LONG} when a count passed its budget. */
+  readonly withheld?: string;
+}
+
+/**
+ * The rows and characters of a JSON-like value, counted as {@link valueOverBudget} counts them and
+ * with the same early stop, for a caller that weighs a value before it is redacted.
+ *
+ * @param value - A JSON-like value: no cycles, no class instances.
+ * @param budget - The most rows and characters to count; counting stops soon after either passes.
+ * @returns The counts, and the marker when the value is over the budget.
+ * @example countValue({ a: "b\nc" }, REDACTION_BUDGET) // { rows: 4, characters: 4 }
+ */
+export function countValue(value: unknown, budget: CallBudget): ValueCount {
   const meter = new CallMeter(budget);
   meter.addValue(value);
-  return meter.withheldMarker();
+  return meter.count();
 }
 
 /** The running counts of one call against its budget. */
@@ -153,6 +176,13 @@ class CallMeter {
       return WITHHELD;
     }
     return this.characters > this.budget.characters ? WITHHELD_TOO_LONG : undefined;
+  }
+
+  /** The counts so far, with the marker for a count past its budget. */
+  count(): ValueCount {
+    const withheld = this.withheldMarker();
+    const counts = { rows: this.rows, characters: this.characters };
+    return withheld === undefined ? counts : { ...counts, withheld };
   }
 
   /** Counts one text: its rows, up to one past the room left, and its length. */
