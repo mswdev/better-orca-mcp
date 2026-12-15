@@ -7,14 +7,13 @@ import { OrcaBackendError } from "./errors.js";
 export interface SurfaceBackends {
   /** Runs `cli:` operations: the CLI backend. */
   readonly cli: OrcaBackend;
-  /** Runs `rpc:` operations: the native backend, once it exists. */
+  /** Runs `rpc:` operations: the native backend. The server always supplies it; tests may not. */
   readonly rpc?: OrcaBackend;
 }
 
 /**
- * Routes by operation surface: `cli:` to the CLI backend, `rpc:` to the native backend. Until a
- * native backend is supplied, `rpc:` operations fail with `not_supported`; supplying one later
- * changes no caller, because callers only ever ask the router.
+ * Routes by operation surface: `cli:` to the CLI backend, `rpc:` to the native backend. A router
+ * built without a native backend, as only tests build one, fails `rpc:` with `not_supported`.
  */
 export class SurfaceBackendRouter implements BackendRouter {
   /**
