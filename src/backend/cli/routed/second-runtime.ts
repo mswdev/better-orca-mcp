@@ -44,7 +44,7 @@ export interface SecondRuntimeRow {
   readonly commands: readonly string[];
   /** The kind of target on which it opens a second runtime; every kind when absent. */
   readonly targetKind?: TargetKind;
-  /** A flag that keeps the command on the chosen target. */
+  /** A flag that keeps the command on the chosen target when every value it renders is non-blank. */
   readonly unlessFlag?: string;
   /** What the second runtime must be. */
   readonly need: SecondRuntimeNeed;
@@ -70,7 +70,10 @@ export const SECOND_RUNTIME_ROWS: readonly SecondRuntimeRow[] = [
   {
     commands: ["automations create"],
     targetKind: "local",
-    // A bot's automation is written by the runtime the CLI chose (createBotAutomation).
+    // A bot's automation is written by the runtime the CLI chose (createBotAutomation). Orca
+    // reads an empty --bot, or an empty last one, as no bot (getOptionalStringFlag in
+    // src/cli/arguments/flags.ts:70-77; automation-bot-create.ts:211-228), so only non-blank
+    // values exempt the call.
     unlessFlag: "bot",
     need: "every-environment-allowed",
     source:
@@ -107,7 +110,7 @@ export interface SecondRuntimeInput {
 
 /**
  * The row a call matches: one of its commands is a candidate, the target is of the row's kind,
- * and the flag that keeps it on the target is absent.
+ * and the flag that keeps it on the target is not given a non-blank value.
  *
  * @param input - The call's candidate commands, flags and target kind.
  * @returns The row, or undefined when the call opens no second runtime.
@@ -117,14 +120,19 @@ export function findSecondRuntimeRow(input: SecondRuntimeInput): SecondRuntimeRo
     (row) =>
       row.commands.some((command) => input.candidates.includes(command)) &&
       (row.targetKind === undefined || row.targetKind === input.targetKind) &&
-      (row.unlessFlag === undefined || !rendersFlag(input.flags, row.unlessFlag)),
+      (row.unlessFlag === undefined || !hasOnlyNonBlankValues(input.flags, row.unlessFlag)),
   );
 }
 
-/** True when the flag is rendered: an empty list renders nothing, so Orca never sees it. */
-function rendersFlag(flags: CliFlags, name: string): boolean {
+/**
+ * True when the flag renders at least one value and every value is a non-blank string. A bare
+ * flag, an empty list (which renders nothing) and a blank value all count as absent, so the row
+ * still matches: the stricter reading.
+ */
+function hasOnlyNonBlankValues(flags: CliFlags, name: string): boolean {
   const value = flags[name];
-  return typeof value === "object" ? value.length > 0 : value !== undefined;
+  const values = value === undefined ? [] : typeof value === "object" ? value : [value];
+  return values.length > 0 && values.every((item) => item !== true && item.trim() !== "");
 }
 
 /**

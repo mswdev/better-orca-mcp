@@ -87,7 +87,7 @@ describe("findSecondRuntimeRow", () => {
     expect(rowFor(["bot", "bot work", "bot work list"], "paired")).toBe(BOT_WORK_ROW);
   });
 
-  it("matches automations create on the local target unless --bot is rendered", () => {
+  it("matches automations create on the local target unless --bot names a bot", () => {
     const candidates = ["automations", "automations create"];
 
     expect(rowFor(candidates, "local")).toBe(AUTOMATION_ROW);
@@ -95,8 +95,23 @@ describe("findSecondRuntimeRow", () => {
     expect(rowFor(candidates, "local", { bot: [] })).toBe(AUTOMATION_ROW);
     expect(rowFor(candidates, "local", { bot: "triage" })).toBeUndefined();
     expect(rowFor(candidates, "local", { bot: ["triage"] })).toBeUndefined();
+    expect(rowFor(candidates, "local", { bot: ["triage", "ops"] })).toBeUndefined();
     expect(rowFor(candidates, "paired", { repo: "id:repo-1" })).toBeUndefined();
   });
+
+  it.each([
+    ["a bare --bot", true],
+    ["an empty --bot", ""],
+    ["a blank --bot", "  "],
+    ["an empty last --bot", ["triage", ""]],
+  ] as const)(
+    "still matches automations create with %s, which Orca may read as no bot",
+    (_label, bot) => {
+      const flags = { bot: bot as CliFlags[string] };
+
+      expect(rowFor(["automations", "automations create"], "local", flags)).toBe(AUTOMATION_ROW);
+    },
+  );
 
   it("matches bot work list on every kind of target", () => {
     expect(rowFor(["bot", "bot work", "bot work list"], "local")).toBe(BOT_WORK_ROW);
@@ -197,6 +212,18 @@ describe("SECOND_RUNTIME_ROWS and orca_describe", () => {
 
       expect(entry).toBeDefined();
       expect(notes.filter((text) => text.includes("ORCA_MCP_TARGETS"))).toHaveLength(1);
+    },
+  );
+});
+
+describe("SECOND_RUNTIME_ROWS and the catalog", () => {
+  it.each(SECOND_RUNTIME_ROWS.map((row) => [row.commands[0], row] as const))(
+    "%s: names the command and every alias the catalog has for it",
+    (_command, row) => {
+      const entry = getCliCatalog().findCommand(row.commands[0] ?? "");
+
+      expect(entry).toBeDefined();
+      expect([...row.commands].sort()).toEqual([entry?.name, ...(entry?.aliases ?? [])].sort());
     },
   );
 });

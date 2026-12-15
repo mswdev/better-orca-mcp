@@ -23,7 +23,7 @@ const AUTOMATION_TRIGGER_NOTE: OperationNote = {
 };
 
 const MANAGED_SSH_AUTOMATION_NOTE: OperationNote = {
-  text: "On the local target, when the project lives on a managed SSH host whose Orca server this machine has paired, the CLI writes the automation to that server's runtime rather than to the local one. So, unless --bot is given, this server refuses it on the local target when ORCA_MCP_TARGETS is set and leaves out a saved environment.",
+  text: "On the local target, when the project lives on a managed SSH host whose Orca server this machine has paired, the CLI writes the automation to that server's runtime rather than to the local one. So, unless --bot names a bot, this server refuses it on the local target when ORCA_MCP_TARGETS is set and leaves out a saved environment.",
   source: "src/cli/automations/automation-destination.ts:92 (routeAutomationCreate)",
 };
 
