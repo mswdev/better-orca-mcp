@@ -1,6 +1,9 @@
 import { pathReach, type RpcParameterReach, selectorReach, valueReach } from "./reach-row.js";
 
-/** What the parameters of the runtime's methods for SSH, settings, preflight and computer use reach, by method, then by parameter. */
+/**
+ * What the parameters of the runtime's methods for SSH, settings, preflight, computer use, the device
+ * emulator, speech and per-workspace environments reach, by method, then by parameter.
+ */
 export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
   valueReach("computer.hotkey", "allowSystemShortcut", {
     kind: "switch",
@@ -15,6 +18,18 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     detail:
       "lifts the host's refusal of system shortcuts such as emptying the Trash or logging out",
     source: "src/main/computer/action-contracts/computer-blocked-key-combos.ts:166",
+  }),
+  valueReach("emulator.exec", "command", {
+    kind: "command",
+    detail:
+      "an adb shell line run on an Android device, or serve-sim arguments run on the host for an iOS simulator",
+    source: "src/main/emulator/android/android-input-commands.ts:135",
+  }),
+  pathReach("emulator.install", "path", {
+    access: "read",
+    scope: "host",
+    detail: "an app package on the runtime's machine that Orca installs onto the device",
+    source: "src/main/runtime/rpc/methods/emulator/emulator.ts:28",
   }),
   selectorReach("preflight.agentModels", "worktreeHostId", {
     selector: "record",
@@ -88,6 +103,12 @@ export const RPC_HOST_PARAMETER_REACH: readonly RpcParameterReach[] = [
     selector: "record",
     detail: "stored in the project's or the host's settings",
     source: "src/main/runtime/rpc/methods/client-state/client-ui.ts:118",
+  }),
+  valueReach("speech.openAiKey.set", "apiKey", {
+    kind: "secret",
+    detail:
+      "an OpenAI API key; Orca checks it against OpenAI's transcription endpoint, then stores it as a credential",
+    source: "src/main/speech/openai-api-key-verification.ts:18-24",
   }),
   valueReach("settings.updateTerminalQuickCommands", "mutation.command", {
     kind: "command",

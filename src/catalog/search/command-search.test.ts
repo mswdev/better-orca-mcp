@@ -5,6 +5,7 @@ import {
   DEFAULT_SEARCH_LIMIT,
   findCommands,
   MAX_SEARCH_LIMIT,
+  searchableMethods,
   searchCommands,
   toCommandListing,
 } from "./command-search.js";
@@ -62,13 +63,14 @@ describe("searchCommands", () => {
     expect(order.indexOf("rpc:worktree.show")).toBeGreaterThan(0);
   });
 
-  it("finds an unclassified method, with an empty summary and no class", () => {
-    const pending = PENDING_RPC_METHODS[0] ?? "";
+  it("indexes a method with no class under its name, with an empty summary", () => {
+    const pending = "no.such.method";
 
-    const results = searchCommands(pending, { includeMethods: true, limit: MAX_SEARCH_LIMIT });
+    const entries = searchableMethods([], [pending]);
 
-    const found = results.find((result) => result.name === pending);
-    expect(found).toMatchObject({ surface: "rpc", summary: "", operationClass: undefined });
+    expect(entries).toEqual([
+      expect.objectContaining({ name: pending, surface: "rpc", summary: "", refused: false }),
+    ]);
   });
 
   it("ranks a browser method after the top-level command it backs", () => {

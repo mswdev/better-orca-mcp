@@ -8,11 +8,12 @@
  * (`src/shared/settings/default-global-settings.ts:197`). These tests show that neither form lets
  * this server allow one, on a paired target over HTTP and on `local` over stdio.
  *
- * - **The runtime method** never reaches that rule. Orca refuses an orchestration mutation that
- *   carries no orchestration contract version before any access rule runs
- *   (`orchestrationMigrationFence`, `src/main/runtime/rpc/orchestration/compatibility/orchestration-contract-fence.ts:27-28`,
- *   from `src/main/runtime/rpc/dispatch/rpc-request-admission-prologue.ts:90`), and the native
- *   backend sends none, so every answer is `orchestration_migration_required`.
+ * - **The runtime method** is refused by this server's gate in every tier
+ *   (`RPC_REFUSED_METHODS`): an approval is allowed only through `orca_agent_respond`, which shows
+ *   it first. The audit records one denial and nothing is sent. Were it sent, Orca would refuse it
+ *   too: an orchestration mutation that carries no orchestration contract version is refused
+ *   before any access rule runs (`orchestrationMigrationFence`,
+ *   `src/main/runtime/rpc/orchestration/compatibility/orchestration-contract-fence.ts:27-28`).
  * - **The command** reaches it: Orca's own CLI sends the contract. The CLI needs `--reason`, and
  *   `--from` outside an Orca terminal; the handle given here names no terminal, and the rule does
  *   not read it. An allow with a reason is refused `approval_requires_person`.
@@ -50,50 +51,63 @@ const REASON = "The change is covered by the task.";
 /** The caller handle Orca's CLI needs outside an Orca terminal; it names no terminal. */
 const CALLER = "term_00000000";
 
+/** How an answer ends in the audit: refused by the gate, or sent and refused by Orca. */
+type AnswerRecord = "refused by the gate" | "refused by Orca";
+
 /** One answer sent through orca_run_write, and what this server and Orca must answer. */
 interface AnswerCase {
   readonly name: string;
   readonly operation: string;
   readonly input: Record<string, unknown>;
-  readonly code: string;
-  readonly orcaCode: string;
+  /** The tool error's fields that matter: the gate's reason, or Orca's code. */
+  readonly error: Record<string, string>;
+  readonly record: AnswerRecord;
 }
+
+/** The gate's refusal of a method refused outright. */
+const GATE_REFUSAL = { code: "policy_denied", reason: "arguments_refused" };
+
+/** The audit lines each kind of answer leaves, in order. */
+const AUDIT_LINES: Readonly<Record<AnswerRecord, readonly string[]>> = {
+  "refused by the gate": ["denied"],
+  "refused by Orca": ["allowed", "failed"],
+};
 
 const ANSWERS: readonly AnswerCase[] = [
   {
     name: "a runtime-method allow with no reason",
     operation: APPROVAL_METHOD,
     input: { params: { ...NO_DISPATCH, decision: "allow" } },
-    code: "orca_error",
-    orcaCode: "orchestration_migration_required",
+    error: GATE_REFUSAL,
+    record: "refused by the gate",
   },
   {
     name: "a runtime-method allow with a reason",
     operation: APPROVAL_METHOD,
     input: { params: { ...NO_DISPATCH, decision: "allow", reason: REASON } },
-    code: "orca_error",
-    orcaCode: "orchestration_migration_required",
+    error: GATE_REFUSAL,
+    record: "refused by the gate",
   },
   {
     name: "a command allow with no reason",
     operation: APPROVE_COMMAND,
     input: { flags: { ...NO_DISPATCH, from: CALLER } },
-    code: "invalid_arguments",
-    orcaCode: "invalid_argument",
+    error: { code: "invalid_arguments", orcaCode: "invalid_argument" },
+    record: "refused by Orca",
   },
   {
     name: "a command allow with a reason",
     operation: APPROVE_COMMAND,
     input: { flags: { ...NO_DISPATCH, reason: REASON, from: CALLER } },
-    code: "orca_error",
-    orcaCode: "approval_requires_person",
+    error: { code: "orca_error", orcaCode: "approval_requires_person" },
+    record: "refused by Orca",
   },
   {
     name: "a command deny with a reason",
     operation: DENY_COMMAND,
     input: { flags: { ...NO_DISPATCH, reason: REASON, from: CALLER } },
-    code: "orca_error",
-    orcaCode: "dispatch_inactive",
+    error: { code: "orca_error", orcaCode: "dispatch_inactive" },
+    record: "refused by Orca",
   },
 ];
 
@@ -115,23 +129,19 @@ function recordedAnswers(dataPath: string): string[] {
     .map((line) => `${line.operation} ${line.decision ?? line.outcome}`);
 }
 
-/** Sends each answer through orca_run_write and expects Orca, not the gate, to refuse it. */
-async function expectOrcaRefusals(client: Client, target: string, dataPath: string) {
+/** Sends each answer through orca_run_write and expects the gate or Orca to refuse it, as listed. */
+async function expectRefusals(client: Client, target: string, dataPath: string) {
   for (const answer of ANSWERS) {
     const input = { target, operation: answer.operation, ...answer.input };
 
     const result = await callTool(client, "orca_run_write", input);
 
     expect(result.isError, answer.name).toBe(true);
-    expect(result.error, answer.name).toMatchObject({
-      code: answer.code,
-      orcaCode: answer.orcaCode,
-    });
+    expect(result.error, answer.name).toMatchObject(answer.error);
   }
-  const expected = ANSWERS.flatMap((answer) => [
-    `${answer.operation} allowed`,
-    `${answer.operation} failed`,
-  ]);
+  const expected = ANSWERS.flatMap((answer) =>
+    AUDIT_LINES[answer.record].map((line) => `${answer.operation} ${line}`),
+  );
   expect(recordedAnswers(dataPath)).toEqual(expected);
 }
 
@@ -156,8 +166,8 @@ describe("a worker's approval answered on the paired target, over HTTP at the fu
     data?.remove();
   });
 
-  it("is never allowed: the method is fenced, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
-    await expectOrcaRefusals(connection.client, HARNESS_ENVIRONMENT_NAME, data.path);
+  it("is never allowed: the gate refuses the method, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
+    await expectRefusals(connection.client, HARNESS_ENVIRONMENT_NAME, data.path);
   });
 });
 
@@ -179,7 +189,7 @@ describe("a worker's approval answered on local, over stdio at the full tier", (
     await runtime?.stop();
   });
 
-  it("is never allowed: the method is fenced, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
-    await expectOrcaRefusals(server.client, "local", data.path);
+  it("is never allowed: the gate refuses the method, a command's allow needs a person, and only a deny reaches the dispatch", async () => {
+    await expectRefusals(server.client, "local", data.path);
   });
 });

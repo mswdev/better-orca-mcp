@@ -1,6 +1,7 @@
 import { pino } from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OrcaBackendError } from "../backend/errors.js";
+import { createClassificationLookup } from "../catalog/classification-lookup.js";
 import { createLocalTarget, type Target } from "../fleet/target.js";
 import { CursorError } from "../policy/access/item-pages.js";
 import { isCallEvent } from "../policy/audit-event.js";
@@ -508,13 +509,21 @@ describe("EventJournal: authorization and audit", () => {
   });
 
   it("logs a stream the policy refuses to open once, however many targets refuse it", async () => {
-    const built = world({ lookup: undefined });
+    // Every table stream has a class in the catalog, so this leaves `notifications` without one.
+    const lookup = createClassificationLookup(
+      (["agentStatus", "sessionTabs"] as const).map((stream) => ({
+        operation: `rpc:${STREAM_METHODS[stream]}`,
+        operationClass: "read" as const,
+        reason: "A stand-in row for this test.",
+        source: "test",
+      })),
+    );
+    const built = world({ lookup });
 
     await read(built.journal, undefined, [ALPHA, BETA]);
 
     const refusals = built.lines.filter((line) => line.includes(STREAM_REFUSED_LOG_MESSAGE));
-    expect(refusals.length).toBeGreaterThan(0);
-    expect(new Set(refusals.map((line) => JSON.parse(line).stream)).size).toBe(refusals.length);
+    expect(refusals.map((line) => JSON.parse(line).stream)).toEqual(["notifications"]);
   });
 
   it("keeps a credential out of every output and log line", async () => {

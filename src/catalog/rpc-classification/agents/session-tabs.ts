@@ -70,13 +70,19 @@ export const RPC_SESSION_TABS_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:session.tabs.unsubscribe", "write", {
     reason:
-      "Ends the calling connection's own tab-list subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("session-tabs/session-tabs-unsubscribe.ts:8"),
+      "Ends the tab-list subscriptions for one workspace opened under the caller's connection, or with `subscriptionId` only that one. Orca matches them by key and checks no other owner; a call with no connection id, as on the local socket, uses the shared key `local`, so it ends every local caller's subscriptions for that workspace.",
+    source: rpcSource(
+      "session-tabs/session-tabs-unsubscribe.ts:8",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
   entry("rpc:session.tabs.unsubscribeAll", "write", {
     reason:
-      "Ends the calling connection's own tab-list subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("session-tabs/session-tabs-unsubscribe.ts:37"),
+      "Ends the all-workspaces tab-list subscription opened under the caller's connection, or with `subscriptionId` only that stream. Orca matches it by key and checks no other owner; a call with no connection id, as on the local socket, uses the shared key `local`, so it ends every local caller's.",
+    source: rpcSource(
+      "session-tabs/session-tabs-unsubscribe.ts:37",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
   entry("rpc:session.tabs.updatePaneLayout", "write", {
     reason: "Changes a tab's pane layout and titles.",

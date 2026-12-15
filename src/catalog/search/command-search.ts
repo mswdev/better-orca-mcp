@@ -1,6 +1,7 @@
 import { PENDING_RPC_METHODS } from "../_shared/rpc-pending.js";
 import { BACKEND_REFUSED_COMMANDS } from "../backend-handling.js";
 import { getClassificationLookup } from "../classification-lookup.js";
+import type { ClassificationEntry } from "../classification-row.js";
 import { CLASSIFICATION_TABLE } from "../classification-table.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
 import {
@@ -113,10 +114,14 @@ export function toCommandListing(result: CommandSearchResult): CommandListing {
 }
 
 /** A command or method as the index and the filters see it. */
-interface SearchableCommand extends IndexedDocument {
+export interface SearchableCommand extends IndexedDocument {
+  /** Whether it is a CLI command or a runtime method. */
   readonly surface: OperationSurface;
+  /** Orca's one-line summary, or a method's class reason; empty for a method with no class. */
   readonly summary: string;
+  /** Whether Orca hides it from its own help. */
   readonly hidden: boolean;
+  /** Whether the backend refuses it in every tier. */
   readonly refused: boolean;
 }
 
@@ -198,12 +203,21 @@ function termKey(text: string): string {
 /**
  * Every runtime method as a searchable entry: its name, as words, and the first clause of the
  * reason for its class, the only description the catalog has for it. The names come from the
- * classification table and the pending list, which together hold every method.
+ * classification table and the pending list, which together hold every method; a pending method,
+ * which has no class, gets an empty summary. Every method has a class at the pin, so the pending
+ * list is empty there until a new pin adds methods.
+ *
+ * @param table - The classification table; only its `rpc:` rows are read.
+ * @param pending - The runtime methods with no class yet.
+ * @returns One entry per method: the classified ones in table order, then the pending ones.
  */
-function searchableMethods(): SearchableCommand[] {
-  const rows = CLASSIFICATION_TABLE.filter((row) => row.operation.startsWith(RPC_PREFIX));
+export function searchableMethods(
+  table: readonly ClassificationEntry[],
+  pending: readonly string[],
+): SearchableCommand[] {
+  const rows = table.filter((row) => row.operation.startsWith(RPC_PREFIX));
   const reasons = new Map(rows.map((row) => [row.operation.slice(RPC_PREFIX.length), row.reason]));
-  return [...reasons.keys(), ...PENDING_RPC_METHODS].map((name) => {
+  return [...reasons.keys(), ...pending].map((name) => {
     const reason = reasons.get(name) ?? "";
     const clause = reason.replace(AFTER_FIRST_CLAUSE, "");
     return {
@@ -222,7 +236,7 @@ function searchableMethods(): SearchableCommand[] {
 
 /** The runtime methods' index, built on first use. */
 function methodIndexFor(): CommandSearchIndex {
-  methodIndex ??= indexInNameOrder(searchableMethods());
+  methodIndex ??= indexInNameOrder(searchableMethods(CLASSIFICATION_TABLE, PENDING_RPC_METHODS));
   return methodIndex;
 }
 

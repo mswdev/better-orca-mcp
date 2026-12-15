@@ -4,9 +4,17 @@ import {
   RPC_BACKEND_SET_PARAMETERS,
   RPC_REFUSED_METHODS,
   RPC_REFUSED_VALUES,
+  RPC_RUNTIME_HOST_ID_PATTERN,
   RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
+  type SelectorValueRule,
 } from "../../../catalog/_shared/rpc-backend-handling.js";
+import {
+  MAX_RPC_PARAMS_DEPTH,
+  nestsDeeperThan,
+  stringsIn,
+  valuesAtPath,
+} from "../../../catalog/_shared/rpc-parameter-walk.js";
 import { callError } from "../../_shared/error-shaping.js";
 import type { RpcParams, TargetContext } from "./request-checks.js";
 
@@ -47,9 +55,10 @@ function refuseWholeMethod(method: string, context: TargetContext): void {
 }
 
 /**
- * Refuses a method that ends a subscription or that the gate refuses whole, what only the backend
- * sets, every top-level selector whose every value names another runtime, and refused values; then
- * sets what the backend sets.
+ * Refuses a method that ends a subscription or that the gate refuses whole, parameters nested
+ * deeper than the gate reads, what only the backend sets, every selector value that names another
+ * runtime at any depth, and refused values; then sets what the backend sets. Selectors and values
+ * are found with the gate's own walk (`valuesAtPath`), so both lines read the same paths.
  * The backend's own subscriptions end when their sockets close (`NativeSubscription.close`), never
  * through a call, so this refusal never stands in their way.
  *
@@ -62,6 +71,13 @@ function refuseWholeMethod(method: string, context: TargetContext): void {
 export function pinRpcParams(request: PinnedRequest): RpcParams {
   const { method, params, context } = request;
   refuseWholeMethod(method, context);
+  if (nestsDeeperThan(params)) {
+    throw callError(
+      context,
+      "invalid_arguments",
+      `params nest deeper than ${MAX_RPC_PARAMS_DEPTH} levels, which this server cannot check.`,
+    );
+  }
   const refused = findPinnedRefusal(method, params ?? {});
   if (refused !== undefined) {
     throw callError(
@@ -91,43 +107,40 @@ function appliesTo(row: BackendSetParameter, params: RpcParams): boolean {
   );
 }
 
-/** The first top-level parameter the backend refuses on this method, if any. */
+/** The first parameter the backend refuses on this method, if any, by its path. */
 function findPinnedRefusal(
   method: string,
   params: Readonly<Record<string, unknown>>,
 ): string | undefined {
-  const isPresent = (name: string) => Object.hasOwn(params, name);
   const setByServer = RPC_BACKEND_SET_PARAMETERS.filter(
-    (row) => row.method === method && row.refusedFromCaller && isPresent(row.parameter),
+    (row) => row.method === method && row.refusedFromCaller && Object.hasOwn(params, row.parameter),
   );
-  const everyValue = RPC_SELECTOR_VALUE_RULES.filter(
-    (rule) => rule.method === method && rule.values === "every-value" && isPresent(rule.parameter),
+  const selectors = RPC_SELECTOR_VALUE_RULES.filter(
+    (rule) => rule.method === method && namesAnotherRuntime(rule, params),
   );
   const refusedValue = RPC_REFUSED_VALUES.filter(
     (rule) =>
       rule.method === method &&
-      stringsAt(params, rule.parameter).some((value) => isRefusedValue(rule, value)),
+      stringsIn(valuesAtPath(params, rule.parameter)).some((value) => isRefusedValue(rule, value)),
   );
-  return [...setByServer, ...everyValue, ...refusedValue][0]?.parameter;
-}
-
-/** An object's own value under a key, or undefined for anything else. */
-function ownValue(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  return Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+  return [...setByServer, ...selectors, ...refusedValue][0]?.parameter;
 }
 
 /**
- * The strings at a dotted path of own keys: the value itself, or the strings of a list there.
- * The refused-value rules name plain paths, with no list or map segment.
+ * Whether a selector's values in this call name another runtime: any value of an `every-value`
+ * selector, and a `runtime:` host id under a `runtime-host-id` one, at whatever depth its path
+ * leads.
  */
-function stringsAt(params: Readonly<Record<string, unknown>>, path: string): string[] {
-  let value: unknown = params;
-  for (const key of path.split(".")) {
-    value = ownValue(value, key);
+function namesAnotherRuntime(
+  rule: SelectorValueRule,
+  params: Readonly<Record<string, unknown>>,
+): boolean {
+  const values = valuesAtPath(params, rule.parameter);
+  if (rule.values === "every-value") {
+    return values.length > 0;
   }
-  const values = Array.isArray(value) ? value : [value];
-  return values.filter((entry): entry is string => typeof entry === "string");
+  return (
+    rule.values === "runtime-host-id" &&
+    stringsIn(values).some((value) => RPC_RUNTIME_HOST_ID_PATTERN.test(value))
+  );
 }

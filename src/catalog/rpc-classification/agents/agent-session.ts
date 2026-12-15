@@ -422,8 +422,12 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:agentSession.unsubscribe", "write", {
     reason:
-      "Ends the calling connection's own chat subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("structured-sessions/structured-agent-session.ts:261"),
+      "Ends the subscriptions to the chat `sessionId` that were opened under the caller's connection, or with `subscriptionId` only that stream. Orca matches them by key and checks no other owner; a call with no connection id, as on the local socket, uses the shared key `local`, so it ends every local caller's subscriptions to that chat.",
+    source: rpcSource(
+      "structured-sessions/structured-agent-session.ts:261",
+      "src/main/runtime/rpc/methods/structured-sessions/subscriptions/structured-agent-session-subscription-id.ts:10-13",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
   entry("rpc:agentSessionAttachment.read", "read", {
     reason:
@@ -477,7 +481,11 @@ export const RPC_AGENT_SESSION_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:nativeChat.unsubscribe", "write", {
     reason:
-      "Ends the calling connection's own transcript subscriptions. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("native-chat/native-chat.ts:284"),
+      "Ends the transcript subscriptions opened under the caller's connection, or with `subscriptionId` only that one. Orca matches them by key and checks no other owner; a call with no connection id, as on the local socket, uses the shared key `local`, so it ends every local caller's.",
+    source: rpcSource(
+      "native-chat/native-chat.ts:284",
+      "src/main/runtime/rpc/methods/native-chat/native-chat.ts:284-297",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
 ];

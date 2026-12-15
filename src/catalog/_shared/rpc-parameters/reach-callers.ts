@@ -172,6 +172,10 @@ export const RPC_CALLER_PARAMETER_REACH: readonly RpcParameterReach[] = [
       "names the caller; used only as the coordinator in the preview preamble of a task not yet dispatched",
     source: "src/main/runtime/rpc/methods/orchestration/runs/dispatch-methods.ts:277",
   }),
+  callerReach("orchestration.runShow", "from", {
+    detail: "names the caller; the handler shows the run by id and does not use it",
+    source: "src/main/runtime/rpc/methods/orchestration/runs/runs.ts:170",
+  }),
   callerReach("orchestration.run", "from", {
     detail: "names the coordinator the run starts as",
     source: "src/main/runtime/rpc/methods/orchestration/gates/gates.ts:33",

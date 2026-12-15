@@ -84,8 +84,12 @@ export const RPC_STATUS_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("rpc:runtime.clientEvents.unsubscribe", "write", {
     reason:
-      "Ends the calling connection's own event subscription. Through this server every client shares one connection per target, so it can end any client's, and the server's own.",
-    source: rpcSource("client-events/client-events.ts:245"),
+      "Ends a client-event subscription by id. Orca refuses an id that does not carry the caller's connection; a call with no connection id, as on the local socket, may end any subscription whose id carries the shared key `inproc`, and ids end in a running number.",
+    source: rpcSource(
+      "client-events/client-events.ts:245",
+      "src/main/runtime/rpc/methods/client-events/client-events.ts:159,245-258",
+      "src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:51-63",
+    ),
   }),
   entry("rpc:runtimeEnvironment.wakeRecipeVm", "exec", {
     reason: "Wakes a caller-named saved recipe environment's VM, running its recipe's lifecycle.",

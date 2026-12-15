@@ -56,6 +56,16 @@ function documentWithEarlierVariadicParent(): CatalogDocument {
 }
 
 describe("classifyCall with the checked-in table", () => {
+  it("keeps an automation edit exec unless it replaces the event triggers", () => {
+    const edit: OperationAddress = { surface: "cli", name: "automations edit" };
+
+    const renamed = classifyCall(edit, call({ id: "a1", name: "Nightly" }), { lookup });
+    const cleared = classifyCall(edit, call({ id: "a1", on: "none" }), { lookup });
+    const replaced = classifyCall(edit, call({ id: "a1", on: ["slack.mentioned"] }), { lookup });
+
+    expect([renamed, cleared, replaced]).toEqual(["exec", "destructive", "destructive"]);
+  });
+
   it("keeps a plain orchestration send a message", () => {
     const flags = { ...PLAIN_MAIL, priority: "high", delivery: "queue", "retry-request": "r1" };
 

@@ -17,7 +17,8 @@ export const RPC_SENDER_LABEL = "better-orca-mcp";
  * Which values of a selector that reaches another machine name another Orca runtime, which this
  * server refuses because only the backend chooses the runtime a call reaches:
  *
- * - `every-value`: every value names a paired server, a paired computer or another Orca server.
+ * - `every-value`: every value names a paired server, a paired computer or another Orca server,
+ *   or an Orca service address that would receive the target's own credentials.
  * - `runtime-host-id`: a value that, once trimmed, starts with `runtime:` (any case) names another
  *   runtime; `local`, `ssh:<id>` and a bare SSH target id name this target or one of its SSH hosts.
  * - `none`: no value names another runtime; it names something the target itself manages.
@@ -72,6 +73,81 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
     rows: [["runtimeEnvironment.wakeRecipeVm", "environment"]],
   },
   {
+    values: "every-value",
+    reason:
+      "names a paired server whose bot the call asks, adds to a group or hands a workspace from, and only this server chooses the runtime it reaches",
+    source:
+      "src/main/runtime/rpc/methods/bots-create-offer.ts:67; src/shared/bots/bot-group-record-schema.ts:58; src/main/runtime/rpc/methods/bots-take-over.ts:105",
+    rows: [
+      ["bots.createOffer", "on"],
+      ["bots.groups.create", "remoteBots[].environmentId"],
+      ["bots.groups.update", "remoteBots[].environmentId"],
+      ["bots.takeOver", "takeOver.workspace.environment"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names a paired server whose agents' access to agents here changes, and which the call then reaches",
+    source:
+      "src/main/runtime/orchestration/federation/paired-server-asks/paired-server-ask-decisions.ts:70-94",
+    rows: [["pairedServerAsks.setServerAccess", "environmentId"]],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names a paired server whose workspace rows the desktop fetches; any value that reaches anything is one",
+    source: "src/main/runtime/mobile-desktop-relay/mobile-relay-host-catalog.ts:267-304",
+    rows: [["mobileRelay.hosts.worktrees", "hostId"]],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names the paired runtime environment a file an editor tab shows lives on, which every client that shows the tab reads it from",
+    source:
+      "src/shared/rpc-contract/workspace-layout/workspace-layout-editor-file-params.ts:6-16; src/shared/workspace-layout/commands/workspace-layout-owner-transitions.ts:138-143",
+    rows: [
+      ["layout.apply", "command.alsoIn[].renames[].record.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.alsoIn[].renames[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.renames[].record.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.renames[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.tabs[].view.file.runtimeEnvironmentId"],
+      ["layout.apply", "command.view.file.runtimeEnvironmentId"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names the address of Orca's artifact service, which receives the profile's Orca cloud session token; only the address the target is set up with is used",
+    source:
+      "src/main/artifacts/artifact-cloud-config.ts:13-34; src/main/artifacts/artifact-cloud-request.ts:35-55",
+    rows: [
+      ["artifacts.delete", "apiUrl"],
+      ["artifacts.getPublishedLink", "apiUrl"],
+      ["artifacts.list", "apiUrl"],
+      ["artifacts.publish", "apiUrl"],
+      ["artifacts.share", "apiUrl"],
+      ["artifacts.unshare", "apiUrl"],
+      ["artifacts.update", "apiUrl"],
+    ],
+  },
+  {
+    values: "every-value",
+    reason:
+      "names a managed Orca server, another runtime, which the call reaches over the SSH target it was deployed on",
+    source:
+      "src/shared/rpc-contract/host-management/managed-server-params.ts:5-10; src/main/managed-server/lifecycle/orcad-managed-runtime-context.ts:60-92",
+    rows: [
+      ["managedServer.cancelStop", "selector"],
+      ["managedServer.recover", "selector"],
+      ["managedServer.rollback", "selector"],
+      ["managedServer.status", "selector"],
+      ["managedServer.stop", "selector"],
+      ["managedServer.update", "selector"],
+    ],
+  },
+  {
     values: "runtime-host-id",
     reason:
       "a `runtime:` value names another Orca runtime; `local` or `ssh:<id>` names this target or one of its SSH hosts",
@@ -89,6 +165,16 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["worktree.forceDeleteBranch", "hostId"],
       ["worktree.restore", "hostId"],
       ["worktree.rm", "hostId"],
+    ],
+  },
+  {
+    values: "runtime-host-id",
+    reason:
+      "names the execution host whose workspace each run uses; a `runtime:` value would name another Orca runtime",
+    source: `src/main/runtime/integrations/automations/runtime-automation-target.ts:54-61; ${EXECUTION_HOST_PARSER}`,
+    rows: [
+      ["automation.create", "runContext.hostId"],
+      ["automation.update", "updates.runContext.hostId"],
     ],
   },
   {
@@ -118,6 +204,51 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
       ["agentSession.create", "location.wslDistro"],
       ["agentSession.ensure", "location.wslDistro"],
       ["browser.exec", "wslDistro"],
+      ["network.browserTunnel", "executionHost.distro"],
+    ],
+  },
+  {
+    values: "none",
+    reason:
+      "names a WSL distro on the target's own machine, whose agent accounts the call reads or changes",
+    source:
+      "src/shared/rpc-contract/accounts/accounts-params.ts; src/shared/rpc-contract/accounts/antigravity-accounts-params.ts; src/shared/agent-launch/startup/host-account-launch-env.ts:7",
+    rows: [
+      ["accounts.addCodexFromHome", "wslDistro"],
+      ["accounts.antigravityAddCurrent", "wslDistro"],
+      ["accounts.antigravityList", "wslDistro"],
+      ["accounts.antigravityReadCurrent", "wslDistro"],
+      ["accounts.antigravityRemove", "target.wslDistro"],
+      ["accounts.antigravityRename", "target.wslDistro"],
+      ["accounts.antigravityReorder", "target.wslDistro"],
+      ["accounts.antigravitySelect", "target.wslDistro"],
+      ["accounts.beginClaudeSignIn", "wslDistro"],
+      ["accounts.cancelClaudeSignIn", "wslDistro"],
+      ["accounts.consumeCodexResetCredit", "expectedScope.target.wslDistro"],
+      ["accounts.finishClaudeSignIn", "wslDistro"],
+      ["accounts.selectCodexForTarget", "target.wslDistro"],
+      ["accounts.setHostLaunchEnv", "wslDistro"],
+    ],
+  },
+  {
+    values: "none",
+    reason:
+      "names a WSL distro on the target's own machine, whose agents' skill folders the call reads or changes",
+    source:
+      "src/main/runtime/rpc/methods/skills/skills-discovery-target.ts:7-18; src/main/skills/discovery/skill-discovery-target.ts:59-118; src/main/skills/install/skill-install-destinations.ts:58-70",
+    rows: [
+      ["skills.delete", "target.projectRuntime.runtime.distro"],
+      ["skills.delete", "target.wslDistro"],
+      ["skills.discover", "projectRuntime.runtime.distro"],
+      ["skills.discover", "wslDistro"],
+      ["skills.install", "destination.executionTarget.distro"],
+      ["skills.installBundle", "destination.executionTarget.distro"],
+      ["skills.previewDelete", "target.projectRuntime.runtime.distro"],
+      ["skills.previewDelete", "target.wslDistro"],
+      ["skills.previewInstall", "destination.executionTarget.distro"],
+      ["skills.removeInstall", "destination.executionTarget.distro"],
+      ["skills.share", "target.projectRuntime.runtime.distro"],
+      ["skills.share", "target.wslDistro"],
     ],
   },
   {
@@ -126,6 +257,14 @@ const SELECTOR_GROUPS: readonly SelectorGroup[] = [
     source:
       "src/main/runtime/rpc/methods/ssh/ssh.ts:105; src/main/runtime/rpc/methods/projects/repo.ts:114",
     rows: [
+      ["layout.apply", "command.alsoIn[].renames[].record.file.externalSshTargetId"],
+      ["layout.apply", "command.alsoIn[].renames[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.file.externalSshTargetId"],
+      ["layout.apply", "command.renames[].record.file.externalSshTargetId"],
+      ["layout.apply", "command.renames[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.tabs[].view.file.externalSshTargetId"],
+      ["layout.apply", "command.view.file.externalSshTargetId"],
+      ["network.browserTunnel", "executionHost.targetId"],
       ["repo.addRemote", "remotePath"],
       ["ssh.addTarget", "target.host"],
       ["ssh.addTarget", "target.remoteRuntime"],
@@ -148,6 +287,13 @@ export const RPC_SELECTOR_VALUE_RULES: readonly SelectorValueRule[] = SELECTOR_G
       source: group.source,
     })),
 );
+
+/**
+ * How Orca spells an execution host that is another runtime, `runtime:<environment id>`, which it
+ * trims before parsing (`src/shared/execution-host/execution-host.ts:127`); any case is matched,
+ * which is stricter than Orca.
+ */
+export const RPC_RUNTIME_HOST_ID_PATTERN = /^\s*runtime:/i;
 
 /**
  * Key names that may carry an execution host id: a `runtime:` value under one is refused at any
@@ -326,6 +472,25 @@ const CONNECTOR_DOWNLOAD =
   "src/main/runtime/rpc/methods/connector-act.ts:302-304; src/cli/slack/slack.ts:98,146-149; src/cli/slack/slack-action-files.ts:169,205";
 /** Where the CLI writes an attached file's bytes to the address the answer names. */
 const CONNECTOR_UPLOAD = "src/cli/slack/slack.ts:98,116-122";
+/**
+ * Where `terminal.create` answers `{ terminal }` with the agent launch token Orca minted for the
+ * launch (`agentLaunchTokenFor`), copied in from the pane's record.
+ */
+const TERMINAL_CREATE_LAUNCH_TOKEN =
+  "src/main/runtime/rpc/methods/terminal/terminal-lifecycle-methods.ts:154-156; src/main/runtime/terminal/launch/terminal-create.ts:101,288-289; src/main/runtime/terminal/launch/terminal-launch-result.ts:108-117";
+/** Where `terminal.recoverPane` answers `{ terminal }` with the replacement's launch facts, its launch token among them. */
+const TERMINAL_RECOVER_LAUNCH_TOKEN =
+  "src/main/runtime/rpc/methods/terminal/terminal-query-methods.ts:115; src/main/runtime/terminal/recovery/recover-terminal-pane.ts:93-94; src/shared/agent-session/lifecycle/agent-session-resume.ts:329-339";
+
+/**
+ * Where `accounts.hostSignInCancel` answers the flow's state, `{ ...status, ...result }`, after
+ * waiting at most ten seconds for the login to end: a login still running keeps its `prompt`.
+ */
+const HOST_SIGN_IN_CANCEL_PROMPT =
+  "src/main/runtime/rpc/methods/accounts/accounts.ts:284; src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260; src/main/runtime/caller-owned-sign-in-contract.ts:67-72; src/shared/agent-accounts/host-account-sign-in-types.ts:15-23,34-46";
+/** Where `orcaAccount.signIn.cancel` answers the same flow state, whose prompt can be an approval page and its code. */
+const ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT =
+  "src/main/runtime/rpc/methods/orca-account.ts:68-73; src/main/orca-profiles/orca-server-sign-in.ts:98-100; src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260; src/shared/orca-account-server-sign-in.ts:52-59,73,81-89";
 
 /** A place in one method's answer that holds a credential under an ordinary-looking key. */
 export interface AnswerSecretPath {
@@ -338,16 +503,47 @@ export interface AnswerSecretPath {
 }
 
 /**
- * Credentials in a method's answer under keys that are ordinary words elsewhere (`ticket`, `url`),
- * so no global credential key can name them without blanking real data: the gate replaces each
- * with `[redacted]` in that method's answer only. `connector.act`'s Slack download answers the
+ * Credentials at known places in one method's answer: the gate replaces each with `[redacted]` in
+ * that method's answer only.
+ *
+ * Most sit under keys that are ordinary words elsewhere (`ticket`, `url`), so no global credential
+ * key can name them without blanking real data. `connector.act`'s Slack download answers the
  * file's `url` and a `ticket` Orca's CLI sends as `Authorization: Bearer` and never prints; an
  * attach answers `upload.url`, an address the caller writes the file to, which may be signed.
+ *
+ * Others are named here so their removal does not rest on the credential key-name rule alone:
+ * `terminal.create` and `terminal.recoverPane` answer the agent launch token Orca minted for the
+ * terminal, a caller identity Orca keeps from paired clients in its own status records
+ * (`src/shared/agent-status/contracts/agent-status-types.ts:189`). The two sign-in cancels answer
+ * a sign-in's prompt, its address and one-time code, when the sign-in has not ended within Orca's
+ * wait.
  */
 export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
   { method: "connector.act", path: "result.download.ticket", source: CONNECTOR_DOWNLOAD },
   { method: "connector.act", path: "result.download.url", source: CONNECTOR_DOWNLOAD },
   { method: "connector.act", path: "result.upload.url", source: CONNECTOR_UPLOAD },
+  { method: "terminal.create", path: "terminal.launchToken", source: TERMINAL_CREATE_LAUNCH_TOKEN },
+  {
+    method: "terminal.recoverPane",
+    path: "terminal.launchToken",
+    source: TERMINAL_RECOVER_LAUNCH_TOKEN,
+  },
+  { method: "accounts.hostSignInCancel", path: "prompt.url", source: HOST_SIGN_IN_CANCEL_PROMPT },
+  {
+    method: "accounts.hostSignInCancel",
+    path: "prompt.userCode",
+    source: HOST_SIGN_IN_CANCEL_PROMPT,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.verificationUrl",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.userCode",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT,
+  },
 ];
 
 /** Why a connector method's chat parameter is refused. */
@@ -487,18 +683,7 @@ export const RPC_UNCLASSIFIED_NAME_EXCEPTIONS: Readonly<Record<string, string>> 
  */
 export const RPC_UNCLASSIFIED_REFUSED_NAMES: Readonly<
   Record<string, { readonly names: readonly string[]; readonly source: string }>
-> = {
-  // Sends the owner's answer to a card into that chat session, in the owner's name.
-  "bots.offer.answer": {
-    names: ["sessionId"],
-    source: `${RPC_METHODS_DIRECTORY}/bots-offer-answer.ts:51`,
-  },
-  // A file view's runtime environment, and the pane a layout command acts as.
-  "layout.apply": {
-    names: ["runtimeEnvironmentId", "paneKey"],
-    source: `${RPC_METHODS_DIRECTORY}/workspace-layout/workspace-layout.ts:139`,
-  },
-};
+> = {};
 
 /** Names the identity pattern matches that, reviewed, do not claim an identity. */
 export const RPC_IDENTITY_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
@@ -606,9 +791,22 @@ export const RPC_PAIRING_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
  */
 const RETURNS_WEBHOOK_KEY = "returns a webhook's key, which Orca hands only to its own UI";
 
+/**
+ * Why `orchestration.approvalAnswer` is refused: it answers a worker's permission prompt without
+ * showing it. This server lets an approval be allowed only through `orca_agent_respond`, which
+ * reads the approval first and checks it ({@link RPC_TOOL_ONLY_METHODS}). Orca's own fence would
+ * also refuse the method from here, since the request carries no orchestration contract version
+ * (`src/main/runtime/rpc/orchestration/compatibility/orchestration-contract-fence.ts:12-41`).
+ */
+const ANSWERS_APPROVAL_UNSHOWN =
+  "this server allows a chat's approval only through orca_agent_respond, which shows the approval and checks it; refusing a worker's prompt stays possible with `cli:orchestration deny`";
+
 /** Why a method that needs the caller's terminal handle is refused. */
 const NEEDS_CALLER_HANDLE =
   "it needs the caller's own terminal handle (`from`), and this server has no terminal";
+/** Why a method that needs another caller identity is refused. */
+const NEEDS_CALLER_IDENTITY =
+  "it needs a caller identity (the bot chat, session, workspace, account or installation it acts as), which this server never takes from a client";
 /** Why a method whose parameters cannot be listed is refused. */
 const UNLISTED_PARAMETERS =
   "its parameters cannot be listed from the pinned catalog, so the server cannot check them";
@@ -616,10 +814,26 @@ const UNLISTED_PARAMETERS =
 /**
  * Methods this server refuses whatever their parameters: those whose top-level parameters the
  * pinned catalog cannot list, those that cannot work without a caller identity the server would
- * have to invent, those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}), and
- * `webhooks.reveal`. Tests compute the first two lists from the data and compare.
+ * have to invent (each requires a parameter the reach table marks as a caller identity, other than
+ * the connector chats {@link RPC_REFUSED_PARAMETERS} refuses by name), those that hand out pairing material ({@link RPC_PAIRING_MATERIAL_METHODS}),
+ * `webhooks.reveal`, and `orchestration.approvalAnswer`, which answers a worker's approval unshown. Tests compute the first two lists from the data and compare.
  */
 export const RPC_REFUSED_METHODS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    [
+      "bots.connector.offer",
+      "bots.connectors",
+      "bots.createOffer",
+      "bots.import.done",
+      "bots.import.plan",
+      "bots.suggest",
+      "bots.work.forget",
+      "host.declareAccount",
+      "host.declareClient",
+      "mcpServers.connect",
+    ].map((method) => [method, NEEDS_CALLER_IDENTITY]),
+  ),
+  "orchestration.approvalAnswer": ANSWERS_APPROVAL_UNSHOWN,
   "orchestration.runCreate": NEEDS_CALLER_HANDLE,
   "orchestration.runCurrent": NEEDS_CALLER_HANDLE,
   "orchestration.runUse": NEEDS_CALLER_HANDLE,
@@ -701,9 +915,9 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
   },
   {
     cliRule: "flag --environment",
-    twin: "selector runtimeEnvironment.wakeRecipeVm environment: every value",
+    twin: "selectors with every value refused: a recipe environment, a managed server, a paired server",
     reason:
-      "the native backend dials the target's own runtime; the one parameter naming an environment is refused",
+      "the native backend dials the target's own runtime; every parameter naming another environment or Orca server is refused",
   },
   {
     cliRule: "flag --pairing-code",

@@ -6,7 +6,10 @@ import {
   RPC_SENDER_LABEL,
   RPC_SUBSCRIPTION_ENDING_METHODS,
 } from "../../../catalog/_shared/rpc-backend-handling.js";
+import { getRpcCatalog } from "../../../catalog/_shared/rpc-catalog.js";
+import { MAX_RPC_PARAMS_DEPTH } from "../../../catalog/_shared/rpc-parameter-walk.js";
 import { parseTargetName } from "../../../fleet/target.js";
+import { findRpcRefusals } from "../../../policy/engine/rpc-check.js";
 import type { RpcParams, TargetContext } from "./request-checks.js";
 import { pinRpcParams } from "./request-pinning.js";
 
@@ -48,11 +51,55 @@ describe("pinRpcParams", () => {
     );
   });
 
-  it("covers every selector whose every value is refused, all of them top-level", () => {
-    const everyValue = RPC_SELECTOR_VALUE_RULES.filter((rule) => rule.values === "every-value");
+  it("refuses a paired server nested in any item of a list, and passes the list without it", () => {
+    for (const method of ["bots.groups.create", "bots.groups.update"]) {
+      const first = { remoteBots: [{ environmentId: SENTINEL }, { botId: "b" }] };
+      const later = { remoteBots: [{ botId: "a" }, { botId: "b", environmentId: SENTINEL }] };
+      const absent = { remoteBots: [{ botId: "a" }] };
 
-    expect(everyValue.every((rule) => !rule.parameter.includes("."))).toBe(true);
+      expect(() => pin(method, first)).toThrow(/`remoteBots\[\]\.environmentId`/);
+      expect(() => pin(method, later)).toThrow(/`remoteBots\[\]\.environmentId`/);
+      expect(pin(method, absent)).toBe(absent);
+    }
   });
+
+  it("refuses a paired server nested in an object, and passes the object without it", () => {
+    const named = { takeOver: { workspace: { id: "w", environment: SENTINEL } } };
+    const absent = { takeOver: { workspace: { id: "w" } } };
+
+    expect(() => pin("bots.takeOver", named)).toThrow(/`takeOver\.workspace\.environment`/);
+    expect(pin("bots.takeOver", absent)).toBe(absent);
+  });
+
+  it("refuses a nested `runtime:` host id, and passes another host", () => {
+    const local = { location: { executionHostId: "ssh:box" } };
+
+    expect(() =>
+      pin("agentSession.create", { location: { executionHostId: " Runtime:env" } }),
+    ).toThrow(/`location\.executionHostId`/);
+    expect(pin("agentSession.create", local)).toBe(local);
+  });
+
+  it("refuses parameters nested deeper than the gate reads", () => {
+    let deep: unknown = "x";
+    for (let level = 0; level <= MAX_RPC_PARAMS_DEPTH; level += 1) {
+      deep = { a: deep };
+    }
+
+    expect(() => pin("git.diff", deep as RpcParams)).toThrow(/nest deeper than/);
+  });
+
+  it.each(RPC_SELECTOR_VALUE_RULES.filter((rule) => rule.values !== "none"))(
+    "refuses $method $parameter, as the gate does, at whatever depth it lies",
+    (rule) => {
+      const value = rule.values === "every-value" ? "any" : "runtime:env";
+      const params = paramsAt(rule.parameter, value);
+      const entry = getRpcCatalog().findMethod(rule.method);
+
+      expect(() => pin(rule.method, params)).toThrow(/is refused by this server/);
+      expect(findRpcRefusals(rule.method, entry, { kind: "rpc", params })).not.toEqual([]);
+    },
+  );
 
   it("refuses the browser's debugging address, alone or in a list", () => {
     expect(() => pin("browser.get", { what: "CDP-URL" })).toThrow(/`what`/);
@@ -124,3 +171,20 @@ describe("pinRpcParams", () => {
     expect(pin("git.diff", params)).toBe(params);
   });
 });
+
+/** Parameters holding one value at a rules-table path: lists of one item, and maps of one key. */
+function paramsAt(path: string, value: string): Record<string, unknown> {
+  const [head = "", ...rest] = path.split(".");
+  const name = head.replaceAll("[]", "").replaceAll("{}", "");
+  const inner = rest.length === 0 ? value : paramsAt(rest.join("."), value);
+  return { [name]: wrapIn(head.slice(name.length), inner) };
+}
+
+/** Wraps a value in the lists (`[]`) and maps (`{}`) a path segment's suffix names. */
+function wrapIn(suffix: string, value: unknown): unknown {
+  if (suffix === "") {
+    return value;
+  }
+  const wrapped = wrapIn(suffix.slice(2), value);
+  return suffix.startsWith("[]") ? [wrapped] : { key: wrapped };
+}

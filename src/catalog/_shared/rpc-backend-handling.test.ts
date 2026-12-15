@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { ORCHESTRATION_SENDER_LABEL } from "../../backend/cli/routed/command-pinning.js";
 import { loadEnv } from "../../config/env.js";
 import { declaredParameterNames } from "../../policy/engine/rpc-check.js";
-import { valuesAtPath } from "../../policy/engine/rpc-parameter-walk.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import { registerTools, type ToolDependencies } from "../../tools/registry.js";
 import {
@@ -38,6 +37,7 @@ import {
   RPC_TOOL_ONLY_METHODS,
 } from "./rpc-backend-handling.js";
 import { getRpcCatalog } from "./rpc-catalog.js";
+import { valuesAtPath } from "./rpc-parameter-walk.js";
 import { RPC_PARAMETER_REACH } from "./rpc-parameters/parameter-reach.js";
 import type { RpcParameterReach } from "./rpc-parameters/reach-row.js";
 
@@ -167,15 +167,23 @@ function isRequiredAt(schema: Record<string, unknown>, path: readonly string[]):
 }
 
 describe("RPC_REFUSED_METHODS", () => {
+  it("refuses a worker's approval answer whole, pointing at orca_agent_respond", () => {
+    const reason = RPC_REFUSED_METHODS["orchestration.approvalAnswer"];
+
+    expect(reason).toContain("only through orca_agent_respond");
+    expect(reason).toContain("`cli:orchestration deny`");
+  });
+
   it("refuses exactly the methods that cannot work without a caller identity the server does not set", () => {
     const setByServer = new Set(RPC_BACKEND_SET_PARAMETERS.map(keyOf));
+    const refusedByName = new Set(RPC_REFUSED_PARAMETERS.map(keyOf));
     const needsCaller = RPC_PARAMETER_REACH.filter(
       (row) => (row.kind === "caller" || row.callerOnly === true) && isRequiredCaller(row),
     )
-      .filter((row) => !setByServer.has(keyOf(row)))
+      .filter((row) => !setByServer.has(keyOf(row)) && !refusedByName.has(keyOf(row)))
       .map((row) => row.method);
     const refusedForIt = Object.entries(RPC_REFUSED_METHODS)
-      .filter(([, reason]) => reason.includes("terminal handle"))
+      .filter(([, reason]) => /terminal handle|caller identity/.test(reason))
       .map(([method]) => method);
 
     expect([...new Set(needsCaller)].sort()).toEqual(refusedForIt.sort());

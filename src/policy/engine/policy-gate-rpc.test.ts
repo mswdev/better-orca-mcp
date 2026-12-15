@@ -123,7 +123,7 @@ const REFUSALS: readonly Refusal[] = [
     reason: "arguments_refused",
   },
   {
-    name: "another environment, nested in a method with no class",
+    name: "a paired server, nested in a list",
     call: rpcCall("bots.groups.create", { remoteBots: [{ environmentId: SENTINEL }] }),
     reason: "arguments_refused",
   },
@@ -165,19 +165,20 @@ describe("AuditedPolicyGate: rpc: refusals", () => {
 describe("AuditedPolicyGate: rpc: a method's class, as the gate's lookup gives it", () => {
   it("decides whether a nested parameter named for another machine is refused", async () => {
     const real = getClassificationLookup();
-    const { gate, backend } = buildGate();
-    const classing = new AuditedPolicyGate({
-      ...gateDependencies(backend),
-      lookup: {
-        lookup: (address) =>
-          address.name === "bots.groups.create" ? "write" : real.lookup(address),
-        argumentRule: (address) => real.argumentRule(address),
-      },
-    });
-    const call = rpcCall("bots.groups.create", { remoteBots: [{ environmentId: "e" }] });
+    const backend = new FakeBackend(() => ({ ok: true }));
+    const gateClassing = (operationClass: "read" | undefined) =>
+      new AuditedPolicyGate({
+        ...gateDependencies(backend),
+        lookup: {
+          lookup: (address) =>
+            address.name === "automation.list" ? operationClass : real.lookup(address),
+          argumentRule: (address) => real.argumentRule(address),
+        },
+      });
+    const call = rpcCall("automation.list", { selector: { targetId: "t" } });
 
-    const unclassified = await gate.execute(call);
-    const classified = await classing.execute(call);
+    const unclassified = await gateClassing(undefined).execute(call);
+    const classified = await gateClassing("read").execute(call);
 
     expect(unclassified).toMatchObject({ status: "denied" });
     expect(classified).toMatchObject({ status: "succeeded" });

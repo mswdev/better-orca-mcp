@@ -66,6 +66,7 @@ export type PathScopeName =
   | "chat-scratch"
   | "recorded"
   | "download-name"
+  | "paste-name"
   | "host"
   | "ssh-host";
 
@@ -156,6 +157,15 @@ export const PATH_SCOPES: Readonly<Record<PathScopeName, PathScope>> = {
     links: "not-applicable",
     source:
       "src/shared/browser/downloads/browser-download-filename.ts:44; src/main/runtime/browser/downloads/workspace-download-filename.ts:21",
+  },
+  "paste-name": {
+    description:
+      "a file name only: the runtime keeps its last segment, replaces unsafe characters and saves it in a new folder of its own in the host's temporary folder",
+    absoluteRefused: true,
+    parentRefused: true,
+    links: "not-applicable",
+    source:
+      "src/main/window/clipboard/clipboard-image-temp-file.ts:34-63; src/shared/agent-session/agent-session-attachments.ts:103-110",
   },
   host: {
     description: "any path on the runtime's machine",
