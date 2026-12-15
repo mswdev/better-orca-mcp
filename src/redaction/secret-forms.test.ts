@@ -15,6 +15,27 @@ describe("writtenForms", () => {
     ]);
   });
 
+  it.each([
+    ["a lone high surrogate", "\ud800fake-secret-value"],
+    ["a lone low surrogate", "fake-secret-value\udc00"],
+  ])("leaves out the percent form of a value with %s, and writes the others", (_name, value) => {
+    const forms = writtenForms(value);
+
+    expect(forms).toHaveLength(5);
+    expect(forms[0]).toBe(JSON.stringify(value).slice(1, -1));
+    expect(forms.slice(2)).toEqual([
+      value,
+      Buffer.from(value).toString("base64"),
+      Buffer.from(value).toString("base64url"),
+    ]);
+  });
+
+  it("writes the percent form of a value whose surrogates are all in pairs", () => {
+    expect(writtenForms("fake-secret-😀-value")[1]).toBe(
+      encodeURIComponent("fake-secret-😀-value"),
+    );
+  });
+
   it("gives the value itself for a form that changes nothing", () => {
     const forms = writtenForms("plain-value-0123");
 

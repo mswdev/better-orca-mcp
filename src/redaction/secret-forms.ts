@@ -10,12 +10,20 @@
  */
 
 /**
+ * A UTF-16 surrogate with no partner. With the `u` flag a pattern reads a pair as one code point,
+ * so this matches only a lone one, which `encodeURIComponent` refuses with a `URIError`.
+ */
+const LONE_SURROGATE = /\p{Cs}/u;
+
+/**
  * The written forms of a secret value. Some may equal the value or each other; the caller keeps
- * one of each.
+ * one of each. A value with a lone surrogate has no percent-encoded form, so that form is left out
+ * and the others are still given: the value stays registered whatever it holds.
  *
  * @param value - The secret.
- * @returns Its JSON-string body, its `encodeURIComponent` and form encodings, its body between
- *   shell single quotes, and its base64 and unpadded base64url.
+ * @returns Its JSON-string body, its `encodeURIComponent` form (unless it holds a lone
+ *   surrogate) and form encoding, its body between shell single quotes, and its base64 and
+ *   unpadded base64url.
  * @example
  * writtenForms('a "b"'); // ['a \\"b\\"', "a%20%22b%22", "a+%22b%22", 'a "b"', "YSAiYiI=", "YSAiYiI"]
  */
@@ -23,7 +31,7 @@ export function writtenForms(value: string): string[] {
   const bytes = Buffer.from(value, "utf8");
   return [
     jsonStringBody(value),
-    encodeURIComponent(value),
+    ...(LONE_SURROGATE.test(value) ? [] : [encodeURIComponent(value)]),
     formEncoded(value),
     shellSingleQuotedBody(value),
     bytes.toString("base64"),
