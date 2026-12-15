@@ -262,7 +262,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **Session search.** These limits apply to `orca_session_search` and `cli:search`:
   - At a tier that may write, a search with scope `all` returns Orca's scores and cursors. Through the run tools and scripts it also returns Orca's snippets from the identifier index, as Orca sends them. A pairing link that a message quoted can be pieced together from those parts, but those tiers can already run commands on the target.
   - At scope `conversation`, two things in Orca's answer still depend on matches in the identifier index: its truncation flag and its page cursor. They tell a client whether a part exists, not where it is.
-  - Orca's own timing figure (`durationMs`) is removed from every `cli:search` answer, because it could tell the order of parts. The time a whole call takes is the only timing a client still sees.
+  - Orca's own timing figure (`durationMs`) is removed from every `cli:search` answer, because it could tell the order of parts. The time a whole call takes is the only timing a client still sees below the tiers that may write.
   - Orca's page cursor is readable JSON that a client can rewrite. With a rewritten cursor, a search at scope `conversation` returns a window of up to 12 words around terms the client picks, from any user or assistant message in any session on the target that holds one of them.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
