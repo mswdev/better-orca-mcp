@@ -1024,6 +1024,23 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
     twin: "none",
     reason: "a runtime method acts on the runtime that answers it, never on this server",
   },
+  {
+    cliRule: "command orchestration approve",
+    twin: "orchestration.approvalAnswer",
+    reason:
+      "the method behind it; Orca's contract fence refuses it from the native backend, which sends no orchestration contract version",
+  },
+  {
+    cliRule: "command pair",
+    twin: "RPC_PAIRING_MATERIAL_METHODS pairing.createOffer",
+    reason: "the method pair calls, refused whole as pairing material",
+  },
+  {
+    cliRule: "command serve",
+    twin: "none",
+    reason:
+      "serve starts a runtime on this machine, which no runtime method does; the offer it mints is pairing.createOffer's",
+  },
 ];
 
 /** A runtime method that one of this server's tools alone may call. */

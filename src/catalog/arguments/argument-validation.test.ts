@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TARGET_SELECTION_FLAG_NAMES } from "../backend-handling.js";
+import { BACKEND_REFUSED_COMMANDS, TARGET_SELECTION_FLAG_NAMES } from "../backend-handling.js";
 import type { CatalogDocument, CliCommandEntry } from "../catalog-entry.js";
 import { createCliCatalog, getCliCatalog } from "../cli-catalog.js";
 import { LOCAL_PATH_FLAGS } from "../local-path-flags.js";
@@ -54,11 +54,43 @@ describe("validateCliArguments: commands", () => {
   });
 
   it("refuses every command the backend always refuses", () => {
-    const names = ["mcp stdio-bridge", "agent-teams-tmux", "claude-teams"];
+    const names = [
+      "mcp stdio-bridge",
+      "agent-teams-tmux",
+      "claude-teams",
+      "orchestration approve",
+      "pair",
+      "serve",
+    ];
 
     const codes = names.map((name) => codesOf(validateCliArguments(name, args(), LOCAL)));
 
-    expect(codes).toEqual([["always_refused"], ["always_refused"], ["always_refused"]]);
+    expect(codes).toEqual(names.map(() => ["always_refused"]));
+  });
+
+  it("says why a command is refused whole and what to use instead", () => {
+    const approve = errorsOf(validateCliArguments("orchestration approve", args(), LOCAL));
+    const pair = errorsOf(validateCliArguments("pair", args(), LOCAL));
+    const serve = errorsOf(validateCliArguments("serve", args({ "no-pairing": true }), LOCAL));
+
+    expect(approve[0]?.message).toContain("only through orca_agent_respond");
+    expect(approve[0]?.message).toContain("`cli:orchestration deny`");
+    expect(pair[0]?.message).toContain("Run `orca pair` on that machine itself");
+    expect(serve[0]?.message).toContain("Run `orca serve`");
+  });
+
+  it("refuses only the bare pair and serve, never a longer command under them", () => {
+    const longer = getCliCatalog()
+      .commands.map((command) => command.name)
+      .filter((name) => name.startsWith("pair ") || name.startsWith("serve "));
+
+    const refused = longer.filter((name) => {
+      const result = validateCliArguments(name, args(), LOCAL);
+      return !result.ok && result.errors.some((error) => error.code === "always_refused");
+    });
+
+    expect(longer.length).toBeGreaterThan(0);
+    expect(refused).toEqual([]);
   });
 
   it("refuses a command that passes its arguments through unchecked", () => {
@@ -131,7 +163,12 @@ describe("validateCliArguments: flags", () => {
 
 describe("validateCliArguments: local-path flags", () => {
   it("refuses every local-path flag off this machine, and accepts it here", () => {
-    const outcomes = LOCAL_PATH_FLAGS.map((row) => ({
+    // A command refused on every call (`serve`) is refused here too; its rows still say what it opens.
+    const runnable = LOCAL_PATH_FLAGS.filter(
+      (row) => !BACKEND_REFUSED_COMMANDS.includes(row.command),
+    );
+
+    const outcomes = runnable.map((row) => ({
       key: `${row.command} --${row.flag}`,
       here: validateCliArguments(row.command, args({ [row.flag]: "a.txt" }), LOCAL).ok,
       paired: codesOf(validateCliArguments(row.command, args({ [row.flag]: "a.txt" }), PAIRED)),

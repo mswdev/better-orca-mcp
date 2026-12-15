@@ -267,7 +267,8 @@
     },
     {
       "request": "pair a phone with orca",
-      "expected": ["pair"]
+      "expected": ["pair"],
+      "includeRefused": true
     },
     {
       "request": "list saved remote environments",

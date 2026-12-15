@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planCliCall } from "../backend/cli/routed/call-plan.js";
 import { applyCommandPinning } from "../backend/cli/routed/command-pinning.js";
 import { createPairedTarget } from "../fleet/target.js";
+import { BACKEND_REFUSED_COMMANDS } from "./backend-handling.js";
 import { isSelfOperation } from "./classification-lookup.js";
 import { getCliCatalog } from "./cli-catalog.js";
 import {
@@ -143,7 +144,12 @@ describe("LOCAL_PATH_FLAGS", () => {
   });
 
   it("is allowed by the backend's pin on the local target, where this machine is the target", () => {
-    const refusedHere = LOCAL_PATH_FLAGS.filter((row) => {
+    // A command refused on every call (`serve`) is refused here too; its rows still say what it opens.
+    const runnable = LOCAL_PATH_FLAGS.filter(
+      (row) => !BACKEND_REFUSED_COMMANDS.includes(row.command),
+    );
+
+    const refusedHere = runnable.filter((row) => {
       try {
         applyCommandPinning(
           {
