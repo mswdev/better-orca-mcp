@@ -5,10 +5,10 @@ import type { AgentRecord } from "../../policy/access/agents/agent-record.js";
 import { AGENT_STATES } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
 import { MAX_CURSOR_LENGTH, readPageStart } from "../../policy/access/item-pages.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { type FittedPage, fitPage, pageFields } from "../_shared/result-pages.js";
 import { toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import { readInventories } from "./agent-inventories.js";
 import {
   type AgentItem,

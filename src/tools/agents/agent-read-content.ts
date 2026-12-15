@@ -5,7 +5,7 @@ import {
   AgentReadEntrySchema,
 } from "../../policy/access/operations/agent-read.js";
 import type { TerminalScreenAnswer } from "../../policy/access/operations/terminal-screen.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { toUntrustedLinesWithin, toUntrustedTextWithin } from "./agent-items.js";
 
 /**

@@ -12,10 +12,10 @@ import {
   type OrchestrationSendAnswer,
 } from "../../policy/access/operations/messaging/orchestration-send.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { toolErrorFromActionRefusal } from "../_shared/action-errors.js";
 import { clientTextSchema } from "../_shared/client-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
 import {
   findNamedAgent,
   ORCA_TIME_PATTERN,

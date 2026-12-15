@@ -11,10 +11,10 @@ import {
 } from "../../policy/access/operations/agent-read.js";
 import { TERMINAL_SCREEN_OPERATION } from "../../policy/access/operations/terminal-screen.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import {
   type Conversation,
   ConversationSchema,

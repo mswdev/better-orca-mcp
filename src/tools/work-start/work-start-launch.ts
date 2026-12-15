@@ -6,12 +6,16 @@ import {
 } from "../../policy/access/operations/launch/agent-launch.js";
 import type { WorktreePsRow } from "../../policy/access/operations/worktree-ps.js";
 import {
+  toKeyword,
+  toUntrustedIdentifier,
+  toUntrustedText,
+} from "../../policy/access/untrusted-text.js";
+import {
   isActionOutcomeUnknown,
   toolErrorFromActionRefusal,
   withActionEffect,
 } from "../_shared/action-errors.js";
 import type { ActionEffect, ToolError } from "../_shared/tool-error.js";
-import { toKeyword, toUntrustedIdentifier, toUntrustedText } from "../_shared/untrusted-text.js";
 import { type AfterCheckFindings, checkAfterLaunch } from "./launch-after-check.js";
 import { describeLaunchedAgent } from "./launched-agent.js";
 import type { PreCheckFindings } from "./work-start-checks.js";

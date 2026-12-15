@@ -14,13 +14,13 @@ import {
   WORKTREE_CREATE_OPERATION,
 } from "../../policy/access/operations/launch/agent-launch.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { toolErrorFromActionRefusal } from "../_shared/action-errors.js";
 import { clientTextSchema } from "../_shared/client-text.js";
 import { type PollTiming, REAL_POLL_TIMING } from "../_shared/deadline.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import type { ToolRegistration } from "../_shared/tool-context.js";
 import { ToolError } from "../_shared/tool-error.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import { runPreChecks } from "./work-start-checks.js";
 import { launchAndReport } from "./work-start-launch.js";
 import { type Placement, type WorkStartOutput, WorkStartOutputSchema } from "./work-start-plan.js";

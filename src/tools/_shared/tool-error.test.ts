@@ -11,7 +11,10 @@ import {
   GATED_FAILURE_WORDS,
   type GatedFailureCode,
 } from "../../policy/access/gated-call.js";
-import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
+import {
+  TRUNCATION_MARKER,
+  UNTRUSTED_EXPLANATION_SENTENCE,
+} from "../../policy/access/untrusted-text.js";
 import {
   describeExpectedFailure,
   MAX_ERROR_MESSAGE_LENGTH,
@@ -20,7 +23,6 @@ import {
   toolErrorFromRefusal,
   toolErrorResult,
 } from "./tool-error.js";
-import { TRUNCATION_MARKER } from "./untrusted-text.js";
 
 const ALPHA = parseTargetName("alpha");
 const PS = parseOperationAddress("cli:worktree ps");
