@@ -128,6 +128,27 @@ describe("orca_fleet_status", () => {
     ]);
   });
 
+  it("keeps a waiting agent's text on one line: a line feed in its names is U+FFFD", async () => {
+    const waiting = {
+      ...RECORDED_TERMINAL_ROW,
+      orcaSessionId: null,
+      state: "waiting",
+      workspace: "feature\nwork",
+      title: "Fix\nlogin",
+      lastAssistantMessage: "Asked a question.\nWhich one?",
+    };
+    const gate = agentGate({ alpha: { agents: [waiting], psAgents: [] } });
+
+    const result = await callStatus(gate, { target: "alpha" });
+
+    const [machine] = outputOf(result).machines as { waitingOnUser: Record<string, unknown>[] }[];
+    expect(machine?.waitingOnUser[0]?.untrusted).toEqual({
+      workspace: "feature\uFFFDwork",
+      title: "Fix\uFFFDlogin",
+      lastLine: "Which one?",
+    });
+  });
+
   it("makes exactly two calls per machine, however many agents each has", async () => {
     const gate = agentGate({
       alpha: { agents: waitingChats(40) },

@@ -195,6 +195,27 @@ describe("orca_agent_list", () => {
     expect(untrusted.title).not.toContain("\u001b");
   });
 
+  it("keeps listed text on one line: a line feed in a name, a title or the last message is U+FFFD", async () => {
+    const agents = [
+      {
+        ...CHATS[0],
+        workspace: "feature\nwork",
+        repo: "repo\nname",
+        title: "Fix\nlogin",
+        lastAssistantMessage: "Done.\nTests pass.",
+      },
+    ];
+
+    const result = await callList(agentGate({ alpha: { agents } }), { target: "alpha" });
+
+    expect(outputOf(result).agents[0]?.untrusted).toMatchObject({
+      workspace: "feature\uFFFDwork",
+      repository: "repo\uFFFDname",
+      title: "Fix\uFFFDlogin",
+      lastMessage: "Done.\uFFFDTests pass.",
+    });
+  });
+
   it("pages by agent across targets, and refuses the cursor for other filters", async () => {
     const gate = agentGate({ alpha: { agents: CHATS }, beta: { agents: CHATS } });
 

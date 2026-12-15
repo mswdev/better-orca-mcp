@@ -102,6 +102,14 @@ describe("buildExecuteOutput", () => {
     expect(output.untrusted.scriptError).toBe("Error: copy [redacted]");
   });
 
+  it("keeps a console line and the script's error words on one line: a line feed is U+FFFD", () => {
+    const lines = runResult({ output: { lines: ["first\nsecond"], truncated: false } });
+    const thrown = runResult({ outcome: failure("script_error", "Error: one\ntwo") });
+
+    expect(buildExecuteOutput(lines).untrusted.output).toEqual(["first\uFFFDsecond"]);
+    expect(buildExecuteOutput(thrown).untrusted.scriptError).toBe("Error: one\uFFFDtwo");
+  });
+
   it("gives no script words for a failure the engine words itself", () => {
     const output = buildExecuteOutput(runResult({ outcome: failure("deadline") }));
 

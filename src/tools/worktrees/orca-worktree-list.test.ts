@@ -407,6 +407,33 @@ describe("orca_worktree_list", () => {
     expect(untrusted?.pullRequestTitle).toBe("Fix\ufffd[2J login");
   });
 
+  it("keeps a worktree's names on one line: a line feed in each is U+FFFD", async () => {
+    const linkedPR = { number: 42, state: "open", title: "Fix\nlogin" };
+    const gate = new FakePolicyGate((call) =>
+      succeeded(
+        call,
+        answerWith((row) => ({
+          ...row,
+          repo: "repo\nname",
+          path: "/path/to\n/data",
+          branch: "feature\nwork",
+          displayName: "Feature\nwork",
+          linkedPR,
+        })),
+      ),
+    );
+
+    const result = await callList(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(outputOf(result).worktrees[0]?.untrusted).toMatchObject({
+      repository: "repo\ufffdname",
+      path: "/path/to\ufffd/data",
+      branch: "feature\ufffdwork",
+      title: "Feature\ufffdwork",
+      pullRequestTitle: "Fix\ufffdlogin",
+    });
+  });
+
   it("reads a row from an older host, without activity time or pull request title", async () => {
     const linkedPR = { number: 9, state: "merged" };
     const gate = new FakePolicyGate((call) =>
