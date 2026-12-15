@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import { BlockList, isIP } from "node:net";
 import {
@@ -5,6 +6,7 @@ import {
   parseIpAddress,
   type TrustedProxyRange,
 } from "../../config/trusted-proxies.js";
+import type { HttpRoute, HttpRouteHandler } from "../routes.js";
 
 /**
  * Which source a request came from, as the sign-in limits count it. The source is the
@@ -23,6 +25,12 @@ import {
 
 /** The key of a request whose peer address is unknown (its socket has already closed). */
 export const UNKNOWN_SOURCE = "unknown";
+
+/**
+ * The source of work that no request is being handled for. It is one shared key, so such work is
+ * counted under a source's ceiling like any other, never left uncounted.
+ */
+export const NO_REQUEST_SOURCE = UNKNOWN_SOURCE;
 
 /** The header each proxy appends the address it received the request from to. */
 const FORWARDED_FOR_HEADER = "x-forwarded-for";
@@ -96,6 +104,46 @@ export class ClientSourceResolver {
 function forwardedFor(request: IncomingMessage): string {
   const header = request.headers[FORWARDED_FOR_HEADER];
   return Array.isArray(header) ? header.join(LIST_SEPARATOR) : (header ?? "");
+}
+
+/**
+ * The source of the request being handled, for code that runs on its behalf but is not handed the
+ * request: the OAuth library's client metadata document fetches, which may start at any route
+ * that looks a client up.
+ */
+export class RequestSourceContext {
+  private readonly current = new AsyncLocalStorage<string>();
+
+  /**
+   * @param resolver - Decides each request's source.
+   */
+  constructor(private readonly resolver: ClientSourceResolver) {}
+
+  /**
+   * Wraps routes so that everything their handlers run knows the request's source. The source is
+   * read before the handler runs, so before anything removes the forwarding headers.
+   *
+   * @param routes - The routes.
+   * @returns The same routes with wrapped handlers.
+   */
+  wrapRoutes(routes: readonly HttpRoute[]): HttpRoute[] {
+    return routes.map((route) => ({ ...route, handler: this.wrap(route.handler) }));
+  }
+
+  /**
+   * The source of the request being handled.
+   *
+   * @returns Its key, or {@link NO_REQUEST_SOURCE} outside any wrapped handler.
+   */
+  sourceOfCurrentRequest(): string {
+    return this.current.getStore() ?? NO_REQUEST_SOURCE;
+  }
+
+  /** One handler, run with its request's source. */
+  private wrap(handler: HttpRouteHandler): HttpRouteHandler {
+    return (request, response) =>
+      this.current.run(this.resolver.sourceOf(request), () => handler(request, response));
+  }
 }
 
 /**

@@ -4,7 +4,10 @@ import Provider, { type AdapterFactory, type errors } from "oidc-provider";
 import type { Logger } from "pino";
 import type { TrustedProxyRange } from "../../../../config/trusted-proxies.js";
 import type { Tier } from "../../../../policy/tier.js";
-import { ClientSourceResolver } from "../../../../transport/http/client-source.js";
+import {
+  ClientSourceResolver,
+  RequestSourceContext,
+} from "../../../../transport/http/client-source.js";
 import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
 import { findLiveAccessToken } from "../../access-token-lookup.js";
 import { clientHoldsGrant } from "../../grant-records.js";
@@ -23,11 +26,14 @@ import { protectedResourceMetadataRoutes } from "../protected-resource-metadata.
 import { RedirectAllowList } from "../redirect-allow-list.js";
 import { writeOAuthRefusal } from "../request-body.js";
 import {
+  type CeilingRefusal,
+  ceilingForCurrentSource,
   MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
+  MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE,
   MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
   MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
   MAX_NEW_REGISTRATIONS_PER_MINUTE,
-  RequestCeiling,
+  MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE,
   SourceCeiling,
 } from "../request-ceiling.js";
 import { createAuthorizationHandler, createResumeHandler } from "./authorization-request.js";
@@ -45,6 +51,12 @@ import { PROVIDER_ROUTES, RESUME_SEGMENT_PATTERN } from "./provider-routes.js";
  */
 
 const HTTP_TOO_MANY_REQUESTS = 429;
+
+/** Why a registration is refused by a ceiling: its source's own, or the server-wide one. */
+const REGISTRATION_REFUSALS: Readonly<Record<CeilingRefusal, string>> = {
+  source: "Too many clients registered from your address in the last minute; try again later",
+  server: "Too many clients registered on this server in the last minute; try again later",
+};
 
 /** The library refusals worth a log line, by event. */
 const REFUSAL_EVENTS = [
@@ -110,16 +122,19 @@ export interface OAuthServer {
 export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const urls = oauthUrlsFor(options.publicUrl);
   const redirects = new RedirectAllowList(options.redirectUris);
-  const provider = createProvider(options, urls, redirects);
-  const now = options.now ?? Date.now;
   const sources = new ClientSourceResolver(options.trustedProxies);
+  // Every route runs knowing its request's source, so that a metadata document fetch, which may
+  // start at any route that looks a client up, is counted against that source.
+  const requestSources = new RequestSourceContext(sources);
+  const provider = createProvider(options, { urls, redirects }, requestSources);
+  const now = options.now ?? Date.now;
   const library: ConfiguredLibrary = { provider, urls, redirects, sources };
   return {
-    routes: [
+    routes: requestSources.wrapRoutes([
       ...libraryRoutes(libraryHandlers(library, options)),
       ...interactionRoutes(library, options),
       ...protectedResourceMetadataRoutes(urls, options.serverTier),
-    ],
+    ]),
     authenticator: new OAuthAuthenticator({
       lookup: (token) => findLiveAccessToken(options.database, token, now()),
       urls,
@@ -156,21 +171,30 @@ function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions
     origin: urls.origin,
   });
   const resume = createResumeHandler(provider, forward, urls.origin);
-  return { forward, authorize, resume, register: registrationHandler(options, forward, now) };
+  return { forward, authorize, resume, register: registrationHandler(options, forward, sources) };
 }
 
 /** The global `fetch`, as the library's default calls it (`lib/helpers/defaults.js`). */
 const globalFetch: DocumentFetch = (input, init) => globalThis.fetch(input, init);
 
 /**
- * The fetch ceiling and the memory of good answers, on one clock. The memory keeps the documents
- * of clients that hold a grant in the store before any other.
+ * The fetch ceiling and the memory of good answers, on one clock. Each fetch is counted against
+ * the source of the request it runs for, and a fetch with no request against one shared key. The
+ * memory keeps the documents of clients that hold a grant in the store before any other.
  */
-function documentFetchLimits(options: OAuthServerOptions): DocumentFetchLimits {
+function documentFetchLimits(
+  options: OAuthServerOptions,
+  requestSources: RequestSourceContext,
+): DocumentFetchLimits {
   const now = options.now ?? Date.now;
   const isApproved = (url: string) => clientHoldsGrant(options.database, url, now());
+  const limits = {
+    perSource: MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE,
+    perServer: MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
+  };
+  const currentSource = () => requestSources.sourceOfCurrentRequest();
   return {
-    ceiling: new RequestCeiling(MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE, now),
+    ceiling: ceilingForCurrentSource(new SourceCeiling(limits, now), currentSource),
     memory: new RememberedDocuments({ now, isApproved }),
   };
 }
@@ -178,8 +202,8 @@ function documentFetchLimits(options: OAuthServerOptions): DocumentFetchLimits {
 /** The library, configured, trusting the forwarding headers the mount pins. */
 function createProvider(
   options: OAuthServerOptions,
-  urls: OAuthUrls,
-  redirects: RedirectAllowList,
+  { urls, redirects }: { readonly urls: OAuthUrls; readonly redirects: RedirectAllowList },
+  requestSources: RequestSourceContext,
 ): Provider {
   const configuration = createProviderConfiguration({
     urls,
@@ -192,7 +216,10 @@ function createProvider(
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
     renderError: renderLibraryError,
-    fetch: limitDocumentFetches(options.fetch ?? globalFetch, documentFetchLimits(options)),
+    fetch: limitDocumentFetches(
+      options.fetch ?? globalFetch,
+      documentFetchLimits(options, requestSources),
+    ),
   });
   const provider = new Provider(urls.issuer, configuration);
   provider.proxy = true;
@@ -259,19 +286,27 @@ function libraryRoutes(handlers: LibraryHandlers): HttpRoute[] {
   return routes;
 }
 
-/** Registration under its own ceiling, or `undefined` when registration is off. */
+/**
+ * Registration under its own ceilings, per source and server-wide, or `undefined` when
+ * registration is off.
+ */
 function registrationHandler(
   options: OAuthServerOptions,
   forward: HttpRouteHandler,
-  now: () => number,
+  sources: ClientSourceResolver,
 ): HttpRouteHandler | undefined {
   if (!options.dynamicRegistration) {
     return undefined;
   }
-  const ceiling = new RequestCeiling(MAX_NEW_REGISTRATIONS_PER_MINUTE, now);
+  const limits = {
+    perSource: MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE,
+    perServer: MAX_NEW_REGISTRATIONS_PER_MINUTE,
+  };
+  const ceiling = new SourceCeiling(limits, options.now ?? Date.now);
   return async (request, response) => {
-    if (!ceiling.tryTake()) {
-      const description = "Too many clients registered in the last minute; try again in a minute";
+    const refusal = ceiling.tryTake(sources.sourceOf(request));
+    if (refusal !== undefined) {
+      const description = REGISTRATION_REFUSALS[refusal];
       writeOAuthRefusal(response, { status: HTTP_TOO_MANY_REQUESTS, description });
       return;
     }

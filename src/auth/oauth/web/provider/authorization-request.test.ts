@@ -223,7 +223,7 @@ describe("the ceiling on new authorizations", () => {
   const STRANGER = "203.0.113.7";
   const OPERATOR = "192.0.2.20";
 
-  it("refuses one address past its own ceiling for the rest of the minute; others still start", async () => {
+  it("refuses one address past its own ceiling until its window ends; others still start", async () => {
     let time = Date.now();
     const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
 
@@ -243,7 +243,7 @@ describe("the ceiling on new authorizations", () => {
     expect(afterWindow.page?.status).toBe(200);
   });
 
-  it("refuses everyone past the server-wide ceiling for the rest of the minute", async () => {
+  it("refuses everyone past the server-wide ceiling until its window ends", async () => {
     let time = Date.now();
     const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
 

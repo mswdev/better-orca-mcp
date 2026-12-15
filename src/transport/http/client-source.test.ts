@@ -1,9 +1,13 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import type { TrustedProxyRange } from "../../config/trusted-proxies.js";
+import { FakeResponse, fakeRequest } from "../../test-support/oauth/fake-http.js";
+import type { HttpRoute } from "../routes.js";
 import {
   ClientSourceResolver,
+  NO_REQUEST_SOURCE,
   parseForwardedHop,
+  RequestSourceContext,
   sourceKey,
   UNKNOWN_SOURCE,
 } from "./client-source.js";
@@ -154,6 +158,41 @@ describe("ClientSourceResolver with an obsolete spelling of a trusted proxy", ()
     const chain = `${CLIENT}, 0xc6.51.100.4`;
 
     expect(resolver.sourceOf(requestFrom(PROXY.network, chain))).toBe(PROXY.network);
+  });
+});
+
+describe("RequestSourceContext", () => {
+  const resolver = new ClientSourceResolver([PROXY]);
+
+  /** A route whose handler records the source it runs under, after an await. */
+  function recordingRoute(context: RequestSourceContext, seen: string[]): HttpRoute {
+    return {
+      method: "GET",
+      path: "/oauth/token",
+      handler: async () => {
+        await Promise.resolve();
+        seen.push(context.sourceOfCurrentRequest());
+      },
+    };
+  }
+
+  it("gives a wrapped handler, and all it awaits, its request's source", async () => {
+    const context = new RequestSourceContext(resolver);
+    const seen: string[] = [];
+    const [route] = context.wrapRoutes([recordingRoute(context, seen)]);
+    const request = fakeRequest("/oauth/token", { "x-forwarded-for": CLIENT });
+    request.socket = { remoteAddress: PROXY.network } as typeof request.socket;
+
+    await route?.handler(request, new FakeResponse().asServerResponse());
+
+    expect(seen).toEqual([CLIENT]);
+    expect(route?.path).toBe("/oauth/token");
+  });
+
+  it("gives work outside any request one shared key, never none", () => {
+    const context = new RequestSourceContext(resolver);
+
+    expect(context.sourceOfCurrentRequest()).toBe(NO_REQUEST_SOURCE);
   });
 });
 
