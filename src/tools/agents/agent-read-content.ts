@@ -21,9 +21,10 @@ import {
  * and a prompt's questions with them (`agentChatEntryOf`,
  * `src/shared/agent-conversations/agent-chat-entries.ts:36-42` and `:63-66`; a transcript's
  * messages in `src/main/runtime/agent-conversations/agent-conversation-read.ts:203-206`). An
- * approval's text is its title (`:57`), and an error's is the failure sentence Orca writes with
- * `agentSessionFailureWords` (`src/shared/agent-session/failures/`, whose quoted detail is bounded
- * "so the sentence stays one"): both stay on one line, as do tool names and screen rows. Every other control character, a carriage return included, is U+FFFD, one for one,
+ * approval's text is its title (`:57`), and an error's is the failure sentence every error row
+ * at the pinned commit gets from `agentSessionFailureWords` (`src/shared/agent-session/failures/`).
+ * Both stay on one line, as do tool names and screen rows: a line feed in the provider's words that
+ * a failure sentence quotes (at most 512 characters) shows as U+FFFD, as in every error message. Every other control character, a carriage return included, is U+FFFD, one for one,
  * so the bound and the `shortened` mark count characters as before.
  */
 

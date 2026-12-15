@@ -28,6 +28,12 @@ const CONTROL_TABLE: readonly ControlRow[] = [
   { name: "a C1 character", sent: "one\u0085two", shownInBody: `one${REPLACEMENT}two` },
 ];
 
+/** The entry kinds whose text keeps its line feeds, each without its text. */
+const BODY_KINDS: readonly [string, Record<string, unknown>][] = [
+  ["message", { kind: "message", role: "user" }],
+  ["question", { kind: "question", pending: false }],
+];
+
 /** A chat's answer holding the given entries. */
 function answerWith(entries: unknown[]): AgentReadAnswer {
   return { orcaSessionId: "fake", kind: "chat", source: "chat", limited: false, entries };
@@ -58,24 +64,30 @@ describe("toConversation, a message's and a question's text", () => {
     expect(shown).toBe(shownInBody);
   });
 
-  it("keeps a body of exactly the bound whole and unmarked, with its line feeds", () => {
-    const text = linesOfLength(MAX_ENTRY_TEXT_LENGTH);
+  it.each(BODY_KINDS)(
+    "keeps a %s of exactly the bound whole and unmarked, with its line feeds",
+    (_kind, shape) => {
+      const text = linesOfLength(MAX_ENTRY_TEXT_LENGTH);
 
-    const [entry] = toConversation(answerWith([{ kind: "message", role: "user", text }])).entries;
+      const [entry] = toConversation(answerWith([{ ...shape, text }])).entries;
 
-    expect(entry?.untrusted.text).toBe(text);
-    expect(entry?.shortened).toBeUndefined();
-  });
+      expect(entry?.untrusted.text).toBe(text);
+      expect(entry?.shortened).toBeUndefined();
+    },
+  );
 
-  it("cuts a body one character over the bound at the same place, with the marker", () => {
-    const text = linesOfLength(MAX_ENTRY_TEXT_LENGTH + 1);
+  it.each(BODY_KINDS)(
+    "cuts a %s one character over the bound at the same place, with the marker",
+    (_kind, shape) => {
+      const text = linesOfLength(MAX_ENTRY_TEXT_LENGTH + 1);
 
-    const [entry] = toConversation(answerWith([{ kind: "message", role: "user", text }])).entries;
+      const [entry] = toConversation(answerWith([{ ...shape, text }])).entries;
 
-    const kept = text.slice(0, MAX_ENTRY_TEXT_LENGTH - TRUNCATION_MARKER.length);
-    expect(entry?.untrusted.text).toBe(`${kept}${TRUNCATION_MARKER}`);
-    expect(entry?.shortened).toBe(true);
-  });
+      const kept = text.slice(0, MAX_ENTRY_TEXT_LENGTH - TRUNCATION_MARKER.length);
+      expect(entry?.untrusted.text).toBe(`${kept}${TRUNCATION_MARKER}`);
+      expect(entry?.shortened).toBe(true);
+    },
+  );
 });
 
 describe("toConversation, text that stays on one line", () => {
