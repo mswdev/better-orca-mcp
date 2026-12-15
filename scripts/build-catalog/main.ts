@@ -6,6 +6,9 @@
  *   npm run catalog:check    regenerates into a temporary directory and fails unless each result is
  *                            byte-identical to its committed file
  *
+ * Both first check that every runtime client Orca's CLI builds is on the reviewed list
+ * (runtime-clients.ts), and fail naming each one that is not, or that is gone.
+ *
  * The Orca checkout comes from scripts/fetch-orca-source (BETTER_ORCA_MCP_ORCA_SOURCE_DIR names an
  * existing one). The checkout is only read.
  */
@@ -32,6 +35,8 @@ import { loadOrcaModules, type OrcaModules } from "./orca-modules.js";
 import { buildMethodEntries } from "./rpc/method-entries.js";
 import { buildRpcCatalogDocument } from "./rpc/rpc-document.js";
 import { loadRpcRegistry } from "./rpc/rpc-registry.js";
+import { readOrcaCliSources } from "./runtime-client-scan.js";
+import { assertRuntimeClientsReviewed } from "./runtime-clients.js";
 
 /** The committed CLI catalog, relative to this repository. */
 export const CATALOG_FILE = join("src", "catalog", "generated", "orca-cli-catalog.json");
@@ -113,10 +118,14 @@ function matchesCommitted(generated: GeneratedFile): boolean {
   }
 }
 
-/** Generates both catalogs and refuses either if it names this machine or holds an unlisted value. */
+/**
+ * Checks the reviewed runtime clients, then generates both catalogs and refuses either if it names
+ * this machine or holds an unlisted value.
+ */
 async function generateGuarded(): Promise<GeneratedFile[]> {
   const pin = loadOrcaPin();
   const sourceDirectory = await ensureOrcaCheckout(pin);
+  assertRuntimeClientsReviewed(readOrcaCliSources(sourceDirectory));
   const generated = [
     { file: CATALOG_FILE, text: await generateCatalogText(pin, sourceDirectory) },
     { file: RPC_CATALOG_FILE, text: await generateRpcCatalogText(pin, sourceDirectory) },
