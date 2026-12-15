@@ -51,7 +51,7 @@ Prefer **hand-written fakes** over mocking libraries. They are simpler to read a
 
 ## Coverage
 
-Unit coverage thresholds are 100% for statements, branches, functions and lines. Only tests, `src/index.ts` and `src/test-support/` are excluded.
+Unit coverage thresholds are 100% for statements, branches, functions and lines. Only tests, `src/index.ts`, `src/test-support/` and the generated code (`src/backend/native/vendored/` and `src/catalog/generated/`) are excluded.
 
 ## Quality Gates
 
