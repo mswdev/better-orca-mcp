@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Logger } from "pino";
 import type { DataLayout } from "../../../../config/data-layout.js";
 import type { Env } from "../../../../config/env.js";
+import { isLoopbackHost } from "../../../../config/oauth-settings.js";
 import type { RequestAuthenticator } from "../../../../transport/authenticator.js";
 import type { HttpRoute } from "../../../../transport/routes.js";
 import { openOAuthDatabase } from "../../oauth-database.js";
@@ -26,6 +27,8 @@ export type OAuthEnv = Pick<
   | "MCP_OAUTH_REDIRECT_URIS"
   | "MCP_OAUTH_CLIENT_METADATA_HOSTS"
   | "MCP_OAUTH_DYNAMIC_REGISTRATION"
+  | "MCP_HTTP_TRUSTED_PROXIES"
+  | "MCP_HTTP_HOST"
   | "ORCA_MCP_TIER"
 >;
 
@@ -62,6 +65,7 @@ export interface OAuthService {
 export async function openOAuthService(options: OAuthServiceOptions): Promise<OAuthService> {
   const { env, dataLayout, logger } = options;
   const settings = requireOAuthSettings(env);
+  warnIfSourcesAreShared(env, settings.publicUrl, logger);
   const keys = await loadOrCreateOAuthKeys(dataLayout.oauthKeys);
   const database = openOAuthDatabase(dataLayout.oauthDatabase);
   const server = createOAuthServer({ ...settings, ...serverSwitches(env), database, keys, logger });
@@ -82,10 +86,36 @@ function serverSwitches(env: OAuthEnv) {
     serverTier: env.ORCA_MCP_TIER,
     clientMetadataHosts: env.MCP_OAUTH_CLIENT_METADATA_HOSTS,
     dynamicRegistration: env.MCP_OAUTH_DYNAMIC_REGISTRATION,
+    trustedProxies: env.MCP_HTTP_TRUSTED_PROXIES,
     ...(env.MCP_OAUTH_REDIRECT_URIS === undefined
       ? {}
       : { redirectUris: env.MCP_OAUTH_REDIRECT_URIS }),
   };
+}
+
+/**
+ * Says, at startup, that every sign-in will be counted under its connection's own address when
+ * no proxy is trusted and clients may come through one: when the listener is reachable from other
+ * machines, or the public URL is not this machine's (the server speaks plain HTTP, so an https
+ * public URL means a proxy in front, perhaps on this host). Behind a proxy every request has the
+ * proxy's address, so all clients share one source, and a stranger's wrong passwords lock the
+ * operator out with them.
+ */
+function warnIfSourcesAreShared(env: OAuthEnv, publicUrl: string, logger: Logger): void {
+  const isLocalOnly =
+    isLoopbackListener(env.MCP_HTTP_HOST) && isLoopbackHost(new URL(publicUrl).hostname);
+  if (env.MCP_HTTP_TRUSTED_PROXIES.length > 0 || isLocalOnly) {
+    return;
+  }
+  logger.warn(
+    { address: env.MCP_HTTP_HOST },
+    "MCP_HTTP_TRUSTED_PROXIES is unset: sign-in limits count every request by its connection's address. Behind a reverse proxy every request has the proxy's address, so all clients share one source and a stranger's wrong passwords lock your sign-in too; list the proxy's address in MCP_HTTP_TRUSTED_PROXIES.",
+  );
+}
+
+/** Whether a listen address can only be reached from this machine. */
+function isLoopbackListener(host: string): boolean {
+  return isLoopbackHost(host.includes(":") ? `[${host}]` : host);
 }
 
 /** The public URL and password; `loadEnv` already refuses OAuth without them. */

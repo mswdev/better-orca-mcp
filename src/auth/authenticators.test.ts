@@ -59,8 +59,30 @@ describe("createAuthenticators", () => {
       {
         level: 40,
         tier: "full",
+        execute: true,
         address: "0.0.0.0:3000",
-        msg: expect.stringMatching(/^HTTP AUTHENTICATION IS OFF/),
+        msg: expect.stringMatching(
+          /^HTTP AUTHENTICATION IS OFF .* gets the full tier, with orca_execute on \(ORCA_MCP_EXECUTE\)/,
+        ),
+      },
+    ]);
+  });
+
+  it("names the tier and says orca_execute is off when it is", () => {
+    const { logger, lines } = capturingLogger();
+    const env = envWith({
+      MCP_HTTP_ALLOW_UNAUTHENTICATED: true,
+      ORCA_MCP_TIER: "observe",
+      ORCA_MCP_EXECUTE: false,
+    });
+
+    createAuthenticators(env, logger);
+
+    expect(lines).toMatchObject([
+      {
+        tier: "observe",
+        execute: false,
+        msg: expect.stringContaining("gets the observe tier, with orca_execute off"),
       },
     ]);
   });

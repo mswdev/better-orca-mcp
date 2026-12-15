@@ -67,10 +67,19 @@ function warnIfOptOutIgnored(env: Env, logger: Logger, reason: string): void {
   }
 }
 
-/** The loud startup warning for an open endpoint. */
+/**
+ * The loud startup warning for an open endpoint. It names the tier anyone who can reach the
+ * address gets, and whether `orca_execute` (one call running many Orca calls) is on.
+ */
 function warnUnauthenticated(env: Env, logger: Logger): void {
+  const tier = env.ORCA_MCP_TIER;
+  const execute = env.ORCA_MCP_EXECUTE ? "on" : "off";
   logger.warn(
-    { tier: env.ORCA_MCP_TIER, address: `${env.MCP_HTTP_HOST}:${env.MCP_HTTP_PORT}` },
-    "HTTP AUTHENTICATION IS OFF (MCP_HTTP_ALLOW_UNAUTHENTICATED=true): anyone who can reach this address gets this tier, and the full tier runs commands on every paired machine. Use it only on a trusted private network.",
+    {
+      tier,
+      execute: env.ORCA_MCP_EXECUTE,
+      address: `${env.MCP_HTTP_HOST}:${env.MCP_HTTP_PORT}`,
+    },
+    `HTTP AUTHENTICATION IS OFF (MCP_HTTP_ALLOW_UNAUTHENTICATED=true): anyone who can reach this address gets the ${tier} tier, with orca_execute ${execute} (ORCA_MCP_EXECUTE), and the full tier runs commands on every paired machine. Use it only on a trusted private network.`,
   );
 }

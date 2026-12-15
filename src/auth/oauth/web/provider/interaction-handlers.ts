@@ -9,7 +9,12 @@ import { nameGrantClient } from "../../grant-records.js";
 import { OAuthStorageLimitError } from "../../storage-limits.js";
 import { type HtmlPage, writeHtmlPage } from "../html-response.js";
 import type { OAuthUrls } from "../oauth-urls.js";
-import { LOGIN_LOCKOUT_MS, type OperatorLogin } from "../operator-login.js";
+import {
+  type LoginLock,
+  type LoginOutcome,
+  type OperatorLogin,
+  SOURCE_LOCKOUT_MS,
+} from "../operator-login.js";
 import { readBoundedBody } from "../request-body.js";
 import { tierScope, tiersUpTo } from "../tier-scopes.js";
 import { saveConsentGrant } from "./consent-grant.js";
@@ -21,7 +26,8 @@ import { pinPublicOrigin } from "./provider-mount.js";
 /**
  * The login and consent page's two handlers: `GET /oauth/interaction` shows it for the sign-in
  * the browser's interaction cookie names, and `POST` decides it. The password is asked on every
- * authorization, whatever login session the browser has.
+ * authorization, whatever login session the browser has. Each request's source is read before
+ * anything removes its forwarding headers, and the password check counts wrong passwords by it.
  */
 
 /** The statuses the page answers with. */
@@ -40,6 +46,7 @@ const PAGE_STATUS = {
 const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
 
 const MILLISECONDS_PER_MINUTE = 60_000;
+const MILLISECONDS_PER_SECOND = 1000;
 
 /** What the handlers need. */
 export interface InteractionPagesOptions {
@@ -57,15 +64,23 @@ export interface InteractionPagesOptions {
   readonly database: DatabaseSync;
   /** The server's logger: decisions are logged, never what was typed. */
   readonly logger: Logger;
+  /** The source a request came from (`ClientSourceResolver.sourceOf`). */
+  readonly sourceOf: (request: IncomingMessage) => string;
 }
 
 /** A sign-in that is still waiting for a decision, or the page that refuses. */
 type OpenInteraction = { readonly interaction: Interaction } | { readonly refusal: HtmlPage };
 
+/** A submission that passed every check but the password and tier. */
+interface Submission {
+  readonly interaction: Interaction;
+  readonly form: URLSearchParams;
+  /** The source it came from. */
+  readonly source: string;
+}
+
 /** A submission that passed every check but the password and tier, or the refusal. */
-type CheckedSubmission =
-  | { readonly interaction: Interaction; readonly form: URLSearchParams }
-  | { readonly refusal: HtmlPage };
+type CheckedSubmission = Omit<Submission, "source"> | { readonly refusal: HtmlPage };
 
 /** The page's handlers. */
 export class InteractionPages {
@@ -79,17 +94,18 @@ export class InteractionPages {
    * @param response - The response.
    */
   async show(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const source = this.options.sourceOf(request);
     pinPublicOrigin(request, this.options.urls.origin);
     const open = await this.findOpenInteraction(request, response);
     if ("refusal" in open) {
       writeHtmlPage(response, open.refusal);
       return;
     }
-    const lockedUntil = this.options.login.lockedUntil();
+    const lock = this.options.login.lockFor(source);
     const page =
-      lockedUntil === undefined
+      lock === undefined
         ? await this.consentPageFor(open.interaction, PAGE_STATUS.ok)
-        : lockedPage(lockedUntil);
+        : lockedPage(lock);
     writeHtmlPage(response, page);
   }
 
@@ -100,6 +116,7 @@ export class InteractionPages {
    * @param response - The response: a page, or the library's redirect back to the client.
    */
   async submit(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const source = this.options.sourceOf(request);
     pinPublicOrigin(request, this.options.urls.origin);
     const checked = await this.checkSubmission(request, response);
     if ("refusal" in checked) {
@@ -110,7 +127,7 @@ export class InteractionPages {
       await this.deny(request, response, checked.interaction);
       return;
     }
-    await this.approve(request, response, checked);
+    await this.approve(request, response, { ...checked, source });
   }
 
   /** Checks the body, the origin, the sign-in and the form token, in that order. */
@@ -157,14 +174,19 @@ export class InteractionPages {
   private async approve(
     request: IncomingMessage,
     response: ServerResponse,
-    { interaction, form }: { readonly interaction: Interaction; readonly form: URLSearchParams },
+    { interaction, form, source }: Submission,
   ): Promise<void> {
     const chosen = await this.chooseTier(interaction, form.get("tier"));
     if (typeof chosen !== "string") {
       writeHtmlPage(response, chosen);
       return;
     }
-    const page = await this.checkPassword(interaction, form.get("password") ?? "");
+    const outcome = this.options.login.check({
+      password: form.get("password") ?? "",
+      source,
+      signIn: { id: interaction.uid, expiresAt: interaction.exp * MILLISECONDS_PER_SECOND },
+    });
+    const page = await this.pageAfterPassword(interaction, outcome, source);
     if (page !== undefined) {
       writeHtmlPage(response, page);
       return;
@@ -193,28 +215,33 @@ export class InteractionPages {
     );
   }
 
-  /** The page to show again after a refused password, or `undefined` when it is right. */
-  private async checkPassword(
+  /**
+   * The page after the password check, or `undefined` when the password was right. A sign-in
+   * that took its last wrong password is ended, so the browser must start again.
+   */
+  private async pageAfterPassword(
     interaction: Interaction,
-    password: string,
+    outcome: LoginOutcome,
+    source: string,
   ): Promise<HtmlPage | undefined> {
-    const outcome = this.options.login.check(password);
-    if (outcome.kind === "accepted") {
-      return undefined;
+    const { logger } = this.options;
+    switch (outcome.kind) {
+      case "accepted":
+        return undefined;
+      case "locked":
+        logger.warn({ ...outcome, source }, "OAuth sign-in is locked after wrong passwords");
+        return lockedPage(outcome);
+      case "ended":
+        logger.warn({ source }, "OAuth sign-in ended after too many wrong passwords");
+        await interaction.destroy();
+        return endedPage();
     }
-    if (outcome.kind === "locked") {
-      this.options.logger.warn(
-        { lockedUntil: outcome.lockedUntil },
-        "OAuth sign-in is locked after wrong passwords",
-      );
-      return lockedPage(outcome.lockedUntil);
-    }
-    this.options.logger.warn(
-      { attemptsLeft: outcome.attemptsLeft },
-      "OAuth sign-in refused a wrong password",
+    logger.warn({ ...outcome, source }, "OAuth sign-in refused a wrong password");
+    return await this.consentPageFor(
+      interaction,
+      PAGE_STATUS.unauthorized,
+      wrongPasswordNotice(outcome),
     );
-    const notice = `Wrong password. ${outcome.attemptsLeft} more wrong ${outcome.attemptsLeft === 1 ? "password locks" : "passwords lock"} sign-in for ${LOGIN_LOCKOUT_MS / MILLISECONDS_PER_MINUTE} minutes.`;
-    return await this.consentPageFor(interaction, PAGE_STATUS.unauthorized, notice);
   }
 
   /** Saves the grant, names its client and returns the browser to the library. */
@@ -380,12 +407,36 @@ function forgedPage(): HtmlPage {
   );
 }
 
-/** The page while sign-in is locked. */
-function lockedPage(lockedUntil: number): HtmlPage {
-  const until = new Date(lockedUntil).toISOString();
+/**
+ * The page while sign-in is locked: for this source, or for everyone. A locked source gets this
+ * page whether its password was right or wrong.
+ */
+function lockedPage(lock: LoginLock): HtmlPage {
+  const until = new Date(lock.lockedUntil).toISOString();
+  const who =
+    lock.scope === "source"
+      ? "from your address. Sign-in from it"
+      : "on this server. Sign-in for everyone";
   return messagePage(
     PAGE_STATUS.tooManyRequests,
     "Sign-in locked",
-    `Too many wrong passwords. Sign-in is locked until ${until}.`,
+    `Too many wrong passwords ${who} is locked until ${until}.`,
   );
+}
+
+/** The page for a sign-in that took its last wrong password. */
+function endedPage(): HtmlPage {
+  return messagePage(
+    PAGE_STATUS.tooManyRequests,
+    "Sign-in ended",
+    "Too many wrong passwords for this sign-in. Start again from your client.",
+  );
+}
+
+/** What the page says above the form after a wrong password. */
+function wrongPasswordNotice(outcome: Extract<LoginOutcome, { kind: "refused" }>): string {
+  const { signInAttemptsLeft: tries, sourceAttemptsLeft: left } = outcome;
+  const minutes = SOURCE_LOCKOUT_MS / MILLISECONDS_PER_MINUTE;
+  const lock = `${left} more wrong ${left === 1 ? "password locks" : "passwords lock"} sign-in from your address for ${minutes} minutes`;
+  return `Wrong password. This sign-in accepts ${tries} more ${tries === 1 ? "try" : "tries"}; ${lock}.`;
 }

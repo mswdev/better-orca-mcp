@@ -25,8 +25,11 @@ const ENV: OAuthEnv = {
   MCP_OAUTH_REDIRECT_URIS: ["https://client.example.com/oauth/callback"],
   MCP_OAUTH_CLIENT_METADATA_HOSTS: ["client.example.com"],
   MCP_OAUTH_DYNAMIC_REGISTRATION: false,
+  MCP_HTTP_HOST: "127.0.0.1",
+  MCP_HTTP_TRUSTED_PROXIES: [],
   ORCA_MCP_TIER: "observe",
 };
+const TRUSTED_PROXY = { network: "192.0.2.10", prefix: 32, family: "ipv4" } as const;
 /** Long enough ago that a record stored then with a one-second lifetime has expired. */
 const AN_HOUR_AGO_MS = 3_600_000;
 const ONE_SECOND_S = 1;
@@ -122,6 +125,58 @@ describe("openOAuthService", () => {
     expect(afterStart).toBe(0);
     expect(afterTick).toBe(0);
     expect(timer.intervalMs).toBe(OAUTH_SWEEP_INTERVAL_MS);
+  });
+
+  describe("the warning that every client shares one source", () => {
+    /** The warnings logged while opening the service on `env`. */
+    async function warningsFor(env: Partial<OAuthEnv>): Promise<Record<string, unknown>[]> {
+      const lines: Record<string, unknown>[] = [];
+      const logger = pino(
+        { level: "warn" },
+        { write: (line: string) => lines.push(JSON.parse(line)) },
+      );
+      const service = await openOAuthService({ env: { ...ENV, ...env }, dataLayout, logger });
+      service.close();
+      return lines.filter((line) => String(line.msg).includes("MCP_HTTP_TRUSTED_PROXIES"));
+    }
+
+    const LOCAL_URL = "http://localhost:3000";
+
+    it.each([
+      ["every IPv4 address", "0.0.0.0"],
+      ["every IPv6 address", "::"],
+      ["a private address", "192.0.2.10"],
+    ])("is logged when the listener takes %s and no proxy is trusted", async (_label, host) => {
+      const warnings = await warningsFor({ MCP_HTTP_HOST: host, MCP_PUBLIC_URL: LOCAL_URL });
+
+      expect(warnings).toEqual([expect.objectContaining({ level: 40, address: host })]);
+    });
+
+    it("is logged for a loopback listener behind a proxy on this host", async () => {
+      const warnings = await warningsFor({
+        MCP_HTTP_HOST: "127.0.0.1",
+        MCP_PUBLIC_URL: "https://orca.example.com",
+      });
+
+      expect(warnings).toEqual([expect.objectContaining({ level: 40 })]);
+    });
+
+    it.each([
+      ["127.0.0.1", "http://127.0.0.1:3000"],
+      ["localhost", LOCAL_URL],
+      ["::1", "http://[::1]:3000"],
+    ])("is not logged for the loopback listener %s reached at %s", async (host, url) => {
+      expect(await warningsFor({ MCP_HTTP_HOST: host, MCP_PUBLIC_URL: url })).toEqual([]);
+    });
+
+    it("is not logged once a proxy is trusted", async () => {
+      const warnings = await warningsFor({
+        MCP_HTTP_HOST: "0.0.0.0",
+        MCP_HTTP_TRUSTED_PROXIES: [TRUSTED_PROXY],
+      });
+
+      expect(warnings).toEqual([]);
+    });
   });
 
   it("logs a failed sweep and goes on", async () => {

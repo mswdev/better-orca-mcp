@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { writeLoginState } from "../auth/oauth/login-state.js";
+import { writeServerCounter, writeSourceCounter } from "../auth/oauth/login-state.js";
 import { createModelAdapterFactory } from "../auth/oauth/model-adapter.js";
 import { openOAuthDatabase } from "../auth/oauth/oauth-database.js";
 import {
-  LOGIN_LOCKOUT_MS,
-  MAX_FAILED_LOGINS,
+  MAX_FAILED_LOGINS_PER_SERVER,
+  MAX_FAILED_LOGINS_PER_SOURCE,
   OperatorLogin,
+  SOURCE_LOCKOUT_MS,
 } from "../auth/oauth/web/operator-login.js";
 import { OAuthBrowser } from "../test-support/oauth/oauth-browser.js";
 import { listTools, refreshTokens, signInManually } from "../test-support/oauth/oauth-requests.js";
@@ -32,6 +33,9 @@ const ONE_MINUTE_S = 60;
 const RESOURCE = "https://orca.example.com/mcp";
 const CLIENT_ID = "https://client.example.com/oauth/client.json";
 const WRONG_PASSWORD = "not-the-operator-password";
+const STRANGER = "203.0.113.7";
+const OTHER_STRANGER = "2001:db8:0:7::/64";
+const OPERATOR = "198.51.100.20";
 /** A grant id that looks like a typed secret, so a test can show it is never printed back. */
 const UNKNOWN_GRANT_ID = "unknown-grant-id-typed-by-the-operator";
 
@@ -280,33 +284,76 @@ describe("oauth unlock", () => {
     serverDatabase.close();
   });
 
-  it("clears a lock while the server's connection stays open, and the right password works again", async () => {
-    for (let attempt = 0; attempt < MAX_FAILED_LOGINS; attempt += 1) {
-      login.check(WRONG_PASSWORD);
+  /** Wrong passwords from a source, in new sign-ins so that none ends first. */
+  function wrongPasswords(source: string, count: number): void {
+    for (let made = 0; made < count; made += 1) {
+      const signIn = { id: `${source}-${made}`, expiresAt: Date.now() + ONE_DAY_S * 1000 };
+      login.check({ password: WRONG_PASSWORD, source, signIn });
     }
-    const lockedUntil = new Date(login.lockedUntil() ?? 0).toISOString();
+  }
+
+  /** The right password from a source, in a new sign-in. */
+  function rightPassword(source: string) {
+    const signIn = { id: `${source}-right`, expiresAt: Date.now() + ONE_DAY_S * 1000 };
+    return login.check({ password: FAKE_OPERATOR_PASSWORD, source, signIn });
+  }
+
+  it("clears a source's lock while the server's connection stays open, and the right password works again", async () => {
+    wrongPasswords(STRANGER, MAX_FAILED_LOGINS_PER_SOURCE);
+    const lockedUntil = new Date(login.lockFor(STRANGER)?.lockedUntil ?? 0).toISOString();
 
     const { exitCode, stdout } = await run(["oauth", "unlock"]);
 
     expect(serverDatabase.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     expect(exitCode).toBe(EXIT_SUCCESS);
-    expect(stdout).toBe(`Sign-in was locked until ${lockedUntil}; the lock is cleared.\n`);
-    expect(login.lockedUntil()).toBeUndefined();
-    expect(login.check(FAKE_OPERATOR_PASSWORD)).toEqual({ kind: "accepted" });
+    expect(stdout).toBe(
+      `Sign-in from 1 address was locked until ${lockedUntil}. Every lock is cleared. The counts of wrong passwords are reset.\n`,
+    );
+    expect(login.lockFor(STRANGER)).toBeUndefined();
+    expect(rightPassword(STRANGER)).toEqual({ kind: "accepted" });
   });
 
-  it("says sign-in was not locked, and resets a count of wrong passwords", async () => {
-    login.check(WRONG_PASSWORD);
+  it("clears the server-wide lock and every source's, naming each", async () => {
+    const lockedUntil = Date.now() + SOURCE_LOCKOUT_MS;
+    writeServerCounter(serverDatabase, { failures: 0, lockedUntil });
+    writeSourceCounter(serverDatabase, STRANGER, { failures: 0, lockedUntil: lockedUntil - 1 });
+    writeSourceCounter(serverDatabase, OTHER_STRANGER, { failures: 0, lockedUntil });
+    const until = new Date(lockedUntil).toISOString();
+
+    const { stdout } = await run(["oauth", "unlock"]);
+
+    expect(stdout).toBe(
+      `Sign-in was locked for everyone until ${until}. Sign-in from 2 addresses was locked, the last until ${until}. Every lock is cleared.\n`,
+    );
+    expect(login.lockFor(OPERATOR)).toBeUndefined();
+    expect(rightPassword(OPERATOR)).toEqual({ kind: "accepted" });
+  });
+
+  it("says sign-in was not locked, and resets the counts of wrong passwords", async () => {
+    wrongPasswords(STRANGER, 1);
 
     const { stdout } = await run(["oauth", "unlock"]);
     const again = await run(["oauth", "unlock"]);
 
-    expect(stdout).toBe("Sign-in was not locked. The count of wrong passwords is reset.\n");
+    expect(stdout).toBe("Sign-in was not locked. The counts of wrong passwords are reset.\n");
     expect(again.stdout).toBe("Sign-in was not locked.\n");
   });
 
+  it("resets a server-wide count that locked nothing", async () => {
+    writeServerCounter(serverDatabase, {
+      failures: MAX_FAILED_LOGINS_PER_SERVER - 1,
+      windowStartedAt: Date.now(),
+    });
+
+    const { stdout } = await run(["oauth", "unlock"]);
+
+    expect(stdout).toBe("Sign-in was not locked. The counts of wrong passwords are reset.\n");
+  });
+
   it("does not report a lock that has already ended", async () => {
-    writeLoginState(serverDatabase, { failures: 0, lockedUntil: Date.now() - LOGIN_LOCKOUT_MS });
+    const ended = Date.now() - SOURCE_LOCKOUT_MS;
+    writeServerCounter(serverDatabase, { failures: 0, lockedUntil: ended });
+    writeSourceCounter(serverDatabase, STRANGER, { failures: 0, lockedUntil: ended });
 
     const { stdout } = await run(["oauth", "unlock"]);
 

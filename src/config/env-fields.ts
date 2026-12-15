@@ -54,13 +54,27 @@ export function integerField(spec: IntegerFieldSpec) {
   return z.coerce.number().int().min(spec.min).max(spec.max).default(spec.defaultValue);
 }
 
+/** Why a list setting that is set but names nothing is refused. */
+export const NO_ENTRIES_MESSAGE = "holds no entries: set it or remove the line";
+
 /**
- * An optional comma-separated list.
+ * An optional comma-separated list that, when set, must name at least one entry. For a list whose
+ * absence means "no limit" (every target, no deny pattern), `NAME=,` must not mean the same.
  *
- * @returns A zod schema producing trimmed entries, or `undefined` when empty.
+ * @returns A zod schema producing trimmed entries, or `undefined` when unset; a value with only
+ *   separators or spaces is refused with {@link NO_ENTRIES_MESSAGE}.
  */
-export function commaListField() {
-  return z.string().optional().transform(parseCommaList);
+export function listWithEntriesField() {
+  return z
+    .string()
+    .optional()
+    .transform((value, context) => {
+      const entries = parseCommaList(value);
+      if (value !== undefined && entries === undefined) {
+        context.addIssue({ code: "custom", message: NO_ENTRIES_MESSAGE });
+      }
+      return entries;
+    });
 }
 
 /**

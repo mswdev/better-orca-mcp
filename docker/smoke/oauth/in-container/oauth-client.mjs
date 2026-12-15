@@ -7,12 +7,16 @@
 //
 // SMOKE_OAUTH_MODE picks the step:
 //   anonymous       the metadata documents and the 401 challenge, with no token
-//   lock            wrong passwords until sign-in locks (SMOKE_OAUTH_ATTEMPTS of them)
+//   lock            wrong passwords until sign-in from this address locks (SMOKE_OAUTH_ATTEMPTS
+//                   of them), opening a new sign-in each time one ends
 //   sign-in         register, authorize, consent at SMOKE_OAUTH_TIER, exchange the code, call a
 //                   tool, refresh; prints the state
 //   revoke          the client revokes its access token (SMOKE_OAUTH_STATE: one state)
 //   check-revoked   each state's access token is refused and its refresh token too
 //                   (SMOKE_OAUTH_STATE: an array of states)
+//
+// SMOKE_OAUTH_SOURCE, when set, is sent as X-Forwarded-For on every request: the server trusts
+// its own loopback address as a proxy, so each step can come from an address of its own.
 
 const ORIGIN = "http://127.0.0.1:3000";
 const MCP_URL = `${ORIGIN}/mcp`;
@@ -28,6 +32,10 @@ const STATUS_OK = 200;
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_TOO_MANY_REQUESTS = 429;
+/** The address a trusted proxy would forward for this step; none when unset. */
+const SOURCE_HEADERS = process.env.SMOKE_OAUTH_SOURCE
+  ? { "x-forwarded-for": process.env.SMOKE_OAUTH_SOURCE }
+  : {};
 const VERIFIER_BYTES = 32;
 /** Shorter values are flags and names, not credentials; matching them would flag every log. */
 const MIN_SECRET_LENGTH = 16;
@@ -78,7 +86,7 @@ function record(name, ok, detail) {
  */
 async function send(url, init, jar = new Map()) {
   const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
-  const headers = { ...init.headers, ...(cookie === "" ? {} : { cookie }) };
+  const headers = { ...SOURCE_HEADERS, ...init.headers, ...(cookie === "" ? {} : { cookie }) };
   const response = await fetch(url, { ...init, headers, redirect: "manual" });
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(";");
@@ -236,20 +244,29 @@ async function checkAnonymous() {
   );
 }
 
-/** Wrong passwords until sign-in locks. */
+/**
+ * Wrong passwords until sign-in from this address locks. One sign-in accepts only a few, so a
+ * new one is opened each time one ends, as a stranger with no credential can.
+ */
 async function checkLock() {
   const metadata = await serverMetadata();
   const clientId = await register(metadata);
-  let page = await openConsentPage({ metadata, clientId, challenge: (await pkcePair()).challenge });
+  const request = { metadata, clientId, challenge: (await pkcePair()).challenge };
   const attempts = Number(process.env.SMOKE_OAUTH_ATTEMPTS);
   const wrong = `${process.env.MCP_OAUTH_OPERATOR_PASSWORD}-wrong`;
+  let page = await openConsentPage(request);
+  let signIns = 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (page.html.includes("Sign-in ended")) {
+      page = await openConsentPage(request);
+      signIns += 1;
+    }
     const stop = await submitConsent(page, { password: wrong, tier: "observe", decision: "allow" });
     page = { jar: page.jar, html: stop.page?.html ?? "", status: stop.page?.status ?? 0 };
   }
   record(
-    `${attempts} wrong passwords lock sign-in`,
-    page.status === STATUS_TOO_MANY_REQUESTS && page.html.includes("Sign-in locked"),
+    `${attempts} wrong passwords, over ${signIns} sign-ins, lock sign-in from this address`,
+    page.status === STATUS_TOO_MANY_REQUESTS && page.html.includes("from your address"),
     `${page.status}`,
   );
 }

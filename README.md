@@ -111,20 +111,26 @@ Hosted MCP clients such as Claude (claude.ai, Claude Desktop, Claude Code) and C
 OAuth works over HTTP only (on stdio it is ignored, with a warning). Run the server behind a TLS proxy that answers on a public https name:
 
 ```bash
+# Write the operator password onto the data volume, as the server's user, readable by it only.
+docker run --rm -i --entrypoint sh -v better-orca-mcp-data:/data better-orca-mcp \
+  -c 'umask 077 && cat > /data/operator-password' < /path/to/secrets/operator-password
+
 docker run -d --name better-orca-mcp \
   -p 127.0.0.1:3000:3000 \
-  -v /path/to/data:/data \
-  -v /path/to/secrets/operator-password:/run/secrets/operator-password:ro \
+  -v better-orca-mcp-data:/data \
   -e MCP_OAUTH_ENABLED=true \
   -e MCP_PUBLIC_URL=https://orca.example.com \
-  -e MCP_OAUTH_OPERATOR_PASSWORD_FILE=/run/secrets/operator-password \
+  -e MCP_OAUTH_OPERATOR_PASSWORD_FILE=/data/operator-password \
   -e ORCA_MCP_TIER=observe \
   better-orca-mcp
 ```
 
 - **`MCP_PUBLIC_URL`**: the origin clients reach, https and no path. It is the OAuth issuer, and `<MCP_PUBLIC_URL>/mcp` is the protected resource. The OAuth endpoints take their scheme and host from it, never from forwarding headers.
-- **The operator password**, at least 12 characters: `MCP_OAUTH_OPERATOR_PASSWORD_FILE` (preferred) or `MCP_OAUTH_OPERATOR_PASSWORD`. It is what you type to approve a client.
+- **The operator password**, at least 12 characters: `MCP_OAUTH_OPERATOR_PASSWORD_FILE` (preferred) or `MCP_OAUTH_OPERATOR_PASSWORD`. It is what you type to approve a client. Written as the example does, the file belongs to the server's user (uid 10001) with mode 0600, so the server reads it without the warning about [secret files](#configuration); to mount a file instead, see that warning.
 - **`ORCA_MCP_DATA_DIR`** (`/data` in the image): the grant store and keys live in its `oauth/` directory, with mode 0600. Treat it as a secret, like the pairings.
+- **`MCP_HTTP_TRUSTED_PROXIES`** behind a reverse proxy: the proxy's address, or a CIDR range (comma-separated, for example `192.0.2.10`). The sign-in limits below count by the address a request comes from. Behind a proxy every connection comes from the proxy, so **without this setting every client shares one address: a stranger's wrong passwords lock your sign-in too, and only 3 sign-ins a minute can start for every client together**; the server warns at startup when OAuth is on, the setting is unset, and it listens on a non-loopback address or its public URL is not loopback. A proxy on the same host counts: list its loopback address (`127.0.0.1`). With it, `X-Forwarded-For` is read only on connections from a listed proxy, and the source is its right-most address that is not itself a listed proxy; everything left of that may be forged. List only proxies you run, since a listed address can claim any source.
+  - **Every listed proxy must write `X-Forwarded-For` itself**, setting it or appending the address it received the connection from. A proxy that passes the client's own header through unchanged lets any client name its source: it escapes its own lock, can lock an address it names, and can reach the server-wide backstop alone. nginx passes the client's header through by default (it redefines only `Host` and `Connection`), so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, in every block that sets headers of its own, since such a block inherits none of the `proxy_set_header` lines above it. Caddy's `reverse_proxy` sets or appends it by default and ignores the incoming value unless the client is one of Caddy's own `trusted_proxies`; Traefik appends the client's address by default, unless `notAppendXForwardedFor` is set.
+  - **The address to list is the one the server sees**, which in a container may be a Docker network's gateway rather than the proxy host's own. When the listed address is a gateway that other connections also come through, publish the port only where the proxy reaches it (bound to loopback, as the examples do, or on a private container network): a connection that reaches the port without the proxy comes from the same trusted address and can name any source. Each refused password is logged with the source it was counted under.
 
 In the client, add a custom connector (or remote MCP server) with the URL `https://orca.example.com/mcp`, and leave the client id and secret empty. The client then identifies itself with a client metadata document that the server fetches from the client's own host: `claude.ai` for Claude Code, and `chatgpt.com` for ChatGPT when client metadata documents (CIMD) are the registration method chosen for the connector. Anthropic's documentation does not give the host of hosted Claude's document; if its sign-in shows "Unknown client", see [Metadata hosts and redirect URIs](#metadata-hosts-and-redirect-uris).
 
@@ -134,7 +140,7 @@ The client then opens your browser at the sign-in page. It shows the client's na
 
 - The page offers every tier up to `ORCA_MCP_TIER`, with none preselected. A client that asks for a narrower scope is offered only the tiers in it.
 - The client's tokens carry the tier you chose (scope `orca:<tier>`). Restarting with a lower `ORCA_MCP_TIER` lowers every client above it; a higher one raises no one, so sign in again to choose a higher tier.
-- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it.
+- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
 
 ### Grants and the sign-in lock
 
@@ -142,28 +148,36 @@ The client then opens your browser at the sign-in page. It shows the client's na
 better-orca-mcp grants list [--json]       # id, tier, live tokens, created, client name, client id
 better-orca-mcp grants revoke <grant-id>   # one grant and all its tokens
 better-orca-mcp grants revoke --all
-better-orca-mcp oauth unlock               # clears the sign-in lock
+better-orca-mcp oauth unlock               # clears every sign-in lock
 ```
 
 These commands need only `ORCA_MCP_DATA_DIR`, not the password or the transport settings, and they work while the server runs: in the container, `docker exec better-orca-mcp node /app/dist/index.js grants list`. They never print a token. A revoked client is refused from its next request on.
 
 When a client revokes its own access token, its tokens go and its grant is listed with no live token until the server removes it: every 15 minutes it removes grants that have had no live token or code for 15 minutes.
 
-Five wrong passwords in a row lock sign-in for 15 minutes, for everyone, and the lock survives a restart; while it holds, even the right password is refused. **Anyone who can reach the sign-in page can trigger the lock**, without knowing anything. It stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears it at once and says whether a lock was in force and until when.
+Wrong passwords are limited three ways. The counts and locks survive a restart, except the count of one sign-in.
+
+- **One sign-in accepts three passwords.** After the third wrong one it ends ("Sign-in ended"), and the browser has to start again from the client.
+- **Five wrong passwords in 15 minutes from one address lock sign-in from that address for 15 minutes.** An IPv4 address counts on its own; an IPv6 address counts with its whole /64 network. Every other address carries on, so a stranger who locks their own address does not lock you out. While the lock holds, a password from that address is refused without being checked and the lock is not extended; the right password gets the same answer as a wrong one.
+- **A hundred wrong passwords in an hour, from all addresses together, lock sign-in for everyone for an hour.** This backstop limits someone with many addresses to about a hundred guesses an hour. It can still be used to lock you out: five addresses, each spending its five wrong passwords every 15 minutes, reach it in 45 minutes and keep sign-in locked for 60 of every 105 minutes; twenty addresses keep it locked without a break. Someone with an IPv6 network of their own has that many. `oauth unlock` clears the lock, though it can be set again as quickly; serving the sign-in page only to your own networks (below) stops it.
+
+The right password from an address that is not locked signs in whatever other addresses did, unless the backstop holds. A lock stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears every lock at once and says how many were in force and until when.
+
+The server counts up to 1,024 addresses at once. When every one of them has had a wrong password in the last 15 minutes, each further address is counted with the others past that number, as one, so they lock sooner, never later; the backstop holds as before.
 
 ### Keep the sign-in page private
 
 Only your own browser needs the sign-in page: `/oauth/authorize`, the paths under it, and `/oauth/interaction`. A hosted client's servers need `/mcp`, the two `/.well-known/` metadata documents, `/oauth/token` and `/oauth/revoke` (and `/oauth/register` with dynamic registration). If your proxy can, serve the sign-in paths only to the networks your browser uses.
 
-Two ceilings, each for the whole server and each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
+Ceilings, each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
 
-- **30 new sign-ins a minute.** Past it, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on.
-- **10 client metadata documents fetched a minute.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
+- **3 new sign-ins a minute from one address, 30 from all addresses together.** Past either, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on. A sign-in refused by its address's ceiling takes nothing from the shared one, so filling the shared one takes at least 10 addresses. Addresses are counted as for wrong passwords (see `MCP_HTTP_TRUSTED_PROXIES` above).
+- **10 client metadata documents fetched a minute, for the whole server.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
   - The server keeps a fetched document for at least an hour, or longer if its publisher allows, up to a day. So a refresh every ten minutes needs no fetch, and **a client that changes its own document is seen within the hour**.
   - While the ceiling is full, a client whose document has run out of that hour gets the last good copy the server fetched, if that copy is no more than a day old. The server keeps a few dozen copies, those of clients you approved before any other. A copy is never used in place of a fetch that failed, and a document found removed is forgotten.
   - A flood that lasts longer than a day, or a restart during one (copies are kept in memory only), can still stop a client you approved until one of its fetches gets through.
 
-With dynamic registration on, a third ceiling allows 8 registrations a minute; past it, registration answers `429`.
+With dynamic registration on, another ceiling allows 8 registrations a minute; past it, registration answers `429`.
 
 ### Metadata hosts and redirect URIs
 
@@ -187,7 +201,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 |------|--------|-------|
 | `observe` | `read`: listing and reading | `orca_targets`, `orca_worktree_list`, `orca_fleet_status`, `orca_agent_list`, `orca_agent_read`, `orca_events_since`, `orca_session_search`, `orca_agent_wait`, `orca_search`, `orca_describe`, `orca_run_read`, every resource, and `orca_execute` for scripts whose calls read |
 | `message` | `read`, and `message`: messaging an agent | adds `orca_agent_send`, `orca_agent_respond` for a chat's question, and `orca_run_write` and a script's calls for `message` |
-| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation needs a human's confirmation, and is refused where none can be asked | adds `orca_agent_respond` for a terminal agent and a chat's approval, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls a person approves, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
+| `full-confirm` | `read`, `message`, `write`, `exec` and `admin`; a `destructive` operation waits for a confirmation that the client asks and answers, and is refused where none can be asked. The confirmation guards against the model, not against the client application (see below) | adds `orca_agent_respond` for a terminal agent and a chat's approval, `orca_work_start`, `orca_run_write` for `write`, `exec` and `admin` calls and for `destructive` calls the client confirms, and a script's `write`, `exec` and `admin` calls; a script's `destructive` call is refused, because a script cannot ask a person |
 | `full` (default) | Everything, including operations no class covers yet | `orca_run_write` and a script's calls of every class, without confirmation, and every runtime method; over stdio also `self` calls and commands the catalog does not have |
 
 `self` operations act on the machine running this server and need `full` over stdio; they are always refused over HTTP. An operation with no class needs `full`; over HTTP, a command missing from the catalog is refused in every tier. Flags that make the Orca CLI open a path on the machine running this server (such as `--out` on a download) are refused over HTTP and on a paired target, and raise a call to at least `exec` over stdio on `local`.
@@ -196,6 +210,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 
 - **What an agent does with a message.** At `message`, a client can instruct an agent, and the agent may run anything its own permissions allow on that target.
 - **What reading reveals.** At `observe`, a client sees whatever Orca shows: branch names, paths, titles, agent states, agent conversations, terminal screens, past sessions found by search and, through `orca_run_read`, whatever an Orca read command returns, such as files, mail and chat messages from accounts connected to Orca. Text from a target is returned as data, never as instructions, but its content is only as trustworthy as the target.
+- **A client that answers its own confirmation.** At `full-confirm`, a `destructive` call waits for a confirmation that the client application asks for and returns. That stops a model that was talked into a destructive call, in a client that honestly asks its person. It cannot tell a person's click from a client that answers by itself: a client that is itself hostile, or that confirms without asking, runs every `destructive` call it is allowed to make. A client you do not trust to ask belongs at `message` or `observe`.
 - **What a command does once its class fits.** `orca_run_write` runs any Orca CLI command whose class the tier allows: at `full-confirm` that includes running commands in terminals (`exec`) and changing Orca's settings and connected accounts (`admin`), with no prompt.
 - **Connected accounts.** At `observe`, a client can read through every account Orca is connected to on a target (mail, calendars, files, chat, issue trackers and code hosts), because reading them is a `read`. To keep a service out, deny both its commands and its runtime methods by pattern, for example `ORCA_MCP_DENY=cli:gmail *,rpc:google.gmail.*` for Gmail:
 
@@ -355,7 +370,7 @@ Runs one command (`operation`, with `positionals` and `flags`) or runtime method
 
 ### `orca_run_write`
 
-Runs one command the same way, whatever its class, when the caller's tier allows that class, except a runtime method that only one tool may call: a chat's approval (`rpc:agentSession.respondToApproval`) is refused here in every tier and answered through `orca_agent_respond`. A few commands are refused in every tier, by every tool: `orchestration approve` (allow a worker's prompt through `orca_agent_respond`; `orchestration deny` still runs), `pair` and `serve` (each mints a pairing offer whose code this server never shows; run them in a shell on that machine, while `pair devices`, `pair revoke` and the `serve` subcommands still run here), and the entry points Orca runs before its argument parser (`mcp stdio-bridge`, `agent-teams-tmux`, `claude-teams`). Such a call is answered `policy_denied` with reason `arguments_refused` and a message that opens "This server refuses this operation in every tier, whatever its arguments.", then says why and what to use instead (a runtime method refused whole opens the same way); nothing reaches Orca, and the audit log records one denial. At `full-confirm` a `destructive` call runs only after a person approves it: the client shows a prompt the server writes (the command, target, class and every argument, quoted; for a runtime method its parameters as JSON with keys sorted, secret values hidden), and only the person's answer counts, never a tool argument. The approval holds for that call alone: a retry with any argument or nested parameter changed is asked afresh. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full, a command argument that looks like a secret, or a runtime method's value that looks like one outside a secret parameter or a credential-named key, or that would hide where the call acts (for a runtime method, parameters longer than 4,096 characters of JSON or nested deeper than 8 levels). A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
+Runs one command the same way, whatever its class, when the caller's tier allows that class, except a runtime method that only one tool may call: a chat's approval (`rpc:agentSession.respondToApproval`) is refused here in every tier and answered through `orca_agent_respond`. A few commands are refused in every tier, by every tool: `orchestration approve` (allow a worker's prompt through `orca_agent_respond`; `orchestration deny` still runs), `pair` and `serve` (each mints a pairing offer whose code this server never shows; run them in a shell on that machine, while `pair devices`, `pair revoke` and the `serve` subcommands still run here), and the entry points Orca runs before its argument parser (`mcp stdio-bridge`, `agent-teams-tmux`, `claude-teams`). Such a call is answered `policy_denied` with reason `arguments_refused` and a message that opens "This server refuses this operation in every tier, whatever its arguments.", then says why and what to use instead (a runtime method refused whole opens the same way); nothing reaches Orca, and the audit log records one denial. At `full-confirm` a `destructive` call runs only after the client confirms it: the client shows a prompt the server writes (the command, target, class and every argument, quoted; for a runtime method its parameters as JSON with keys sorted, secret values hidden), and only the client's answer to that prompt counts, never a tool argument. The server cannot tell whether a person gave that answer (see [What tiers do not protect](#what-tiers-do-not-protect)). The approval holds for that call alone: a retry with any argument or nested parameter changed is asked afresh. A client that cannot show a prompt (one without form elicitation, or one on an older protocol version over HTTP, where the server keeps no session to ask through) gets `policy_denied` with reason `confirmation_unavailable`, and so does a call with more arguments, or a longer value, than a prompt shows in full, a command argument that looks like a secret, or a runtime method's value that looks like one outside a secret parameter or a credential-named key, or that would hide where the call acts (for a runtime method, parameters longer than 4,096 characters of JSON or nested deeper than 8 levels). A confirmed call leaves two audit decisions: the one that asked, and the one that ran.
 
 ### `orca_execute`
 
@@ -419,6 +434,9 @@ A prompt is a ready-made instruction for the client's model: which tools to call
 ## Configuration
 
 Configuration comes from environment variables; [`.env.example`](.env.example) lists every one with a comment.
+
+- **Empty values.** `NAME=` counts as unset, except where the unset value would let clients do or reach more than a value you may have meant: `ORCA_MCP_TIER` (unset means `full`), `ORCA_MCP_EXECUTE`, `ORCA_MCP_TARGETS` (every target), `ORCA_MCP_DENY` (no pattern), `MCP_HTTP_ALLOWED_HOSTS`, `MCP_OAUTH_CLIENT_METADATA_HOSTS`, `MCP_HTTP_BEARER_TOKEN` and its `_FILE`, `MCP_OAUTH_ENABLED` (either could leave `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` in force), `ORCA_MCP_DATA_DIR` and `ORCA_USER_DATA_PATH` (Orca's own data, with its pairings, in place of the server's). For these an empty value, or a list with no entries such as `NAME=,`, stops the server at startup with a message naming the setting: set it or remove the line.
+- **Secret files.** The server warns at startup, naming the setting, when the file `MCP_HTTP_BEARER_TOKEN_FILE` or `MCP_OAUTH_OPERATOR_PASSWORD_FILE` names may be opened by its group or other users, as `ssh` does for a key. Make it readable by its owner only (mode 0400 or 0600), with the server's user as that owner: uid 10001 in the image, which a file written as the examples write it already is. For a secret mounted into the container, the warning means any user in it could read the file, not only the server; fix it rather than learn to ignore it. A bind-mounted file keeps its owner and mode from the host, so give it owner 10001 and mode 0400 (`sudo chown 10001 <file> && sudo chmod 0400 <file>`); one that only another user can read fails with "the secret file could not be read". A secret declared in a Compose file is mounted world-readable (`0444`) unless the service's entry for it says otherwise, which warns: give that entry `uid: "10001"` and `mode: 0400`. Swarm (`docker stack deploy`) honours both; `docker compose` honours them only for a secret whose source is `environment`, and bind-mounts a `file` secret as it is, so prepare that file as above. Nothing is checked on Windows.
 
 ## Development
 

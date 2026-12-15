@@ -3,6 +3,7 @@ import type Provider from "oidc-provider";
 import { pino } from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  HOSTED_CLIENT_ID,
   HOSTILE_CLIENT_NAME,
   HOSTILE_NAME_CLIENT_ID,
 } from "../../../../test-support/oauth/client-metadata-documents.js";
@@ -16,15 +17,21 @@ import {
 import { authorizationUrl, pkcePair } from "../../../../test-support/oauth/oauth-requests.js";
 import {
   FAKE_OPERATOR_PASSWORD,
+  LOOPBACK_PROXY,
   type OAuthTestServer,
   type OAuthTestServerOptions,
   startOAuthTestServer,
 } from "../../../../test-support/oauth/oauth-test-server.js";
 import { openTemporaryOAuthStore } from "../../../../test-support/oauth-storage.js";
+import { writeServerCounter } from "../../login-state.js";
 import { createModelAdapterFactory } from "../../model-adapter.js";
 import { MAX_GRANTS } from "../../storage-limits.js";
 import { oauthUrlsFor } from "../oauth-urls.js";
-import { MAX_FAILED_LOGINS, OperatorLogin } from "../operator-login.js";
+import {
+  MAX_FAILED_LOGINS_PER_SOURCE,
+  MAX_PASSWORDS_PER_SIGN_IN,
+  OperatorLogin,
+} from "../operator-login.js";
 import { MAX_OAUTH_REQUEST_BODY_BYTES } from "../request-body.js";
 import { InteractionFormGuard } from "./form-token.js";
 import { InteractionPages } from "./interaction-handlers.js";
@@ -280,46 +287,204 @@ describe("a submission", () => {
   });
 });
 
+/** A stranger's address and the operator's, as a trusted proxy forwards them. */
+const STRANGER = "203.0.113.7";
+const OPERATOR = "198.51.100.20";
+const WRONG = { password: "typed-wrong-password", tier: "observe" };
+const RIGHT = { password: FAKE_OPERATOR_PASSWORD, tier: "observe" };
+
+/** A browser whose requests a trusted proxy forwards from an address. */
+function browserAt(server: OAuthTestServer, address: string): OAuthBrowser {
+  return new OAuthBrowser(server.origin, { "x-forwarded-for": address });
+}
+
+/**
+ * Wrong passwords from one browser until its source locks, opening a new sign-in whenever one
+ * ends, as a stranger with no credential can. Returns each answer's status and title.
+ */
+async function lockOutSource(
+  server: OAuthTestServer,
+  browser: OAuthBrowser,
+  params: Record<string, string> = {},
+): Promise<string[]> {
+  const answers: string[] = [];
+  let open = await openPage(server, params, browser);
+  for (let made = 0; made < MAX_FAILED_LOGINS_PER_SOURCE; made += 1) {
+    const page = (await submit(open, WRONG)).page;
+    answers.push(`${page?.status} ${page?.html.match(/<h1>([^<]*)<\/h1>/)?.[1] ?? ""}`);
+    if (page?.html.includes("Sign-in ended") === true) {
+      open = await openPage(server, params, browser);
+    }
+  }
+  return answers;
+}
+
 describe("the operator password", () => {
-  it("is refused with a count and a generic message, and nothing typed is shown", async () => {
+  it("is refused with what the sign-in and the address still accept, and nothing typed is shown", async () => {
     const server = await start();
     const open = await openPage(server);
 
-    const stop = await submit(open, { password: "typed-wrong-password", tier: "observe" });
+    const stop = await submit(open, WRONG);
 
     expect(stop.page?.status).toBe(401);
     expect(stop.page?.html).toContain(
-      `Wrong password. ${MAX_FAILED_LOGINS - 1} more wrong passwords lock sign-in for 15 minutes.`,
+      `Wrong password. This sign-in accepts 2 more tries; ${MAX_FAILED_LOGINS_PER_SOURCE - 1} more wrong passwords lock sign-in from your address for 15 minutes.`,
     );
     expect(stop.page?.html).not.toContain("typed-wrong-password");
     expect(stop.page?.html).not.toContain("checked");
   });
 
-  it("locks sign-in after too many wrong passwords, refuses the right one, and stays locked across a restart", async () => {
-    const first = await startOAuthTestServer();
-    const open = await openPage(first);
+  it("ends a sign-in at its third wrong password, so the browser must start again", async () => {
+    const server = await start();
+    const open = await openPage(server);
     const pages: (SeenPage | undefined)[] = [];
-    for (let attempt = 0; attempt < MAX_FAILED_LOGINS; attempt += 1) {
-      pages.push((await submit(open, { password: "wrong", tier: "observe" })).page);
+    for (let made = 0; made < MAX_PASSWORDS_PER_SIGN_IN; made += 1) {
+      pages.push((await submit(open, WRONG)).page);
     }
-    const rightWhileLocked = await submit(open, {
-      password: FAKE_OPERATOR_PASSWORD,
-      tier: "observe",
+
+    const rightAfterwards = await submit(open, RIGHT);
+
+    expect(pages.map((page) => page?.status)).toEqual([401, 401, 429]);
+    expect(pages[1]?.html).toContain("This sign-in accepts 1 more try");
+    expect(pages[2]?.html).toContain("Too many wrong passwords for this sign-in");
+    expect(rightAfterwards.callback).toBeUndefined();
+    expect(rightAfterwards.page?.html).toContain("Sign-in expired");
+  });
+
+  it("lets a stranger lock only their own address, for a client known by its metadata document", async () => {
+    const server = await start({ trustedProxies: LOOPBACK_PROXY });
+    const hosted = {
+      client_id: HOSTED_CLIENT_ID,
+      redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+    };
+
+    const stranger = await lockOutSource(server, browserAt(server, STRANGER), hosted);
+    const operator = await openPage(server, {}, browserAt(server, OPERATOR));
+    const signedIn = await submit(operator, RIGHT);
+
+    expect(stranger).toEqual([
+      "401 Allow an MCP client to use Orca?",
+      "401 Allow an MCP client to use Orca?",
+      "429 Sign-in ended",
+      "401 Allow an MCP client to use Orca?",
+      "429 Sign-in locked",
+    ]);
+    expect(operator.page.status).toBe(200);
+    expect(signedIn.callback?.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("lets a stranger who registered a client lock only their own address", async () => {
+    const server = await start({ dynamicRegistration: true, trustedProxies: LOOPBACK_PROXY });
+    const registered = await fetch(`${server.origin}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": STRANGER },
+      body: JSON.stringify({
+        redirect_uris: ["http://127.0.0.1/callback"],
+        token_endpoint_auth_method: "none",
+      }),
     });
+    const { client_id } = (await registered.json()) as { client_id: string };
+    const params = { client_id, redirect_uri: "http://127.0.0.1:43210/callback" };
+    const strangerBrowser = browserAt(server, STRANGER);
+
+    const stranger = await lockOutSource(server, strangerBrowser, params);
+    const strangerAgain = await strangerBrowser.open(
+      authorizationUrl(server.origin, pkcePair(), params),
+    );
+    const operator = await submit(await openPage(server, {}, browserAt(server, OPERATOR)), RIGHT);
+
+    expect(stranger.at(-1)).toBe("429 Sign-in locked");
+    expect(strangerAgain.page?.status).toBe(429);
+    expect(strangerAgain.page?.html).toContain("from your address");
+    expect(operator.callback?.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("answers a locked address the same for the right password as for a wrong one", async () => {
+    const server = await start({ trustedProxies: LOOPBACK_PROXY });
+    const browser = browserAt(server, STRANGER);
+    await lockOutSource(server, browser);
+    const open = await openPage(server, {}, browserAt(server, OPERATOR));
+    const asStranger = { ...open, browser: browserAt(server, STRANGER) };
+    const cookies = { cookie: cookieHeader(open.browser), "x-forwarded-for": STRANGER };
+
+    const right = await asStranger.browser.submit(open.form, RIGHT, cookies);
+    const wrong = await asStranger.browser.submit(open.form, WRONG, cookies);
+
+    expect(right.status).toBe(429);
+    expect(await right.text()).toBe(await wrong.text());
+  });
+
+  it("ignores X-Forwarded-For from a peer that is not a trusted proxy", async () => {
+    const server = await start();
+    const pages: (SeenPage | undefined)[] = [];
+    let open = await openPage(server, {}, browserAt(server, "192.0.2.100"));
+    for (let made = 0; made < MAX_FAILED_LOGINS_PER_SOURCE; made += 1) {
+      const page = (await submit(open, WRONG, { "x-forwarded-for": `192.0.2.${made}` })).page;
+      pages.push(page);
+      if (page?.html.includes("Sign-in ended") === true) {
+        open = await openPage(server, {}, browserAt(server, "192.0.2.101"));
+      }
+    }
+
+    const operator = await new OAuthBrowser(server.origin, {
+      "x-forwarded-for": OPERATOR,
+    }).open(authorizationUrl(server.origin, pkcePair()));
+
+    expect(pages.at(-1)?.status).toBe(429);
+    expect(operator.page?.status).toBe(429);
+    expect(operator.page?.html).toContain("Sign-in locked");
+  });
+
+  it("keeps an address locked across a restart, and the operator elsewhere signs in", async () => {
+    const first = await startOAuthTestServer({ trustedProxies: LOOPBACK_PROXY });
+    await lockOutSource(first, browserAt(first, STRANGER));
     await first.close(true);
 
-    const second = await start({ directory: first.directory, port: first.port });
-    const { page } = await new OAuthBrowser(second.origin).open(
+    const second = await start({
+      directory: first.directory,
+      port: first.port,
+      trustedProxies: LOOPBACK_PROXY,
+    });
+    const stranger = await browserAt(second, STRANGER).open(
       authorizationUrl(second.origin, pkcePair()),
     );
+    const operator = await submit(await openPage(second, {}, browserAt(second, OPERATOR)), RIGHT);
 
-    expect(pages.map((seen) => seen?.status)).toEqual([401, 401, 401, 401, 429]);
-    expect(pages[MAX_FAILED_LOGINS - 2]?.html).toContain("1 more wrong password locks sign-in");
-    expect(rightWhileLocked.page?.status).toBe(429);
-    expect(rightWhileLocked.callback).toBeUndefined();
+    expect(stranger.page?.status).toBe(429);
+    expect(stranger.page?.html).toContain("Sign-in locked");
+    expect(operator.callback?.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("tells everyone while the server-wide backstop holds, before anything is typed", async () => {
+    const server = await start({ trustedProxies: LOOPBACK_PROXY });
+    const lockedUntil = Date.now() + 60_000;
+    writeServerCounter(server.database, { failures: 0, lockedUntil });
+
+    const { page } = await browserAt(server, OPERATOR).open(
+      authorizationUrl(server.origin, pkcePair()),
+    );
+
     expect(page?.status).toBe(429);
-    expect(page?.html).toContain("Sign-in locked");
-    expect(second.logLines).toEqual([]);
+    expect(page?.html).toContain(
+      `Too many wrong passwords on this server. Sign-in for everyone is locked until ${new Date(lockedUntil).toISOString()}.`,
+    );
+  });
+
+  it("logs each refusal with its source, never what was typed", async () => {
+    const server = await start({ trustedProxies: LOOPBACK_PROXY });
+
+    await lockOutSource(server, browserAt(server, STRANGER));
+
+    const refusals = server.logLines.filter((line) => String(line.msg).startsWith("OAuth sign-in"));
+    expect(refusals.map((line) => line.msg)).toEqual([
+      "OAuth sign-in refused a wrong password",
+      "OAuth sign-in refused a wrong password",
+      "OAuth sign-in ended after too many wrong passwords",
+      "OAuth sign-in refused a wrong password",
+      "OAuth sign-in is locked after wrong passwords",
+    ]);
+    expect(refusals.every((line) => line.source === STRANGER)).toBe(true);
+    expect(JSON.stringify(server.logLines)).not.toContain("typed-wrong-password");
   });
 });
 
@@ -419,6 +584,8 @@ function failingLibrary(error: Error): Provider {
 function libraryWith(options: { scope: string | undefined; grantFailure?: Error }): Provider {
   const interaction = {
     uid: "interaction-1",
+    exp: Math.floor(Date.now() / 1000) + 600,
+    destroy: async () => undefined,
     params: {
       client_id: "client-1",
       redirect_uri: "http://localhost/callback",
@@ -454,6 +621,7 @@ function handlersOver(provider: Provider): { pages: InteractionPages; remove: ()
     serverTier: "full",
     database: store.database,
     logger: pino({ enabled: false }),
+    sourceOf: () => "192.0.2.1",
   });
   return { pages, remove: store.remove };
 }

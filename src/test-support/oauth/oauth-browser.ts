@@ -60,8 +60,14 @@ export class OAuthBrowser {
   /** Every `Set-Cookie` header seen. */
   readonly setCookies: string[] = [];
 
-  /** @param origin - The server's origin; redirects elsewhere end a drive. */
-  constructor(private readonly origin: string) {}
+  /**
+   * @param origin - The server's origin; redirects elsewhere end a drive.
+   * @param headers - Sent with every request, such as `X-Forwarded-For` to stand for an address.
+   */
+  constructor(
+    private readonly origin: string,
+    private readonly headers: Record<string, string> = {},
+  ) {}
 
   /**
    * Follows an authorization URL through the page until it leaves the server.
@@ -159,7 +165,11 @@ export class OAuthBrowser {
     url: URL,
     extra: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<Response> {
-    const headers: Record<string, string> = { accept: "text/html", ...extra.headers };
+    const headers: Record<string, string> = {
+      accept: "text/html",
+      ...this.headers,
+      ...extra.headers,
+    };
     if (this.cookies.size > 0) {
       headers.cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }

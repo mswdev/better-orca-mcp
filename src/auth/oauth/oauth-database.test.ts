@@ -118,6 +118,47 @@ describe("openOAuthDatabase", () => {
     ]);
   });
 
+  it("upgrades a version 2 database to the per-source sign-in counts, keeping the lock", () => {
+    const path = databasePath();
+    const older = new DatabaseSync(path);
+    older.exec(VERSION_1_SCHEMA);
+    older.exec("ALTER TABLE oauth_record ADD COLUMN client_name TEXT");
+    older.exec("PRAGMA user_version = 2");
+    older.exec("INSERT INTO login_state (singleton, failures, locked_until) VALUES (1, 2, 99)");
+    older.close();
+
+    const database = open(path);
+
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(database.prepare("SELECT * FROM login_state").get()).toEqual({
+      singleton: 1,
+      failures: 2,
+      locked_until: 99,
+      window_started_at: null,
+    });
+    expect(database.prepare("SELECT COUNT(*) AS rows FROM login_source").get()).toEqual({
+      rows: 0,
+    });
+  });
+
+  it("upgrades a version 1 database through every step", () => {
+    const path = databasePath();
+    const older = new DatabaseSync(path);
+    older.exec(VERSION_1_SCHEMA);
+    older.exec("PRAGMA user_version = 1");
+    older.close();
+
+    const database = open(path);
+
+    database.exec(
+      "INSERT INTO login_source (source, failures, window_started_at) VALUES ('192.0.2.1', 1, 5)",
+    );
+    database.exec(
+      "INSERT INTO login_state (singleton, failures, window_started_at) VALUES (1, 1, 5)",
+    );
+    expect(database.prepare("SELECT client_name FROM oauth_record").all()).toEqual([]);
+  });
+
   it("refuses a database written by a newer version", () => {
     const path = databasePath();
     const newer = new DatabaseSync(path);

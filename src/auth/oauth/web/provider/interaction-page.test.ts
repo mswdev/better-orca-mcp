@@ -53,6 +53,19 @@ describe("consentPage", () => {
     expect(page.formTargets).toEqual(["'self'", "http://127.0.0.1:61234"]);
   });
 
+  it("says the full-confirm confirmation guards against the model, not the client", () => {
+    const page = consentPage({
+      status: 200,
+      formToken: "token",
+      clientId: "client-1",
+      redirectUri: "http://127.0.0.1:61234/callback",
+      tiers: ["full-confirm"],
+    });
+
+    expect(page.html).toContain("a confirmation the client asks for");
+    expect(page.html).toContain("guards against the model, not against the client itself");
+  });
+
   it("does not warn about a hosted callback", () => {
     const page = consentPage({
       status: 200,

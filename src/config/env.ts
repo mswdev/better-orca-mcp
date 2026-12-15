@@ -2,8 +2,10 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { DATA_SUBDIRECTORIES } from "./data-layout.js";
 import {
+  EMPTY_VALUE_MESSAGE,
   MIN_BEARER_TOKEN_LENGTH,
   MIN_OPERATOR_PASSWORD_LENGTH,
+  NEVER_EMPTY_SETTINGS,
   type RawEnv,
   RawEnvSchema,
 } from "./env-schema.js";
@@ -84,25 +86,47 @@ export function loadOperatorEnv(
   return { ...raw, ORCA_USER_DATA_PATH: resolveOrcaDataPath(raw) };
 }
 
-/** Parses variables with a schema, throwing one error that lists every invalid variable. */
-function parseVariables<Schema extends z.ZodType>(
+/**
+ * Parses variables with a schema, throwing one error that lists every invalid variable: those
+ * the schema refuses, and those of its settings that are in {@link NEVER_EMPTY_SETTINGS} and set
+ * to an empty value.
+ */
+function parseVariables<Schema extends z.ZodObject>(
   schema: Schema,
   variables: Record<string, string | undefined>,
 ): z.infer<Schema> {
+  const emptyIssues = findForbiddenEmptyValues(Object.keys(schema.shape), variables);
   const parsed = schema.safeParse(withoutEmptyValues(variables));
-  if (!parsed.success) {
-    throw configurationError(
-      parsed.error.issues.map((issue) => ({
-        variable: issue.path.join("."),
-        message: issue.message,
-      })),
-    );
+  if (!parsed.success || emptyIssues.length > 0) {
+    const schemaIssues = parsed.success ? [] : parsed.error.issues.map(toEnvIssue);
+    throw configurationError([...emptyIssues, ...schemaIssues]);
   }
   return parsed.data;
 }
 
+/** One schema problem, as the variable it concerns and why. */
+function toEnvIssue(issue: z.core.$ZodIssue): EnvIssue {
+  return { variable: issue.path.join("."), message: issue.message };
+}
+
+/**
+ * The settings a schema reads that are set to an empty value although an empty value of theirs
+ * would widen what clients may do or reach. Only the schema's own settings count, so an operator
+ * command never fails on a setting it does not read.
+ */
+function findForbiddenEmptyValues(
+  settings: readonly string[],
+  variables: Record<string, string | undefined>,
+): EnvIssue[] {
+  return settings
+    .filter((setting) => NEVER_EMPTY_SETTINGS.has(setting) && variables[setting] === "")
+    .map((setting) => ({ variable: setting, message: EMPTY_VALUE_MESSAGE }));
+}
+
 /**
  * Treats `NAME=` as unset, so an env file can keep placeholders for variables it does not use.
+ * The settings in {@link NEVER_EMPTY_SETTINGS} are refused before this, by
+ * {@link findForbiddenEmptyValues}.
  */
 function withoutEmptyValues(
   variables: Record<string, string | undefined>,

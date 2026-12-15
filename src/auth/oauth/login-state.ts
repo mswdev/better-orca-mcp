@@ -2,75 +2,183 @@ import type { DatabaseSync } from "node:sqlite";
 import { inTransaction } from "./oauth-database.js";
 
 /**
- * The password check's memory: how many wrong passwords in a row, and until when logins are
- * locked. It is one row of the OAuth database, so a lockout survives a restart. The password
- * check decides what the numbers mean; this module only keeps them.
+ * The password check's memory: counts of wrong passwords and their locks, server-wide (one row of
+ * `login_state`) and per source (`login_source`). They live in the OAuth database, so a lock
+ * survives a restart and the operator's `oauth unlock`, another process, clears it at once. The
+ * password check decides what the numbers mean; this module only keeps them.
  */
 
-/** Wrong passwords since the last correct one, and the lockout, if any. */
-export interface LoginState {
-  /** Wrong passwords in a row. */
+/** One count of wrong passwords: how many in the current window, and the lock, if any. */
+export interface LoginCounter {
+  /** Wrong passwords in the current window. */
   readonly failures: number;
-  /** Until when every login is refused, in milliseconds since the epoch, if locked. */
+  /** When the current window began, in milliseconds since the epoch; unset before the first. */
+  readonly windowStartedAt?: number;
+  /** Until when sign-in is refused, in milliseconds since the epoch, if locked. */
   readonly lockedUntil?: number;
 }
 
 /** No wrong password yet, not locked. */
-export const INITIAL_LOGIN_STATE: LoginState = { failures: 0 };
+export const EMPTY_LOGIN_COUNTER: LoginCounter = { failures: 0 };
 
-/** The login state row. */
-interface LoginStateRow {
+/** What `oauth unlock` cleared. */
+export interface ClearedLogin {
+  /** The server-wide count as it was. */
+  readonly server: LoginCounter;
+  /** Each source's count as it was. */
+  readonly sources: readonly LoginCounter[];
+}
+
+/** A counter row, as either table stores it. */
+interface CounterRow {
   failures: number;
+  window_started_at: number | null;
   locked_until: number | null;
 }
 
+const COUNTER_COLUMNS = "failures, window_started_at, locked_until";
+
 /**
- * Reads the login state.
+ * Reads the server-wide counter.
  *
  * @param database - The open OAuth database.
- * @returns The stored state, or {@link INITIAL_LOGIN_STATE} when none has been written.
+ * @returns The stored counter, or {@link EMPTY_LOGIN_COUNTER} when none has been written.
  */
-export function readLoginState(database: DatabaseSync): LoginState {
+export function readServerCounter(database: DatabaseSync): LoginCounter {
   const row = database
-    .prepare("SELECT failures, locked_until FROM login_state WHERE singleton = 1")
-    .get() as LoginStateRow | undefined;
-  if (row === undefined) {
-    return INITIAL_LOGIN_STATE;
-  }
-  return row.locked_until === null
-    ? { failures: row.failures }
-    : { failures: row.failures, lockedUntil: row.locked_until };
+    .prepare(`SELECT ${COUNTER_COLUMNS} FROM login_state WHERE singleton = 1`)
+    .get() as CounterRow | undefined;
+  return row === undefined ? EMPTY_LOGIN_COUNTER : counterFrom(row);
 }
 
 /**
- * Replaces the login state.
+ * Replaces the server-wide counter.
  *
  * @param database - The open OAuth database.
- * @param state - The new state.
+ * @param counter - The new counter.
  */
-export function writeLoginState(database: DatabaseSync, state: LoginState): void {
+export function writeServerCounter(database: DatabaseSync, counter: LoginCounter): void {
   database
     .prepare(
-      `INSERT INTO login_state (singleton, failures, locked_until) VALUES (1, ?, ?)
+      `INSERT INTO login_state (singleton, ${COUNTER_COLUMNS}) VALUES (1, ?, ?, ?)
        ON CONFLICT (singleton) DO UPDATE SET failures = excluded.failures,
-         locked_until = excluded.locked_until`,
+         window_started_at = excluded.window_started_at, locked_until = excluded.locked_until`,
     )
-    .run(state.failures, state.lockedUntil ?? null);
+    .run(...rowValues(counter));
 }
 
 /**
- * Clears the failure count and the lockout, for the operator's unlock command. It runs in one
- * write transaction, so a password check at the same moment sees either the old state or the
- * cleared one. The server reads the state from the database on every attempt, so a running
- * server sees the change at once.
+ * Reads one source's counter.
  *
  * @param database - The open OAuth database.
- * @returns The state it replaced.
+ * @param source - The source's key.
+ * @returns Its counter, or `undefined` when it has none.
  */
-export function clearLoginState(database: DatabaseSync): LoginState {
+export function readSourceCounter(
+  database: DatabaseSync,
+  source: string,
+): LoginCounter | undefined {
+  const row = database
+    .prepare(`SELECT ${COUNTER_COLUMNS} FROM login_source WHERE source = ?`)
+    .get(source) as CounterRow | undefined;
+  return row === undefined ? undefined : counterFrom(row);
+}
+
+/**
+ * Replaces one source's counter, adding the source when it has none.
+ *
+ * @param database - The open OAuth database.
+ * @param source - The source's key.
+ * @param counter - The new counter.
+ */
+export function writeSourceCounter(
+  database: DatabaseSync,
+  source: string,
+  counter: LoginCounter,
+): void {
+  database
+    .prepare(
+      `INSERT INTO login_source (source, ${COUNTER_COLUMNS}) VALUES (?, ?, ?, ?)
+       ON CONFLICT (source) DO UPDATE SET failures = excluded.failures,
+         window_started_at = excluded.window_started_at, locked_until = excluded.locked_until`,
+    )
+    .run(source, ...rowValues(counter));
+}
+
+/**
+ * Forgets one source's counter.
+ *
+ * @param database - The open OAuth database.
+ * @param source - The source's key.
+ */
+export function removeSourceCounter(database: DatabaseSync, source: string): void {
+  database.prepare("DELETE FROM login_source WHERE source = ?").run(source);
+}
+
+/**
+ * Forgets the counters that no longer matter: those whose window began at or before
+ * `windowEndedBy` and that are not locked at `now`.
+ *
+ * @param database - The open OAuth database.
+ * @param times - The latest window start that has ended, and the current time.
+ */
+export function removeIdleSourceCounters(
+  database: DatabaseSync,
+  times: { readonly windowEndedBy: number; readonly now: number },
+): void {
+  database
+    .prepare(
+      `DELETE FROM login_source WHERE COALESCE(window_started_at, 0) <= ?
+         AND COALESCE(locked_until, 0) <= ?`,
+    )
+    .run(times.windowEndedBy, times.now);
+}
+
+/**
+ * How many sources have a counter, leaving out one key (the shared one).
+ *
+ * @param database - The open OAuth database.
+ * @param excluded - The key not to count.
+ * @returns The number of other sources with a counter.
+ */
+export function countSourceCounters(database: DatabaseSync, excluded: string): number {
+  const row = database
+    .prepare("SELECT COUNT(*) AS sources FROM login_source WHERE source != ?")
+    .get(excluded) as { sources: number };
+  return row.sources;
+}
+
+/**
+ * Clears every count and every lock, server-wide and for every source, for the operator's
+ * unlock command. It runs in one write transaction, so a password check at the same moment sees
+ * either the old state or the cleared one. The server reads the state from the database on every
+ * attempt, so a running server sees the change at once.
+ *
+ * @param database - The open OAuth database.
+ * @returns What it cleared.
+ */
+export function clearLoginState(database: DatabaseSync): ClearedLogin {
   return inTransaction(database, () => {
-    const previous = readLoginState(database);
-    writeLoginState(database, INITIAL_LOGIN_STATE);
-    return previous;
+    const server = readServerCounter(database);
+    const rows = database
+      .prepare(`SELECT ${COUNTER_COLUMNS} FROM login_source`)
+      .all() as unknown as CounterRow[];
+    writeServerCounter(database, EMPTY_LOGIN_COUNTER);
+    database.exec("DELETE FROM login_source");
+    return { server, sources: rows.map(counterFrom) };
   });
+}
+
+/** A stored row as a counter, leaving out what is not set. */
+function counterFrom(row: CounterRow): LoginCounter {
+  return {
+    failures: row.failures,
+    ...(row.window_started_at === null ? {} : { windowStartedAt: row.window_started_at }),
+    ...(row.locked_until === null ? {} : { lockedUntil: row.locked_until }),
+  };
+}
+
+/** A counter's column values, in {@link COUNTER_COLUMNS} order. */
+function rowValues(counter: LoginCounter): [number, number | null, number | null] {
+  return [counter.failures, counter.windowStartedAt ?? null, counter.lockedUntil ?? null];
 }

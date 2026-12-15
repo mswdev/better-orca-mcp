@@ -15,7 +15,9 @@ import {
 } from "../../../../test-support/oauth/oauth-requests.js";
 import {
   FAKE_OPERATOR_PASSWORD,
+  LOOPBACK_PROXY,
   type OAuthTestServer,
+  type OAuthTestServerOptions,
   startOAuthTestServer,
 } from "../../../../test-support/oauth/oauth-test-server.js";
 import { MAX_REMEMBERED_DOCUMENTS } from "../document-fetches.js";
@@ -29,7 +31,10 @@ const MILLISECONDS_PER_SECOND = 1000;
 const ONE_MINUTE_MS = 60 * MILLISECONDS_PER_SECOND;
 /** How long the library keeps a fetched document. */
 const DOCUMENT_CACHE_MS = MIN_DOCUMENT_CACHE_SECONDS * MILLISECONDS_PER_SECOND;
+/** Distinct addresses the flood's authorizations come from, so no one address's ceiling holds. */
+const FLOOD_ADDRESSES = 256;
 const servers: OAuthTestServer[] = [];
+let floodAddress = 0;
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -39,12 +44,27 @@ afterEach(async () => {
   }
 });
 
+/**
+ * Starts a server that believes the test's forwarded addresses: the per-address sign-in ceiling
+ * would otherwise refuse a flood from one address before it reached the fetch ceiling.
+ */
+async function start(options: OAuthTestServerOptions): Promise<OAuthTestServer> {
+  const server = await startOAuthTestServer({ ...options, trustedProxies: LOOPBACK_PROXY });
+  servers.push(server);
+  return server;
+}
+
 /** A server whose clock the test moves. */
 async function startWithClock() {
   const clock = { time: Date.now() };
-  const server = await startOAuthTestServer({ now: () => clock.time });
-  servers.push(server);
+  const server = await start({ now: () => clock.time });
   return { server, clock };
+}
+
+/** The next address a flood's authorization comes from. */
+function nextFloodAddress(): string {
+  floodAddress = (floodAddress + 1) % FLOOD_ADDRESSES;
+  return `198.51.100.${floodAddress}`;
 }
 
 /** A client id on the allowed host that no document answers; never cached. */
@@ -97,7 +117,10 @@ function answerEveryAddress(): string[] {
 type ClientRequest = (origin: string, clientId: string) => Promise<Response>;
 
 const authorize: ClientRequest = (origin, clientId) =>
-  fetch(authorizationUrl(origin, pkcePair(), { client_id: clientId }), { redirect: "manual" });
+  fetch(authorizationUrl(origin, pkcePair(), { client_id: clientId }), {
+    redirect: "manual",
+    headers: { "x-forwarded-for": nextFloodAddress() },
+  });
 
 const exchangeCode: ClientRequest = (origin, clientId) =>
   postForm(`${origin}${OAUTH_PATHS.token}`, {
@@ -148,8 +171,7 @@ describe("the metadata-document fetch ceiling", () => {
       documentUrls.push(url.href);
       return new Response("not found", { status: 404 });
     });
-    const server = await startOAuthTestServer({ realFetch: true, now: () => 0 });
-    servers.push(server);
+    const server = await start({ realFetch: true, now: () => 0 });
 
     await flood(server, MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE + EXTRA_REQUESTS);
 
@@ -209,8 +231,7 @@ describe("the metadata-document fetch ceiling", () => {
   it("keeps an approved client's last good document while a host answering any address floods it", async () => {
     const asked = answerEveryAddress();
     const clock = { time: Date.now() };
-    const server = await startOAuthTestServer({ realFetch: true, now: () => clock.time });
-    servers.push(server);
+    const server = await start({ realFetch: true, now: () => clock.time });
     const approvedId = `https://${CLIENT_METADATA_HOST}/oauth/approved/client.json`;
     const { tokens } = await signInManually(server.origin, new OAuthBrowser(server.origin), {
       input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },

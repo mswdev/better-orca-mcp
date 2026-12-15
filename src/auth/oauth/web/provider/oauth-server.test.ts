@@ -41,15 +41,19 @@ import { loadOrCreateOAuthKeys } from "../../oauth-keys.js";
 import { MODEL_STORAGE_RULES } from "../../storage-limits.js";
 import { MAX_NEW_REGISTRATIONS_PER_MINUTE } from "../request-ceiling.js";
 import { createOAuthServer, reportLibraryEvents } from "./oauth-server.js";
+import { GRANT_TTL_SECONDS } from "./provider-configuration.js";
 
 const WORKTREE_LIST_TOOL = "orca_worktree_list";
 /** Key strings shorter than this are names and algorithms, not key material. */
 const MIN_SECRET_LENGTH = 16;
 /** A syntactically plausible, unsigned DPoP proof: header, empty claims, fake signature. */
 const FAKE_DPOP_PROOF = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0In0.e30.c2ln";
+const ONE_DAY_MS = 86_400_000;
+const GRANT_TTL_MS = GRANT_TTL_SECONDS * 1000;
 const servers: OAuthTestServer[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
     await server.close();
@@ -312,6 +316,31 @@ describe("authorization and token requests", () => {
     expect(replay.status).toBe(400);
     expect(afterReplay.status).toBe(401);
     expect(rotatedAfterReplay.status).toBe(400);
+  });
+
+  it("ends a grant 30 days after approval, however recently its client refreshed", async () => {
+    const realStart = Date.now();
+    const clock = { time: realStart };
+    const server = await start({ now: () => clock.time });
+    const { tokens } = await signInManually(server.origin, new OAuthBrowser(server.origin), {
+      input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+    });
+    /** Moves the server's clock and the library's (`Date`) to a time after approval. */
+    const moveTo = (sinceApproval: number) => {
+      clock.time = realStart + sinceApproval;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(clock.time);
+    };
+
+    moveTo(GRANT_TTL_MS - ONE_DAY_MS);
+    const refreshed = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+    const rotated = (await refreshed.clone().json()) as typeof tokens;
+    moveTo(GRANT_TTL_MS + ONE_DAY_MS);
+    const afterExpiry = await refreshTokens(server.origin, rotated?.refresh_token ?? "");
+
+    expect(refreshed.status).toBe(200);
+    expect(afterExpiry.status).toBe(400);
+    expect(((await afterExpiry.json()) as { error?: string }).error).toBe("invalid_grant");
   });
 
   it("revokes a token when its client asks, and with it the grant", async () => {

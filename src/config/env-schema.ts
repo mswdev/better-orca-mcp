@@ -2,13 +2,15 @@ import { z } from "zod";
 import {
   absolutePathField,
   booleanField,
-  commaListField,
   httpUrlField,
   integerField,
+  listWithEntriesField,
+  NO_ENTRIES_MESSAGE,
   parseCommaList,
 } from "./env-fields.js";
 import { LOG_LEVELS, TIERS, TRANSPORT_MODES } from "./literals.js";
 import { DEFAULT_CLIENT_METADATA_HOSTS, normalizeClientMetadataHost } from "./oauth-settings.js";
+import { parseTrustedProxies } from "./trusted-proxies.js";
 
 const DEFAULT_HTTP_HOST = "127.0.0.1";
 const DEFAULT_HTTP_PORT = 3000;
@@ -62,7 +64,11 @@ const transportShape = {
   MCP_TRANSPORT: z.enum(TRANSPORT_MODES).default("stdio"),
   MCP_HTTP_HOST: z.string().min(1).default(DEFAULT_HTTP_HOST),
   MCP_HTTP_PORT: integerField({ min: MIN_PORT, max: MAX_PORT, defaultValue: DEFAULT_HTTP_PORT }),
-  MCP_HTTP_ALLOWED_HOSTS: commaListField(),
+  MCP_HTTP_ALLOWED_HOSTS: listWithEntriesField(),
+  MCP_HTTP_TRUSTED_PROXIES: z
+    .string()
+    .optional()
+    .transform((value, context) => parseTrustedProxies(value, context)),
   MCP_PUBLIC_URL: httpUrlField(),
   LOG_LEVEL: z.enum(LOG_LEVELS).default("info"),
 };
@@ -90,8 +96,8 @@ const authShape = {
 const policyShape = {
   ORCA_MCP_TIER: z.enum(TIERS).default("full"),
   ORCA_MCP_EXECUTE: booleanField(true),
-  ORCA_MCP_TARGETS: commaListField(),
-  ORCA_MCP_DENY: commaListField(),
+  ORCA_MCP_TARGETS: listWithEntriesField(),
+  ORCA_MCP_DENY: listWithEntriesField(),
 };
 
 /** Where Orca and this server keep their data. */
@@ -180,14 +186,18 @@ function parseRedirectUris(
  *
  * @param value - Raw comma-separated list, or `undefined` when unset.
  * @param context - zod refinement context used to report invalid entries.
- * @returns Lowercased host names; Claude's and ChatGPT's when unset.
+ * @returns Lowercased host names; Claude's and ChatGPT's when unset. A value with only separators
+ *   is refused: it would mean the defaults, which may be wider than the list meant.
  */
 function parseClientMetadataHosts(
   value: string | undefined,
   context: z.core.$RefinementCtx,
 ): string[] {
-  const entries = parseCommaList(value) ?? DEFAULT_CLIENT_METADATA_HOSTS;
-  const hosts = entries.map(normalizeClientMetadataHost);
+  const listed = parseCommaList(value);
+  if (value !== undefined && listed === undefined) {
+    context.addIssue({ code: "custom", message: NO_ENTRIES_MESSAGE });
+  }
+  const hosts = (listed ?? DEFAULT_CLIENT_METADATA_HOSTS).map(normalizeClientMetadataHost);
   if (hosts.some((host) => host === undefined)) {
     context.addIssue({
       code: "custom",
@@ -197,6 +207,33 @@ function parseClientMetadataHosts(
   }
   return hosts.filter((host) => host !== undefined);
 }
+
+/**
+ * Settings whose empty value (`NAME=`) stops startup instead of counting as unset. For each, the
+ * value used when it is unset lets clients do more, reach more or authenticate less than a value
+ * the operator may have meant, so a templating mistake that leaves it empty must not pass
+ * silently: the full tier, `orca_execute` on, every target, no deny pattern, the default host or
+ * metadata-host lists, an endpoint left open by `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` once the
+ * token or OAuth switch is gone, or the CLI's own default Orca data (with the desktop's pairings)
+ * in place of the server's. Every other setting's empty value still counts as unset, because its
+ * unset value is the narrower one or changes nothing that clients can do.
+ */
+export const NEVER_EMPTY_SETTINGS: ReadonlySet<string> = new Set([
+  "MCP_HTTP_ALLOWED_HOSTS",
+  "MCP_HTTP_BEARER_TOKEN",
+  "MCP_HTTP_BEARER_TOKEN_FILE",
+  "MCP_OAUTH_ENABLED",
+  "MCP_OAUTH_CLIENT_METADATA_HOSTS",
+  "ORCA_MCP_TIER",
+  "ORCA_MCP_EXECUTE",
+  "ORCA_MCP_TARGETS",
+  "ORCA_MCP_DENY",
+  "ORCA_MCP_DATA_DIR",
+  "ORCA_USER_DATA_PATH",
+]);
+
+/** Why an empty value of a {@link NEVER_EMPTY_SETTINGS} setting is refused. */
+export const EMPTY_VALUE_MESSAGE = "is empty: set it or remove the line";
 
 /**
  * Every environment variable the product reads, before secrets are resolved and cross-field
