@@ -12,7 +12,25 @@ Every change must keep these true. A pull request that weakens one is rejected.
    - Identity of the caller (terminal, pane, tab, workspace, agent session, bot or account): `ORCA_TERMINAL_HANDLE`, `ORCA_PANE_KEY`, `ORCA_AGENT_PANE`, `ORCA_TAB_ID`, `ORCA_WORKTREE_ID`, `ORCA_WORKSPACE_ID`, `ORCA_AGENT_SESSION_ID`, `ORCA_AGENT_SESSION_TOOL_TOKEN`, `ORCA_AGENT_LAUNCH_TOKEN`, `ORCA_AGENT_LAUNCH`, `ORCA_BOT_TOOLS_TOKEN`, `ORCA_MCP_TOKEN`, `ORCA_SHARED_TOOL_PROCESS_PROVIDER`, `ORCA_AGENT_TEAMS_TEAM_ID`, `ORCA_AGENT_TEAMS_TOKEN`, `ORCA_CLOUD_AUTH_TOKEN`.
    - A shared tool process's session and an agent-teams tmux pane: `HERMES_SESSION_ID`, `HERMES_SESSION_CHAT_ID`, `HERMES_HOME`, `ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_APP_DATA_DIR`, `TMUX_PANE`.
    - Not read by the CLI at the pinned commit, removed in case a later Orca reads it: `ORCA_SESSION_TOOL_TOKEN`.
-4. **No pairing codes or tokens in any output or log.** Not in tool results, errors, logs, test output, fixtures, CI logs or commit messages. In `src/` there is one redactor, `src/redaction.ts`, with two levels. The strict level (`redactText`, and `redactValue` by default) adds key-value, flag, header and bearer heuristics and is for logs, errors, audit records and diagnostics; the content level (`redactContentText`, `redactValue(value, "content")`) removes only what is certain (registered secrets, `orca://` links, the web client's `pairing=` parameter, JWTs, and base64 JSON that holds a credential-named key or a value it would remove, such as a bare pairing code) and is for result payloads that carry observed content or values a client sends back, such as Orca's base64 JSON page cursors, which it must not rewrite. At both levels every string under a credential-named key is replaced (at the content level `attachmentId` and `connectionIncarnation` are ordinary ids; compatibility evidence is still replaced whole). Literal secrets known at startup are added with `registerSecretValues`, and the logger runs the strict level over every line. Never write a second redactor in `src/`. (The integration harness's shell script keeps its own small filter, because it runs outside Node.)
+4. **No pairing codes or tokens in any output or log.** Not in tool results, errors, logs, test output, fixtures, CI logs or commit messages. In `src/` there is one redactor, `src/redaction.ts`, with two levels, built on the pure helpers in `src/redaction/`.
+   - **Content level** (`redactContentText`, `redactValue(value, "content")`). It removes only what is certain:
+     - registered secrets and `orca://` links (raw or percent-encoded);
+     - the web client's `pairing=` parameter, and a credential-named parameter in a web address's query or fragment;
+     - the token in a loopback browser debugging address;
+     - JWTs, and base64 JSON that holds a credential-named key, a pairing offer's own key or a value it would remove, such as a bare pairing code.
+
+     It is for result payloads that carry observed content or values a client sends back, such as Orca's base64 JSON page cursors, which it must not rewrite.
+   - **Strict level** (`redactText`, and `redactValue` by default). It adds key-value, flag, header and bearer heuristics and removes all base64 JSON. It is for logs, errors, audit records and diagnostics.
+   - **Both levels:**
+     - Text is read as rows: a string splits at its line breaks, and the strings of an array (and `redactLines`) are consecutive rows. A list of rows is never redacted one element at a time.
+     - Each row also loses any base64 run of 12 or more characters that is a piece of a pairing code (`redaction/encoded-pieces.ts`), and any row of a QR code drawn in text (`redaction/qr-rows.ts`).
+     - A removal that reaches a row's edge takes the neighbouring word across the row break, and a registered secret a row break cuts goes from both rows (`redaction/row-breaks.ts`).
+     - Every string under a credential-named key is replaced. Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are not credential keys. At the content level `attachmentId` and `connectionIncarnation` are ordinary ids; compatibility evidence is still replaced whole.
+   - **Literal secrets** known at startup or pairing are added with `registerSecretValues`, which refuses values under 12 characters (`MIN_REGISTERED_SECRET_LENGTH`).
+   - **The logger** runs the strict level over every line.
+   - **The policy gate** also removes, for one `rpc:` call only, the secret values the call sends (`findCallSecrets`) and the credentials its method's answer holds under ordinary keys (`RPC_ANSWER_SECRET_PATHS`).
+
+   Never write a second redactor in `src/`. (The integration harness's shell script keeps its own small filter, because it runs outside Node.)
 
 ## No-Touch Zones
 
