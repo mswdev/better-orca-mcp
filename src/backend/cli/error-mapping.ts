@@ -112,9 +112,11 @@ const FAILURE_RULES: readonly FailureRule[] = [
     keepsData: true,
   },
   {
-    // Only a failed recipe-VM wake has this code. On a call it comes from the Orca app on this
-    // server's machine, which the CLI asks to wake the target's VM; the target runs local and
-    // ssh: hosts itself and relays neither (src/main/runtime/rpc/server/runtime-client-relay-admission.ts:65-67).
+    // At the pin only a failed recipe-VM wake sets this code, and on this server's calls only the
+    // Orca app on this machine, which the CLI asks to wake the target's VM, can answer with it:
+    // the target runs local and ssh: hosts itself and relays neither
+    // (src/main/runtime/rpc/server/runtime-client-relay-admission.ts:65-67). The row keys on the
+    // code alone, so a later target that sent it would be described as this machine's app.
     source:
       "src/shared/remote-runtime/recipe-vm-wake.ts:36; src/main/ipc/runtime-environments/managed-orcad/runtime-environment-recipe-vm-wake.ts:144-148; src/cli/runtime/pairing/recipe-vm-wake-gate.ts:106-108",
     matches: (failure) => failure.code === "runtime_environment_wake_failed",
