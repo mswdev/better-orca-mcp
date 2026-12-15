@@ -157,6 +157,7 @@ describe("live events over Streamable HTTP at the observe tier", () => {
   let http: HttpServer;
   let connection: ServerConnection;
   let stub: TerminalStub | undefined;
+  let noticeStub: TerminalStub | undefined;
   let isStopped = false;
 
   /** Disconnects and stops the server, once. */
@@ -186,6 +187,7 @@ describe("live events over Streamable HTTP at the observe tier", () => {
     await stopServer();
     data?.remove();
     if (stub !== undefined) await closeTerminal(stub.handle);
+    if (noticeStub !== undefined) await closeTerminal(noticeStub.handle);
     await removeCreatedWorktrees();
   });
 
@@ -273,6 +275,33 @@ describe("live events over Streamable HTTP at the observe tier", () => {
 
     expect(events.some((event) => event.stream === "agentStatus")).toBe(true);
     expect((status.contents[0] as { text: string }).text).toContain(`"s.${chat.sessionId}"`);
+  });
+
+  it("reports the notifications stream live for the target", async () => {
+    const isLive = async () => {
+      const [target] = (await eventsSince(connection.client)).targets;
+      const notices = target?.streams.find((stream) => stream.stream === "notifications");
+      return notices?.state === "live" ? true : undefined;
+    };
+
+    await waitFor(isLive, {
+      waitingFor: "the notifications stream to be live",
+      timeoutMs: CHANGE_TIMEOUT_MS,
+    });
+  });
+
+  it("delivers the notification Orca raises when a terminal agent finishes its turn", async () => {
+    const first = await eventsSince(connection.client);
+
+    // A worktree of its own: Orca holds back a second alert for one worktree within its cooldown.
+    noticeStub = await launchTerminalStub({ name: "live-events-notice", prompt: "hello notice" });
+    const { events } = await readUntil(
+      connection.client,
+      first.cursor,
+      (event) => event.stream === "notifications" && event.kind === "notification",
+    );
+
+    expect(events.filter((event) => event.stream === "notifications").length).toBeGreaterThan(0);
   });
 
   it("records each subscription's opening, and its end when the server shuts down", async () => {
