@@ -20,7 +20,7 @@ See @README.md for the project overview and @package.json for available commands
 
 ## 1. Project Overview
 
-better-orca-mcp is a standalone TypeScript MCP server. It runs over stdio on a machine with Orca, or over Streamable HTTP in a container. It reaches Orca through the Orca CLI (and, later, a native client), and every call passes one policy gate.
+better-orca-mcp is a standalone TypeScript MCP server. It runs over stdio on a machine with Orca, or over Streamable HTTP in a container. It reaches Orca through the Orca CLI for `cli:` operations and through a native runtime client for `rpc:` operations, and every call passes one policy gate.
 
 **Domain terms:**
 
