@@ -50,6 +50,8 @@ const DONE_CHAT = chatAgent("done");
 /** Text a caller answers with, which no audit record or log line may hold. */
 const ANSWER_TEXT = "ANSWER-TEXT-MARKER";
 const APPROVAL_ANSWER = { prompt: APPROVAL_REFERENCE, option: "allow" };
+/** A credential-shaped value the redactor removes, a fake JSON Web Token. */
+const JWT_ON_A_LINE = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJlLW5vdC1yZWFs";
 const QUESTION_ANSWER = { prompt: QUESTION_REFERENCE, option: "q1:choice-2" };
 
 /** One inventory read: the chat as listed, gone, a failed read, or a call that throws. */
@@ -184,6 +186,28 @@ describe("orca_agent_respond to a chat's approval", () => {
     expect(errorOf(allowed)).toMatchObject({ code: "person_required", effect: "none" });
     expect(refused.isError).toBeFalsy();
     expect(answerCalls(gate)).toHaveLength(1);
+  });
+
+  it("allows a multi-line approval, whose line breaks hide nothing, and refuses one with a secret on a line", async () => {
+    const approvalOf = (detail: string): ChatAnswers => ({
+      history: historyAnswer([APPROVAL_ITEM_ID]),
+      items: {
+        [APPROVAL_ITEM_ID]: itemAnswer(
+          APPROVAL_ITEM_ID,
+          approvalBody({ description: "Two\r\nlines", detail }),
+        ),
+      },
+    });
+    const plain = chatGate(approvalOf("echo one\necho two\n"), [WAITING_CHAT, DONE_CHAT]);
+    const secret = chatGate(approvalOf(`export TOKEN\n${JWT_ON_A_LINE}\necho done`));
+
+    const allowed = await respond(plain, APPROVAL_ANSWER);
+    const refused = await respond(secret, APPROVAL_ANSWER);
+
+    expect(allowed.isError).toBeFalsy();
+    expect(sentParams(plain)).toMatchObject({ itemId: APPROVAL_ITEM_ID, optionId: "allow" });
+    expect(errorOf(refused)).toMatchObject({ code: "person_required", effect: "none" });
+    expect(answerCalls(secret)).toEqual([]);
   });
 
   it("gives every answer its own operation id", async () => {

@@ -8,13 +8,25 @@
  * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no
  * character that hides or reorders text, no option or field left out, no subject of a kind this
  * server does not show or without what it is about, and no two options with the same id. Control
- * characters are shown as U+FFFD: visible, so they hide nothing. Refusing it is possible unless
+ * characters are shown as U+FFFD: visible, so they hide nothing. The long text fields (a
+ * description, a reason, what the agent would run, the ask rule, a plan, a question, an option's
+ * description and preview) keep their line feeds, so a command or a plan reads as written; a
+ * carriage return, even one before a line feed, is still U+FFFD, and the short fields (a title, a
+ * label, a name, a path, a page address, a header) keep every control character as U+FFFD. Each
+ * field is redacted before it is bounded, so the redactor reads the line feeds either way, and
+ * whether an approval may be allowed is decided on the text as Orca reported it, before any of
+ * this: keeping a line feed changes only what is shown. Refusing it is possible unless
  * two of its options share an id: Orca acts on an id, so this server answers no prompt, approval
  * or question, whose options repeat one (`chat-answer.ts`).
  */
 import { z } from "zod";
 import { REDACTED, redactContentText } from "../../../../redaction.js";
-import { boundText, toKeyword, toUntrustedIdentifier } from "../../untrusted-text.js";
+import {
+  boundMultilineText,
+  boundText,
+  toKeyword,
+  toUntrustedIdentifier,
+} from "../../untrusted-text.js";
 import { MAX_ANSWERED_QUESTIONS } from "./chat-answers.js";
 import type { ApprovalBody, PromptOption, PromptQuestion, QuestionBody } from "./chat-reads.js";
 import type { ChatPrompt } from "./pending-prompts.js";
@@ -293,24 +305,45 @@ export function isGrantingOption(option: PromptOption): boolean {
   return option.intent === undefined || !REFUSING_INTENTS.has(option.intent);
 }
 
+/** How a field's text is bounded once redacted: on one line, or keeping its line feeds. */
+type Bound = (redacted: string, maxLength: number) => string;
+
 /** Renders text fields and remembers whether anything was not shown whole. */
 class TextRenderer {
   /** False once a field was cut, redacted or held a hidden character, or an option was left out. */
   isWhole = true;
 
-  /** One field, redacted and bounded. */
+  /** One short field, redacted and bounded, every control character shown as U+FFFD. */
   render(value: string, maxLength: number): string {
+    return this.renderWith(value, maxLength, boundText);
+  }
+
+  /** One optional short field, absent when Orca gave none. */
+  optional(value: string | null | undefined, maxLength: number): string | undefined {
+    return value === undefined || value === null ? undefined : this.render(value, maxLength);
+  }
+
+  /** One long field, redacted and bounded, its line feeds kept. */
+  renderLines(value: string, maxLength: number): string {
+    return this.renderWith(value, maxLength, boundMultilineText);
+  }
+
+  /** One optional long field, absent when Orca gave none. */
+  optionalLines(value: string | null | undefined, maxLength: number): string | undefined {
+    return value === undefined || value === null ? undefined : this.renderLines(value, maxLength);
+  }
+
+  /**
+   * One field. Whether it is shown whole is judged on the text as Orca reported it and as the
+   * redactor left it, never on how it is bounded, so both bounds give the same answer.
+   */
+  private renderWith(value: string, maxLength: number, bound: Bound): string {
     const redacted = redactContentText(value);
     const isRedacted = redacted !== value || value.includes(REDACTED);
     if (isRedacted || redacted.length > maxLength || hasHiddenCharacter(value)) {
       this.isWhole = false;
     }
-    return boundText(redacted, maxLength);
-  }
-
-  /** One optional field, absent when Orca gave none. */
-  optional(value: string | null | undefined, maxLength: number): string | undefined {
-    return value === undefined || value === null ? undefined : this.render(value, maxLength);
+    return bound(redacted, maxLength);
   }
 }
 
@@ -355,12 +388,12 @@ function approvalText(body: ApprovalBody, text: TextRenderer): ApprovalView["unt
   const optional: Record<string, string | undefined> = {
     displayName: text.optional(body.displayName, MAX_PROMPT_NAME_LENGTH),
     toolName: text.optional(body.toolName, MAX_PROMPT_NAME_LENGTH),
-    description: text.optional(body.description, MAX_PROMPT_TEXT_LENGTH),
-    decisionReason: text.optional(body.decisionReason, MAX_PROMPT_TEXT_LENGTH),
+    description: text.optionalLines(body.description, MAX_PROMPT_TEXT_LENGTH),
+    decisionReason: text.optionalLines(body.decisionReason, MAX_PROMPT_TEXT_LENGTH),
     blockedPath: text.optional(body.blockedPath, MAX_PROMPT_NAME_LENGTH),
-    detail: text.optional(body.detail, MAX_PROMPT_TEXT_LENGTH),
-    askRule: text.optional(askRule, MAX_PROMPT_TEXT_LENGTH),
-    plan: text.optional(body.subject?.text, MAX_PROMPT_TEXT_LENGTH),
+    detail: text.optionalLines(body.detail, MAX_PROMPT_TEXT_LENGTH),
+    askRule: text.optionalLines(askRule, MAX_PROMPT_TEXT_LENGTH),
+    plan: text.optionalLines(body.subject?.text, MAX_PROMPT_TEXT_LENGTH),
     planFile: text.optional(body.subject?.filePath, MAX_PROMPT_NAME_LENGTH),
     url: text.optional(body.subject?.url, MAX_PROMPT_URL_LENGTH),
   };
@@ -423,7 +456,7 @@ function viewQuestions(body: QuestionBody): Pick<QuestionView, "questions" | "qu
       untrusted: {
         ...(id === undefined ? {} : { id }),
         ...(header === undefined ? {} : { header }),
-        question: text.render(question.question, MAX_PROMPT_TEXT_LENGTH),
+        question: text.renderLines(question.question, MAX_PROMPT_TEXT_LENGTH),
       },
     };
   });
@@ -474,8 +507,8 @@ function viewOption(
   repeatedIds: ReadonlySet<string>,
 ): OptionView {
   const id = repeatedIds.has(option.id) ? undefined : toUntrustedIdentifier(option.id);
-  const description = text.optional(option.description, MAX_OPTION_TEXT_LENGTH);
-  const preview = text.optional(option.preview, MAX_OPTION_TEXT_LENGTH);
+  const description = text.optionalLines(option.description, MAX_OPTION_TEXT_LENGTH);
+  const preview = text.optionalLines(option.preview, MAX_OPTION_TEXT_LENGTH);
   return {
     ...(option.intent === undefined ? {} : { intent: toKeyword(option.intent) }),
     untrusted: {

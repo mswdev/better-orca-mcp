@@ -164,7 +164,7 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
     await removeCreatedWorktrees();
   });
 
-  it("shows a pending approval; allowing it at full over HTTP lets the stub go on, once", async () => {
+  it("shows a pending multi-line approval with its line feeds; allowing it at full over HTTP lets the stub go on, once", async () => {
     const { sessionId, agent } = await askingChat(
       "cr-allow",
       STUB_DIRECTIVES.permission,
@@ -180,6 +180,9 @@ describe("a chat's prompts through orca_agent_read and orca_agent_respond", () =
 
     expect(prompt).toMatchObject({ kind: "approval" });
     expect(prompt.allowRefused).toBeUndefined();
+    // Orca writes a tool's input as indented JSON over several lines; the view keeps its line feeds.
+    expect(prompt.untrusted.detail).toContain("\n");
+    expect(prompt.untrusted.detail).not.toContain("\uFFFD");
     expect(answered.isError).toBe(false);
     expect(answered.output).toMatchObject({
       prompt: "permission",
