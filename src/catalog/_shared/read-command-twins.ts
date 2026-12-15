@@ -98,8 +98,9 @@ export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
     command: "cli:search",
     method: "aiVault.searchSessions",
     reason:
-      "The method is stricter for `freshness: wait-until-current`, which first runs a full reindex; the CLI sends it only for --fresh, which the argument rule makes write.",
-    source: "src/cli/session-search/search-command-arguments.ts:151",
+      "The method is stricter for `freshness: wait-until-current`, which first runs a full reindex, and for any scope but `conversation`, since its default, `all`, also matches the identifier index. The CLI sends freshness only for --fresh and the scope only from --scope, and the argument rule keeps a call a read only with --scope conversation (or --index-status, which calls aiVault.searchStatus instead), without --fresh.",
+    source:
+      "src/cli/session-search/search-command-arguments.ts:129-157; src/cli/session-search/search.ts:38-42; src/main/ai-vault-search/query/session-search-engine.ts:110",
   },
   {
     command: "cli:skills get",

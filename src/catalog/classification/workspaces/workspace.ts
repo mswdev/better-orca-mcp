@@ -58,7 +58,13 @@ const REFERENCE_LIST_RULE: ArgumentRule = {
   otherwise: "write",
 };
 
-/** Which `search` calls only read the host's session index. */
+/**
+ * Which `search` calls only read the host's session index: a search at scope `conversation`, or
+ * the index report. Orca's default scope, `all`, also matches the identifier index, the parts of
+ * identifiers split from what people and agents wrote, where a pairing link a message quotes lands
+ * as lowercased pieces the redactor cannot recognise; so a search without `--scope conversation`
+ * is not a read.
+ */
 const SEARCH_RULE: ArgumentRule = {
   plainFlags: [
     {
@@ -69,17 +75,12 @@ const SEARCH_RULE: ArgumentRule = {
     {
       name: "cursor",
       reason:
-        "Continues from an earlier page's cursor (src/cli/session-search/search-command-arguments.ts:144).",
-    },
-    {
-      name: "debug",
-      reason:
-        "Adds the query planner's report to the answer (src/cli/session-search/search-command-arguments.ts:155; src/main/ai-vault-search/session-search-service-registry.ts:94).",
+        "Continues from an earlier page's cursor; a cursor page is built in the request's scope, whatever the cursor holds (src/cli/session-search/search-command-arguments.ts:144; src/main/ai-vault-search/query/session-search-engine.ts:132-139; src/main/ai-vault-search/query/session-search-snippet.ts:58).",
     },
     {
       name: "index-status",
       reason:
-        "Reads the index report instead of searching (src/cli/session-search/search-command-arguments.ts:130-138; src/main/ai-vault-search/session-search-service-registry.ts:98).",
+        "Reads the index report instead of searching; with any search flag, a query included, the CLI refuses before any call (src/cli/session-search/search-command-arguments.ts:19-31,129-139; src/cli/session-search/search.ts:38-40).",
     },
     {
       name: "limit",
@@ -97,7 +98,8 @@ const SEARCH_RULE: ArgumentRule = {
     {
       name: "scope",
       reason:
-        "conversation or all, checked by the CLI (src/cli/session-search/search-command-arguments.ts:142).",
+        "Plain only as exactly conversation, which matches only the user and assistant columns; all, an empty value (dropped, so the default all) or the flag twice (the last wins) is not (src/cli/session-search/search-command-arguments.ts:142; src/cli/arguments/flags.ts:70-77; src/cli/arguments/args.ts:28-44; src/main/ai-vault-search/query/session-search-query-planner.ts:100-105).",
+      plainValue: "conversation-scope",
     },
     {
       name: "since",
@@ -112,12 +114,18 @@ const SEARCH_RULE: ArgumentRule = {
   ],
   otherFlags: [
     {
+      name: "debug",
+      reason:
+        "Adds the planner's report: the stage that matched (phrase, AND, OR or a typo repair), the scope and any repaired words (src/main/ai-vault-search/session-search-service.ts:77-93; src/main/ai-vault-search/query/session-search-engine.ts:196-203).",
+    },
+    {
       name: "fresh",
       reason:
         "Starts a full reindex sweep of the host's session index and waits up to five seconds for it (src/cli/session-search/search-command-arguments.ts:151; src/main/ai-vault-search/session-search-instance.ts:155-164).",
     },
   ],
   otherwise: "write",
+  requiresOneOf: ["scope", "index-status"],
 };
 
 /** `status` takes no flags of its own; any flag a later Orca adds is not trusted. */
@@ -175,8 +183,9 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
   }),
   entry("cli:search", "read", {
     reason:
-      "Searches indexed session text (aiVault.searchSessions); --fresh first starts a full reindex, so it is write.",
-    source: "src/cli/specs/search.ts:7",
+      "Searches indexed session text (aiVault.searchSessions) or reads the index report (aiVault.searchStatus). Only --scope conversation keeps a search a read: Orca's default, all, also matches the identifier index, where a pairing link a message quoted lands in pieces the redactor cannot recognise; --fresh starts a full reindex and --debug names the stage that matched, so both are write.",
+    source:
+      "src/cli/specs/search.ts:7; src/cli/session-search/search.ts:34-47; src/cli/session-search/search-command-arguments.ts:129-157; src/main/ai-vault-search/query/session-search-engine.ts:110; src/main/ai-vault-search/query/session-search-query-planner.ts:100-105; src/main/ai-vault-search/storage/session-search-message-rows.ts:96-99; src/main/ai-vault-search/storage/session-search-identifier-split.ts",
     argumentRule: SEARCH_RULE,
   }),
   entry("cli:status", "read", {

@@ -237,6 +237,144 @@
       "dependent": "src/tools/sessions/search-hits.ts",
       "note": "the snippet rule in src/tools/sessions/search-hits.ts rests on these",
       "sha256": "c6867abe32afd884edd187c95bd8bf966f60fd8f0c68152f60683361e745c04a"
+    },
+    {
+      "module": "src/cli/arguments/args.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: a joined and a spaced flag parse alike, a repeated flag keeps its last value, a bare valued flag is refused",
+      "sha256": "c55450964e698e8220c56e3bca1f6ac335648c953b3c16f039afe6b194c6bbf0"
+    },
+    {
+      "module": "src/cli/arguments/flags.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: an empty --scope is dropped, so Orca searches at its default scope all",
+      "sha256": "9bd0a3ee4ea519a253831fe1705e8df7aedfeb04f147982c2f3e42c2a45d6793"
+    },
+    {
+      "module": "src/shared/cli/cli-argument-boundary.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: index-status, debug and fresh are switches; scope takes a value",
+      "sha256": "420d614cc9afb1182e0ce25ddc3e2e88d340b5999421a45a1b2d4c99e7a03b6f"
+    },
+    {
+      "module": "src/cli/session-search/search-command-arguments.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: scope is exactly conversation or all; --index-status with any search flag is refused before any call",
+      "sha256": "1b17b3d368fc5b572970c0351444575681206804cf9716c0fa14f5d85e1373b5"
+    },
+    {
+      "module": "src/cli/session-search/search.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: --index-status calls only searchStatus",
+      "sha256": "55e6cab342ac53f8baa589e41abd1036297362a3dde541e18808072385403a22"
+    },
+    {
+      "module": "src/cli/specs/search.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: the flags search takes, and its help saying neither scope searches tool output",
+      "sha256": "d225330c7764e0d3b7a0f0352b5fc2b558b8bf1bc2b76792e909c6682117d156"
+    },
+    {
+      "module": "src/main/ai-vault-search/session-search-service.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: what --debug reports (route, scope, repaired terms)",
+      "sha256": "7a88820dc21987e7875dd02d93e05a8692fe6b14bef60445b0fee4c67559ba51"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-engine.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: the default scope is all; a cursor page is built in the request's scope",
+      "sha256": "5ff003543b1f7f3d5b50ab67cc7653687f8e5cfdf3f7abce60d3b0a3397a3925"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-engine.ts",
+      "dependent": "src/backend/cli/cli-invocation.ts",
+      "note": "durationMs is Orca's own timer around the read (lines 106, 218); the invoker drops it from every cli:search answer",
+      "sha256": "5ff003543b1f7f3d5b50ab67cc7653687f8e5cfdf3f7abce60d3b0a3397a3925"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-query-planner.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: scopedExpression limits conversation to the user and assistant columns",
+      "sha256": "75cede74ea5ee75395cf29b247b5ff8d826b4650cc6f993fb0427ec77e8c44b1"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-postings.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: postings check the scope, and refuse the tool role",
+      "sha256": "a3b71f18407114f865778f6d081fc51179dc0887126b9278c5aad5984cfdda8f"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-retrieval.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: hydrate refuses the tool role and a message outside the named session",
+      "sha256": "8f9d9ecfb9af40c06448c33f7897dac429abb568237f6b49fcdb46747867f1a6"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-snippet.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: snippets are built from the scoped expression",
+      "sha256": "c6867abe32afd884edd187c95bd8bf966f60fd8f0c68152f60683361e745c04a"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-typo-repair.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: a repair must have scoped conversation rows",
+      "sha256": "28194ba688ab5a76e82ba588441e7cbb9d979e505e064b98873257e7151b2e00"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-page-cursor.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: the page key holds the scope",
+      "sha256": "5dafd5c8d2158e968e4a97aaf5a282283fdcb5a30294b76f93e6b4cb48e282c2"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-ranked-cursor.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: a cursor is rebuilt from its known fields only, and checked on revision, incarnation and key",
+      "sha256": "6caa8aef33095733fea5376cd0e8dd2cb0046dfa1c2ceee5762f229f7f362a93"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-schema.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: the four columns, and the tokenizer that keeps a base64url row whole in the conversation columns",
+      "sha256": "ac63b4e90bddf7762447a7ed037f8ccb69bf4d3c2001e34d5199fe6fdd158de1"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-identifier-split.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: what the identifier index, which conversation leaves out, holds",
+      "sha256": "c8a5ea1a906cee7a085eacb48ecf33d05162d0ab44ca8040609dc4cab614f9d3"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-message-rows.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: tool messages are not indexed",
+      "sha256": "4ffc5597e142b6b1ba8a684e7f5b586d696c777917fd7efa8f5659aa481d6f8d"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-index-writer.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: indexed rows come from searchMessageRows, which skips the tool role",
+      "sha256": "64c6af498d2d2d84a81ea5293c6a51e91121b60a5cb9343baeea2d5b35f4d1a4"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-tool-purge.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: tool rows of older indexes are purged",
+      "sha256": "08be83de68b23a2470ba28c4ff3efb2c113838e09bad6ef8a5092b1a4db611ab"
+    },
+    {
+      "module": "src/main/ai-vault-search/worker/session-search-worker-store.ts",
+      "dependent": "src/catalog/classification/workspaces/workspace.ts",
+      "note": "cli:search's read rule: indexed rows come from searchMessageRows, which skips the tool role",
+      "sha256": "b74fd0e854b3cab255cdd328c3e5fbb856c182d92e774e24819711123b07055f"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/history/ai-vault.ts",
+      "dependent": "src/catalog/rpc-classification/agents/ai-vault.ts",
+      "note": "aiVault.searchSessions, cli:search's twin, takes the same request at any scope and stays write",
+      "sha256": "abaa1e93a2aef1354b566b3fe3c944202905df08f8778327353e88cc0da9c71b"
     }
   ]
 }

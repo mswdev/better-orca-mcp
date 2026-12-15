@@ -99,12 +99,23 @@ describe("the session search operation", () => {
     expect(buildCliArgs(SESSION_SEARCH_OPERATION, { flags }).flags).toEqual(flags);
   });
 
+  it.each(["conversation", "all"])("takes the scope %s", (scope) => {
+    const flags = { query: "q", scope };
+
+    expect(buildCliArgs(SESSION_SEARCH_OPERATION, { flags }).flags).toEqual(flags);
+  });
+
   it.each([
     ["a multi-line query", { query: "one\ntwo" }],
     ["an empty query", { query: "" }],
     ["a limit above Orca's maximum", { query: "q", limit: "101" }],
     ["a cursor not in Orca's shape", { query: "q", cursor: "ss2.[redacted]" }],
-    ["scope, which only the server would choose", { query: "q", scope: "all" }],
+    ["a scope Orca does not have", { query: "q", scope: "tools" }],
+    ["a scope in another case", { query: "q", scope: "Conversation" }],
+    ["a scope that holds a scope's name", { query: "q", scope: "conversational" }],
+    ["a scope that holds the other scope's name", { query: "q", scope: "small" }],
+    ["an empty scope, which Orca reads as its default", { query: "q", scope: "" }],
+    ["scope as a bare switch", { query: "q", scope: true as const }],
   ])("refuses %s", (_label, flags) => {
     expect(() => buildCliArgs(SESSION_SEARCH_OPERATION, { flags })).toThrow();
   });

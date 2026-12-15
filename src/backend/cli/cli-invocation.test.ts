@@ -27,6 +27,7 @@ import {
   runProcess,
 } from "./process-runner.js";
 
+const SEARCH = { surface: "cli", name: "search" } as const;
 const INVOCATION: CliInvocation = {
   context: { target: parseTargetName("harness"), operation: { surface: "cli", name: "status" } },
   argv: ["status", "--json", "--environment=harness"],
@@ -177,6 +178,19 @@ describe("CliInvoker", () => {
     const outcome = await invokerWith(runner).invoke(INVOCATION);
 
     expect(outcome.result).toEqual({ tail: ["token = abc", "", REDACTED, REDACTED] });
+  });
+
+  it("drops Orca's timing figure from a search answer before redacting it", async () => {
+    const answer = { kind: "results", hits: [], durationMs: 3.2 };
+    const stdout = JSON.stringify({ ok: true, result: answer });
+    const { runner } = replayingProcessRunner({ exitCode: 0, stdout, stderr: "" });
+    const search = { ...INVOCATION, context: { ...INVOCATION.context, operation: SEARCH } };
+
+    const searched = await invokerWith(runner).invoke(search);
+    const other = await invokerWith(runner).invoke(INVOCATION);
+
+    expect(searched.result).toEqual({ kind: "results", hits: [] });
+    expect(other.result).toEqual(answer);
   });
 
   it("maps a failure envelope through the error table", async () => {

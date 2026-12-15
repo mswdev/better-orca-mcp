@@ -3,6 +3,7 @@ import { answerTooLargeError, countAnswer, MAX_ANSWER_BYTES } from "../_shared/a
 import { AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
 import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../_shared/error-shaping.js";
+import { withoutDroppedResultKeys } from "../_shared/result-shaping.js";
 import type { OrcaBackendError } from "../errors.js";
 import { buildChildEnvironment } from "./child-environment.js";
 import { neutralWorkingDirectory, resolveCliExecutable } from "./cli-executable.js";
@@ -38,7 +39,10 @@ export interface CliInvocation {
 
 /** A successful run. */
 export interface CliInvocationResult {
-  /** The envelope's `result`, already redacted at the content level. */
+  /**
+   * The envelope's `result`, without the keys `withoutDroppedResultKeys` drops for the operation,
+   * redacted at the content level.
+   */
   readonly result: unknown;
   /** The answering runtime's id, when Orca named one. */
   readonly runtimeId?: string;
@@ -94,7 +98,8 @@ const PROCESS_FAILURES: Readonly<
 
 /**
  * Runs the Orca CLI: waits for a slot, spawns it with the allow-listed environment, parses the
- * envelope, redacts the result and maps every failure to an `OrcaBackendError`.
+ * envelope, drops the result's keys no client may see, redacts the result and maps every failure
+ * to an `OrcaBackendError`.
  *
  * An answer is bounded before it is parsed. Output past {@link FREE_ANSWER_BYTES} is read only
  * while the run holds one of the server's slots for large answers (`AnswerSlots`), kept until the
@@ -172,8 +177,8 @@ export class CliInvoker implements CliCommandRunner {
 }
 
 /**
- * Reads a finished run's answer: refuses one too large to read, then parses the envelope and
- * redacts the result.
+ * Reads a finished run's answer: refuses one too large to read, then parses the envelope, drops
+ * the result's keys no client may see (`withoutDroppedResultKeys`) and redacts the result.
  *
  * @throws OrcaBackendError for a run that failed, an answer too large, Orca's own failure, or
  *   output that is no envelope.
@@ -192,7 +197,7 @@ function readAnswer(run: ProcessRunResult, context: CallContext): CliInvocationR
     throw callError(context, "internal", message);
   }
   return {
-    result: redactValue(envelope.result, "content"),
+    result: redactValue(withoutDroppedResultKeys(envelope.result, context.operation), "content"),
     ...(envelope.runtimeId === undefined ? {} : { runtimeId: envelope.runtimeId }),
   };
 }

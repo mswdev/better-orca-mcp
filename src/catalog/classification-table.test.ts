@@ -175,6 +175,19 @@ function commandNameOf(row: ClassificationEntry): string {
 describe("argument rules", () => {
   const ruled = CLASSIFICATION_TABLE.filter((row) => row.argumentRule !== undefined);
 
+  it("requires only plain flags, and only in rules of rows that need one", () => {
+    const requiring = ruled.filter((row) => row.argumentRule?.requiresOneOf !== undefined);
+
+    const wrong = requiring.filter((row) => {
+      const plain = new Set(row.argumentRule?.plainFlags.map((flag) => flag.name));
+      const required = row.argumentRule?.requiresOneOf ?? [];
+      return required.length === 0 || required.some((name) => !plain.has(name));
+    });
+
+    expect(requiring.map((row) => row.operation)).toEqual(["cli:search"]);
+    expect(wrong.map((row) => row.operation)).toEqual([]);
+  });
+
   it("limits the values only of plain flags", () => {
     const limitedOthers = CLASSIFICATION_TABLE.flatMap(
       (row) => row.argumentRule?.otherFlags.filter((flag) => flag.plainValue !== undefined) ?? [],

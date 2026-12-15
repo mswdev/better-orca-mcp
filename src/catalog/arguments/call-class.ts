@@ -29,10 +29,12 @@ export interface CallClassSources {
  * The pattern a whole value of each kind must match. Orca issues a terminal handle as `term_` and
  * a UUID (src/main/runtime/terminal/identity/terminal-handle-bindings.ts:178); the pattern is the
  * one `TERMINAL_HANDLE_PATTERN` in `src/policy/access/operations/orca-identifiers.ts` uses, and a
- * test keeps them equal.
+ * test keeps them equal. Orca compares a search scope with `===` against `conversation` and `all`
+ * (src/cli/session-search/search-command-arguments.ts:33-49,142), so only the exact word counts.
  */
 export const PLAIN_VALUE_PATTERNS: Readonly<Record<PlainValueKind, RegExp>> = {
   "terminal-handle": /^term_[A-Za-z0-9_-]{1,128}$/,
+  "conversation-scope": /^conversation$/,
 };
 
 /** A flag a call uses, by name, with its value. */
@@ -93,7 +95,27 @@ function isPlainUse(flag: RuleFlag | undefined, value: unknown): boolean {
   return typeof value === "string" && PLAIN_VALUE_PATTERNS[flag.plainValue].test(value);
 }
 
-/** True when the arguments are known and every flag they use, with its value, is plain. */
+/**
+ * True when a value reaches Orca: the backend renders one token per item of a list, so an empty
+ * list passes nothing, and Orca never sees the flag.
+ */
+function isPassed(value: unknown): boolean {
+  return !Array.isArray(value) || value.length > 0;
+}
+
+/** True when the rule requires no flag, or the call passes one of those it requires. */
+function hasRequiredFlag(rule: ArgumentRule, uses: readonly FlagUse[]): boolean {
+  const required = rule.requiresOneOf;
+  if (required === undefined) {
+    return true;
+  }
+  return uses.some(([name, value]) => required.includes(name) && isPassed(value));
+}
+
+/**
+ * True when the arguments are known, every flag they use is plain with its value, and they use a
+ * flag the rule requires.
+ */
 function keepsRowClass(
   operation: OperationAddress,
   args: CallArguments | undefined,
@@ -108,16 +130,19 @@ function keepsRowClass(
   }
   const plain = new Map(scope.rule.plainFlags.map((flag) => [flag.name, flag]));
   const uses = [...Object.entries(args.flags), ...filled];
-  return uses.every(([name, value]) => isPlainUse(plain.get(name), value));
+  const isPlain = uses.every(([name, value]) => isPlainUse(plain.get(name), value));
+  return isPlain && hasRequiredFlag(scope.rule, uses);
 }
 
 /**
  * The class of one call: its operation's class, or the stricter class of the operation's argument
  * rule when the call is not plain. A call is plain only when its arguments are known and every flag
  * it passes, and every flag its positionals fill, is one of the rule's plain flags, with a single
- * value of the flag's kind where the rule limits it (`--to` only to a terminal handle). Every other
- * case gets the stricter class: arguments not known (a decision made before the call is built),
- * RPC arguments, an execution host, positionals that cannot be mapped, a value of the wrong kind,
+ * value of the flag's kind where the rule limits it (`--to` only to a terminal handle), and it
+ * passes one of the flags the rule requires, where it requires any (`search` keeps `read` only
+ * with `--scope conversation` or `--index-status`). Every other case gets the stricter class:
+ * arguments not known (a decision made before the call is built), RPC arguments, an execution
+ * host, positionals that cannot be mapped, a value of the wrong kind, a required flag left out,
  * and any flag not listed, including one Orca adds after the pin. Nothing a caller sends can lower
  * a class.
  *

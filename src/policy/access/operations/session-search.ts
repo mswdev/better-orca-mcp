@@ -2,16 +2,20 @@
  * `orca search`: search inside the agent sessions a target's Orca has indexed. A curated
  * operation (see the developer note at the top of `curated-operation.ts`).
  *
- * The query is always passed as `--query=<text>`, one token, never positionally. Orca's page
+ * The query is always passed as `--query=<text>`, one token, never positionally. The scope is
+ * always passed as `--scope=<value>`, one token: Orca's own default is `all`, which also matches
+ * the identifier index, and `cli:search`'s argument rule keeps a search a read only at
+ * `conversation`, so the gate, not the tool, decides who may search with `all`. Orca's page
  * cursor is passed back unchanged as `--cursor`, only in its own shape (`ss<version>.` and
  * base64url). Search being turned off is an answer, not an error: `{kind: "unavailable",
  * reason: "disabled"}` with exit status 0.
  *
  * Orca reference (pinned commit): `SEARCH_HANDLERS` in `src/cli/session-search/search.ts` (a
  * malformed cursor becomes an `invalid_argument` error), `parseSearchCommand` in
- * `src/cli/session-search/search-command-arguments.ts`, `AiVaultSearchResponseSchema` in
- * `src/shared/ai-vault/search/ai-vault-search-contract.ts`, `SESSION_SEARCH_LIMIT_MAX` in
- * `src/shared/ai-vault/search/ai-vault-search-limit.ts`, and the cursor's `ss2.` prefix in
+ * `src/cli/session-search/search-command-arguments.ts`, `AiVaultSearchResponseSchema` and the
+ * scopes in `src/shared/ai-vault/search/ai-vault-search-contract.ts`, `SESSION_SEARCH_LIMIT_MAX`
+ * in `src/shared/ai-vault/search/ai-vault-search-limit.ts`, the default scope in
+ * `src/main/ai-vault-search/query/session-search-engine.ts`, and the cursor's `ss2.` prefix in
  * `src/main/ai-vault-search/query/session-search-ranked-cursor.ts`.
  */
 
@@ -30,6 +34,19 @@ export const MAX_SESSION_SEARCH_QUERY_LENGTH = 2048;
  * argument, and Linux refuses a single argument of 128 KiB or more (`MAX_ARG_STRLEN`).
  */
 export const MAX_ORCA_SEARCH_CURSOR_LENGTH = 120_000;
+
+/**
+ * Orca's session-search scopes: `conversation` matches what people and agents wrote; `all` also
+ * matches the parts of identifiers split from those messages. Neither matches tool output, which
+ * Orca does not index.
+ */
+export const SESSION_SEARCH_SCOPES = ["conversation", "all"] as const;
+/** One of {@link SESSION_SEARCH_SCOPES}. */
+export type SessionSearchScope = (typeof SESSION_SEARCH_SCOPES)[number];
+/** The scope of a search that names none: the one the gate classes a read. */
+export const DEFAULT_SESSION_SEARCH_SCOPE: SessionSearchScope = "conversation";
+/** Exactly one of {@link SESSION_SEARCH_SCOPES}. */
+const SCOPE_PATTERN = new RegExp(SESSION_SEARCH_SCOPES.join("|"));
 
 /** Orca's cursor: `ss`, a version, a dot, then base64url. */
 export const ORCA_SEARCH_CURSOR_PATTERN = /^ss[0-9]{1,3}\.[A-Za-z0-9_-]+={0,2}$/;
@@ -80,12 +97,13 @@ export const SessionSearchAnswerSchema = z.union([
 /** A parsed `search` answer. */
 export type SessionSearchAnswer = z.infer<typeof SessionSearchAnswerSchema>;
 
-/** `search --query=<text> [--limit=<1-100>] [--cursor=<Orca cursor>]`. */
+/** `search --query=<text> --scope=<conversation|all> [--limit=<1-100>] [--cursor=<Orca cursor>]`. */
 export const SESSION_SEARCH_OPERATION: CuratedOperation<SessionSearchAnswer> = {
   address: parseOperationAddress("cli:search"),
   positionals: [],
   flags: {
     query: { kind: "value", pattern: QUERY_PATTERN },
+    scope: { kind: "value", pattern: SCOPE_PATTERN },
     limit: { kind: "value", pattern: LIMIT_PATTERN },
     cursor: { kind: "value", pattern: ORCA_SEARCH_CURSOR_PATTERN },
   },

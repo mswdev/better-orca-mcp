@@ -44,6 +44,15 @@ const SAMPLE_VALUES: Readonly<Record<string, string>> = {
   worktree: "id:repo-1::/path/to/data",
 };
 
+/**
+ * Flags a tool passes on every call of an operation, with the value that keeps it a read: the
+ * session search tool always passes its scope, `conversation` unless asked for `all`, which is a
+ * write (tested beside the tool).
+ */
+const ALWAYS_PASSED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  search: { scope: "conversation" },
+};
+
 /** Both ways a client reaches the server. */
 const TRANSPORT_MODES: readonly TransportMode[] = ["stdio", "http"];
 
@@ -102,17 +111,22 @@ function sampleValueOf(operation: CuratedOperation<unknown>, flag: string): stri
   return operation.flags[flag]?.kind === "switch" ? true : (SAMPLE_VALUES[flag] ?? "");
 }
 
-/** Every subset of an operation's allowed flags, each with a value its rule accepts. */
+/**
+ * Every subset of an operation's allowed flags, each with a value its rule accepts, always with the
+ * flags its tool passes on every call.
+ */
 function flagCombinationsOf(
   operation: CuratedOperation<unknown>,
 ): Readonly<Record<string, string | true>>[] {
-  return Object.keys(operation.flags).reduce<Readonly<Record<string, string | true>>[]>(
+  const always = ALWAYS_PASSED[operation.address.name] ?? {};
+  const optional = Object.keys(operation.flags).filter((flag) => !Object.hasOwn(always, flag));
+  return optional.reduce<Readonly<Record<string, string | true>>[]>(
     (combinations, flag) =>
       combinations.flatMap((flags) => [
         flags,
         { ...flags, [flag]: sampleValueOf(operation, flag) },
       ]),
-    [{}],
+    [always],
   );
 }
 
