@@ -5,7 +5,7 @@ import {
   countRows,
   extendRemovalsAcrossRowBreaks,
   rejoinRows,
-  removeSecretsAcrossRowBreaks,
+  removeSecretsFromRows,
   splitRows,
 } from "./row-breaks.js";
 
@@ -72,12 +72,12 @@ describe("countRows", () => {
 
 const SECRET = "fake-registered-secret";
 
-describe("removeSecretsAcrossRowBreaks", () => {
+describe("removeSecretsFromRows", () => {
   it("removes both parts of a secret cut at any point by a row break", () => {
     for (let cut = 1; cut < SECRET.length; cut += 1) {
       const rows = [`before ${SECRET.slice(0, cut)}`, `${SECRET.slice(cut)} after`];
 
-      const result = removeSecretsAcrossRowBreaks(rows, [SECRET]);
+      const result = removeSecretsFromRows(rows, [SECRET]);
 
       expect(result).toEqual([`before ${REDACTED}`, `${REDACTED} after`]);
     }
@@ -86,31 +86,56 @@ describe("removeSecretsAcrossRowBreaks", () => {
   it("removes every part of a secret cut by several row breaks", () => {
     const rows = ["before fake-re", "gistered-", "secret after"];
 
-    expect(removeSecretsAcrossRowBreaks(rows, [SECRET])).toEqual([
+    expect(removeSecretsFromRows(rows, [SECRET])).toEqual([
       `before ${REDACTED}`,
       REDACTED,
       `${REDACTED} after`,
     ]);
   });
 
-  it("removes each cut match of a secret and leaves a whole one", () => {
+  it("removes each cut match of a secret and each whole one", () => {
     const rows = ["a fake-registered-", `secret b ${SECRET} c fake-regi`, "stered-secret d"];
 
-    expect(removeSecretsAcrossRowBreaks(rows, [SECRET])).toEqual([
+    expect(removeSecretsFromRows(rows, [SECRET])).toEqual([
       `a ${REDACTED}`,
-      `${REDACTED} b ${SECRET} c ${REDACTED}`,
+      `${REDACTED} b ${REDACTED} c ${REDACTED}`,
       `${REDACTED} d`,
     ]);
   });
 
-  it("leaves a secret whole in one row to that row's own redaction", () => {
-    const rows = [`one ${SECRET}`, "two"];
+  it("removes a secret whole in a single row", () => {
+    expect(removeSecretsFromRows([`one ${SECRET} two`], [SECRET])).toEqual([`one ${REDACTED} two`]);
+  });
 
-    expect(removeSecretsAcrossRowBreaks(rows, [SECRET])).toEqual(rows);
+  it("removes secrets that overlap in the text as one stretch, leaving no part of either", () => {
+    const first = "overlap-secret-head-and";
+    const second = "head-and-overlap-tail-x";
+    const rows = ["see overlap-secret-head-and-overlap-tail-x now"];
+
+    expect(removeSecretsFromRows(rows, [first, second])).toEqual([`see ${REDACTED} now`]);
+  });
+
+  it("leaves a match that overlaps a marker already in the rows, so a second pass changes nothing", () => {
+    const secret = "acted]-and-more";
+    const rows = [`x ${REDACTED}-and-more y`, `z ${secret} w`];
+
+    expect(removeSecretsFromRows(rows, [secret])).toEqual([
+      `x ${REDACTED}-and-more y`,
+      `z ${REDACTED} w`,
+    ]);
+  });
+
+  it("removes a secret beside markers that start before it and after it", () => {
+    const rows = [`${REDACTED} a ${SECRET}`, `b ${REDACTED}`];
+
+    expect(removeSecretsFromRows(rows, [SECRET])).toEqual([
+      `${REDACTED} a ${REDACTED}`,
+      `b ${REDACTED}`,
+    ]);
   });
 
   it("leaves rows with no secrets registered", () => {
-    expect(removeSecretsAcrossRowBreaks(["fake-regis", "tered-secret"], [])).toEqual([
+    expect(removeSecretsFromRows(["fake-regis", "tered-secret"], [])).toEqual([
       "fake-regis",
       "tered-secret",
     ]);

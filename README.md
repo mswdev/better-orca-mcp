@@ -305,6 +305,8 @@ Everything the server returns, logs or records passes one redactor. It always re
 - JWTs, and base64 JSON that holds a credential;
 - everything under a credential-named key.
 
+The secrets it was given go first: whole, in each of those forms and cut by row breaks, before any other rule reads the text, so no rule can take part of one and leave the rest where nothing recognises it.
+
 Logs, errors and the audit log also lose values that look like credentials in key-value pairs, flags, headers and bearer words. Tool results keep those, because in a diff or a file they are usually ordinary code.
 
 A terminal screen shows a pairing link differently from how Orca prints it, so three more rules apply to every result:

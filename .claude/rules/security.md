@@ -23,6 +23,7 @@ Every change must keep these true. A pull request that weakens one is rejected.
    - **Strict level** (`redactText`, and `redactValue` by default). It adds key-value, flag, header and bearer heuristics and removes all base64 JSON. It is for logs, errors, audit records and diagnostics.
    - **Both levels:**
      - Text is read as rows: a string splits at its line breaks (`\n`, `\r\n` (one break), a lone `\r`, vertical tab, form feed, U+0085, U+2028 and U+2029: Unicode's mandatory breaks, one list in `redaction/row-breaks.ts`), and the strings of an array (and `redactLines`) are consecutive rows. A list of rows is never redacted one element at a time.
+     - Registered secrets go first: whole, in each written form and cut by row breaks, before any other rule reads the text (`removeSecretsFromRows` in `redaction/row-breaks.ts`), so no rule can take part of one and leave the rest.
      - Each row also loses any base64 run of 12 or more characters that is a piece of a pairing code (`redaction/encoded-pieces.ts`), and any row of a QR code drawn in text (`redaction/qr-rows.ts`).
      - A removal that reaches a row's edge takes the neighbouring word across the row break, and a registered secret that row breaks cut goes from every row it touches (`redaction/row-breaks.ts`).
      - Rows too narrow to hold a 12-character piece that look wrapped are read as one run, and any piece of a pairing code in it goes from every row it touches (`redaction/narrow-rows.ts`).

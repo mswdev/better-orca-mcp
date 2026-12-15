@@ -34,11 +34,13 @@
  * link wraps across several, so a string is split at its line breaks (Unicode's mandatory ones:
  * `\n`, `\r\n`, a lone `\r`, vertical tab, form feed, U+0085, U+2028 and U+2029, listed once in
  * `redaction/row-breaks.ts`) and a list of strings is read as consecutive rows ({@link redactLines},
- * and every array in {@link redactValue}). At both levels each row then loses, beyond its
- * patterns: any run of base64 characters that is or holds a piece of a pairing code without its
- * prefix (`redaction/encoded-pieces.ts`), and any row of a QR code drawn in text
- * (`redaction/qr-rows.ts`); and a removal that reaches a row's edge is carried across the
- * row break, as is a registered secret that the break cuts in two (`redaction/row-breaks.ts`).
+ * and every array in {@link redactValue}). Registered secrets go first: whole, in each written
+ * form, and cut by row breaks, before any other rule reads the text, so no rule can take part of
+ * one and leave the rest unrecognised. At both levels each row then loses, beyond its patterns:
+ * any run of base64 characters that is or holds a piece of a pairing code without its prefix
+ * (`redaction/encoded-pieces.ts`), and any row of a QR code drawn in text (`redaction/qr-rows.ts`);
+ * and a removal that reaches a row's edge is carried across the row break
+ * (`redaction/row-breaks.ts`).
  *
  * Every pattern is linear-time. Two regular-expression traps are avoided on purpose: a key or
  * token pattern may start only where a run of its characters begins (the `(?<!…)` lookbehinds),
@@ -80,8 +82,9 @@ import { findQrRows } from "./redaction/qr-rows.js";
 import {
   BREAKS_BESIDE_LINE_FEED,
   extendRemovalsAcrossRowBreaks,
+  type RowsOfText,
   rejoinRows,
-  removeSecretsAcrossRowBreaks,
+  removeSecretsFromRows,
   splitRows,
 } from "./redaction/row-breaks.js";
 import { writtenForms } from "./redaction/secret-forms.js";
@@ -347,8 +350,9 @@ let registeredSecrets: readonly string[] = [];
  * removed from output; the count tells the caller to say so. Each value's written forms are
  * registered beside it: JSON-escaped, percent- and form-encoded, shell single-quoted, and base64
  * and base64url of the whole value (`redaction/secret-forms.ts`, which names what is not covered).
- * Text is redacted one row at a time, so a value or form with line breaks in it also registers
- * each of its lines that is long enough; a shorter line of it is not removed on its own.
+ * Secrets are found in the rows joined without their breaks, so a value or form with line breaks
+ * in it is found by its lines: each line that is long enough is registered too, and a shorter line
+ * of it is not removed on its own.
  *
  * @param values - Secret values; empty and undefined entries are ignored.
  * @returns How many non-empty values were too short to register.
@@ -512,48 +516,57 @@ function redactLinesWithinBudget(lines: readonly string[], level: RedactionLevel
   return redactLinesWith(lines, level, holdsEncodedOfferPiece);
 }
 
-/** {@link redactLinesWithinBudget}, telling pieces of a pairing code with `pieceTest`. */
+/**
+ * {@link redactLinesWithinBudget}, telling pieces of a pairing code with `pieceTest`. The lines are
+ * read as consecutive rows. The registered secrets in them go first, whole and cut by row breaks
+ * alike; then, at the strict level, credentials' quoted values that hold a row break; then QR rows,
+ * a pairing code wrapped over narrow rows, and each row's own patterns; and last, removals that
+ * reach a row's edge are carried across the break.
+ */
 function redactLinesWith(
   lines: readonly string[],
   level: RedactionLevel,
   pieceTest: PieceTest,
 ): string[] {
-  const whole = level === "strict" ? lines.map(redactQuotedCredentialValues) : lines;
-  const splitLines = whole.map(splitRows);
-  const redacted = redactRows(
-    splitLines.flatMap((line) => line.rows),
-    level,
-    pieceTest,
-  );
+  const splitLines = lines.map(splitRows);
+  const rows = splitLines.flatMap((line) => line.rows);
+  const isQrRow = findQrRows(rows);
+  const withoutSecrets = removeSecretsFromRows(rows, secretsWithin(rows));
+  const read =
+    level === "strict" ? redactQuotedValuesAcrossRows(withoutSecrets, splitLines) : withoutSecrets;
+  const outputs = redactRows(hideQrRows(read, isQrRow), level, pieceTest);
+  // Measured against the rows before any rule ran, so a removal at a row's edge by any rule, a
+  // registered secret's included, carries across the break.
+  return rejoinLines(splitLines, extendRemovalsAcrossRowBreaks(hideQrRows(rows, isQrRow), outputs));
+}
+
+/** The rows with each QR row replaced whole by the marker. */
+function hideQrRows(rows: readonly string[], isQrRow: readonly boolean[]): string[] {
+  return rows.map((row, index) => (isQrRow[index] ? REDACTED : row));
+}
+
+/** Joins the redacted rows back into the lines they came from, with each line's own breaks. */
+function rejoinLines(splitLines: readonly RowsOfText[], rows: readonly string[]): string[] {
   let next = 0;
-  return splitLines.map(({ rows, breaks }) => {
-    const own = redacted.slice(next, next + rows.length);
-    next += rows.length;
+  return splitLines.map(({ breaks }) => {
+    const own = rows.slice(next, next + breaks.length + 1);
+    next += own.length;
     return rejoinRows(own, breaks);
   });
 }
 
 /**
- * Redacts consecutive rows: QR rows go whole, registered secrets cut by row breaks go from every
- * row they touch, a pairing code wrapped over rows too narrow to judge one at a time goes, each
- * row goes through its level's patterns, and removals that reach a row's edge are carried across
- * the break.
+ * Redacts consecutive rows that hold no registered secret any more: a pairing code wrapped over
+ * rows too narrow to judge one at a time goes, then each row goes through its level's patterns.
  */
 function redactRows(
   rows: readonly string[],
   level: RedactionLevel,
   pieceTest: PieceTest,
 ): string[] {
-  const isQrRow = findQrRows(rows);
-  const withoutQrRows = rows.map((row, index) => (isQrRow[index] ? REDACTED : row));
-  const secrets = secretsWithin(withoutQrRows);
-  const inputs = removePiecesAcrossNarrowRows(removeSecretsAcrossRowBreaks(withoutQrRows, secrets));
   const judge = runJudgeFor(level, pieceTest);
   const redactRow = level === "strict" ? redactStrictRow : redactContentRow;
-  const outputs = inputs.map((row) => redactRow(row, secrets, judge));
-  // Measured against the rows before any rule ran, so a row the narrow-row or cut-secret rule
-  // emptied also carries its removal to the row beside it.
-  return extendRemovalsAcrossRowBreaks(withoutQrRows, outputs);
+  return removePiecesAcrossNarrowRows(rows).map((row) => redactRow(row, judge));
 }
 
 /** How one level judges a base64 run, telling pieces of a pairing code with `pieceTest`. */
@@ -566,7 +579,7 @@ function runJudgeFor(level: RedactionLevel, pieceTest: PieceTest): RunJudge {
 
 /**
  * The registered secrets that occur in the rows, whole or cut by a row break. Searched once in
- * the joined rows, so each row is then searched only for these, usually none: the work stays
+ * the joined rows, so the rows are then searched only for these, usually none: the work stays
  * linear in the size of the rows however many secrets are registered.
  */
 function secretsWithin(rows: readonly string[]): readonly string[] {
@@ -578,24 +591,54 @@ function secretsWithin(rows: readonly string[]): readonly string[] {
 }
 
 /**
- * The quoted values of credential keys that hold a row break other than `\n`, removed from one
- * string before it is split into rows. A quoted value runs to its closing quote and never past
- * `\n`, but it may hold another row break (JSON allows a raw U+2028 in a string:
- * `"token": "a\u2028b"`), and its closing quote would then sit in another row, where the row's own
- * rules could not pair it with its key. What is removed here is what those rules removed when only
- * `\n` split rows; the rows then see `"[redacted]"`. Every other quoted value is left to the rows,
- * so the order of the row's rules decides it as before.
+ * The rows with the quoted values of credential keys that hold a row break other than `\n`
+ * removed, each line read whole. A quoted value runs to its closing quote and never past `\n`,
+ * but it may hold another row break (JSON allows a raw U+2028 in a string: `"token": "a\u2028b"`),
+ * and its closing quote would then sit in another row, where the row's own rules could not pair it
+ * with its key. What is removed here is what those rules removed when only `\n` split rows. Every
+ * other quoted value is left to the rows, so the order of the row's rules decides it as before.
+ * The registered secrets are gone by now, so a quote inside one cannot end a value here. Each
+ * value keeps its row breaks, so the rows stay one for one with the rows before.
  */
+function redactQuotedValuesAcrossRows(
+  rows: readonly string[],
+  splitLines: readonly RowsOfText[],
+): string[] {
+  const result: string[] = [];
+  let next = 0;
+  for (const { breaks } of splitLines) {
+    const own = rows.slice(next, next + breaks.length + 1);
+    next += own.length;
+    const text = rejoinRows(own, breaks);
+    const redacted = redactQuotedCredentialValues(text);
+    appendAll(result, redacted === text ? own : splitRows(redacted).rows);
+  }
+  return result;
+}
+
+/** One line with each credential's quoted value that holds a non-`\n` row break removed. */
 function redactQuotedCredentialValues(line: string): string {
   return line.replace(
     QUOTED_KEY_VALUE_ACROSS_ROWS_PATTERN,
-    (_match, key: string, value: string) => key + redactedLike(value),
+    (_match, key: string, value: string) => key + redactedKeepingRows(value),
   );
 }
 
-/** One row at the strict level: see {@link redactText}. */
-function redactStrictRow(row: string, secrets: readonly string[], judge: RunJudge): string {
-  const redacted = redactLiteralValues(row, secrets)
+/**
+ * A quoted value with the text of each of its rows replaced by the marker and its row breaks and
+ * quotes kept. The value holds no `\n`, so no `\r\n` can form or part here, and the line keeps
+ * as many rows as it had.
+ */
+function redactedKeepingRows(value: string): string {
+  const quote = value.charAt(0);
+  const { rows, breaks } = splitRows(value.slice(1, -1));
+  const redacted = rows.map((row) => (row === "" ? "" : REDACTED));
+  return quote + rejoinRows(redacted, breaks) + quote;
+}
+
+/** One row at the strict level, its registered secrets already gone: see {@link redactText}. */
+function redactStrictRow(row: string, judge: RunJudge): string {
+  const redacted = row
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
@@ -607,9 +650,9 @@ function redactStrictRow(row: string, secrets: readonly string[], judge: RunJudg
   return replaceBase64Runs(redacted, judge);
 }
 
-/** One row at the content level: see {@link redactContentText}. */
-function redactContentRow(row: string, secrets: readonly string[], judge: RunJudge): string {
-  const redacted = redactLiteralValues(row, secrets)
+/** One row at the content level, its registered secrets gone: see {@link redactContentText}. */
+function redactContentRow(row: string, judge: RunJudge): string {
+  const redacted = row
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)

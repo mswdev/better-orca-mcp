@@ -11,8 +11,9 @@ import { REDACTED } from "./marker.js";
  * it, whatever that word is, and a row that starts inside a removed piece takes the last word of
  * the row before. A row that starts with an `orca://` link (raw or percent-encoded) does not reach
  * back: the start of a link is certain. Each rule looks at one break at a time and only at what
- * the row's redaction removed (its own patterns, and the rules for narrow rows and cut secrets),
- * so a removal made here never spreads further, and the work is linear in the size of the rows.
+ * the redaction removed (the registered secrets, the row's own patterns and the rule for narrow
+ * rows), so a removal made here never spreads further, and the work is linear in the size of the
+ * rows.
  */
 
 /**
@@ -111,25 +112,29 @@ interface JoinedRows {
 }
 
 /**
- * Removes every registered secret that one or more row breaks cut: each part is replaced in its
- * own row, and a row wholly inside the secret becomes the marker. A secret that sits whole in one
- * row is left for that row's own redaction. The rows are joined once and each secret is searched
- * for once, so the work is linear in the size of the rows for each secret.
+ * Removes every match of the registered secrets from rows read as one text: a secret whole in one
+ * row and one that row breaks cut alike, each part replaced in its own row, and a row wholly inside
+ * a secret becoming the marker. Every match of every secret is marked before anything is replaced,
+ * so secrets that overlap in the text go as one stretch and none leaves a part of another behind.
+ * A match that overlaps a {@link REDACTED} marker already in the rows is not removed, so a second
+ * pass leaves the text as it is. The rows are joined once and each secret is searched for once, so
+ * the work is linear in the size of the rows for each secret.
  *
  * @param rows - Rows of text, in order.
  * @param secrets - The registered secrets.
- * @returns A copy of the rows with each cut secret's parts replaced by {@link REDACTED}.
+ * @returns A copy of the rows with each secret's parts replaced by {@link REDACTED}.
  */
-export function removeSecretsAcrossRowBreaks(
+export function removeSecretsFromRows(
   rows: readonly string[],
   secrets: readonly string[],
 ): string[] {
-  if (rows.length < 2 || secrets.length === 0) {
+  if (secrets.length === 0) {
     return [...rows];
   }
   const joined = joinRows(rows);
+  const markers = markerStarts(joined.text);
   for (const secret of secrets) {
-    markCutMatches(joined, secret);
+    markMatches(joined, secret, markers);
   }
   return rows.map((row, index) => replaceCovered(row, joined, index));
 }
@@ -145,31 +150,45 @@ function joinRows(rows: readonly string[]): JoinedRows {
   return { text: rows.join(""), starts, covered: new Uint8Array(length) };
 }
 
-/** Marks every match of a secret that starts and ends in different rows. */
-function markCutMatches(joined: JoinedRows, secret: string): void {
+/** Where each {@link REDACTED} marker in a text starts, in order; markers never overlap. */
+function markerStarts(text: string): number[] {
+  const starts: number[] = [];
+  let found = text.indexOf(REDACTED);
+  while (found >= 0) {
+    starts.push(found);
+    found = text.indexOf(REDACTED, found + REDACTED.length);
+  }
+  return starts;
+}
+
+/** Marks every match of a secret in the joined rows that overlaps no marker. */
+function markMatches(joined: JoinedRows, secret: string, markers: readonly number[]): void {
   let found = joined.text.indexOf(secret);
   while (found >= 0) {
     const end = found + secret.length;
-    if (rowAt(joined.starts, found) !== rowAt(joined.starts, end - 1)) {
-      joined.covered.fill(1, found, end);
+    if (overlapsMarker(markers, found, end)) {
+      found = joined.text.indexOf(secret, found + 1);
+      continue;
     }
+    joined.covered.fill(1, found, end);
     found = joined.text.indexOf(secret, end);
   }
 }
 
-/** The index of the row that holds a position of the joined text (binary search). */
-function rowAt(starts: readonly number[], position: number): number {
+/** Whether the stretch from `start` to `end` overlaps a marker (binary search over their starts). */
+function overlapsMarker(markers: readonly number[], start: number, end: number): boolean {
   let low = 0;
-  let high = starts.length - 1;
+  let high = markers.length;
+  // The first marker that starts at or after `end`; only the one before it can overlap.
   while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (starts[middle] <= position) {
-      low = middle;
+    const middle = Math.floor((low + high) / 2);
+    if (markers[middle] < end) {
+      low = middle + 1;
     } else {
-      high = middle - 1;
+      high = middle;
     }
   }
-  return low;
+  return low > 0 && markers[low - 1] + REDACTED.length > start;
 }
 
 /** One row with each stretch a cut secret covers replaced by the marker. */
