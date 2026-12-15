@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # better-orca-mcp: the MCP server over Streamable HTTP, plus the pinned Orca CLI as a pure client.
 #
@@ -8,10 +8,13 @@
 #   ORCA_SHA256_X64    SHA-256 of orca-server-linux-x64.tar.gz from orca-pin.json
 #   ORCA_SHA256_ARM64  SHA-256 of orca-server-linux-arm64.tar.gz from orca-pin.json
 # Nothing in this file names an Orca version. No secret is a build argument or has a default.
+# Base images and the Dockerfile frontend (the syntax line) are pinned by the digest of their
+# multi-platform index (linux/amd64 and linux/arm64); the tag names the release the digest was
+# read from. A tag that moves upstream changes nothing here: bump the digest and the tag together.
 
 # --- Build: compile the bundle. The JavaScript it produces is the same on every architecture, so
 # this stage runs on the build machine's own platform instead of under emulation.
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 ARG APP_VERSION
 WORKDIR /build
 COPY package.json package-lock.json ./
@@ -25,7 +28,7 @@ RUN npm run build
 
 # --- Production dependencies, installed on the target platform so that any architecture-specific
 # package resolves to the right binary. No install scripts run.
-FROM node:24-bookworm-slim AS dependencies
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS dependencies
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -35,7 +38,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 # (worker entries such as the environment store that `environment add` writes through), so the
 # tarball is kept exactly as Orca ships it, including Orca's MIT notice (LICENSE) and Node's
 # (runtimes/NODE-LICENSE).
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS orca
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS orca
 ARG TARGETARCH
 ARG ORCA_VERSION
 ARG ORCA_SHA256_X64
@@ -61,7 +64,7 @@ RUN set -eu; \
   head -n 1 /opt/orca/LICENSE | grep -qx 'MIT License'
 
 # --- Runtime.
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 ARG APP_VERSION
 LABEL org.opencontainers.image.title="better-orca-mcp" \
   org.opencontainers.image.description="MCP server for observing and controlling Orca ADE across every machine you have paired." \
