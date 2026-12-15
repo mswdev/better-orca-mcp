@@ -7,7 +7,7 @@ import {
   TURN_OUTCOMES,
 } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
-import { redactContentText } from "../../redaction.js";
+import { redactContentText, redactLines } from "../../redaction.js";
 import { ToolErrorDetailsSchema, toolErrorFromRefusal } from "../_shared/tool-error.js";
 import { boundText, toKeyword, toUntrustedIdentifier } from "../_shared/untrusted-text.js";
 
@@ -116,6 +116,19 @@ export type TargetAgents = z.infer<typeof TargetAgentsSchema>;
  */
 export function toUntrustedTextWithin(value: string, maxLength: number): string {
   return boundText(redactContentText(value), maxLength);
+}
+
+/**
+ * Untrusted rows of one text, such as the rows of a terminal screen, with secrets removed across
+ * the row breaks (a link wrapped over several rows goes from each), control characters replaced,
+ * and each row cut to a length after redaction.
+ *
+ * @param lines - Consecutive rows from the target.
+ * @param maxLength - The most characters to return in each row.
+ * @returns One row for each line, safe to show as data.
+ */
+export function toUntrustedLinesWithin(lines: readonly string[], maxLength: number): string[] {
+  return redactLines(lines, "content").map((line) => boundText(line, maxLength));
 }
 
 /**

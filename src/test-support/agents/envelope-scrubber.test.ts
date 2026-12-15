@@ -5,6 +5,7 @@ import {
   ISO_TIME_PLACEHOLDER,
   scrubEnvelope,
 } from "./envelope-scrubber.js";
+import { STUB_RECORD_GUARD } from "./stub-records.js";
 
 const FAKE_UUID = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 const OTHER_FAKE_UUID = "00000000-1111-4222-8333-444444444444";
@@ -13,7 +14,7 @@ const FAKE_PAIRING_LINK = "orca://pair?code=fake-pairing-code-for-tests";
 
 /** Base64 of a stub record payload, as the terminal stub prints it. */
 function encoded(text: string): string {
-  return Buffer.from(text, "utf8").toString("base64");
+  return Buffer.from(`${STUB_RECORD_GUARD}${text}`, "utf8").toString("base64");
 }
 
 describe("scrubEnvelope", () => {

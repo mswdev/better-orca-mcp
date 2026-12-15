@@ -72,6 +72,8 @@ async function main(): Promise<void> {
     return;
   }
   const env = loadEnv();
+  // loadEnv refuses a token or password shorter than the registry's floor (a test keeps the
+  // minimums at or above it), so neither is ever left unregistered.
   registerSecretValues([env.MCP_HTTP_BEARER_TOKEN, env.MCP_OAUTH_OPERATOR_PASSWORD]);
   const logger = createLogger(env.LOG_LEVEL);
   installProcessGuards(logger);

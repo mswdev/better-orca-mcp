@@ -30,6 +30,14 @@
  * debugging proxy listens on `ws://127.0.0.1:<port>/<token>`, a 64-character hex token that
  * controls the browser (`CdpWsProxy` in `src/main/browser/cdp/transport/cdp-ws-proxy.ts`).
  *
+ * Text is redacted in rows. A screen read comes back as one string per rendered row, and a long
+ * link wraps across several, so a string is split at its line breaks and a list of strings is read
+ * as consecutive rows ({@link redactLines}, and every array in {@link redactValue}). At both levels
+ * each row then loses, beyond its patterns: any run of base64 characters that is a piece of a
+ * pairing code without its prefix (`redaction/encoded-pieces.ts`), and any row of a QR code drawn
+ * in text (`redaction/qr-rows.ts`); and a removal that reaches a row's edge is carried across the
+ * row break, as is a registered secret that the break cuts in two (`redaction/row-breaks.ts`).
+ *
  * Every pattern is linear-time. Two regular-expression traps are avoided on purpose: a key or
  * token pattern may start only where a run of its characters begins (the `(?<!…)` lookbehinds),
  * because retrying `[\w-]*` from every position inside a long run is quadratic; and minimum
@@ -37,8 +45,19 @@
  * open-ended counted quantifier (`{16,}`) over a run of several megabytes.
  */
 
-/** Replaces every redacted value. No pattern below matches it, so redaction is idempotent. */
-export const REDACTED = "[redacted]";
+import { isEncodedOfferPiece } from "./redaction/encoded-pieces.js";
+import { REDACTED } from "./redaction/marker.js";
+import { removePiecesAcrossNarrowRows } from "./redaction/narrow-rows.js";
+import { findQrRows } from "./redaction/qr-rows.js";
+import {
+  extendRemovalsAcrossRowBreaks,
+  removeSecretsAcrossRowBreaks,
+} from "./redaction/row-breaks.js";
+
+export { REDACTED };
+
+/** Where text is split into rows. A `\r` before it stays with its row as trailing whitespace. */
+const ROW_BREAK = "\n";
 
 /** How hard to redact: see the module documentation. */
 export type RedactionLevel = "strict" | "content";
@@ -146,13 +165,27 @@ const KEY_VALUE_PATTERN =
 /** A bearer credential on its own, as in a header passed on a command line. */
 const BEARER_PATTERN = /(?<![\w-])(Bearer[ \t]+)[\w.~+/-]{8}[\w.~+/-]*=*/g;
 
+/** How base64 of a JSON object starts: the encoding of `{"`. */
+const ENCODED_JSON_START = "eyJ";
+
 /**
- * Base64 or base64url text of a JSON object (it starts `eyJ`, the encoding of `{"`): a bare
- * Orca pairing code, or a JWT with its dot-separated segments. It may follow any character but a
- * letter or digit, so a code straight after `=`, `/` or `-` is caught. That stays linear: a
- * match can fail only within its first 19 characters, and a successful match consumes its run.
+ * Every run of base64 characters, in three alternatives, tried in this order at each position:
+ *
+ * 1. A percent escape (`%3D`), kept as it is, so the hex digits of `pair%3Fcode%3D<code>` do not
+ *    join the code's run.
+ * 2. Base64 or base64url text of a JSON object (it starts `eyJ`, the encoding of `{"`): a bare
+ *    Orca pairing code, a JWT with its dot-separated segments, or one of Orca's page cursors. It may
+ *    follow any character but a letter or digit (or follow a percent escape), so a code straight
+ *    after `=`, `/` or `-` is caught. A match can fail only within its first 19 characters, and a
+ *    successful match consumes its run.
+ * 3. Any other run of base64 or base64url characters, judged by `isEncodedOfferPiece`. A `+`, `/`,
+ *    `_` or `-` just before `eyJ` ends the run there, so the second alternative gets that text.
+ *
+ * Linear-time: every match consumes its run, and a failed second alternative is followed by a
+ * third that consumes at least the same characters.
  */
-const ENCODED_JSON_PATTERN = /(?<![A-Za-z0-9])eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*/g;
+const BASE64_RUN_PATTERN =
+  /(%[0-9A-Fa-f]{2})|((?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*)|(?:[A-Za-z0-9]|[+/_-](?!eyJ))+/g;
 
 /**
  * The most characters of one base64 JSON run the content level decodes: Orca's
@@ -230,19 +263,63 @@ const CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
  */
 const EVIDENCE_ONLY_KEYS: ReadonlySet<string> = new Set(["attachmentid", "connectionincarnation"]);
 
+/**
+ * Keys that hold the word `token` but name a page cursor, which a client must send back to read
+ * the next page: they are no credential at either level. A value under them that a pattern
+ * recognises as a secret is still removed.
+ *
+ * Orca reference (pinned commit): `pageToken` and `nextPageToken` are Google's own page tokens,
+ * passed through (`PageToken` in `src/shared/rpc-contract/google-read-params.ts`,
+ * `src/main/google/google-drive.ts`, `google-calendar-read.ts`), and the sidebar feed's page
+ * (`src/shared/sidebar-list/feed/sidebar-inputs-feed-contract.ts`); `historyToken` is a random UUID
+ * naming a pinned git history query (`GitHistoryTokenStore.put` in
+ * `src/shared/git/history/git-history-token-store.ts`).
+ */
+const CURSOR_KEYS: ReadonlySet<string> = new Set(["pagetoken", "nextpagetoken", "historytoken"]);
+
+/**
+ * Keys that appear only inside a pairing offer, compared the same way: the host descriptor's
+ * (`RuntimeHostDescriptorSchema` in `src/shared/remote-runtime/host-status/runtime-host-descriptor.ts`).
+ * A pairing code cut exactly around that nested object decodes to whole JSON with no credential
+ * key, so base64 JSON that holds one of these is removed as part of a code. They are not
+ * credentials elsewhere.
+ */
+const PAIRING_OFFER_KEYS: ReadonlySet<string> = new Set(["installationid", "machinebinding"]);
+
+/**
+ * The shortest value {@link registerSecretValues} registers. A shorter value would be removed
+ * wherever those characters happen to occur, corrupting ordinary output, and a destructive call
+ * whose argument held them could never be shown whole for confirmation. Equal to the operator
+ * password's minimum at start-up (`MIN_OPERATOR_PASSWORD_LENGTH`), which a test keeps true.
+ */
+export const MIN_REGISTERED_SECRET_LENGTH = 12;
+
+/** A line break inside a secret value: `\n`, or `\r\n`. */
+const SECRET_LINE_BREAK = /\r?\n/;
+
 /** Registered literal secrets, longest first so a secret that contains another goes whole. */
 let registeredSecrets: readonly string[] = [];
 
 /**
  * Registers literal secret values (bearer token, operator password) to be removed from all
  * output. Registration is additive: each caller adds its own values and none drops another's.
+ * A value shorter than {@link MIN_REGISTERED_SECRET_LENGTH} is not registered, so it is not
+ * removed from output; the count tells the caller to say so. Text is redacted one row at a time,
+ * so a value with line breaks in it also registers each of its lines that is long enough; a
+ * shorter line of it is not removed on its own.
  *
  * @param values - Secret values; empty and undefined entries are ignored.
+ * @returns How many non-empty values were too short to register.
  */
-export function registerSecretValues(values: readonly (string | undefined)[]): void {
-  const added = values.filter((value): value is string => Boolean(value));
-  const unique = new Set([...registeredSecrets, ...added]);
+export function registerSecretValues(values: readonly (string | undefined)[]): number {
+  const present = values.filter((value): value is string => Boolean(value));
+  const added = present.filter((value) => value.length >= MIN_REGISTERED_SECRET_LENGTH);
+  const forms = added
+    .flatMap((value) => [value, ...value.split(SECRET_LINE_BREAK)])
+    .filter((form) => form.length >= MIN_REGISTERED_SECRET_LENGTH);
+  const unique = new Set([...registeredSecrets, ...forms]);
   registeredSecrets = [...unique].sort((first, second) => second.length - first.length);
+  return present.length - added.length;
 }
 
 /** Forgets every registered secret. For test isolation only. */
@@ -308,17 +385,97 @@ function redactedLike(value: string): string {
 /**
  * The strict level: everything {@link redactContentText} removes, plus heuristics. Removes
  * secrets from text: registered literal values, `orca://` links (raw or percent-encoded), the
- * token in a loopback browser debugging address, credential URL parameters and command-line flags, credential headers, credential-named
- * key-value pairs, bearer credentials, and base64 JSON (bare pairing codes, JWTs). Idempotent and
- * linear-time. For JSON, parse it and use {@link redactValue} instead: an escaped quote inside a
- * serialized string can end a quoted value early and leave the rest of a secret behind.
+ * token in a loopback browser debugging address, credential URL parameters and command-line
+ * flags, credential headers, credential-named key-value pairs, bearer credentials, base64 JSON
+ * (bare pairing codes, JWTs, and page cursors too), pieces of a pairing code without their prefix,
+ * and QR code rows. The text is read in rows (see the module documentation), so a secret wrapped
+ * over several lines goes from each. Idempotent and linear-time. For JSON, parse it and use
+ * {@link redactValue} instead: an escaped quote inside a serialized string can end a quoted value
+ * early and leave the rest of a secret behind.
  *
  * @param text - Any text that may leave the process and is not observed content.
  * @returns The text with every secret replaced by {@link REDACTED}.
  * @example redactText("pair with orca://pair?code=eyJ2IjoyfQ now") // "pair with [redacted] now"
  */
 export function redactText(text: string): string {
-  return redactLiteralValues(text, registeredSecrets)
+  return redactLines([text], "strict")[0];
+}
+
+/**
+ * The content level. Removes only what can be recognised with certainty: registered literal
+ * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, the
+ * value of a credential-named parameter in a web address's query or fragment, the token in a
+ * loopback browser debugging address, JWTs, base64 JSON that holds a credential-named key or a
+ * value this level would remove (bare pairing codes, whether after `--pairing-code`, in
+ * `ORCA_PAIRING_CODE` or alone), pieces of a pairing code without their prefix (whatever cut them),
+ * and QR code rows. It leaves code, configuration and prose alone, so `token = value`,
+ * `password: x` and an `Authorization` header in a code sample pass unchanged, and it keeps
+ * Orca's base64 JSON page cursors, so a client can send them back. The text is read in rows (see
+ * the module documentation). Idempotent and linear-time.
+ *
+ * @param text - Observed content: terminal output, file contents, diffs, session text.
+ * @returns The text with every recognised secret replaced by {@link REDACTED}.
+ * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
+ */
+export function redactContentText(text: string): string {
+  return redactLines([text], "content")[0];
+}
+
+/**
+ * Redacts a list of strings that may be consecutive rows of one text, such as the rows of a
+ * terminal screen: every line break inside a string and every boundary between two strings is a
+ * row break, and a secret wrapped across row breaks is removed from every row it touches (see the
+ * module documentation). Use it, not a map over {@link redactText} or {@link redactContentText},
+ * for any list of rows. Idempotent and linear in the total size of the lines.
+ *
+ * @param lines - The strings, in order.
+ * @param level - `strict` (the default) or `content`, as for the single-text functions.
+ * @returns One redacted string for each line, in order.
+ * @example redactLines(["orca://pair?code=eyJ2Ijoy", "LCJlbmRwb2ludCI6IndzOi8v"], "content") // ["[redacted]", "[redacted]"]
+ */
+export function redactLines(lines: readonly string[], level: RedactionLevel = "strict"): string[] {
+  const rowsOfLines = lines.map((line) => line.split(ROW_BREAK));
+  const redacted = redactRows(rowsOfLines.flat(), level);
+  let next = 0;
+  return rowsOfLines.map((rows) => {
+    const own = redacted.slice(next, next + rows.length);
+    next += rows.length;
+    return own.join(ROW_BREAK);
+  });
+}
+
+/**
+ * Redacts consecutive rows: QR rows go whole, registered secrets cut by row breaks go from every
+ * row they touch, a pairing code wrapped over rows too narrow to judge one at a time goes, each
+ * row goes through its level's patterns, and removals that reach a row's edge are carried across
+ * the break.
+ */
+function redactRows(rows: readonly string[], level: RedactionLevel): string[] {
+  const isQrRow = findQrRows(rows);
+  const withoutQrRows = rows.map((row, index) => (isQrRow[index] ? REDACTED : row));
+  const secrets = secretsWithin(withoutQrRows);
+  const inputs = removePiecesAcrossNarrowRows(removeSecretsAcrossRowBreaks(withoutQrRows, secrets));
+  const redactRow = level === "strict" ? redactStrictRow : redactContentRow;
+  const outputs = inputs.map((row) => redactRow(row, secrets));
+  return extendRemovalsAcrossRowBreaks(inputs, outputs);
+}
+
+/**
+ * The registered secrets that occur in the rows, whole or cut by a row break. Searched once in
+ * the joined rows, so each row is then searched only for these, usually none: the work stays
+ * linear in the size of the rows however many secrets are registered.
+ */
+function secretsWithin(rows: readonly string[]): readonly string[] {
+  if (registeredSecrets.length === 0) {
+    return registeredSecrets;
+  }
+  const joined = rows.join("");
+  return registeredSecrets.filter((secret) => joined.includes(secret));
+}
+
+/** One row at the strict level: see {@link redactText}. */
+function redactStrictRow(row: string, secrets: readonly string[]): string {
+  return redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
@@ -327,31 +484,56 @@ export function redactText(text: string): string {
     .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
     .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
     .replace(BEARER_PATTERN, `$1${REDACTED}`)
-    .replace(ENCODED_JSON_PATTERN, REDACTED);
+    .replace(BASE64_RUN_PATTERN, redactStrictBase64Run);
 }
 
-/**
- * The content level. Removes only what can be recognised with certainty: registered literal
- * values, `orca://` links (raw or percent-encoded), the web client's `pairing=` parameter, the value
- * of a credential-named parameter in a web address's query or fragment, the
- * token in a loopback browser debugging address, JWTs, and base64 JSON that holds a credential-named key or a value this level would remove (bare
- * pairing codes, whole or cut short, whether after `--pairing-code`, in `ORCA_PAIRING_CODE` or
- * alone). It leaves code, configuration and prose alone, so `token = value`, `password: x` and an
- * `Authorization` header in a code sample pass unchanged, and it keeps Orca's base64 JSON page
- * cursors, so a client can send them back. Idempotent and linear-time.
- *
- * @param text - Observed content: terminal output, file contents, diffs, session text.
- * @returns The text with every recognised secret replaced by {@link REDACTED}.
- * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
- */
-export function redactContentText(text: string): string {
-  return redactLiteralValues(text, registeredSecrets)
+/** One row at the content level: see {@link redactContentText}. */
+function redactContentRow(row: string, secrets: readonly string[]): string {
+  return redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
     .replace(WEB_ADDRESS_PATTERN, redactAddressQuery)
     .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
-    .replace(ENCODED_JSON_PATTERN, redactEncodedJsonRun);
+    .replace(BASE64_RUN_PATTERN, redactContentBase64Run);
+}
+
+/**
+ * One match of {@link BASE64_RUN_PATTERN} at the strict level: a percent escape is kept, base64
+ * JSON is removed, and any other run is removed when it is a piece of a pairing code.
+ */
+function redactStrictBase64Run(
+  match: string,
+  percentEscape: string | undefined,
+  encodedJson: string | undefined,
+): string {
+  if (percentEscape !== undefined) {
+    return match;
+  }
+  return encodedJson !== undefined || isEncodedOfferPiece(match) ? REDACTED : match;
+}
+
+/**
+ * One match of {@link BASE64_RUN_PATTERN} at the content level: a percent escape is kept, base64
+ * JSON is judged by {@link redactEncodedJsonRun}, and any other run is removed when it is a piece
+ * of a pairing code, unless it is whole base64 JSON too short for the pattern's second
+ * alternative (a small page cursor such as `{"page":2}`), which is judged as JSON instead.
+ */
+function redactContentBase64Run(
+  match: string,
+  percentEscape: string | undefined,
+  encodedJson: string | undefined,
+): string {
+  if (percentEscape !== undefined) {
+    return match;
+  }
+  if (encodedJson !== undefined) {
+    return redactEncodedJsonRun(encodedJson);
+  }
+  if (!isEncodedOfferPiece(match)) {
+    return match;
+  }
+  return match.startsWith(ENCODED_JSON_START) ? redactEncodedJsonRun(match) : REDACTED;
 }
 
 /** One web address with the credential values in its query and fragment replaced. */
@@ -367,7 +549,8 @@ function redactAddressQuery(address: string): string {
  * Replaces the value of every credential parameter in one query or fragment, keeping its name and
  * every parameter before it. A parameter is a credential when {@link isCredentialKey} names it, the
  * same words that make an object key a credential at both levels: `token`, `access_token`,
- * `client_secret`, `api_key`, and also `pageToken`. Linear-time: each segment is read once.
+ * `client_secret`, `api_key`; page cursors such as `pageToken` are not credentials. Linear-time:
+ * each segment is read once.
  */
 function redactQueryCredentials(query: string): string {
   return query.replace(QUERY_SEGMENT_PATTERN, redactQuerySegment);
@@ -405,12 +588,14 @@ function nameOfPiece(piece: string): string {
 /**
  * Decides one base64 JSON run at the content level. A JWT (dot-separated segments) is removed.
  * Any other run is decoded and removed only when it holds a credential: in parsed JSON, a
- * credential-named key at any depth or a string the content level would change (a pairing link,
- * a nested pairing code, a registered secret); in decoded text that does not parse (a code cut
- * short, a run longer than {@link MAX_DECODED_RUN_LENGTH}, or runs joined together), a credential
- * key name at any base64 alignment, or text the content level would change. Orca's page cursors
- * (base64url JSON of ids, offsets, hashes and search hits, as `encodeSessionSearchCursor`,
- * `encodeRunListCursor` and `encodeWorkerOutputCursor` build them) hold none, so they pass.
+ * credential-named key or a pairing offer's own key at any depth, or a string the content level
+ * would change (a pairing link, a nested pairing code, a registered secret); in decoded text that
+ * does not parse (a code cut short, a run longer than {@link MAX_DECODED_RUN_LENGTH}, or runs
+ * joined together), a credential key name at any base64 alignment, text the content level would
+ * change, or a piece of a pairing code (`isEncodedOfferPiece`), which is what a code cut short is.
+ * Orca's page cursors (base64url JSON of ids, offsets, hashes and search hits, as
+ * `encodeSessionSearchCursor`, `encodeRunListCursor` and `encodeWorkerOutputCursor` build them)
+ * are whole JSON and hold none, so they pass; a cursor cut short does not.
  */
 function redactEncodedJsonRun(run: string): string {
   if (run.includes(".")) {
@@ -432,7 +617,7 @@ function holdsCredential(run: string): boolean {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return showsCredential(run, text);
+    return isEncodedOfferPiece(run) || showsCredential(run, text);
   }
   return hasCredentialAtAnyDepth(parsed);
 }
@@ -479,7 +664,8 @@ function hasCredentialAtAnyDepth(root: unknown): boolean {
 
 /**
  * Whether one node of parsed JSON is a credential itself: an object with a content-level
- * credential key, or a string the content level would change.
+ * credential key or a pairing offer's own key ({@link PAIRING_OFFER_KEYS}), or a string the content
+ * level would change.
  */
 function isCredentialNode(value: unknown): boolean {
   if (typeof value === "string") {
@@ -488,7 +674,9 @@ function isCredentialNode(value: unknown): boolean {
   if (value === null || typeof value !== "object") {
     return false;
   }
-  return Object.keys(value).some((key) => isCredentialKey(key, "content"));
+  return Object.keys(value).some(
+    (key) => isCredentialKey(key, "content") || PAIRING_OFFER_KEYS.has(normalizeKey(key)),
+  );
 }
 
 /** The direct children of a parsed JSON value: array items or object values. */
@@ -499,15 +687,19 @@ function childrenOf(value: unknown): unknown[] {
 /**
  * Whether an object key names a credential, by {@link CREDENTIAL_KEY_WORDS} or
  * {@link CREDENTIAL_KEYS}. Bare `code` is not one: Orca's error envelopes use it for error codes.
- * At the content level the {@link EVIDENCE_ONLY_KEYS} (`attachmentId`, `connectionIncarnation`)
- * are ordinary ids.
+ * Nor are page cursors ({@link CURSOR_KEYS}: `pageToken`, `nextPageToken`, `historyToken`) at
+ * either level. At the content level the {@link EVIDENCE_ONLY_KEYS} (`attachmentId`,
+ * `connectionIncarnation`) are ordinary ids.
  *
  * @param key - An object key.
  * @param level - The redaction level; `strict` by default.
  * @returns True when every string under the key must be redacted outright.
  */
 export function isCredentialKey(key: string, level: RedactionLevel = "strict"): boolean {
-  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalized = normalizeKey(key);
+  if (CURSOR_KEYS.has(normalized)) {
+    return false;
+  }
   if (level === "content" && EVIDENCE_ONLY_KEYS.has(normalized)) {
     return false;
   }
@@ -517,11 +709,18 @@ export function isCredentialKey(key: string, level: RedactionLevel = "strict"): 
   );
 }
 
+/** A key lowercased with everything but letters and digits dropped, as key sets compare it. */
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 /** Redacts one string of a JSON-like value. */
 type StringRedactor = (text: string) => string;
 
 /** What one level does to a JSON-like value. */
 interface LevelRules {
+  /** The level, for the rows of an array. */
+  readonly level: RedactionLevel;
   /** Redacts every free string and every key. */
   readonly redactText: StringRedactor;
   /** Whether every string under a key is replaced whole. */
@@ -530,8 +729,9 @@ interface LevelRules {
 
 /** The rules of each level. */
 const LEVEL_RULES: Readonly<Record<RedactionLevel, LevelRules>> = {
-  strict: { redactText, isCredentialKey: (key) => isCredentialKey(key, "strict") },
+  strict: { level: "strict", redactText, isCredentialKey: (key) => isCredentialKey(key, "strict") },
   content: {
+    level: "content",
     redactText: redactContentText,
     isCredentialKey: (key) => isCredentialKey(key, "content"),
   },
@@ -544,8 +744,10 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * Removes secrets from a JSON-like value (as `JSON.parse` returns), without changing its shape.
  * At both levels every string anywhere under a credential-named key ({@link isCredentialKey} at
  * that level) is replaced outright, whether the key holds a string, an array or an object; every
- * other string, and every key, goes through the level's text redactor. Numbers, booleans and null are kept, so counts such as
- * `inputTokens: 1200` survive. The input is not modified.
+ * other string, and every key, goes through the level's text redactor. The strings next to each
+ * other in an array are redacted as consecutive rows ({@link redactLines}), so a screen's `tail`
+ * or a list of output lines loses a secret wrapped across its rows. Numbers, booleans and null are
+ * kept, so counts such as `inputTokens: 1200` survive. The input is not modified.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
@@ -567,7 +769,7 @@ function redactValueWith(value: unknown, redactString: StringRedactor, rules: Le
     return redactString(value);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactValueWith(item, redactString, rules));
+    return redactItems(value, redactString, rules);
   }
   if (value === null || typeof value !== "object") {
     return value;
@@ -578,4 +780,39 @@ function redactValueWith(value: unknown, redactString: StringRedactor, rules: Le
       redactValueWith(entry, rules.isCredentialKey(key) ? redactWholeString : redactString, rules),
     ]),
   );
+}
+
+/**
+ * Redacts an array's items. Below a credential-named key every item is replaced whole; otherwise
+ * each stretch of strings with no other item between them is redacted as consecutive rows, and
+ * every other item is walked on its own.
+ */
+function redactItems(
+  items: readonly unknown[],
+  redactString: StringRedactor,
+  rules: LevelRules,
+): unknown[] {
+  if (redactString === redactWholeString) {
+    return items.map((item) => redactValueWith(item, redactString, rules));
+  }
+  const redacted: unknown[] = [];
+  let rows: string[] = [];
+  for (const item of items) {
+    if (typeof item === "string") {
+      rows.push(item);
+      continue;
+    }
+    appendAll(redacted, redactLines(rows, rules.level));
+    redacted.push(redactValueWith(item, redactString, rules));
+    rows = [];
+  }
+  appendAll(redacted, redactLines(rows, rules.level));
+  return redacted;
+}
+
+/** Appends items one by one: a spread of a long array would overflow the call stack. */
+function appendAll(target: unknown[], items: readonly unknown[]): void {
+  for (const item of items) {
+    target.push(item);
+  }
 }

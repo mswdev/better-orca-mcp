@@ -12,6 +12,9 @@
  * - it prints every byte typed into it as one base64 line, so a test reads the exact input
  *   through `terminal read`, and no screen heuristic of Orca's ever sees that text.
  *
+ * One directive prints text on the screen as it is: the redaction tests use it to put a fake
+ * pairing link on a real Orca screen.
+ *
  * Behaviour switches are words inside a prompt; see `DIRECTIVES` below. Run by Node with type
  * stripping, so this file uses only erasable TypeScript and imports only `node:` modules.
  */
@@ -55,10 +58,19 @@ const DIRECTIVES = {
   fail: "stub:fail",
   /** End the session and exit with status 0. */
   exit: "stub:exit",
+  /** Print the rest of the prompt on the screen as it is, then end the turn. */
+  show: "stub:show",
 } as const;
 
 /** Lines this stub prints start with this, so tests can tell them from anything else. */
 const OUTPUT_PREFIX = "[stub-agent]";
+/**
+ * Goes in front of every record's text before it is encoded. `~` is not a character of a pairing
+ * offer, so the record's base64 never reads as a piece of a pairing code to the shared redactor
+ * (`src/redaction/encoded-pieces.ts`), which a test's own CLI reads run through. Kept equal to
+ * `STUB_RECORD_GUARD` in `src/test-support/agents/stub-records.ts`.
+ */
+const RECORD_GUARD = "~";
 /** Orca's hook endpoint for Claude (`src/shared/agent-hook-listener/source-routing.ts`). */
 const HOOK_PATH = "/hook/claude";
 const HOOK_HOST = "127.0.0.1";
@@ -215,9 +227,9 @@ function showState(state: StubState): void {
   process.stdout.write(`${title}${programStatus}`);
 }
 
-/** Prints one record line: a label and the exact text as base64. */
+/** Prints one record line: a label and the exact text, after the guard, as base64. */
 function printRecord(label: string, text: string): void {
-  const encoded = Buffer.from(text, "utf8").toString("base64");
+  const encoded = Buffer.from(`${RECORD_GUARD}${text}`, "utf8").toString("base64");
   process.stdout.write(`${OUTPUT_PREFIX} ${label} ${encoded}\r\n`);
 }
 
@@ -246,7 +258,16 @@ async function startTurn(prompt: string): Promise<void> {
     session.pending = "end-of-busy-turn";
     return;
   }
+  showRawText(prompt);
   await finishTurnFor(prompt);
+}
+
+/** Prints what follows the show directive as one line, unencoded, so the terminal wraps it. */
+function showRawText(prompt: string): void {
+  const at = prompt.indexOf(DIRECTIVES.show);
+  if (at >= 0) {
+    process.stdout.write(`${prompt.slice(at + DIRECTIVES.show.length).trim()}\r\n`);
+  }
 }
 
 /** Ends a turn that needed nothing from the person. */

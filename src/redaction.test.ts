@@ -456,8 +456,6 @@ describe("a credential in a web address's query", () => {
     ],
     ["client_secret", "https://e.example/a?client_secret=v1", "?client_secret=[redacted]"],
     ["api_key on a socket", "wss://e.example/s?api_key=v1", "?api_key=[redacted]"],
-    // pageToken names `token`, which the strict level treats as a credential word: removed too.
-    ["a page token", "https://e.example/list?pageToken=v1&page=2", "?pageToken=[redacted]&page=2"],
     [
       "a token in an address nested in a value",
       "https://e.example/login?next=https://x.example/?token=v1",
@@ -490,6 +488,7 @@ describe("a credential in a web address's query", () => {
     ["an empty value", "https://e.example/p?token=&x=1"],
     ["an address without a scheme, which this rule does not reach", "e.example/p?token=abc"],
     ["a code parameter, which the strict level removes", "https://e.example/cb?code=abc"],
+    ["a page token, which is a cursor", "https://e.example/list?pageToken=v1&page=2"],
   ])("leaves %s alone", (_name, text) => {
     expect(redactContentText(text)).toBe(text);
   });
@@ -543,10 +542,10 @@ describe("redactContentText on base64 JSON", () => {
     expect(redactContentText(`code ${cutShort}`)).toBe(`code ${REDACTED}`);
   });
 
-  it("keeps a pairing code cut short before any credential key, which holds no credential", () => {
+  it("removes a pairing code cut short before any credential key, as a piece of a code", () => {
     const cutShort = CODE.slice(0, 40);
 
-    expect(redactContentText(cutShort)).toBe(cutShort);
+    expect(redactContentText(cutShort)).toBe(REDACTED);
   });
 
   it("removes a JWT", () => {

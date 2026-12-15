@@ -124,15 +124,15 @@ describe("CliInvoker", () => {
 
   it("redacts the result at the content level", async () => {
     registerSecretValues(["fake-registered-secret"]);
-    const stdout = JSON.stringify({
-      ok: true,
-      result: { tail: ["token = abc", "fake-registered-secret", "orca://pair?code=x"] },
-    });
+    // The blank row keeps the secret's row break away from `abc`: a row that starts with a
+    // removed secret takes the last word of the row before with it.
+    const tail = ["token = abc", "", "fake-registered-secret", "orca://pair?code=x"];
+    const stdout = JSON.stringify({ ok: true, result: { tail } });
     const { runner } = replayingProcessRunner({ exitCode: 0, stdout, stderr: "" });
 
     const outcome = await invokerWith(runner).invoke(INVOCATION);
 
-    expect(outcome.result).toEqual({ tail: ["token = abc", REDACTED, REDACTED] });
+    expect(outcome.result).toEqual({ tail: ["token = abc", "", REDACTED, REDACTED] });
   });
 
   it("maps a failure envelope through the error table", async () => {

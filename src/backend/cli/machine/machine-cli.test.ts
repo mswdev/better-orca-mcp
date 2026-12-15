@@ -137,6 +137,19 @@ describe("MachineCli", () => {
     expect(runner.invocations).toHaveLength(0);
   });
 
+  it("refuses a pairing code too short to register as a secret, before Orca sees it", async () => {
+    const runner = new FakeCommandRunner();
+    const machine = new MachineCli(runner, TIMEOUT_MS);
+    const short = "fake-short";
+
+    const failure = machine.addEnvironment({ name: "ok", pairingCode: short });
+
+    await expect(failure).rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(failure).rejects.toThrow(/too short/);
+    await expect(failure).rejects.not.toThrow(short);
+    expect(runner.invocations).toHaveLength(0);
+  });
+
   it("removes a paired target's environment by its saved name", async () => {
     const runner = new FakeCommandRunner();
 

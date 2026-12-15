@@ -17,6 +17,11 @@ import {
   errorOf,
   type ToolClient,
 } from "../../test-support/gate/tool-client.js";
+import {
+  FAKE_OFFERS,
+  fakePairingCode,
+  findKeptPiece,
+} from "../../test-support/redaction/fake-offers.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
 import { ORCA_SESSION_SEARCH_TOOL, ORCA_SESSION_SEARCH_TOOL_NAME } from "./orca-session-search.js";
 import { MAX_SNIPPET_LENGTH } from "./search-hits.js";
@@ -294,6 +299,30 @@ describe("orca_session_search", () => {
 
     expect(output).toMatchObject({ hasMore: true, hint: NOT_PAGEABLE_HINT });
     expect(output.nextCursor).toBeUndefined();
+  });
+
+  it("removes a pairing code from a snippet that starts or ends inside it", async () => {
+    const [hit] = FIRST_PAGE.hits;
+    const code = fakePairingCode(FAKE_OFFERS[1]);
+    const snippets = [
+      `…${code.slice(37, 237)} [[probe]] here…`,
+      `…before [[probe]] code=${code.slice(0, 90)}…`,
+      `…${code.slice(101, 113)}…`,
+      `…[[probe]]: ${code.slice(code.length - 40)}`,
+    ];
+    const hits = snippets.map((snippet) => ({
+      ...hit,
+      evidence: { snippet, role: "assistant", timestamp: null },
+    }));
+    const gate = searchGate((call) => succeeded(call, firstPage({ hits })));
+
+    const result = await callSearch(gate, {});
+
+    const shown = outputOf(result).hits as { untrusted: { snippet?: string } }[];
+    const kept = shown.map((item) => String(item.untrusted.snippet));
+    expect(kept).toHaveLength(snippets.length);
+    expect(kept.every((snippet) => snippet.includes("[redacted]"))).toBe(true);
+    expect(findKeptPiece([JSON.stringify(result)], code)).toBeUndefined();
   });
 
   it("counts hits it cannot read, bounds snippets, and drops a session id that is not an id", async () => {

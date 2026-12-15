@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { OperationAddress } from "../../../catalog/operation.js";
 import { createPairedTarget, type TargetName } from "../../../fleet/target.js";
 import type { SavedEnvironment } from "../../../fleet/target-naming.js";
-import { registerSecretValues } from "../../../redaction.js";
+import { MIN_REGISTERED_SECRET_LENGTH, registerSecretValues } from "../../../redaction.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { assertNoNul, renderFlag } from "../argument-rendering.js";
 import type { CliCommandRunner } from "../cli-invocation.js";
@@ -26,9 +26,6 @@ export type MachineCommand = (typeof MACHINE_COMMANDS)[number];
 
 /** The queue machine-scoped commands wait in; `:` keeps it apart from every target name. */
 export const MACHINE_QUEUE_KEY = ":machine";
-
-/** Query values of a pairing link at least this long are registered as secrets on their own. */
-const MIN_SECRET_VALUE_LENGTH = 8;
 
 /** An environment's id and name, as Orca's `environment` commands report them. */
 const EnvironmentSchema = z.object({ id: z.string(), name: z.string() });
@@ -97,14 +94,18 @@ export class MachineCli {
    *
    * @param pairing - The name and the pairing code.
    * @returns What Orca saved: read it, because it may differ from what was asked.
-   * @throws Error when the name is not a usable target name; OrcaBackendError when Orca refuses
-   *   or answers in an unexpected form.
+   * @throws Error when the name is not a usable target name; OrcaBackendError, before Orca is
+   *   run, when the code holds a NUL or is too short to register as a secret (shorter than any
+   *   real code, and nothing could remove it from what Orca prints), and when Orca refuses or
+   *   answers in an unexpected form.
    */
   async addEnvironment(pairing: NewPairing): Promise<SavedPairing> {
     const target = createPairedTarget({ name: pairing.name, environmentName: pairing.name });
     const context = machineContext("environment add", target.name);
     assertNoNul(pairing.pairingCode, context);
-    registerSecretValues(secretFormsOf(pairing.pairingCode));
+    if (registerSecretValues(secretFormsOf(pairing.pairingCode)) > 0) {
+      throw callError(context, "invalid_arguments", SHORT_PAIRING_CODE_MESSAGE);
+    }
     // Orca takes the code only as `--pairing-code <code>` (src/cli/specs/environment.ts:54-56), so
     // it is in this child's argument list for the moment the exchange takes. The code is single
     // use and its offer expires.
@@ -152,6 +153,13 @@ function parseAnswer<Schema extends z.ZodType>(
   return parsed.data;
 }
 
+/**
+ * Why a pairing code too short to register is refused. It names no value: the code is a secret
+ * however short.
+ */
+const SHORT_PAIRING_CODE_MESSAGE =
+  "The pairing code is too short to be one. Paste the whole code or link Orca printed.";
+
 /** The error context of a machine-scoped command. */
 function machineContext(command: MachineCommand, target?: TargetName): CallContext {
   const operation: OperationAddress = { surface: "cli", name: command };
@@ -159,13 +167,15 @@ function machineContext(command: MachineCommand, target?: TargetName): CallConte
 }
 
 /**
- * The code and, for a pairing link (`orca://pair?code=...`), each query value long enough to be a
- * secret on its own, so Orca echoing only the inner code is redacted too.
+ * The code and, for a pairing link (`orca://pair?code=...`), each query value long enough to be
+ * registered on its own, so Orca echoing only the inner code is redacted too. A shorter value is
+ * left out on purpose: the registry refuses it, and a real link's only value, its code, is hundreds
+ * of characters long.
  */
 function secretFormsOf(pairingCode: string): string[] {
   if (!URL.canParse(pairingCode)) {
     return [pairingCode];
   }
   const values = [...new URL(pairingCode).searchParams.values()];
-  return [pairingCode, ...values.filter((value) => value.length >= MIN_SECRET_VALUE_LENGTH)];
+  return [pairingCode, ...values.filter((value) => value.length >= MIN_REGISTERED_SECRET_LENGTH)];
 }

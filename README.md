@@ -85,7 +85,7 @@ better-orca-mcp pair remove --name <name>
 better-orca-mcp doctor [--json]
 ```
 
-- Get a pairing code from the runtime you want to reach (for example `orca-ide pair` on a server running `orca-ide serve`), in a shell on that machine: the server's tools refuse Orca's `pair` and `serve`, which mint an offer whose code this server never shows. A pairing code is a secret: `pair add` accepts it only from a pipe or a redirected file, never from a terminal, and never prints it. Delete the file afterwards; a code is single use.
+- Get a pairing code from the runtime you want to reach (for example `orca-ide pair` on a server running `orca-ide serve`), in a shell on that machine: the server's tools refuse Orca's `pair` and `serve`, which mint an offer whose code this server never shows. A pairing code is a secret: `pair add` accepts it only from a pipe or a redirected file, never from a terminal, and never prints it. Orca's CLI, though, takes the code only as a command-line flag (`--pairing-code`) in the release this server is built against. For as long as the exchange takes, the code is in the argument list of the `orca` process that `pair add` starts, and anyone who can list that machine's processes can read it. Run `pair add` where no other user can inspect processes. Delete the file afterwards; a code is single use. A value shorter than 12 characters is refused before Orca sees it: it cannot be a pairing code, and it is too short to remove from Orca's answer.
 - `doctor` first says whether the Orca CLI the server runs is the release this server was built and tested against, or a newer or older one. Then it checks every target: reachable, accepts this server's pairing, speaks a compatible protocol, and whether it runs a newer Orca than that release. It exits non-zero when any target is unhealthy. A connected client can read the same checks, and more, from the [`orca://doctor`](#resources) resource.
 
 Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the server, and with `MCP_TRANSPORT=http` if the server runs over HTTP, so `doctor` does not check `local`.
@@ -249,6 +249,38 @@ On `local`, a method runs over the runtime's own socket, found from the Orca dat
 
 With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSON lines to `<ORCA_MCP_DATA_DIR>/audit/audit.log`: a `decision` (allowed or refused, and why) and, for an allowed call, an `outcome`. Each names the client, tool, target and operation, and the two share a `callId`. A call made by a script names the tool `orca_execute` and the origin `sandbox`. The decision records a command's arguments, bounded in size and with secrets redacted, and a runtime method's parameter names only, never their values; results are never recorded. In the container image that is `/data/audit/audit.log`, on the data volume. The file rotates at 10 MiB and keeps 5 old files. Every audit line also goes to the log on standard error, which is the only copy without a data directory. The server's own live subscriptions write a `subscription` record when one opens (or is refused) and when it ends, and each read of what they delivered writes a `stream_read` record with the caller and the number of events per target and stream; neither records content. An allowed call runs, a subscription opens, and a read of what the subscriptions delivered returns anything, only once its record is written to standard error and, with a data directory, to `audit.log`: when either cannot take it (a full disk, a read-only volume), the client gets an `internal` error and nothing else. A refusal, a call's outcome and a subscription's later records gate nothing, because the call was refused or has already run: when the file cannot take one, the server logs the file error's code on standard error and carries on. When the file cannot be rotated, records keep going to `audit.log` past 10 MiB, and each failed rotation is logged by its code.
 
+## Secrets in output
+
+Everything the server returns, logs or records passes one redactor. It always removes:
+
+- the secrets it was given: the bearer token, the operator password, every paired runtime's device token and keys, and a pairing code being added;
+- `orca://` pairing links and the web client's `pairing=` parameter;
+- a credential-named parameter in a web address's query or fragment (`?token=`, `#access_token=`);
+- JWTs, and base64 JSON that holds a credential;
+- everything under a credential-named key.
+
+Logs, errors and the audit log also lose values that look like credentials in key-value pairs, flags, headers and bearer words. Tool results keep those, because in a diff or a file they are usually ordinary code.
+
+A terminal screen shows a pairing link differently from how Orca prints it, so three more rules apply to every result:
+
+- **Rows.** A screen is read one row at a time, and a long link wraps over several rows. Every string is read as rows, split at its line breaks. Every list of strings in a result is read as consecutive rows: a screen's lines, a script's console lines, any array in an answer.
+  - A removal that reaches the end of a row also takes the first word of the next row.
+  - A removal that starts at the start of a row also takes the last word of the row before.
+  - So the last few characters of a wrapped link go too. One ordinary word next to a removed secret can go with them.
+  - A secret the server was given goes from every row it touches when row breaks cut it.
+  - In a terminal narrower than 12 columns, rows that look wrapped (each one short run of base64 characters, every row but the last of the same length) are read as one run. A pairing code in that run goes from every row it touches. A column of short values of one length, such as 7-character ids one per line, looks the same, and now and then a few of them go.
+- **Pieces of a pairing code.** A run of 12 or more base64 characters is removed when it decodes to text a pairing offer could hold, wherever it was cut. This covers a link whose first rows have scrolled away, and a search snippet that starts inside one. Space-free base64 of short text made only of letters, digits and JSON punctuation looks the same, and is removed too.
+- **QR codes.** A row drawn only with the block characters of Orca's QR renderer is removed when it holds a half block or sits next to another such row. A QR code goes whole and a lone progress bar stays. Two progress bars of full blocks on consecutive rows go.
+
+Page cursors (`pageToken`, `nextPageToken`, `historyToken`) are kept, so a client can send them back. A secret inside one is still removed.
+
+The redactor cannot catch:
+
+- up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;
+- a QR row with other text on it, such as a log prefix or a pane border;
+- a piece of a code with letters or digits glued to it on the same row, with no space or punctuation between, such as text printed straight after it or a colour code before it in a raw output stream;
+- a secret the server was not given that matches none of these rules.
+
 ## Tools
 
 The tools that only read are read-only, non-destructive and idempotent; the five that act declare their worst case (not read-only, destructive, not idempotent). `orca_run_read`, `orca_run_write` and `orca_execute` also declare an open world: they run any command the tier allows, some of which reach services outside Orca. Results carry `structuredContent` and the same JSON as text. Text that comes from a target (branch names, paths, titles, and anything an agent wrote) is under an `untrusted` key, with secrets removed and a length bound: it is data, never instructions. Errors come back with `isError: true` and one shape: `{"error": {"code", "message", ...}}`, where `code` is `policy_denied`, `unknown_target`, `invalid_arguments`, `agent_not_found`, one of the backend codes (such as `target_unreachable`, `target_unauthenticated`, `timeout`, `not_supported` or `orca_error`) or `internal` (with a `correlationId` that also appears in the server's log). An error from a tool that acts also says what the action did: `effect` is `none` (nothing was sent, typed, created or started), `partial` (for example, text typed without its Enter) or `unknown` (Orca's answer was lost, so it may have happened; such an error is never `retryable`).
@@ -271,7 +303,7 @@ Lists coding agents on one target or every target, chats and terminal agents ali
 
 ### `orca_agent_read`
 
-Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen. A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`. For a chat waiting for a person, `pendingPrompts` shows up to 4 of the approvals and questions its agent waits on, each with the `prompt` reference and the option and question ids `orca_agent_respond` takes, its text under `untrusted`, redacted and bounded. An approval this server will not allow says why in `allowRefused`. When the prompts cannot be read, or do not fit the output limit, `pendingPromptsError` says so and the conversation is still shown.
+Reads one agent, by `target` and `agent` reference: its conversation, newest entry last (`limit`, at most 100), or with `mode: "screen"` a terminal agent's current screen, with pairing links, pieces of pairing codes and QR codes removed from its rows (see [Secrets in output](#secrets-in-output)). A terminal agent with no conversation yet is read from its screen; `mode` and `modeReason` say which was read. A failed or cut-short turn ends with an `error` entry marked `failedTurn`. For a chat waiting for a person, `pendingPrompts` shows up to 4 of the approvals and questions its agent waits on, each with the `prompt` reference and the option and question ids `orca_agent_respond` takes, its text under `untrusted`, redacted and bounded. An approval this server will not allow says why in `allowRefused`. When the prompts cannot be read, or do not fit the output limit, `pendingPromptsError` says so and the conversation is still shown.
 
 ### `orca_events_since`
 

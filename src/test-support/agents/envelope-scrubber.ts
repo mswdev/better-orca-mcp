@@ -8,7 +8,7 @@
  * (a handle that is also an `address`) gets the same placeholder both times.
  */
 import { redactValue } from "../../redaction.js";
-import { STUB_RECORD_PREFIX } from "./stub-records.js";
+import { decodeStubPayload, STUB_RECORD_PREFIX } from "./stub-records.js";
 
 /** Replaces every epoch-milliseconds number (a time between 2001 and 5138). */
 export const EPOCH_MS_PLACEHOLDER = "<epoch-ms>";
@@ -57,7 +57,9 @@ class PlaceholderTable {
 }
 
 /**
- * Makes a recorded value safe and stable to commit: strict redaction first, then placeholders.
+ * Makes a recorded value safe and stable to commit: stub records decoded first (their base64 of
+ * plain text would otherwise be removed as a piece of a pairing code), then strict redaction, then
+ * placeholders.
  *
  * @param value - A parsed envelope, or any JSON-like value.
  * @returns A new value; the input is not changed.
@@ -66,7 +68,23 @@ class PlaceholderTable {
  * // { id: "<uuid-1>", result: { handle: "term_<uuid-1>" } }
  */
 export function scrubEnvelope(value: unknown): unknown {
-  return scrubValue(redactValue(value), new PlaceholderTable());
+  return scrubValue(redactValue(decodeStubRecordsIn(value)), new PlaceholderTable());
+}
+
+/** Decodes the stub records in every string of a value, at any depth. */
+function decodeStubRecordsIn(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.split(LINE_BREAK).map(decodeStubRecord).join(LINE_BREAK);
+  }
+  if (Array.isArray(value)) {
+    return value.map(decodeStubRecordsIn);
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, decodeStubRecordsIn(item)]),
+    );
+  }
+  return value;
 }
 
 /** Walks the value, scrubbing strings and epoch-millisecond numbers. */
@@ -88,16 +106,16 @@ function scrubValue(value: unknown, table: PlaceholderTable): unknown {
 }
 
 /**
- * Scrubs one string: decodes stub records, then replaces times and numbered values. A record can
- * be a whole string (a `terminal read` line) or one line of a longer one (a `worktree ps` preview).
+ * Scrubs one string whose stub records are already decoded: replaces times and numbered values.
+ * A record can be a whole string (a `terminal read` line) or one line of a longer one (a
+ * `worktree ps` preview).
  *
  * @param text - Any string from an envelope.
  * @param table - The fixture's placeholder numbering.
  * @returns The scrubbed string.
  */
 function scrubString(text: string, table: PlaceholderTable): string {
-  const decoded = text.split(LINE_BREAK).map(decodeStubRecord).join(LINE_BREAK);
-  const withoutTimes = decoded.replace(ISO_TIME_PATTERN, ISO_TIME_PLACEHOLDER);
+  const withoutTimes = text.replace(ISO_TIME_PATTERN, ISO_TIME_PLACEHOLDER);
   return NUMBERED_PATTERNS.reduce(
     (current, { kind, pattern }) =>
       current.replace(pattern, (match) => table.placeholderFor(kind, match)),
@@ -117,7 +135,7 @@ export function decodeStubRecord(text: string): string {
   if (match === null) {
     return text;
   }
-  const payload = Buffer.from(match[2] ?? "", "base64").toString("utf8");
+  const payload = decodeStubPayload(match[2] ?? "");
   return `${STUB_RECORD_PREFIX} ${match[1]} (decoded) ${JSON.stringify(payload)}`;
 }
 

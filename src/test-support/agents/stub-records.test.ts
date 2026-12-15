@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { parseStubRecords, typedText } from "./stub-records.js";
+import { redactText } from "../../redaction.js";
+import {
+  decodeStubPayload,
+  parseStubRecords,
+  STUB_RECORD_GUARD,
+  typedText,
+} from "./stub-records.js";
+
+const FAKE_SESSION_ID = "0f0f0f0f-0000-4000-8000-0f0f0f0f0f0f";
 
 /** One record line, as the terminal stub prints it. */
 function recordLine(label: string, text: string): string {
-  return `[stub-agent] ${label} ${Buffer.from(text, "utf8").toString("base64")}`;
+  const encoded = Buffer.from(`${STUB_RECORD_GUARD}${text}`, "utf8").toString("base64");
+  return `[stub-agent] ${label} ${encoded}`;
 }
 
 describe("parseStubRecords", () => {
@@ -20,6 +29,24 @@ describe("parseStubRecords", () => {
 
   it("reads a record with no payload as empty text", () => {
     expect(parseStubRecords(["[stub-agent] typed"])).toEqual([{ label: "typed", text: "" }]);
+  });
+
+  it("keeps a session id's record through the strict redactor", () => {
+    const line = recordLine("ready", FAKE_SESSION_ID);
+
+    const records = parseStubRecords([redactText(line)]);
+
+    expect(records).toEqual([{ label: "ready", text: FAKE_SESSION_ID }]);
+  });
+});
+
+describe("decodeStubPayload", () => {
+  it("drops the guard", () => {
+    expect(decodeStubPayload(Buffer.from("~hi").toString("base64"))).toBe("hi");
+  });
+
+  it("reads a payload recorded without the guard whole", () => {
+    expect(decodeStubPayload(Buffer.from("hi").toString("base64"))).toBe("hi");
   });
 });
 
