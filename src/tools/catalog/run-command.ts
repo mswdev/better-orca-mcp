@@ -21,6 +21,7 @@ import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
 import { type CatalogCallOutcome, callCatalogOperation } from "../../policy/access/catalog-call.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
 import type { ConfirmFn } from "../../policy/confirmation.js";
+import { EARLIER_STEPS_SENTENCE, mayHaveCompletedEarlierSteps } from "../_shared/action-errors.js";
 import type { ToolCall } from "../_shared/define-tool.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
@@ -297,7 +298,9 @@ const SEARCH_HINT = "Call orca_search to find the command, and orca_describe for
 
 /**
  * The tool error for a refused or failed call, with the next step: `orca_search` when the
- * command is not in the catalog, and the tool's own hint for a class-limit refusal.
+ * command is not in the catalog, and the tool's own hint for a class-limit refusal. A failure the
+ * target's Orca gave for an operation not classed `read` also says that earlier steps may have
+ * completed ({@link EARLIER_STEPS_SENTENCE}).
  *
  * @param outcome - The refusal.
  * @param hints - The tool's hints.
@@ -310,12 +313,23 @@ export function runRefusalError(
   const error = toolErrorFromRefusal(outcome);
   const extra = [
     outcome.status === "denied" && outcome.reason === "class_limit" ? hints.classLimit : undefined,
+    mayHaveRunEarlierSteps(outcome) ? EARLIER_STEPS_SENTENCE : undefined,
     isUncatalogued(outcome.operation) ? SEARCH_HINT : undefined,
   ].filter((hint): hint is string => hint !== undefined);
   if (extra.length === 0) {
     return error;
   }
   return new ToolError({ ...error.details, message: [error.details.message, ...extra].join(" ") });
+}
+
+/** True for a failure after which an earlier step of the operation may have taken effect. */
+function mayHaveRunEarlierSteps(
+  outcome: Exclude<CatalogCallOutcome, { status: "succeeded" }>,
+): boolean {
+  return (
+    outcome.status === "failed" &&
+    mayHaveCompletedEarlierSteps(outcome.failure, outcome.operationClass)
+  );
 }
 
 /** True for a CLI command the catalog has neither as a command nor as an alias, or a method it lacks. */

@@ -248,6 +248,7 @@ describe("orca_work_start refuses before creating or starting anything", () => {
 
     expect(errorOf(result)).toMatchObject({ code, effect: "none" });
     expect(String(errorOf(result).message)).toContain("Nothing was created or started.");
+    expect(String(errorOf(result).message)).not.toMatch(/may have taken effect/i);
     expect(world.commands()).not.toContain("worktree create");
   });
 

@@ -116,28 +116,43 @@ export interface ErrorText {
   readonly untrusted?: { readonly message: string };
 }
 
+/** The room the pointer takes at the end of a message: the sentence and the space before it. */
+const POINTER_ROOM = UNTRUSTED_EXPLANATION_SENTENCE.length + 1;
+
 /**
  * An error's text for a client: this server's words in `message`, bounded by
- * {@link toErrorMessage} and ending with {@link UNTRUSTED_EXPLANATION_SENTENCE} when the target
- * gave an explanation; the target's explanation under `untrusted`, bounded the same way.
- * Applying it again leaves the text as it is.
+ * {@link toErrorMessage}; when the target gave an explanation, its explanation under `untrusted`,
+ * bounded the same way, and {@link UNTRUSTED_EXPLANATION_SENTENCE} once at the end of `message`.
+ * The server's words are bounded first, leaving room for that sentence, so it is never the part
+ * that is cut, and a pointer already in the words (from an earlier pass, before a tool added a
+ * sentence) moves to the end. Applying it again leaves the text as it is.
  *
  * @param message - This server's words.
  * @param untrustedMessage - The target's own explanation, if any.
  * @returns The text.
- * @example toErrorText("Orca reported an error.", "no such branch") // { message: "... untrusted ...", untrusted: { message: "no such branch" } }
+ * @example toErrorText("Orca reported an error.", "no such branch") // { message: "Orca reported an error. The target's own explanation is under ...", untrusted: { message: "no such branch" } }
  */
 export function toErrorText(message: string, untrustedMessage?: string): ErrorText {
   if (untrustedMessage === undefined) {
     return { message: toErrorMessage(message) };
   }
-  const pointed = message.includes(UNTRUSTED_EXPLANATION_SENTENCE)
-    ? message
-    : `${message} ${UNTRUSTED_EXPLANATION_SENTENCE}`;
+  const words = boundText(
+    redactText(withoutPointer(message)),
+    MAX_ERROR_MESSAGE_LENGTH - POINTER_ROOM,
+  );
   return {
-    message: toErrorMessage(pointed),
+    message: [words, UNTRUSTED_EXPLANATION_SENTENCE].filter((part) => part !== "").join(" "),
     untrusted: { message: toErrorMessage(untrustedMessage) },
   };
+}
+
+/** The server's words without the pointer, wherever an earlier pass left it. */
+function withoutPointer(message: string): string {
+  return message
+    .split(UNTRUSTED_EXPLANATION_SENTENCE)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(" ");
 }
 
 /**

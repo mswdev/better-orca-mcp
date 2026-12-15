@@ -56,22 +56,23 @@ export function refusal(code: string, message: string, note?: HostCallNote): Hos
  *
  * @param failure - The failure: its code, Orca's code and Orca's explanation, if any.
  * @param note - Facts for the call record.
+ * @param addedSentence - A fixed sentence the caller adds last, such as what may have run.
  * @returns The answer.
  */
 export function failed(
   failure: Pick<GatedFailure, "code" | "orcaCode" | "untrustedMessage">,
   note: HostCallNote,
+  addedSentence?: string,
 ): HostAnswer {
   const safeCode = toOrcaCode(failure.orcaCode);
-  const words = FAILURE_WORDS[failure.code];
+  const codeSentence = safeCode === undefined ? undefined : `Orca's code: ${safeCode}.`;
+  const message = [FAILURE_WORDS[failure.code], codeSentence, addedSentence]
+    .filter((sentence): sentence is string => sentence !== undefined)
+    .join(" ");
   const untrusted =
     failure.untrustedMessage === undefined
       ? {}
       : { untrusted: { message: failure.untrustedMessage } };
-  if (safeCode === undefined) {
-    return { status: "failed", code: failure.code, message: words, ...untrusted, note };
-  }
-  const message = `${words} Orca's code: ${safeCode}.`;
-  const codeNote = { ...note, orcaCode: safeCode };
+  const codeNote = safeCode === undefined ? note : { ...note, orcaCode: safeCode };
   return { status: "failed", code: failure.code, message, ...untrusted, note: codeNote };
 }

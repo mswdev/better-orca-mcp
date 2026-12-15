@@ -41,8 +41,8 @@ import {
   authorizeRuntimeGated,
   callRuntimeGated,
 } from "../../policy/access/operations/runtime-operation.js";
-import { toolErrorFromActionRefusal } from "../_shared/action-errors.js";
-import { ToolError, type ToolErrorCode, toolErrorFromRefusal } from "../_shared/tool-error.js";
+import { toolErrorFromActionRefusal, toolErrorFromCheckRefusal } from "../_shared/action-errors.js";
+import { ToolError, type ToolErrorCode } from "../_shared/tool-error.js";
 import {
   type AgentStateOutput,
   argumentMismatchError,
@@ -343,7 +343,7 @@ function readOrThrow<Answer>(outcome: GatedOutcome<Answer>): Answer {
   if (outcome.status === "failed" && outcome.failure.orcaCode === STRUCTURED_SESSION_UNSUPPORTED) {
     throw unsupportedError();
   }
-  throw new ToolError({ ...toolErrorFromRefusal(outcome).details, effect: "none" });
+  throw toolErrorFromCheckRefusal(outcome, NOT_ANSWERED);
 }
 
 /** The error for a target whose Orca does not let this server reach chats. */

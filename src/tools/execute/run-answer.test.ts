@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
+import { EARLIER_STEPS_SENTENCE } from "../_shared/action-errors.js";
 import { FAILURE_WORDS, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
 import { toRunAnswer } from "./run-answer.js";
 
@@ -153,6 +154,28 @@ describe("toRunAnswer", () => {
       code: "not_supported",
       message: FAILURE_WORDS.not_supported,
       note: { target: "alpha", operation: "cli:account rm" },
+    });
+  });
+
+  it("says a write's earlier steps may have completed when the target's Orca refused it", () => {
+    const outcome: CatalogCallOutcome = {
+      status: "failed",
+      ...WHERE,
+      operationClass: "write",
+      failure: {
+        code: "invalid_arguments",
+        message: FAILURE_WORDS.invalid_arguments,
+        orcaCode: "invalid_argument",
+        untrustedMessage: "Refused.",
+        retryable: false,
+      },
+    };
+
+    expect(toRunAnswer(outcome)).toMatchObject({
+      status: "failed",
+      code: "invalid_arguments",
+      message: `${FAILURE_WORDS.invalid_arguments} Orca's code: invalid_argument. ${EARLIER_STEPS_SENTENCE}`,
+      untrusted: { message: "Refused." },
     });
   });
 });

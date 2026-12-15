@@ -35,6 +35,31 @@ describe("ORCA_BACKEND_ERROR_CODES", () => {
   });
 });
 
+describe("DEFAULT_ORCA_BACKEND_ERROR_MESSAGES", () => {
+  /** What each code's words may say about the call's effect: only what the backend knows. */
+  const EFFECT_CLAIMS: Readonly<Record<(typeof ORCA_BACKEND_ERROR_CODES)[number], string>> = {
+    timeout: "may have",
+    cancelled: "may have",
+    target_unreachable: "may have",
+    internal: "may have",
+    target_selection_rejected: "did not run",
+    backend_unavailable: "did not run",
+    orca_error: "none",
+    invalid_arguments: "none",
+    not_supported: "none",
+    target_unauthenticated: "none",
+    incompatible_protocol: "none",
+  };
+
+  it.each(ORCA_BACKEND_ERROR_CODES)("words %s with only the effect the backend knows", (code) => {
+    const words = DEFAULT_ORCA_BACKEND_ERROR_MESSAGES[code];
+    const claim = EFFECT_CLAIMS[code];
+
+    expect(words.includes("may have taken effect")).toBe(claim === "may have");
+    expect(words.includes("did not run")).toBe(claim === "did not run");
+  });
+});
+
 describe("OrcaBackendError", () => {
   it("uses the code's default message and retryability", () => {
     const error = new OrcaBackendError({ code: "timeout" });

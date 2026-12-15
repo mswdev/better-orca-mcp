@@ -37,27 +37,37 @@ const RETRYABLE_CODES: ReadonlySet<OrcaBackendErrorCode> = new Set([
 ]);
 
 /**
- * This server's own words for each code: what kind of failure it was and whether the call may have
- * taken effect. They are the only text a backend error's `message` holds by default; Orca's own
- * explanation never goes there (see {@link OrcaBackendErrorOptions.orcaMessage}). The sandbox and
- * every tool use the same sentence for a code they share with this table.
+ * This server's own words for each code: what kind of failure it was, and whether the call may
+ * have taken effect only where the backend itself knows it. They are the only text a backend
+ * error's `message` holds by default; Orca's own explanation never goes there (see
+ * {@link OrcaBackendErrorOptions.orcaMessage}). The sandbox and every tool use the same sentence
+ * for a code they share with this table.
+ *
+ * - May have taken effect: `timeout`, `cancelled`, `target_unreachable` and `internal`, where the
+ *   call was cut off or something failed after it may have been sent.
+ * - Did not run: `target_selection_rejected` (this server refuses the arguments before it starts
+ *   or dials anything) and `backend_unavailable` (the CLI could not be started, or a subscription
+ *   was refused at this server's cap).
+ * - No claim: `orca_error`, `invalid_arguments`, `not_supported`, `target_unauthenticated` and
+ *   `incompatible_protocol`. Orca refused or reported these, and one operation can make several
+ *   runtime requests, each on its own connection, so an earlier request may have taken effect
+ *   before a later one was refused. The layer that knows what the call does adds the effect.
  */
 export const DEFAULT_ORCA_BACKEND_ERROR_MESSAGES: Readonly<Record<OrcaBackendErrorCode, string>> = {
   target_unreachable:
     "The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect.",
   target_unauthenticated:
-    "The target's Orca refused this server's pairing, so the call did not run.",
+    "The target's Orca refused this server's pairing; re-pair the target before you retry.",
   timeout: "The call to Orca did not finish in time; it may have taken effect.",
   cancelled: "The call to Orca was cancelled; it may have taken effect.",
-  not_supported: "The target's Orca does not support this operation, so it did not run.",
+  not_supported: "The target's Orca does not support this operation.",
   incompatible_protocol:
-    "The target's Orca speaks an incompatible protocol version, so the call did not run.",
-  invalid_arguments: "The arguments are not valid for this operation, so it did not run.",
+    "The target's Orca speaks an incompatible protocol version; update Orca on the target or this server before you retry.",
+  invalid_arguments: "The target's Orca did not accept the arguments for this operation.",
   target_selection_rejected:
     "Arguments may not choose a target or pairing; name the target instead. The call did not run.",
   backend_unavailable: "No Orca backend is available for this call, so it did not run.",
-  orca_error:
-    "The target's Orca reported an error for this operation; part of it may have taken effect, so check before you retry a change.",
+  orca_error: "The target's Orca reported an error for this operation.",
   internal: "An internal error occurred while calling Orca; the call may have taken effect.",
 };
 

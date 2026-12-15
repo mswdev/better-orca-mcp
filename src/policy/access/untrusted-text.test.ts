@@ -112,8 +112,37 @@ describe("toErrorText", () => {
 
   it("leaves text it already gave as it is", () => {
     const once = toErrorText("Failed.", "no such branch");
+    const long = toErrorText("x".repeat(MAX_ERROR_MESSAGE_LENGTH * 2), "no such branch");
 
     expect(toErrorText(once.message, once.untrusted?.message)).toEqual(once);
+    expect(toErrorText(long.message, long.untrusted?.message)).toEqual(long);
+  });
+
+  it("cuts the server's words, never the pointer, when they are too long", () => {
+    const words = "w".repeat(MAX_ERROR_MESSAGE_LENGTH * 2);
+
+    const text = toErrorText(words, "no such branch");
+
+    expect(text.message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(text.message.endsWith(`${TRUNCATION_MARKER} ${UNTRUSTED_EXPLANATION_SENTENCE}`)).toBe(
+      true,
+    );
+  });
+
+  it("moves a pointer a tool's later sentence followed to the end, once", () => {
+    const pointed = toErrorText("Orca reported an error.", "no such branch").message;
+
+    const text = toErrorText(`${pointed} Nothing was sent.`, "no such branch");
+
+    expect(text.message).toBe(
+      `Orca reported an error. Nothing was sent. ${UNTRUSTED_EXPLANATION_SENTENCE}`,
+    );
+  });
+
+  it("gives the pointer alone when the server's words are only the pointer", () => {
+    const text = toErrorText(UNTRUSTED_EXPLANATION_SENTENCE, "no such branch");
+
+    expect(text.message).toBe(UNTRUSTED_EXPLANATION_SENTENCE);
   });
 });
 

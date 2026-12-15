@@ -42,6 +42,7 @@ import {
   startHttpServer,
 } from "../../test-support/server/server-process.js";
 import { callTool } from "../../test-support/server/tool-server.js";
+import { EARLIER_STEPS_SENTENCE } from "../_shared/action-errors.js";
 
 const APPROVAL_METHOD = "rpc:orchestration.approvalAnswer";
 const APPROVE_COMMAND = "cli:orchestration approve";
@@ -112,7 +113,7 @@ const ANSWERS: readonly AnswerCase[] = [
     error: {
       code: "orca_error",
       orcaCode: "dispatch_inactive",
-      message: `${GATED_FAILURE_WORDS.orca_error} ${UNTRUSTED_EXPLANATION_SENTENCE}`,
+      message: `${GATED_FAILURE_WORDS.orca_error} ${EARLIER_STEPS_SENTENCE} ${UNTRUSTED_EXPLANATION_SENTENCE}`,
       untrusted: { message: expect.any(String) },
     },
     record: "refused by Orca",
