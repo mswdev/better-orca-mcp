@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,15 +6,27 @@ import { parseOperationAddress } from "../../catalog/operation.js";
 import { DATA_FILE_MODE, ensureDataLayout } from "../../config/data-layout.js";
 import { parseTargetName } from "../../fleet/target.js";
 import { createLogger } from "../../logging.js";
-import type { AuditDecisionEvent } from "../audit-event.js";
+import type {
+  AuditDecisionEvent,
+  AuditEvent,
+  AuditOutcomeEvent,
+  AuditStreamReadEvent,
+  AuditSubscriptionEvent,
+} from "../audit-event.js";
 import {
   AUDIT_FILE_FAILURE_MESSAGE,
+  AUDIT_FILE_MAX_BYTES,
   AUDIT_FILE_NAME,
+  AUDIT_FILE_REFUSAL_MESSAGE,
+  AUDIT_FILES_KEPT,
   AUDIT_LOG_MESSAGE,
+  AUDIT_ROTATION_FAILURE_MESSAGE,
   AuditLog,
   type AuditLogger,
   createAuditLog,
+  isGatingEvent,
 } from "./audit-log.js";
+import { rotatedPath } from "./rotating-file.js";
 
 const PERMISSION_BITS = 0o777;
 const FAKE_SECRET_PATH = "/path/to/data/audit/audit.log";
@@ -79,6 +91,73 @@ const EVENT: AuditDecisionEvent = {
   args: { kind: "cli", positionals: [], flags: {} },
 };
 
+const DENIAL: AuditDecisionEvent = {
+  ...EVENT,
+  decision: { allowed: false, reason: "class_limit", message: "Denied." },
+};
+
+const OUTCOME: AuditOutcomeEvent = {
+  kind: "outcome",
+  time: 0,
+  call: EVENT.call,
+  operationClass: "read",
+  outcome: "succeeded",
+  durationMs: 1,
+};
+
+/** One step of a server subscription. */
+function subscriptionStep(phase: AuditSubscriptionEvent["phase"]): AuditSubscriptionEvent {
+  return {
+    kind: "subscription",
+    time: 0,
+    subscriptionId: "subscription-1",
+    target: parseTargetName("alpha"),
+    operation: parseOperationAddress("rpc:notifications.subscribe"),
+    phase,
+  };
+}
+
+const STREAM_READ: AuditStreamReadEvent = {
+  kind: "stream_read",
+  time: 0,
+  readId: "read-1",
+  auth: EVENT.call.auth,
+  tool: "orca_events_since",
+  origin: "tool",
+  reads: [],
+};
+
+/** The records that gate an action: it runs only once the file has them. */
+const GATING_EVENTS: readonly [string, AuditEvent][] = [
+  ["an allowed call's decision", EVENT],
+  ["a subscription's opening", subscriptionStep("opening")],
+  ["a read of the journal", STREAM_READ],
+];
+
+/** The records that gate nothing: the action was refused or has already happened. */
+const BEST_EFFORT_EVENTS: readonly [string, AuditEvent][] = [
+  ["a denial", DENIAL],
+  ["a call's outcome", OUTCOME],
+  ["a refused subscription", subscriptionStep("refused")],
+  ["a subscription that failed to open", subscriptionStep("failed")],
+  ["a subscription's end", subscriptionStep("ended")],
+];
+
+/** A filesystem error as Node raises it, with a message that names a path. */
+function fileError(code: string): Error {
+  return Object.assign(new Error(`${code}: write '${FAKE_SECRET_PATH}'`), { code });
+}
+
+describe("isGatingEvent", () => {
+  it.each(GATING_EVENTS)("is true for %s", (_label, event) => {
+    expect(isGatingEvent(event)).toBe(true);
+  });
+
+  it.each(BEST_EFFORT_EVENTS)("is false for %s", (_label, event) => {
+    expect(isGatingEvent(event)).toBe(false);
+  });
+});
+
 describe("AuditLog", () => {
   it("writes each record to the structured logger", async () => {
     const logger = new RecordingLogger();
@@ -110,19 +189,37 @@ describe("AuditLog", () => {
     });
   });
 
-  it("logs a file failure by its code only, and still counts the record as recorded", async () => {
-    const logger = new RecordingLogger();
-    const error = Object.assign(new Error(`ENOSPC: no space left, write '${FAKE_SECRET_PATH}'`), {
-      code: "ENOSPC",
+  describe.each(["ENOSPC", "EROFS"])("when the file fails with %s", (code) => {
+    it.each(GATING_EVENTS)("rejects %s, logged by code and kind only", async (_label, event) => {
+      const logger = new RecordingLogger();
+
+      const recording = new AuditLog(logger, failingFile(fileError(code))).record(event);
+
+      await expect(recording).rejects.toThrow(AUDIT_FILE_REFUSAL_MESSAGE);
+      expect(logger.infos).toHaveLength(1);
+      expect(logger.errors).toEqual([
+        {
+          fields: { auditFileError: code, auditKind: event.kind },
+          message: AUDIT_FILE_REFUSAL_MESSAGE,
+        },
+      ]);
+      expect(JSON.stringify(logger.errors)).not.toContain(FAKE_SECRET_PATH);
     });
 
-    await new AuditLog(logger, failingFile(error)).record(EVENT);
+    it.each(BEST_EFFORT_EVENTS)("still counts %s as recorded", async (_label, event) => {
+      const logger = new RecordingLogger();
 
-    expect(logger.infos).toHaveLength(1);
-    expect(logger.errors).toEqual([
-      { fields: { auditFileError: "ENOSPC" }, message: AUDIT_FILE_FAILURE_MESSAGE },
-    ]);
-    expect(JSON.stringify(logger.errors)).not.toContain(FAKE_SECRET_PATH);
+      await new AuditLog(logger, failingFile(fileError(code))).record(event);
+
+      expect(logger.infos).toHaveLength(1);
+      expect(logger.errors).toEqual([
+        {
+          fields: { auditFileError: code, auditKind: event.kind },
+          message: AUDIT_FILE_FAILURE_MESSAGE,
+        },
+      ]);
+      expect(JSON.stringify(logger.errors)).not.toContain(FAKE_SECRET_PATH);
+    });
   });
 
   it.each([
@@ -131,9 +228,18 @@ describe("AuditLog", () => {
   ])("logs %s as unknown", async (_label, thrown) => {
     const logger = new RecordingLogger();
 
-    await new AuditLog(logger, failingFile(thrown)).record(EVENT);
+    await new AuditLog(logger, failingFile(thrown)).record(OUTCOME);
 
-    expect(logger.errors[0]?.fields).toEqual({ auditFileError: "unknown" });
+    expect(logger.errors[0]?.fields).toEqual({ auditFileError: "unknown", auditKind: "outcome" });
+  });
+
+  it("logs nothing but the record without a file, whatever the record gates", async () => {
+    const logger = new RecordingLogger();
+
+    await new AuditLog(logger).record(EVENT);
+
+    expect(logger.infos).toHaveLength(1);
+    expect(logger.errors).toEqual([]);
   });
 
   it("rejects when the record reaches no destination", async () => {
@@ -212,6 +318,28 @@ describe("createAuditLog", () => {
       expect(lines.map((line) => JSON.parse(line).msg)).toEqual([AUDIT_LOG_MESSAGE]);
     },
   );
+
+  it("keeps writing past the size limit when a rotation fails, and logs its code", async () => {
+    const dataLayout = await ensureDataLayout(dataDirectory);
+    const path = join(dataLayout.audit, AUDIT_FILE_NAME);
+    const { logger, lines } = capturingServerLogger("info");
+    const auditLog = createAuditLog({ logger, dataLayout });
+    await auditLog.record(EVENT);
+    await truncate(path, AUDIT_FILE_MAX_BYTES);
+    // Every slot is taken by a directory, which removing the oldest cannot delete.
+    for (let index = 1; index <= AUDIT_FILES_KEPT; index += 1) {
+      await mkdir(rotatedPath(path, index));
+    }
+
+    await auditLog.record(EVENT);
+
+    expect((await stat(path)).size).toBeGreaterThan(AUDIT_FILE_MAX_BYTES);
+    const failures = lines.map((line) => JSON.parse(line)).filter((line) => line.level >= 50);
+    expect(failures).toMatchObject([
+      { msg: AUDIT_ROTATION_FAILURE_MESSAGE, auditFileError: expect.any(String) },
+    ]);
+    expect(JSON.stringify(failures)).not.toContain(dataDirectory);
+  });
 
   it("leaves the server logger's own level alone", async () => {
     const { logger } = capturingServerLogger("warn");

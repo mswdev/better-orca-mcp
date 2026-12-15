@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { DataLayout } from "../../config/data-layout.js";
 import type { AuditEvent, AuditSink } from "../audit-event.js";
-import { type AuditRecord, buildAuditRecord } from "./audit-record.js";
+import { buildAuditRecord } from "./audit-record.js";
 import { RotatingFile } from "./rotating-file.js";
 
 /** Name of the active audit file in the data layout's `audit/` directory. */
@@ -13,9 +13,18 @@ export const AUDIT_FILE_MAX_BYTES = 10 * BYTES_PER_MEBIBYTE;
 export const AUDIT_FILES_KEPT = 5;
 /** The log message of every audit line on the structured logger. */
 export const AUDIT_LOG_MESSAGE = "audit";
-/** The log message when the audit file could not take a record. */
+/** The log message when the audit file could not take a record that gates nothing. */
 export const AUDIT_FILE_FAILURE_MESSAGE =
   "The audit file could not be written; this record is in the structured log only";
+/**
+ * The log message, and the error `record` rejects with, when the audit file could not take a
+ * record that something waits on: what it gates (a call, a subscription, a read) does not happen.
+ */
+export const AUDIT_FILE_REFUSAL_MESSAGE =
+  "The audit file could not take a record that gates an action; the action is refused";
+/** The log message when the audit file could not be rotated; records still reach it. */
+export const AUDIT_ROTATION_FAILURE_MESSAGE =
+  "The audit file could not be rotated; records are appended past its size limit";
 
 /** The level of every audit line on the structured logger. */
 export const AUDIT_LOG_LEVEL = "info";
@@ -70,14 +79,42 @@ export interface AuditFileWriter {
 }
 
 /**
+ * True for a record that gates an action, which runs only once the record is written: an allowed
+ * call's decision, a server subscription's `opening`, and a read of the journal. A denial, a
+ * subscription's other steps and a call's outcome gate nothing: the action was refused or has
+ * already happened.
+ *
+ * @param event - Any audit event.
+ * @returns Whether the action waits on this record.
+ */
+export function isGatingEvent(event: AuditEvent): boolean {
+  switch (event.kind) {
+    case "decision":
+      return event.decision.allowed;
+    case "subscription":
+      return event.phase === "opening";
+    case "stream_read":
+      return true;
+    case "outcome":
+      return false;
+  }
+}
+
+/**
  * The audit log: one JSON record per decision and per finished call, written to the structured
  * logger (stderr; never stdout, which carries the MCP stdio transport) and, when a data directory
  * is configured, to a rotating file in its `audit/` directory.
  *
- * Failure policy: the structured log is the record of last resort. A record that reaches it
- * counts as recorded even when the file write fails; that failure is logged and the server keeps
- * going, so a full disk cannot take fleet control down with it. A record that cannot be built or
- * reach the structured log makes `record` reject, and the gate then refuses to run the call.
+ * Failure policy:
+ * - A record that cannot be built or reach the structured log makes `record` reject.
+ * - With a file, a record that gates an action ({@link isGatingEvent}) must reach the file too:
+ *   when the file cannot take it, `record` rejects and the gate refuses the call, the
+ *   subscription or the read. The record is then in the structured log only, followed by an
+ *   error line with the file error's code.
+ * - Any other record (a denial, an outcome, a subscription's later steps) counts as recorded once
+ *   it is in the structured log; a file failure is logged by its code and the server keeps going,
+ *   because the action was refused or has already run.
+ * - Without a file, the structured log is the only copy.
  */
 export class AuditLog implements AuditSink {
   /**
@@ -93,13 +130,22 @@ export class AuditLog implements AuditSink {
    * Records one event.
    *
    * @param event - The event, with raw arguments; they are redacted and bounded here.
-   * @returns Resolves once the record is in the structured log, whether or not the file took it.
-   * @throws Error when the record could not be built or logged.
+   * @returns Resolves once the record is in the structured log and, for a record that gates an
+   *   action, in the file.
+   * @throws Error when the record could not be built or logged, or when it gates an action and
+   *   the file could not take it ({@link AUDIT_FILE_REFUSAL_MESSAGE}).
    */
   async record(event: AuditEvent): Promise<void> {
     const record = buildAuditRecord(event);
     this.logger.info({ audit: record }, AUDIT_LOG_MESSAGE);
-    await this.appendToFile(record);
+    if (this.file === undefined) {
+      return;
+    }
+    try {
+      await this.file.append(`${JSON.stringify(record)}\n`);
+    } catch (error) {
+      this.handleFileFailure(event, error);
+    }
   }
 
   /**
@@ -112,16 +158,19 @@ export class AuditLog implements AuditSink {
     await this.file?.close();
   }
 
-  /** Writes a record to the file, logging instead of failing when the file cannot take it. */
-  private async appendToFile(record: AuditRecord): Promise<void> {
-    if (this.file === undefined) {
+  /**
+   * Logs a file failure by its code and the record's kind, never the record again (it is on the
+   * line before), and throws for a record that gates an action, never with the file error itself
+   * (its message names the path).
+   */
+  private handleFileFailure(event: AuditEvent, error: unknown): void {
+    const fields = { auditFileError: errorCodeOf(error), auditKind: event.kind };
+    if (!isGatingEvent(event)) {
+      this.logger.error(fields, AUDIT_FILE_FAILURE_MESSAGE);
       return;
     }
-    try {
-      await this.file.append(`${JSON.stringify(record)}\n`);
-    } catch (error) {
-      this.logger.error({ auditFileError: errorCodeOf(error) }, AUDIT_FILE_FAILURE_MESSAGE);
-    }
+    this.logger.error(fields, AUDIT_FILE_REFUSAL_MESSAGE);
+    throw new Error(AUDIT_FILE_REFUSAL_MESSAGE);
   }
 }
 
@@ -142,9 +191,12 @@ export interface AuditLogOptions {
  *
  * @param options - The logger and, optionally, the data layout whose `audit/` directory holds
  *   the rotating file (`audit.log`, then `audit.log.1` to `audit.log.5`, 10 MiB each, mode 0600).
+ *   A rotation that fails is logged by its code, and records keep reaching the active file past
+ *   its size limit until a later rotation succeeds.
  * @returns The audit log, ready to pass to the policy gate.
  */
 export function createAuditLog(options: AuditLogOptions): AuditLog {
+  const logger = options.logger.child({}, { level: AUDIT_LOG_LEVEL });
   const file =
     options.dataLayout === undefined
       ? undefined
@@ -152,8 +204,10 @@ export function createAuditLog(options: AuditLogOptions): AuditLog {
           path: join(options.dataLayout.audit, AUDIT_FILE_NAME),
           maxBytes: AUDIT_FILE_MAX_BYTES,
           keptFiles: AUDIT_FILES_KEPT,
+          onRotationFailure: (error) =>
+            logger.error({ auditFileError: errorCodeOf(error) }, AUDIT_ROTATION_FAILURE_MESSAGE),
         });
-  return new AuditLog(options.logger.child({}, { level: AUDIT_LOG_LEVEL }), file);
+  return new AuditLog(logger, file);
 }
 
 /** The filesystem error code, never the message (it names paths). */
