@@ -380,6 +380,8 @@ describe("orca_session_search", () => {
         arguments: { query: "x" },
       }),
       callSearch(gate, { query: "one\ntwo" }),
+      callSearch(gate, { query: "one\u2028two" }),
+      callSearch(gate, { query: "one\u2029two" }),
       callSearch(gate, { query: "q".repeat(MAX_SESSION_SEARCH_QUERY_LENGTH + 1) }),
     ]);
 

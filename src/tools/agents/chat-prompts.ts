@@ -24,7 +24,7 @@ export const PendingPromptFieldsSchema = z.object({
     .array(PromptViewSchema)
     .optional()
     .describe(
-      "For a chat waiting for a person: the approvals and questions its agent waits on, oldest first as Orca lists them. Answer one with orca_agent_respond. Long text (what the agent would run, a plan, a question, an option's text) keeps its line feeds; every other control character, a carriage return included, shows as U+FFFD.",
+      "For a chat waiting for a person: the approvals and questions its agent waits on, oldest first as Orca lists them. Answer one with orca_agent_respond. Long text (what the agent would run, a plan, a question, an option's text) keeps its line feeds; every other control character, a carriage return included, and each Unicode line or paragraph separator (U+2028, U+2029) shows as U+FFFD.",
     ),
   pendingPromptsNotShown: z
     .number()

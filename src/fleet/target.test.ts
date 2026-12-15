@@ -73,6 +73,8 @@ describe("createPairedTarget", () => {
     ["a control character", "work\nlaptop"],
     ["a C1 control character", "work\u0085laptop"],
     ["DEL", "work\u007flaptop"],
+    ["a line separator", "work\u2028laptop"],
+    ["a paragraph separator", "work\u2029laptop"],
     ["a leading dash", "--pairing-code"],
   ])("refuses %s", (_label, environmentName) => {
     expect(() => createPairedTarget({ name: "laptop", environmentName })).toThrow(

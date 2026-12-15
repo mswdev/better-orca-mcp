@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   RECORDED_EPOCH_MS,
   recordedAgentRows,
@@ -128,26 +129,31 @@ describe("orca_fleet_status", () => {
     ]);
   });
 
-  it("keeps a waiting agent's text on one line: a line feed in its names is U+FFFD", async () => {
-    const waiting = {
-      ...RECORDED_TERMINAL_ROW,
-      orcaSessionId: null,
-      state: "waiting",
-      workspace: "feature\nwork",
-      title: "Fix\nlogin",
-      lastAssistantMessage: "Asked a question.\nWhich one?",
-    };
-    const gate = agentGate({ alpha: { agents: [waiting], psAgents: [] } });
+  it.each(ONE_LINE_BREAKS)(
+    "keeps a waiting agent's text on one line: %s in its names is U+FFFD",
+    async (_name, lineBreak) => {
+      const waiting = {
+        ...RECORDED_TERMINAL_ROW,
+        orcaSessionId: null,
+        state: "waiting",
+        workspace: `feature${lineBreak}work`,
+        title: `Fix${lineBreak}login`,
+        lastAssistantMessage: `Asked a question.${lineBreak}Which one?`,
+      };
+      const gate = agentGate({ alpha: { agents: [waiting], psAgents: [] } });
 
-    const result = await callStatus(gate, { target: "alpha" });
+      const result = await callStatus(gate, { target: "alpha" });
 
-    const [machine] = outputOf(result).machines as { waitingOnUser: Record<string, unknown>[] }[];
-    expect(machine?.waitingOnUser[0]?.untrusted).toEqual({
-      workspace: "feature\uFFFDwork",
-      title: "Fix\uFFFDlogin",
-      lastLine: "Which one?",
-    });
-  });
+      const [machine] = outputOf(result).machines as {
+        waitingOnUser: Record<string, unknown>[];
+      }[];
+      expect(machine?.waitingOnUser[0]?.untrusted).toEqual({
+        workspace: "feature\uFFFDwork",
+        title: "Fix\uFFFDlogin",
+        lastLine: "Which one?",
+      });
+    },
+  );
 
   it("makes exactly two calls per machine, however many agents each has", async () => {
     const gate = agentGate({
@@ -309,6 +315,8 @@ describe("lastLineOf", () => {
     ["", null],
     ["  \n \r\n", null],
     ["one\r\ntwo\n\n", "two"],
+    ["one\u2028two", "two"],
+    ["one\u2029two\u2028 ", "two"],
     ["only", "only"],
   ])("gives the last line with text of %j", (message, line) => {
     expect(lastLineOf(message)).toBe(line);

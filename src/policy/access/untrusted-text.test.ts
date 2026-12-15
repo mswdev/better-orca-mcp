@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   boundMultilineText,
   boundText,
+  isControlOrSeparatorCharacter,
   MAX_ERROR_MESSAGE_LENGTH,
   MAX_UNTRUSTED_TEXT_LENGTH,
   TRUNCATION_MARKER,
@@ -70,6 +71,39 @@ describe("boundMultilineText", () => {
   });
 });
 
+describe("the Unicode line and paragraph separators", () => {
+  it.each([
+    ["boundText", boundText],
+    ["boundMultilineText", boundMultilineText],
+  ])("are replaced one for one by %s, so the text keeps its length", (_name, bound) => {
+    const value = "one\u2028two\u2029three";
+
+    const shown = bound(value, 100);
+
+    expect(shown).toBe("one\ufffdtwo\ufffdthree");
+    expect(shown).toHaveLength(value.length);
+  });
+
+  it("are replaced beside a kept line feed, which boundText replaces too", () => {
+    const value = "a\u2028\nb\u2029\r\nc";
+
+    expect(boundMultilineText(value, 100)).toBe("a\ufffd\nb\ufffd\ufffd\nc");
+    expect(boundText(value, 100)).toBe("a\ufffd\ufffdb\ufffd\ufffd\ufffdc");
+  });
+
+  it.each([
+    ["U+2028", true, "\u2028"],
+    ["U+2029", true, "\u2029"],
+    ["a carriage return", true, "\r"],
+    ["a C1 control", true, "\u0085"],
+    ["U+2027, just before them", false, "\u2027"],
+    ["U+202A, just after them (a format character, not a line break)", false, "\u202a"],
+    ["a space", false, " "],
+  ])("%s is a control or separator character: %s", (_name, expected, character) => {
+    expect(isControlOrSeparatorCharacter(character)).toBe(expected);
+  });
+});
+
 describe("toKeyword", () => {
   it.each(["active", "claude", "permission", "UNCACHED", "codex-cli", "gpt.5"])(
     "keeps the word %s",
@@ -96,6 +130,8 @@ describe("toUntrustedIdentifier", () => {
 
   it.each([
     ["a control character", "repo-1::/path/\u0007"],
+    ["a line separator", "repo-1::/path/one\u2028two"],
+    ["a paragraph separator", "repo-1::/path/one\u2029two"],
     ["too many characters", `repo-1::/${"p".repeat(MAX_UNTRUSTED_TEXT_LENGTH)}`],
   ])("leaves out an identifier with %s", (_label, value) => {
     expect(toUntrustedIdentifier(value)).toBeUndefined();

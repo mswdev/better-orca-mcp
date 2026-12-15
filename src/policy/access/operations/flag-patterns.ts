@@ -31,10 +31,12 @@ export const REPOSITORY_ID_PATTERN = /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/;
 
 /**
  * A worktree id as `worktree ps` reports it: `<repository id>::<absolute path>`. The path may
- * hold any character but a control character.
+ * hold any character but a control character (C0, DEL or C1) or a Unicode line or paragraph
+ * separator: the characters this server never shows, so never passes back, in an id
+ * (`toUntrustedIdentifier`).
  */
 export const WORKTREE_ID_PATTERN = new RegExp(
-  `${REPOSITORY_ID_PATTERN.source}::/[^\\u0000-\\u001f\\u007f]{0,4096}`,
+  `${REPOSITORY_ID_PATTERN.source}::/[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]{0,4096}`,
 );
 
 /**

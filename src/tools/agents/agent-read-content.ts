@@ -15,7 +15,8 @@ import {
 /**
  * How `orca_agent_read` reports what it read: a conversation's entries, or a terminal's screen.
  * Everything an agent wrote (messages, questions, errors, tool names, screen lines) is under
- * `untrusted`, with secrets removed, control characters replaced and a length bound.
+ * `untrusted`, with secrets removed, control characters and line separators replaced and a length
+ * bound.
  *
  * A message's text and a question's text keep their line feeds: Orca joins a message's text blocks
  * and a prompt's questions with them (`agentChatEntryOf`,
@@ -24,8 +25,10 @@ import {
  * approval's text is its title (`:57`), and an error's is the failure sentence every error row
  * at the pinned commit gets from `agentSessionFailureWords` (`src/shared/agent-session/failures/`).
  * Both stay on one line, as do tool names and screen rows: a line feed in the provider's words that
- * a failure sentence quotes (at most 512 characters) shows as U+FFFD, as in every error message. Every other control character, a carriage return included, is U+FFFD, one for one,
- * so the bound and the `shortened` mark count characters as before.
+ * a failure sentence quotes (at most 512 characters) shows as U+FFFD, as in every error message.
+ * Every other control character, a carriage return included, and each Unicode line or paragraph
+ * separator (U+2028, U+2029) is U+FFFD, one for one, so the bound and the `shortened` mark count
+ * characters as before.
  */
 
 /** The longest entry text returned, in characters. */
@@ -57,7 +60,7 @@ export const ConversationEntrySchema = z.object({
       .string()
       .optional()
       .describe(
-        "The entry's text. A message's or a question's text keeps its line feeds; an approval's and an error's text is one line. Every other control character, a carriage return included, shows as U+FFFD.",
+        "The entry's text. A message's or a question's text keeps its line feeds; an approval's and an error's text is one line. Every other control character, a carriage return included, and each Unicode line or paragraph separator (U+2028, U+2029) shows as U+FFFD.",
       ),
     toolNames: z
       .array(z.string())

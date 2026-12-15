@@ -25,8 +25,15 @@ const LAST_C0_CONTROL = 0x1f;
 const FIRST_DEL_OR_C1_CONTROL = 0x7f;
 /** Highest C1 control character code. */
 const LAST_C1_CONTROL = 0x9f;
+/** U+2028 LINE SEPARATOR: a line break to a client that reads Unicode's line breaks. */
+const LINE_SEPARATOR = "\u2028";
+/** U+2029 PARAGRAPH SEPARATOR: a line break, as {@link LINE_SEPARATOR} is. */
+const PARAGRAPH_SEPARATOR = "\u2029";
 
-/** What replaces each control character (C0, DEL and C1), which could rewrite a client's display. */
+/**
+ * What replaces each control character (C0, DEL and C1) and each Unicode line or paragraph
+ * separator, which could rewrite a client's display or start a line where none is shown.
+ */
 const REPLACEMENT_CHARACTER = "\ufffd";
 
 /**
@@ -55,8 +62,9 @@ export function toUntrustedIdentifier(value: string): string | undefined {
 }
 
 /**
- * Replaces control characters and cuts text to a length, marking the cut. Used for untrusted
- * text and for error messages, which can quote what a target or a client sent.
+ * Replaces control characters and the Unicode line and paragraph separators (U+2028, U+2029),
+ * one for one, and cuts text to a length, marking the cut: the text stays on one line. Used for
+ * untrusted text and for error messages, which can quote what a target or a client sent.
  *
  * @param value - Text that is already redacted.
  * @param maxLength - The most characters to return, marker included.
@@ -72,14 +80,15 @@ const LINE_FEED = "\n";
 /**
  * Like {@link boundText}, but keeps line feeds, so untrusted text written over several lines (a
  * command, a plan, a question) reads as it was written. Every other control character, a carriage
- * return included, is still replaced, one for one: a CRLF pair shows as U+FFFD and a line feed, so
- * the text keeps its length and nothing in it is dropped unseen. Lengths count characters, as in
- * {@link boundText}. Never for error messages, which stay on one line.
+ * return included, and each Unicode line or paragraph separator are still replaced, one for one:
+ * a CRLF pair shows as U+FFFD and a line feed, so the text keeps its length and nothing in it is
+ * dropped unseen. Lengths count characters, as in {@link boundText}. Never for error messages,
+ * which stay on one line.
  *
  * @param value - Text that is already redacted.
  * @param maxLength - The most characters to return, marker included.
  * @returns The bounded text, its line feeds kept.
- * @example boundMultilineText("one\r\ntwo\tthree", 100) // "one\ufffd\ntwo\ufffdthree"
+ * @example boundMultilineText("one\r\ntwo\u2028three", 100) // "one\ufffd\ntwo\ufffdthree"
  */
 export function boundMultilineText(value: string, maxLength: number): string {
   return cutToLength(replaceControlCharacters(value, LINE_FEED), maxLength);
@@ -93,17 +102,27 @@ function cutToLength(cleaned: string, maxLength: number): string {
   return `${cleaned.slice(0, maxLength - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`;
 }
 
-/** Replaces every C0, DEL and C1 control character, except one kept character if named. */
+/** Replaces every control character and line separator, except one kept character if named. */
 function replaceControlCharacters(value: string, keptCharacter?: string): string {
   return Array.from(value, (character) =>
-    isControlCharacter(character) && character !== keptCharacter
+    isControlOrSeparatorCharacter(character) && character !== keptCharacter
       ? REPLACEMENT_CHARACTER
       : character,
   ).join("");
 }
 
-/** Whether one character is a C0, DEL or C1 control character. */
-function isControlCharacter(character: string): boolean {
+/**
+ * Whether one character is never shown as itself: a C0, DEL or C1 control character, or the
+ * Unicode line or paragraph separator (U+2028, U+2029), which a client may draw as a line break.
+ * Client text that must stay on one line, or keep only line feed and tab, refuses these too.
+ *
+ * @param character - One character (one code point).
+ * @returns True for a control character or a line or paragraph separator.
+ */
+export function isControlOrSeparatorCharacter(character: string): boolean {
+  if (character === LINE_SEPARATOR || character === PARAGRAPH_SEPARATOR) {
+    return true;
+  }
   // Every control character is a single UTF-16 unit; a surrogate is never one.
   const code = character.charCodeAt(0);
   return code <= LAST_C0_CONTROL || (code >= FIRST_DEL_OR_C1_CONTROL && code <= LAST_C1_CONTROL);

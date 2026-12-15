@@ -15,6 +15,7 @@ import {
   TRUNCATION_MARKER,
   UNTRUSTED_EXPLANATION_SENTENCE,
 } from "../../policy/access/untrusted-text.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   describeExpectedFailure,
   MAX_ERROR_MESSAGE_LENGTH,
@@ -149,16 +150,20 @@ describe("toErrorMessage", () => {
     expect(message.endsWith(TRUNCATION_MARKER)).toBe(true);
   });
 
-  it("keeps an error message on one line: a line feed is U+FFFD, in this server's words and Orca's", () => {
-    const failure = fromBackendError(
-      new OrcaBackendError({ code: "orca_error", orcaMessage: "first\nsecond", orcaCode: "x" }),
-    );
+  it.each(ONE_LINE_BREAKS)(
+    "keeps an error message on one line: %s is U+FFFD, in this server's words and Orca's",
+    (_name, lineBreak) => {
+      const orcaMessage = `first${lineBreak}second`;
+      const failure = fromBackendError(
+        new OrcaBackendError({ code: "orca_error", orcaMessage, orcaCode: "x" }),
+      );
 
-    const error = toolErrorFromRefusal({ status: "failed", target: ALPHA, failure });
+      const error = toolErrorFromRefusal({ status: "failed", target: ALPHA, failure });
 
-    expect(toErrorMessage("one\ntwo")).toBe("one\ufffdtwo");
-    expect(error.details.untrusted?.message).toBe("first\ufffdsecond");
-  });
+      expect(toErrorMessage(`one${lineBreak}two`)).toBe("one\ufffdtwo");
+      expect(error.details.untrusted?.message).toBe("first\ufffdsecond");
+    },
+  );
 
   it("redacts a bearer token at the strict level", () => {
     expect(toErrorMessage("Authorization: Bearer abc.def.ghi")).not.toContain("abc.def.ghi");

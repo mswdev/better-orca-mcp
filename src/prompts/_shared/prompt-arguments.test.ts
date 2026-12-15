@@ -24,6 +24,10 @@ describe("hasRefusedControlCharacter", () => {
     ["an escape character", "a\u001bb", true, true],
     ["DEL", "a\u007fb", true, true],
     ["a C1 control character", "a\u0085b", true, true],
+    ["a line separator in one-line text", "a\u2028b", false, true],
+    ["a line separator in multi-line text", "a\u2028b", true, true],
+    ["a paragraph separator in one-line text", "a\u2029b", false, true],
+    ["a paragraph separator in multi-line text", "a\u2029b", true, true],
     ["a character just past C1", "a b", false, false],
   ])("%s", (_case, value, allowLineBreaks, expected) => {
     expect(hasRefusedControlCharacter(value, allowLineBreaks)).toBe(expected);
@@ -73,7 +77,16 @@ describe("requiredWordsArgument", () => {
   it.each([
     ["blank", " ", "Must not be blank."],
     ["over the byte bound", "ééééé", "At most 8 bytes."],
-    ["a line break in one-line text", "a\nb", "One line, with no control characters."],
+    [
+      "a line break in one-line text",
+      "a\nb",
+      "One line, with no control characters or Unicode line or paragraph separators.",
+    ],
+    [
+      "a line separator in one-line text",
+      "a\u2028b",
+      "One line, with no control characters or Unicode line or paragraph separators.",
+    ],
   ])("refuses text %s", (_case, value, message) => {
     expect(refusalOf(schema.safeParse(value))).toContain(message);
   });
@@ -83,8 +96,9 @@ describe("requiredWordsArgument", () => {
 
     expect(multiLine.safeParse("a\nb").success).toBe(true);
     expect(refusalOf(multiLine.safeParse("a\rb"))).toContain(
-      "No control characters but line feed and tab.",
+      "No control characters but line feed and tab, and no Unicode line or paragraph separators.",
     );
+    expect(multiLine.safeParse("a\u2029b").success).toBe(false);
   });
 });
 

@@ -125,8 +125,9 @@ export function toUntrustedTextWithin(value: string, maxLength: number): string 
 
 /**
  * Untrusted text of several lines, such as a message's body, with secrets removed from the text as
- * Orca sent it, its line feeds kept and every other control character replaced, one for one, then
- * cut to a length. A carriage return, even one before a line feed, is replaced too.
+ * Orca sent it, its line feeds kept and every other control character and each Unicode line or
+ * paragraph separator replaced, one for one, then cut to a length. A carriage return, even one
+ * before a line feed, is replaced too.
  *
  * @param value - Text from the target.
  * @param maxLength - The most characters to return; a kept line feed counts as one.

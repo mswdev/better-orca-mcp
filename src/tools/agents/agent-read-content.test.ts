@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentReadAnswer } from "../../policy/access/operations/agent-read.js";
 import { TRUNCATION_MARKER } from "../../policy/access/untrusted-text.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import { MAX_ENTRY_TEXT_LENGTH, toConversation, toScreen } from "./agent-read-content.js";
 
 /** What every replaced control character shows as. */
@@ -26,6 +27,8 @@ const CONTROL_TABLE: readonly ControlRow[] = [
   },
   { name: "DEL", sent: "one\u007ftwo", shownInBody: `one${REPLACEMENT}two` },
   { name: "a C1 character", sent: "one\u0085two", shownInBody: `one${REPLACEMENT}two` },
+  { name: "a line separator", sent: "one\u2028two", shownInBody: `one${REPLACEMENT}two` },
+  { name: "a paragraph separator", sent: "one\u2029two", shownInBody: `one${REPLACEMENT}two` },
 ];
 
 /** The entry kinds whose text keeps its line feeds, each without its text. */
@@ -91,27 +94,36 @@ describe("toConversation, a message's and a question's text", () => {
 });
 
 describe("toConversation, text that stays on one line", () => {
-  it.each([
-    ["an approval's title", { kind: "approval", text: "Allow\nBash?", pending: true }],
-    ["an error's sentence", { kind: "error", text: "The turn\nfailed." }],
-  ])("shows a line feed in %s as U+FFFD", (_name, entry) => {
-    expect(shownTextOf(entry)).not.toContain("\n");
-    expect(shownTextOf(entry)).toContain(REPLACEMENT);
+  it.each(ONE_LINE_BREAKS)("shows %s in an approval's title as U+FFFD", (_name, lineBreak) => {
+    const entry = { kind: "approval", text: `Allow${lineBreak}Bash?`, pending: true };
+
+    expect(shownTextOf(entry)).toBe(`Allow${REPLACEMENT}Bash?`);
   });
 
-  it("shows a line feed in a tool name as U+FFFD", () => {
-    const [entry] = toConversation(answerWith([{ kind: "tool", name: "Ba\nsh" }])).entries;
+  it.each(ONE_LINE_BREAKS)("shows %s in an error's sentence as U+FFFD", (_name, lineBreak) => {
+    const entry = { kind: "error", text: `The turn${lineBreak}failed.` };
+
+    expect(shownTextOf(entry)).toBe(`The turn${REPLACEMENT}failed.`);
+  });
+
+  it.each(ONE_LINE_BREAKS)("shows %s in a tool name as U+FFFD", (_name, lineBreak) => {
+    const answer = answerWith([{ kind: "tool", name: `Ba${lineBreak}sh` }]);
+
+    const [entry] = toConversation(answer).entries;
 
     expect(entry?.untrusted.toolNames).toEqual([`Ba${REPLACEMENT}sh`]);
   });
 });
 
 describe("toScreen", () => {
-  it("shows a line feed inside a screen row as U+FFFD: each row is one line", () => {
-    const screen = toScreen({
-      terminal: { status: "running", tail: ["top", "one\ntwo"], truncated: false },
-    });
+  it.each(ONE_LINE_BREAKS)(
+    "shows %s inside a screen row as U+FFFD: each row is one line",
+    (_name, lineBreak) => {
+      const screen = toScreen({
+        terminal: { status: "running", tail: ["top", `one${lineBreak}two`], truncated: false },
+      });
 
-    expect(screen.untrusted.lines).toEqual(["top", `one${REPLACEMENT}two`]);
-  });
+      expect(screen.untrusted.lines).toEqual(["top", `one${REPLACEMENT}two`]);
+    },
+  );
 });

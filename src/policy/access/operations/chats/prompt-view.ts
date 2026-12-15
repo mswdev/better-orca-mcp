@@ -8,16 +8,18 @@
  * nothing cut at a bound (by this server or by Orca), nothing removed by the redactor, no
  * character that hides or reorders text, no option or field left out, no subject of a kind this
  * server does not show or without what it is about, and no two options with the same id. Control
- * characters are shown as U+FFFD: visible, so they hide nothing. The long text fields (a
- * description, a reason, what the agent would run, the ask rule, a plan, a question, an option's
- * description and preview) keep their line feeds, so a command or a plan reads as written; a
- * carriage return, even one before a line feed, is still U+FFFD, and the short fields (a title, a
- * label, a name, a path, a page address, a header) keep every control character as U+FFFD. Each
- * field is redacted before it is bounded, so the redactor reads the line feeds either way, and
- * whether an approval may be allowed is decided on the text as Orca reported it, before any of
- * this: keeping a line feed changes only what is shown. Refusing it is possible unless
- * two of its options share an id: Orca acts on an id, so this server answers no prompt, approval
- * or question, whose options repeat one (`chat-answer.ts`).
+ * characters and the Unicode line and paragraph separators (U+2028, U+2029) are shown as U+FFFD,
+ * one for one: visible, so they hide nothing, and an approval that holds one may still be allowed.
+ * The long text fields (a description, a reason, what the agent would run, the ask rule, a plan, a
+ * question, an option's description and preview) keep their line feeds, so a command or a plan
+ * reads as written; a carriage return, even one before a line feed, and either separator are
+ * still U+FFFD, and the short fields (a title, a label, a name, a path, a page address, a header)
+ * show every control character and separator as U+FFFD. Each field is redacted before it is
+ * bounded, so the redactor reads the line feeds either way, and whether an approval may be allowed
+ * is decided on the text as Orca reported it, before any of this: keeping a line feed changes only
+ * what is shown. Refusing it is possible unless two of its options share an id: Orca acts on an
+ * id, so this server answers no prompt, approval or question, whose options repeat one
+ * (`chat-answer.ts`).
  */
 import { z } from "zod";
 import { REDACTED, redactContentText } from "../../../../redaction.js";
@@ -313,7 +315,7 @@ class TextRenderer {
   /** False once a field was cut, redacted or held a hidden character, or an option was left out. */
   isWhole = true;
 
-  /** One short field, redacted and bounded, every control character shown as U+FFFD. */
+  /** One short field, redacted and bounded, every control character and separator as U+FFFD. */
   render(value: string, maxLength: number): string {
     return this.renderWith(value, maxLength, boundText);
   }

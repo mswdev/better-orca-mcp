@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HostCallRecord } from "../../sandbox/engine/call-ledger.js";
 import { failure, type SandboxRunResult } from "../../sandbox/engine/run-result.js";
 import { MAX_OUTPUT_BYTES, MAX_RESULT_BYTES } from "../../sandbox/limits.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   FAKE_OFFERS,
   fakePairingCode,
@@ -102,13 +103,16 @@ describe("buildExecuteOutput", () => {
     expect(output.untrusted.scriptError).toBe("Error: copy [redacted]");
   });
 
-  it("keeps a console line and the script's error words on one line: a line feed is U+FFFD", () => {
-    const lines = runResult({ output: { lines: ["first\nsecond"], truncated: false } });
-    const thrown = runResult({ outcome: failure("script_error", "Error: one\ntwo") });
+  it.each(ONE_LINE_BREAKS)(
+    "keeps a console line and the script's error words on one line: %s is U+FFFD",
+    (_name, lineBreak) => {
+      const lines = runResult({ output: { lines: [`first${lineBreak}second`], truncated: false } });
+      const thrown = runResult({ outcome: failure("script_error", `Error: one${lineBreak}two`) });
 
-    expect(buildExecuteOutput(lines).untrusted.output).toEqual(["first\uFFFDsecond"]);
-    expect(buildExecuteOutput(thrown).untrusted.scriptError).toBe("Error: one\uFFFDtwo");
-  });
+      expect(buildExecuteOutput(lines).untrusted.output).toEqual(["first\uFFFDsecond"]);
+      expect(buildExecuteOutput(thrown).untrusted.scriptError).toBe("Error: one\uFFFDtwo");
+    },
+  );
 
   it("gives no script words for a failure the engine words itself", () => {
     const output = buildExecuteOutput(runResult({ outcome: failure("deadline") }));
