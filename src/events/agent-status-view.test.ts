@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TargetName } from "../fleet/target.js";
 import type { ServerStreamName } from "../policy/gate.js";
+import { WITHHELD } from "../redaction.js";
 import {
   SESSION_ID,
   STATUS_OPENING,
@@ -95,6 +96,22 @@ describe("AgentStatusView: terminal agents", () => {
       `s.${SESSION_ID}`,
       "t.term_b",
     ]);
+  });
+
+  it("changes no agent for a tab frame that was withheld as too large to check", () => {
+    const view = new AgentStatusView();
+    view.apply({
+      target: ALPHA,
+      stream: "sessionTabs",
+      reduction: {
+        isOpening: false,
+        events: [{ kind: "updated", tabs: [{ terminal: "term_x", agent: { state: "working" } }] }],
+      },
+    });
+
+    apply(view, "sessionTabs", { withheld: WITHHELD });
+
+    expect(view.list(ALPHA, BOTH).map((item) => item.agent)).toEqual(["t.term_x"]);
   });
 
   it("replaces the agents of frames that name no worktree as one group", () => {

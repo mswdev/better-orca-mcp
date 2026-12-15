@@ -35,7 +35,7 @@ Every change must keep these true. A pull request that weakens one is rejected.
      A call over either is withheld whole, never returned in part. A text becomes `[withheld: too many rows to check for secrets]` (`WITHHELD`) or `[withheld: too long to check for secrets]` (`WITHHELD_TOO_LONG`). A list of lines keeps its length, with the marker first and empty lines after it. An array becomes `[marker]` and an object `{ "withheld": marker }`. Neither marker is `[redacted]`, so a reader can tell "too much to check" from "a secret was here". What each caller shows:
      - an answer, typed or untyped: an `unexpected_answer` failure that says why (`withheldAnswer` in `src/policy/access/gated-call.ts`);
      - an Orca error message: this server's sentence for the code, with the marker as Orca's words;
-     - a stream frame: an event of unknown kind.
+     - a stream frame: a journal event of kind `withheld`, with its reason (`too_many_rows` or `too_long`) in this server's words.
    - **Field by field:** an audit record and a log line are redacted one field at a time (`redactFieldByField`). In an audit record each CLI flag and each RPC parameter is a field of its own; a CLI call's positionals stay one list. So a field over the budget withholds only itself, and what this server wrote about the call stays. Below the budget the output is the same as one call over the whole object.
    - **Literal secrets** known at startup or pairing are added with `registerSecretValues`, which refuses values under 12 characters (`MIN_REGISTERED_SECRET_LENGTH`).
    - **The logger** runs the strict level over every line, field by field.

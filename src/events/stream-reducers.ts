@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { toKeyword } from "../policy/access/untrusted-text.js";
 import type { ServerStreamName } from "../policy/gate.js";
+import { WITHHELD, WITHHELD_TOO_LONG } from "../redaction.js";
 import { jsonBytes, type ReducedEvent } from "./journal-types.js";
 import {
   reduceDismissal,
@@ -39,6 +40,12 @@ export const TRUNCATED_FIELD = "truncated";
  * so an event fitted to the cap less this stays within the cap once stored.
  */
 export const EVENT_HEADER_BYTES = 256;
+
+/** The kind of the event that stands for a frame withheld as too large to check. */
+export const WITHHELD_KIND = "withheld";
+
+/** The one key of the redactor's stand-in for a value withheld whole. */
+const WITHHELD_KEY = "withheld";
 
 /** Nothing to keep. */
 const NOTHING: Reduction = { isOpening: false, events: [] };
@@ -149,7 +156,44 @@ const REDUCERS: Readonly<Record<ServerStreamName, (data: unknown) => Reduction>>
  * @returns Whether it opens a subscription, and the events to keep.
  */
 export function reduceStreamData(stream: ServerStreamName, data: unknown): Reduction {
-  return REDUCERS[stream](data);
+  const withheld = withheldEvent(data);
+  return withheld === undefined ? REDUCERS[stream](data) : { isOpening: false, events: [withheld] };
+}
+
+/** Why the backend withheld a frame, by the marker its stand-in holds, in this server's words. */
+const WITHHELD_REASONS: ReadonlyMap<unknown, { reason: string; message: string }> = new Map([
+  [
+    WITHHELD,
+    {
+      reason: "too_many_rows",
+      message:
+        "Orca sent an event with more rows than this server checks for secrets: it was left out.",
+    },
+  ],
+  [
+    WITHHELD_TOO_LONG,
+    {
+      reason: "too_long",
+      message: "Orca sent an event longer than this server checks for secrets: it was left out.",
+    },
+  ],
+]);
+
+/**
+ * The event for a frame the backend withheld whole, as its redactor's stand-in
+ * (`{ withheld: marker }`, `redactValue` in `src/redaction.ts`), or `undefined` for any other frame.
+ * Only the two markers count: nothing of the frame is kept, and the words are this server's.
+ */
+function withheldEvent(data: unknown): ReducedEvent | undefined {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return undefined;
+  }
+  const keys = Object.keys(data);
+  const why =
+    keys.length === 1
+      ? WITHHELD_REASONS.get((data as Record<string, unknown>)[WITHHELD_KEY])
+      : undefined;
+  return why === undefined ? undefined : { kind: WITHHELD_KIND, ...why };
 }
 
 /**
