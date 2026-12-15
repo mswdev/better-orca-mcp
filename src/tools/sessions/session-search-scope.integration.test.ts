@@ -316,6 +316,10 @@ describe("session search's scope against the real Orca", () => {
 
   it.each([
     ["a quote that closes the term", (word: string) => `${word}" OR identifiers: "${word}`],
+    [
+      "a quote and parenthesis that close the scope",
+      (word: string) => `${word}") OR (identifiers: "${word}`,
+    ],
     ["a prefix star", (word: string) => `${word}*`],
     ["a column filter", (word: string) => `{identifiers tool_text}: ${word}`],
     ["a column prefix", (word: string) => `identifiers:${word}`],
