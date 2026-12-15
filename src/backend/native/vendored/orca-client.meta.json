@@ -8,8 +8,8 @@
   "esbuild": "0.28.2",
   "bundle": {
     "file": "orca-client.js",
-    "bytes": 224412,
-    "sha256": "a303ab669c761c027839559577316be19837943438bd3f84630c750f6e55078d"
+    "bytes": 224616,
+    "sha256": "4e5ac9ec8eb5039f436a430abb5a6c0a0d0a3cb261b9c72ec2c9a556a3541458"
   },
   "entries": [
     {
@@ -136,6 +136,44 @@
         "createStructuredAgentSessionOperationId": "50966556af1543df1c5eadb959e50513392ae28eb31056cda4c3dfa484dc5dcc",
         "structuredAgentSessionPayloadFingerprint": "2cceef048cc2a6643f027417601b384d7bb700fcc30f0db11641cec94883e940"
       }
+    },
+    {
+      "module": "src/shared/remote-runtime/bootstrap/runtime-bootstrap.ts",
+      "exports": {
+        "findTransport": "945d81ff9cbf06e5d9f2f11e692af9b4fdc1514f02094e1636f8b600ab03f2ec"
+      }
+    },
+    {
+      "module": "src/main/daemon/endpoint/publication/daemon-socket-endpoint-path.ts",
+      "exports": {
+        "daemonSocketDirIsTrusted": "59c01ae540337bf27fcf0351f975a8a880c8941df66399acf3fbf0f78ffeaa6d"
+      }
+    },
+    {
+      "module": "src/cli/runtime/connection/runtime-access-denied.ts",
+      "exports": {
+        "runtimeAccessDeniedError": "774fd1c1672b864aacf7e63426fb8619066ed0204eb50736fcc804bc2502f3e4"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts",
+      "exports": {
+        "RuntimeRpcEnvelopeSchema": "bcbd0ccec2272ceb30c69a2e6cb8099b9309fd10feda4f13692b27a597085c75",
+        "isKeepaliveFrame": "6ed85943a378c8fe5fe09478549b1227bb5014c1e57716ea89980735bdf42c3d"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/local-runtime-rpc-limits.ts",
+      "exports": {
+        "MAX_LOCAL_RUNTIME_RPC_MESSAGE_BYTES": "35c26ab1a98281939555f59a3c46bbac2079cb5374fe551e2b51430e822f0f7b"
+      }
+    },
+    {
+      "module": "src/shared/concurrency/timer-delay.ts",
+      "exports": {
+        "MAX_TIMER_DELAY_MS": "02d328540220d823063c93b644961e23d6d23cb614f5a4d53eac39eb3c8f6ee7",
+        "isSafeTimerDelayMs": "1b45296f279ef7acafe24775c1f8141bdaaa13061327764c9413067fec2e0a76"
+      }
     }
   ],
   "facadeTypes": [
@@ -172,6 +210,45 @@
       "exports": {
         "RemoteRuntimePairingStage": "0563ee52939db3a84da43212a9e287be52aa1868b00c5550a21affdbc7b7851a"
       }
+    },
+    {
+      "module": "src/shared/remote-runtime/bootstrap/runtime-bootstrap.ts",
+      "exports": {
+        "RuntimeMetadata": "754df717e5d9adba8e9308c43703d1e8278fdb47041f9d372970673e72c6b359",
+        "RuntimeTransportMetadata": "8e8554a983dfd5786c78204741186485c36e71f554b6163e1caec2037f1c861d"
+      }
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts",
+      "exports": {
+        "RuntimeRpcKeepaliveFrame": "7127b4d69f1f0bf477685a9438914df2bbaad9830ff367fa56750411c14d9d86"
+      }
+    }
+  ],
+  "watchedSources": [
+    {
+      "module": "src/cli/runtime/connection/transport.ts",
+      "dependent": "src/backend/native/backend/local-socket-request.ts",
+      "note": "sendRequest's reading loop and its error words are copied into the local reader",
+      "sha256": "0aa881302794bf577ce8ad98377ff455c673533860a88a1bc1a311f8a4ad9557"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-schema.ts",
+      "dependent": "src/tools/sessions/search-hits.ts",
+      "note": "the snippet rule in src/tools/sessions/search-hits.ts rests on these",
+      "sha256": "ac63b4e90bddf7762447a7ed037f8ccb69bf4d3c2001e34d5199fe6fdd158de1"
+    },
+    {
+      "module": "src/main/ai-vault-search/storage/session-search-identifier-split.ts",
+      "dependent": "src/tools/sessions/search-hits.ts",
+      "note": "the snippet rule in src/tools/sessions/search-hits.ts rests on these",
+      "sha256": "c8a5ea1a906cee7a085eacb48ecf33d05162d0ab44ca8040609dc4cab614f9d3"
+    },
+    {
+      "module": "src/main/ai-vault-search/query/session-search-snippet.ts",
+      "dependent": "src/tools/sessions/search-hits.ts",
+      "note": "the snippet rule in src/tools/sessions/search-hits.ts rests on these",
+      "sha256": "c6867abe32afd884edd187c95bd8bf966f60fd8f0c68152f60683361e745c04a"
     }
   ],
   "externals": [
@@ -232,6 +309,7 @@
   "registryMethodCount": 1296,
   "notes": {
     "fingerprints": "Each value under entries and facadeTypes is the SHA-256 of that Orca declaration's source text with whitespace collapsed (scripts/vendor-orca-client/signature-fingerprints.ts).",
+    "watchedSources": "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
     "streamingMethods": "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): the client cannot tell a streamed reply from a whole one, so the backend uses this list."
   }
 }

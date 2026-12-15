@@ -84,9 +84,24 @@ export type RuntimeCompatVerdict =
       readonly requiredServerProtocolVersion?: number;
     };
 
-/** The local runtime's published metadata. Opaque here; it holds the local auth token. */
+/**
+ * The local runtime's published metadata, opaque here but for the runtime's id and its auth token,
+ * which is never logged or thrown. Orca: `src/shared/remote-runtime/bootstrap/runtime-bootstrap.ts`.
+ */
 export interface RuntimeMetadata {
   readonly runtimeId?: string;
+  readonly authToken?: string | null;
+}
+
+/** Where a runtime listens. Orca: `src/shared/remote-runtime/bootstrap/runtime-bootstrap.ts`. */
+export type RuntimeTransportMetadata =
+  | { readonly kind: "unix"; readonly endpoint: string }
+  | { readonly kind: "named-pipe"; readonly endpoint: string }
+  | { readonly kind: "websocket"; readonly endpoint: string };
+
+/** A keepalive frame. Orca: `src/shared/remote-runtime/rpc/runtime-rpc-envelope.ts`. */
+export interface RuntimeRpcKeepaliveFrame {
+  readonly _keepalive: true;
 }
 
 /** Errors of the paired-runtime client. */
@@ -231,3 +246,43 @@ export declare function sendRequest<TResult>(
 
 /** Reads the local runtime's metadata from a data directory. */
 export declare function readMetadata(userDataPath: string): RuntimeMetadata;
+
+/** The first of the metadata's transports of one of the kinds given, or `null`. */
+export declare function findTransport(
+  metadata: RuntimeMetadata,
+  ...kinds: RuntimeTransportMetadata["kind"][]
+): RuntimeTransportMetadata | null;
+
+/**
+ * False when a socket under Orca's short daemon directory (`/tmp/.orca-daemon-<uid>/`) is not in
+ * directories private to this user; true for any other path.
+ */
+export declare function daemonSocketDirIsTrusted(socketPath: string): boolean;
+
+/** Orca's error for a socket or file refused for permissions (`EPERM`, `EACCES`), else `null`. */
+export declare function runtimeAccessDeniedError(
+  error: Error,
+  metadataPath?: string,
+): RuntimeClientError | null;
+
+/** Orca's validator of one reply frame: a success, a failure or a keepalive. */
+export declare const RuntimeRpcEnvelopeSchema: {
+  safeParse(frame: unknown):
+    | {
+        readonly success: true;
+        readonly data: RuntimeRpcResponse<unknown> | RuntimeRpcKeepaliveFrame;
+      }
+    | { readonly success: false };
+};
+
+/** True for a keepalive frame. */
+export declare function isKeepaliveFrame(frame: unknown): frame is RuntimeRpcKeepaliveFrame;
+
+/** The longest request line, in UTF-8 bytes, Orca's local socket takes. */
+export declare const MAX_LOCAL_RUNTIME_RPC_MESSAGE_BYTES: number;
+
+/** The longest delay a Node timer takes, in milliseconds. */
+export declare const MAX_TIMER_DELAY_MS: number;
+
+/** True for a whole number of milliseconds a Node timer takes. */
+export declare function isSafeTimerDelayMs(value: unknown): value is number;

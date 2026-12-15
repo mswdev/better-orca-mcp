@@ -87,6 +87,7 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
     },
     entries: inputs.entries.bundled,
     facadeTypes: inputs.entries.typesOnly,
+    watchedSources: inputs.entries.watched,
     externals: inputs.externals,
     streamingMethods: inputs.registry.streaming,
     registryMethodCount: inputs.registry.total,
@@ -94,6 +95,9 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
       fingerprints:
         "Each value under entries and facadeTypes is the SHA-256 of that Orca declaration's " +
         "source text with whitespace collapsed (scripts/vendor-orca-client/signature-fingerprints.ts).",
+      watchedSources:
+        "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this " +
+        "server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
       streamingMethods:
         "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): " +
         "the client cannot tell a streamed reply from a whole one, so the backend uses this list.",
