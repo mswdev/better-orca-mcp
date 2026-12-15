@@ -278,6 +278,7 @@ The redactor cannot catch:
 
 - up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;
 - a QR row with other text on it, such as a log prefix or a pane border;
+- a piece of a code with letters or digits glued to it on the same row, with no space or punctuation between, such as text printed straight after it or a colour code before it in a raw output stream;
 - a secret the server was not given that matches none of these rules.
 
 ## Tools
