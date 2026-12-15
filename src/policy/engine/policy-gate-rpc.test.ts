@@ -342,3 +342,27 @@ describe("AuditedPolicyGate: a call's secret parameters", () => {
     expect(execution.status === "failed" ? execution.error : undefined).toBe(original);
   });
 });
+
+/** A secret value that its written forms change: it holds a space and a slash. */
+const SPACED_SENTINEL = "sentinel secret/5b1e";
+
+/** Where a row break cuts {@link SPACED_SENTINEL}. */
+const CUT_AT = 8;
+
+describe("AuditedPolicyGate: a call's secret parameters in another shape (a named hole, pinned)", () => {
+  const secretCall = rpcCall("browser.setCredentials", { user: "u", pass: SPACED_SENTINEL });
+  const [front, back] = [SPACED_SENTINEL.slice(0, CUT_AT), SPACED_SENTINEL.slice(CUT_AT)];
+
+  it.each([
+    ["cut by a line feed", { text: `${front}\n${back}` }],
+    ["cut across two strings of a list", { lines: [front, back] }],
+    ["percent-encoded", { text: encodeURIComponent(SPACED_SENTINEL) }],
+    ["as base64", { text: Buffer.from(SPACED_SENTINEL).toString("base64") }],
+  ])("stay in that call's answer %s: only the exact value is removed", async (_name, answer) => {
+    const { gate } = buildGate(() => answer);
+
+    const execution = await gate.execute(secretCall);
+
+    expect(execution).toMatchObject({ status: "succeeded", result: { data: answer } });
+  });
+});

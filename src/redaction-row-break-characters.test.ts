@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   clearSecretValues,
+  REDACTED,
   type RedactionLevel,
   ROW_BUDGET,
   redactLines,
@@ -99,6 +100,26 @@ describe.each(BREAKS_INSIDE_QUOTES.map((rowBreak) => [nameOf(rowBreak), rowBreak
       const shown = readings(quoted(rowBreak), "strict");
 
       expect(shown.filter((text) => /fakeFront|fakeBack|more/.test(text))).toEqual([]);
+    });
+  },
+);
+
+describe.each(BREAKS_INSIDE_QUOTES.map((rowBreak) => [nameOf(rowBreak), rowBreak] as const))(
+  "a credential header's value holding %s, at the strict level (a named hole, pinned)",
+  (_name, rowBreak) => {
+    it("loses the value up to the break and the first word after it, and keeps the rest", () => {
+      const header = `Authorization: Bearer fakeFront${rowBreak}fakeBack fakeRest`;
+
+      const shown = readings(header, "strict");
+
+      const expected = `Authorization: ${REDACTED}${rowBreak}${REDACTED} fakeRest`;
+      expect(shown).toEqual([expected, expected]);
+    });
+
+    it("is left to the other rules when the break comes straight after the colon", () => {
+      const header = `Cookie:${rowBreak}session=fakeSession fakeRest`;
+
+      expect(readings(header, "strict")).toEqual([header, header]);
     });
   },
 );
