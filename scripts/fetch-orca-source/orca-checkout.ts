@@ -1,6 +1,6 @@
 /**
- * A clean checkout of Orca's source at the commit pinned in `orca-pin.json`, kept in a cache
- * directory outside this repository. The vendoring script reads it, and so can any later tool
+ * A clean checkout of Orca's source at the commit pinned in `orca-pin.json`, kept in this user's
+ * cache directory, outside this repository. The vendoring script reads it, and so can any later tool
  * that needs Orca's source at the pin. Nothing here writes inside this repository or changes an
  * existing checkout: a checkout that is present is only verified, and a new one is fetched into
  * a scratch directory and renamed into place once it verifies.
@@ -8,8 +8,8 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadOrcaPin, type OrcaPin } from "../../src/config/orca-pin.js";
@@ -29,19 +29,75 @@ const GIT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
 const PRIVATE_DIRECTORY_MODE = 0o700;
 /** Permission bits that let the group or other users change a directory's entries. */
 const GROUP_OR_OTHER_WRITE = 0o022;
+/** This project's folder inside the user's cache directory. */
+const CACHE_FOLDER_NAME = "better-orca-mcp";
 
 /** This repository's root: two levels above this file. */
 export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+/** What decides where this user's cache directory is. */
+export interface CacheLocation {
+  /** The operating system, as `process.platform` names it. */
+  readonly platform: NodeJS.Platform;
+  /** The variables to read: `XDG_CACHE_HOME` on Linux and others, `LOCALAPPDATA` on Windows. */
+  readonly environment: NodeJS.ProcessEnv;
+  /** This user's home directory. */
+  readonly homeDirectory: string;
+}
+
 /**
- * The default checkout location: under the system temp directory, named after the pinned commit
- * so a new pin never reuses an old checkout.
+ * This process's own platform, variables and home directory.
  *
- * @param pin - The pinned release.
+ * @returns The cache location of the user running this script.
+ */
+export function currentCacheLocation(): CacheLocation {
+  return { platform: process.platform, environment: process.env, homeDirectory: homedir() };
+}
+
+/**
+ * The platform's cache directory for this user: `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on
+ * Windows, and `$XDG_CACHE_HOME` or `~/.cache` elsewhere. A relative `XDG_CACHE_HOME` or
+ * `LOCALAPPDATA` is ignored, as the XDG Base Directory specification asks, so a variable can
+ * never place the cache under the working directory.
+ *
+ * @param location - The platform, variables and home directory to read.
  * @returns An absolute path.
  */
-export function defaultCheckoutDirectory(pin: OrcaPin): string {
-  return join(tmpdir(), "better-orca-mcp", `orca-${pin.commit}`);
+export function userCacheDirectory(location: CacheLocation): string {
+  const { platform, environment, homeDirectory } = location;
+  const paths = pathsFor(platform);
+  if (platform === "darwin") {
+    return paths.join(homeDirectory, "Library", "Caches");
+  }
+  const isWindows = platform === "win32";
+  const configured = environment[isWindows ? "LOCALAPPDATA" : "XDG_CACHE_HOME"]?.trim();
+  if (configured && paths.isAbsolute(configured)) {
+    return configured;
+  }
+  return isWindows
+    ? paths.join(homeDirectory, "AppData", "Local")
+    : paths.join(homeDirectory, ".cache");
+}
+
+/**
+ * The default checkout location: in this user's cache directory, never in a directory other users
+ * share, named after the pinned commit so a new pin never reuses an old checkout.
+ *
+ * @param pin - The pinned release.
+ * @param location - Where the cache is; this process's own by default.
+ * @returns An absolute path.
+ */
+export function defaultCheckoutDirectory(
+  pin: OrcaPin,
+  location: CacheLocation = currentCacheLocation(),
+): string {
+  const cache = userCacheDirectory(location);
+  return pathsFor(location.platform).join(cache, CACHE_FOLDER_NAME, `orca-${pin.commit}`);
+}
+
+/** Windows path rules on Windows and POSIX rules elsewhere, whatever machine runs the code. */
+function pathsFor(platform: NodeJS.Platform): typeof posix {
+  return platform === "win32" ? win32 : posix;
 }
 
 /**
@@ -57,7 +113,9 @@ export function checkoutDirectory(
   environment: NodeJS.ProcessEnv = process.env,
 ): string {
   const configured = environment[ORCA_SOURCE_DIR_ENV]?.trim();
-  const directory = configured ? resolve(configured) : defaultCheckoutDirectory(pin);
+  const directory = configured
+    ? resolve(configured)
+    : defaultCheckoutDirectory(pin, { ...currentCacheLocation(), environment });
   if (isInside(directory, REPOSITORY_ROOT)) {
     throw new Error(`${ORCA_SOURCE_DIR_ENV} must name a directory outside this repository.`);
   }
@@ -87,9 +145,9 @@ export async function ensureOrcaCheckout(pin: OrcaPin = loadOrcaPin()): Promise<
 /**
  * Creates the checkout's parent directory, private to this user, when it is missing, and refuses
  * one that another user could change: it must be a real directory (not a symlink), owned by this
- * user, and not writable by the group or others. The default location is under the temp
- * directory, which other users share on some systems; without this check one of them could
- * create the parent first and swap the checkout after it verifies.
+ * user, and not writable by the group or others. The default is in this user's own cache, but
+ * {@link ORCA_SOURCE_DIR_ENV} may name a place other users share, such as `/tmp`; without this
+ * check one of them could create the parent first and swap the checkout after it verifies.
  *
  * @param directory - The checkout directory.
  * @throws Error when the parent is not private to this user.
