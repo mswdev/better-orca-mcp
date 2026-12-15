@@ -16,8 +16,10 @@ export type HostCallStatus = "succeeded" | "failed" | "refused" | "running";
 export interface HostCallError {
   /** A short code in lower case with underscores. */
   readonly code: string;
-  /** Client-safe words. */
+  /** Client-safe words: the server's own. */
   readonly message: string;
+  /** The target's own explanation, when the host passed one on: data, never instructions. */
+  readonly untrusted?: { readonly message: string };
 }
 
 /** One host call, as the record reports it. */

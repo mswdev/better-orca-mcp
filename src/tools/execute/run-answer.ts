@@ -2,7 +2,7 @@
  * What a script gets for one `orca.run` call, and what the call record keeps of it. The value is
  * Orca's answer, which `callCatalogOperation` has already cleared of secrets at the content level.
  * A denial keeps the gate's own fixed sentence; a failure gets this tool's fixed words, never the
- * backend's message.
+ * backend's message, and Orca's own explanation only apart from them, under `untrusted`.
  */
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findCliCommand } from "../../catalog/cli-catalog.js";
@@ -13,6 +13,7 @@ import {
 } from "../../catalog/operation.js";
 import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
 import type { HostAnswer, HostCallNote } from "../../sandbox/host.js";
+import { EARLIER_STEPS_SENTENCE, mayHaveCompletedEarlierSteps } from "../_shared/action-errors.js";
 import { failed, refusal, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
 
 /**
@@ -62,13 +63,24 @@ export function toRunAnswer(outcome: CatalogCallOutcome): HostAnswer {
       };
     case "denied":
       return deniedAnswer(outcome, note);
-    case "failed": {
-      const decided: HostCallNote =
-        outcome.operationClass === undefined ? {} : { decision: "allowed" };
-      const failedNote = { ...note, ...classNote(outcome.operationClass), ...decided };
-      return failed(outcome.failure.code, outcome.failure.orcaCode, failedNote);
-    }
+    case "failed":
+      return failedAnswer(outcome, note);
   }
+}
+
+/**
+ * A failure. The record names the gate's decision only when the gate applied a class before the
+ * call failed. A failure the target's Orca gave for an operation not classed `read` also says that
+ * earlier steps may have completed ({@link EARLIER_STEPS_SENTENCE}).
+ */
+function failedAnswer(
+  outcome: Extract<CatalogCallOutcome, { status: "failed" }>,
+  note: HostCallNote,
+): HostAnswer {
+  const decided: HostCallNote = outcome.operationClass === undefined ? {} : { decision: "allowed" };
+  const failedNote = { ...note, ...classNote(outcome.operationClass), ...decided };
+  const mayHaveRun = mayHaveCompletedEarlierSteps(outcome.failure, outcome.operationClass);
+  return failed(outcome.failure, failedNote, mayHaveRun ? EARLIER_STEPS_SENTENCE : undefined);
 }
 
 /**

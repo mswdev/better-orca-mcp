@@ -22,7 +22,7 @@ import type {
   BackendSubscriptionEvent,
   OrcaBackend,
 } from "../../backend.js";
-import { OrcaBackendError } from "../../errors.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../../errors.js";
 import { createOrcaAccess } from "../../orca-access.js";
 import type { BackendCallOptions, BackendRequest, CliFlags } from "../../request.js";
 import { NativeBackend } from "./native-backend.js";
@@ -169,6 +169,9 @@ describe("NativeBackend calls against the paired harness server", () => {
 
     expect(error.code).toBe("invalid_arguments");
     expect(error.orcaCode).toEqual(expect.any(String));
+    // Orca's own words stay apart from this server's: only under `untrusted` for a client.
+    expect(error.message).toBe(DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.invalid_arguments);
+    expect(error.toClientError().untrusted?.message).toEqual(expect.any(String));
   });
 
   it("pins the local target to the local runtime, which is offline here, never the paired one", async () => {

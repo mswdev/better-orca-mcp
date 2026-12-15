@@ -40,6 +40,7 @@ import {
   succeeded,
 } from "../../test-support/gate/gate-fakes.js";
 import { callToolOnce, errorOf } from "../../test-support/gate/tool-client.js";
+import { CHECK_NOT_FINISHED_SENTENCE } from "../_shared/action-errors.js";
 import { UNKNOWN_ANSWER_SENTENCE } from "./chat-respond.js";
 import { ORCA_AGENT_RESPOND_TOOL, ORCA_AGENT_RESPOND_TOOL_NAME } from "./orca-agent-respond.js";
 
@@ -337,10 +338,21 @@ describe("orca_agent_respond refuses a chat answer before sending it", () => {
     ],
     ["a read that timed out", failed("timeout"), "timeout"],
     ["a denied read", denied("tier"), "policy_denied"],
-  ])("stops at %s", async (_name, execution, code) => {
+  ])("stops at %s, saying nothing was answered", async (_name, execution, code) => {
     const gate = chatGate({ history: () => execution });
 
-    expect(errorOf(await respond(gate, APPROVAL_ANSWER))).toMatchObject({ code, effect: "none" });
+    const error = errorOf(await respond(gate, APPROVAL_ANSWER));
+
+    expect(error).toMatchObject({ code, effect: "none" });
+    expect(String(error.message)).not.toMatch(/may have taken effect/i);
+  });
+
+  it("calls a read that timed out unfinished, never an answer that may have landed", async () => {
+    const gate = chatGate({ history: () => failed("timeout") });
+
+    const error = errorOf(await respond(gate, APPROVAL_ANSWER));
+
+    expect(error.message).toBe(`${CHECK_NOT_FINISHED_SENTENCE} Nothing was answered.`);
   });
 
   it.each([

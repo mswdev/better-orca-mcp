@@ -211,7 +211,7 @@ describe("AuditedPolicyGate.execute: an allowed call", () => {
     const error = execution.status === "failed" ? execution.error : undefined;
     expect(error?.toClientError()).toEqual({
       code: "internal",
-      message: "An internal error occurred while calling Orca.",
+      message: "An internal error occurred while calling Orca; the call may have taken effect.",
       retryable: false,
       target: "local",
     });

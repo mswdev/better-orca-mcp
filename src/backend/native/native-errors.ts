@@ -1,4 +1,9 @@
-import { boundedOrcaData, type CallContext, clientSafeMessage } from "../_shared/error-shaping.js";
+import {
+  boundedOrcaCode,
+  boundedOrcaData,
+  type CallContext,
+  clientSafeMessage,
+} from "../_shared/error-shaping.js";
 import { OrcaBackendError, type OrcaBackendErrorCode } from "../errors.js";
 import {
   RemoteRuntimeClientError,
@@ -47,7 +52,10 @@ interface FailureRule {
   readonly source: string;
   readonly matches: (failure: OrcaFailure) => boolean;
   readonly code: OrcaBackendErrorCode;
-  /** Replaces Orca's message, when Orca's would mislead. */
+  /**
+   * This server's words for the failure, in place of the code's standard sentence. When set,
+   * Orca's own message is dropped, not passed on under `untrusted`: it would mislead.
+   */
   readonly message?: string;
 }
 
@@ -103,9 +111,11 @@ const FAILURE_RULES: readonly FailureRule[] = [
 ];
 
 /**
- * Turns an Orca failure into the backend's error. Orca's code is always kept in `orcaCode`;
- * its message is redacted at the strict level and cut; its data is scrubbed with Orca's own
- * orchestration-secret redaction, then redacted at the content level and bounded.
+ * Turns an Orca failure into the backend's error. Its `message` is this server's words: the row's
+ * own sentence, or the code's standard one. Orca's message, redacted at the strict level and cut,
+ * goes in `orcaMessage` (the target's words) unless the row replaced it. Orca's code is kept in
+ * `orcaCode` when it is a plain code; its data is scrubbed with Orca's own orchestration-secret
+ * redaction, then redacted at the content level and bounded.
  *
  * @param failure - The failure Orca reported.
  * @param context - The call it belongs to.
@@ -114,12 +124,15 @@ const FAILURE_RULES: readonly FailureRule[] = [
 export function mapOrcaFailure(failure: OrcaFailure, context: CallContext): OrcaBackendError {
   const rule = FAILURE_RULES.find((candidate) => candidate.matches(failure));
   const orcaData = boundedOrcaData(redactOrchestrationCompatibilitySecrets(failure.data));
+  const orcaMessage = rule?.message === undefined ? clientSafeMessage(failure.message) : undefined;
+  const orcaCode = boundedOrcaCode(failure.code);
   return new OrcaBackendError({
     code: rule?.code ?? "orca_error",
-    message: rule?.message ?? clientSafeMessage(failure.message),
+    ...(rule?.message === undefined ? {} : { message: rule.message }),
     target: context.target,
     operation: context.operation,
-    orcaCode: failure.code,
+    ...(orcaCode === undefined ? {} : { orcaCode }),
+    ...(orcaMessage === undefined ? {} : { orcaMessage }),
     ...(orcaData === undefined ? {} : { orcaData }),
   });
 }

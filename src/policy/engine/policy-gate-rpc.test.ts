@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OrcaBackendError } from "../../backend/errors.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../../backend/errors.js";
 import type { RpcArgs } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
@@ -278,6 +278,36 @@ describe("AuditedPolicyGate: a call's secret parameters", () => {
       message: "bad [redacted]",
       orcaData: { note: "[redacted]" },
     });
+  });
+
+  it("are removed from Orca's own message, which stays under untrusted alone", async () => {
+    const { gate } = buildGate(() => {
+      throw new OrcaBackendError({ code: "orca_error", orcaMessage: `bad ${SENTINEL}` });
+    });
+
+    const execution = await gate.execute(secretCall);
+
+    const error = execution.status === "failed" ? execution.error : undefined;
+    expect(error?.toClientError()).toMatchObject({
+      message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error,
+      untrusted: { message: "bad [redacted]" },
+    });
+    expect(JSON.stringify(error?.toClientError())).not.toContain(SENTINEL);
+    expect(JSON.stringify(execution)).not.toContain(SENTINEL);
+  });
+
+  it("drop a field the error gains later until the gate copies it on purpose", async () => {
+    const { gate } = buildGate(() => {
+      const error = new OrcaBackendError({ code: "orca_error" });
+      throw Object.assign(error, { laterField: `bad ${SENTINEL}` });
+    });
+
+    const execution = await gate.execute(secretCall);
+
+    const error = execution.status === "failed" ? execution.error : undefined;
+    expect(error).toBeInstanceOf(OrcaBackendError);
+    expect(error).not.toHaveProperty("laterField");
+    expect(JSON.stringify(Object.entries(error ?? {}))).not.toContain(SENTINEL);
   });
 
   it("leave another caller's output untouched", async () => {

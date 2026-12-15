@@ -602,7 +602,12 @@ function withoutSecretsInResult(result: BackendResult, secrets: readonly string[
     : { ...result, data: redactLiteralValuesIn(result.data, secrets) };
 }
 
-/** An error with one call's secret values removed from its message and Orca's data. */
+/**
+ * An error with one call's secret values removed from its message, Orca's message and Orca's data.
+ * The error is rebuilt from a fixed list of fields on purpose: a field added to
+ * `OrcaBackendError` later is dropped here until someone adds it to this list, with its secrets
+ * removed, so it can never pass this function unredacted.
+ */
 function withoutSecretsInError(
   error: OrcaBackendError,
   secrets: readonly string[],
@@ -611,12 +616,15 @@ function withoutSecretsInError(
     return error;
   }
   const orcaData = redactLiteralValuesIn(error.orcaData, secrets) as ReadonlyJsonValue | undefined;
+  const orcaMessage =
+    error.orcaMessage === undefined ? undefined : redactLiteralValues(error.orcaMessage, secrets);
   return new OrcaBackendError({
     code: error.code,
     message: redactLiteralValues(error.message, secrets),
     target: error.target,
     operation: error.operation,
     orcaCode: error.orcaCode,
+    ...(orcaMessage === undefined ? {} : { orcaMessage }),
     ...(orcaData === undefined ? {} : { orcaData }),
     retryable: error.retryable,
   });

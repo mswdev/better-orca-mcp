@@ -13,7 +13,8 @@ import {
   type WorktreePsAnswer,
   type WorktreePsRow,
 } from "../../policy/access/operations/worktree-ps.js";
-import { ToolError, type ToolErrorCode, toolErrorFromRefusal } from "../_shared/tool-error.js";
+import { toolErrorFromCheckRefusal } from "../_shared/action-errors.js";
+import { ToolError, type ToolErrorCode } from "../_shared/tool-error.js";
 import type { AgentSnapshot, Placement, Repository } from "./work-start-plan.js";
 
 /**
@@ -103,12 +104,7 @@ export function findWorktreeByName(
 async function readOrRefuse<Answer>(pending: Promise<GatedOutcome<Answer>>): Promise<Answer> {
   const outcome = await pending;
   if (outcome.status !== "succeeded") {
-    const { details } = toolErrorFromRefusal(outcome);
-    throw new ToolError({
-      ...details,
-      message: `${details.message} ${NOTHING_STARTED_SENTENCE}`,
-      effect: "none",
-    });
+    throw toolErrorFromCheckRefusal(outcome, NOTHING_STARTED_SENTENCE);
   }
   return outcome.answer;
 }

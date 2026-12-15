@@ -5,7 +5,11 @@
 import type { z } from "zod";
 import type { BackendResult } from "../../backend/backend.js";
 import { MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
-import type { OrcaBackendError, OrcaBackendErrorCode } from "../../backend/errors.js";
+import {
+  DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
+  type OrcaBackendError,
+  type OrcaBackendErrorCode,
+} from "../../backend/errors.js";
 import type { BackendCallOptions, CliArgs } from "../../backend/request.js";
 import { formatOperationAddress, type OperationAddress } from "../../catalog/operation.js";
 import type { Target, TargetName } from "../../fleet/target.js";
@@ -57,11 +61,27 @@ export interface GatedRequest<Answer> {
 /** Every way a gated call can fail: the backend's codes, plus an answer this server cannot read. */
 export type GatedFailureCode = OrcaBackendErrorCode | "unexpected_answer";
 
+/**
+ * This server's own words for each way a gated call can fail: the backend's sentence for each of
+ * its codes, and one for an answer this server cannot read. Tools, resources and sandbox scripts
+ * use these, so a code reads the same wherever it is reported.
+ */
+export const GATED_FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = {
+  ...DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
+  unexpected_answer:
+    "Orca answered in a form this server does not read, or with more than it reads at once; the call ran.",
+};
+
 /** A failed call, safe to show to a client. */
 export interface GatedFailure {
   readonly code: GatedFailureCode;
-  /** Client-safe; never raw output. */
+  /** This server's own words; never raw output, never Orca's text. */
   readonly message: string;
+  /**
+   * Orca's own explanation, as the target worded it (redacted at the strict level and cut): a
+   * client sees it only under an `untrusted` key.
+   */
+  readonly untrustedMessage?: string;
   /** The operation, when the failure concerns it. */
   readonly operation?: OperationAddress;
   /** Orca's own error code, when Orca refused the call. */
@@ -204,10 +224,11 @@ function readAnswer<Answer>(
 }
 
 /**
- * The client-safe fields of a backend error, as a gated failure.
+ * The client-safe fields of a backend error, as a gated failure. Orca's error data is left out.
  *
  * @param error - The error the backend raised for a call the gate allowed.
- * @returns Its code, client-safe message, retryability, operation and Orca code where known.
+ * @returns Its code, this server's words, retryability, and the operation, Orca's code and Orca's
+ *   own explanation where known.
  */
 export function fromBackendError(error: OrcaBackendError): GatedFailure {
   const client = error.toClientError();
@@ -217,6 +238,7 @@ export function fromBackendError(error: OrcaBackendError): GatedFailure {
     retryable: client.retryable,
     ...(client.operation === undefined ? {} : { operation: client.operation }),
     ...(client.orcaCode === undefined ? {} : { orcaCode: client.orcaCode }),
+    ...(client.untrusted === undefined ? {} : { untrustedMessage: client.untrusted.message }),
   };
 }
 

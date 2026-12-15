@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
+  OrcaBackendError,
+  type OrcaBackendErrorCode,
+} from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget } from "../../fleet/target.js";
 import { redactLogLine } from "../../logging.js";
+import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { buildAuditRecord } from "../../policy/audit/audit-record.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
@@ -27,6 +33,7 @@ import {
   findKeptPiece,
   wrapWithShortLastPiece,
 } from "../../test-support/redaction/fake-offers.js";
+import { EARLIER_STEPS_SENTENCE } from "../_shared/action-errors.js";
 import { ORCA_RUN_READ_TOOL, RUN_READ_CLASS_HINT } from "./orca-run-read.js";
 import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
 
@@ -486,5 +493,75 @@ describe("the run tools' output", () => {
     });
 
     expect(result.isError).toBe(true);
+  });
+});
+
+describe("the run tools' failures", () => {
+  /** A world whose backend fails every call the way the target's Orca refuses one. */
+  function refusingWorld(code: OrcaBackendErrorCode) {
+    return buildWorld(() => {
+      throw new OrcaBackendError({ code, orcaCode: "some_refusal", orcaMessage: "Refused." });
+    });
+  }
+
+  it.each([
+    "orca_error",
+    "invalid_arguments",
+    "not_supported",
+    "target_unauthenticated",
+    "incompatible_protocol",
+  ] as const)("say a write's earlier steps may have completed after Orca's %s", async (code) => {
+    const setup = setupFor(refusingWorld(code), "full", "stdio");
+
+    const result = await callToolOnce(setup, "orca_run_write", {
+      target: "local",
+      ...CALL_FOR_COLUMN.write,
+    });
+
+    expect(errorOf(result)).toMatchObject({
+      code,
+      message: `${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES[code]} ${EARLIER_STEPS_SENTENCE} ${UNTRUSTED_EXPLANATION_SENTENCE}`,
+      untrusted: { message: "Refused." },
+    });
+  });
+
+  it("add nothing to a read's failure", async () => {
+    const setup = setupFor(refusingWorld("orca_error"), "full", "stdio");
+
+    const result = await callToolOnce(setup, "orca_run_write", {
+      target: "local",
+      ...CALL_FOR_COLUMN.read,
+    });
+
+    expect(errorOf(result).message).toBe(
+      `${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error} ${UNTRUSTED_EXPLANATION_SENTENCE}`,
+    );
+  });
+
+  it("add nothing to a timeout, whose words already say it may have taken effect", async () => {
+    const setup = setupFor(refusingWorld("timeout"), "full", "stdio");
+
+    const result = await callToolOnce(setup, "orca_run_write", {
+      target: "local",
+      ...CALL_FOR_COLUMN.write,
+    });
+
+    expect(String(errorOf(result).message)).not.toContain(EARLIER_STEPS_SENTENCE);
+  });
+
+  it("add nothing when this server refused the arguments before the target answered", async () => {
+    const world = buildWorld(() => {
+      throw new OrcaBackendError({
+        code: "invalid_arguments",
+        message: "A lone link is not a command.",
+      });
+    });
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_write", {
+      target: "local",
+      ...CALL_FOR_COLUMN.write,
+    });
+
+    expect(errorOf(result).message).toBe("A lone link is not a command.");
   });
 });

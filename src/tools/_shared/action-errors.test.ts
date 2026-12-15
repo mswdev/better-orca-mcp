@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
-import type { GatedFailureCode, GatedRefusal } from "../../policy/access/gated-call.js";
 import {
+  GATED_FAILURE_WORDS,
+  type GatedFailureCode,
+  type GatedRefusal,
+} from "../../policy/access/gated-call.js";
+import {
+  CHECK_NOT_FINISHED_SENTENCE,
   isActionOutcomeUnknown,
+  mayHaveCompletedEarlierSteps,
   OUTCOME_UNKNOWN_SENTENCE,
   toolErrorFromActionRefusal,
+  toolErrorFromCheckRefusal,
   withActionEffect,
 } from "./action-errors.js";
 import { ToolError } from "./tool-error.js";
@@ -105,5 +112,112 @@ describe("withActionEffect", () => {
       retryable: false,
       effect: "partial",
     });
+  });
+});
+
+describe("mayHaveCompletedEarlierSteps", () => {
+  const noClaimCodes = [
+    "orca_error",
+    "invalid_arguments",
+    "not_supported",
+    "target_unauthenticated",
+    "incompatible_protocol",
+  ] as const;
+
+  it.each(noClaimCodes)("is true when the target's Orca gave %s for a write", (code) => {
+    expect(mayHaveCompletedEarlierSteps(failure(code, "some_code").failure, "write")).toBe(true);
+    expect(mayHaveCompletedEarlierSteps({ code, untrustedMessage: "Refused." }, "exec")).toBe(true);
+  });
+
+  it("counts an unclassified operation as one that may change something", () => {
+    expect(
+      mayHaveCompletedEarlierSteps(failure("orca_error", "some_code").failure, undefined),
+    ).toBe(true);
+  });
+
+  it("is false for a read", () => {
+    expect(mayHaveCompletedEarlierSteps(failure("orca_error", "some_code").failure, "read")).toBe(
+      false,
+    );
+  });
+
+  it("is false when this server refused the call, so the target never answered", () => {
+    expect(mayHaveCompletedEarlierSteps(failure("invalid_arguments").failure, "write")).toBe(false);
+  });
+
+  it.each([
+    "timeout",
+    "cancelled",
+    "target_unreachable",
+    "internal",
+    "unexpected_answer",
+    "target_selection_rejected",
+    "backend_unavailable",
+  ] as const)("is false for %s, whose words already say what ran", (code) => {
+    expect(mayHaveCompletedEarlierSteps(failure(code, "some_code").failure, "write")).toBe(false);
+  });
+});
+
+describe("toolErrorFromCheckRefusal", () => {
+  it("calls a cut-off read unfinished, never something that may have taken effect", () => {
+    const refusal = failure("timeout");
+
+    const error = toolErrorFromCheckRefusal(refusal, "Nothing was started.");
+
+    expect(error.details).toMatchObject({
+      code: "timeout",
+      message: `${CHECK_NOT_FINISHED_SENTENCE} Nothing was started.`,
+      effect: "none",
+    });
+  });
+
+  it("calls a read Orca could not finish unfinished too", () => {
+    const error = toolErrorFromCheckRefusal(failure("orca_error", "runtime_timeout"), "Done.");
+
+    expect(error.details.message).toBe(`${CHECK_NOT_FINISHED_SENTENCE} Done.`);
+  });
+
+  it("keeps the words of any other failure, and of a denial", () => {
+    const refused = toolErrorFromCheckRefusal(failure("orca_error", "no_such_repo"), "Done.");
+    const denial: GatedRefusal = {
+      status: "denied",
+      target: ALPHA,
+      operation: OPERATION,
+      reason: "tier",
+      message: "Not at this tier.",
+    };
+
+    expect(refused.details.message).toBe("It failed. Done.");
+    expect(toolErrorFromCheckRefusal(denial, "Done.").details).toMatchObject({
+      message: "Not at this tier. Done.",
+      effect: "none",
+    });
+  });
+});
+
+describe("an action error's words agree with its effect", () => {
+  const codes = [...Object.keys(GATED_FAILURE_WORDS)] as GatedFailureCode[];
+  const orcaCodes = [undefined, "agent_prompt_blocked", "runtime_timeout", "operation_unknown"];
+  const refusals = codes.flatMap((code) =>
+    orcaCodes.map((orcaCode) => {
+      const refusal = failure(code, orcaCode);
+      const words = GATED_FAILURE_WORDS[code];
+      return { ...refusal, failure: { ...refusal.failure, message: words, untrustedMessage: "x" } };
+    }),
+  );
+  const mayHaveTakenEffect = /may have taken effect/i;
+
+  it.each(refusals)("for $failure.code with Orca's code $failure.orcaCode", (refusal) => {
+    const action = toolErrorFromActionRefusal(refusal).details;
+    const check = toolErrorFromCheckRefusal(refusal, "Nothing was started.").details;
+
+    if (action.effect === "none") {
+      expect(action.message).not.toMatch(mayHaveTakenEffect);
+    } else {
+      expect(action.effect).toBe("unknown");
+      expect(action.message).toMatch(mayHaveTakenEffect);
+    }
+    expect(check.effect).toBe("none");
+    expect(check.message).not.toMatch(mayHaveTakenEffect);
   });
 });

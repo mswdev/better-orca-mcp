@@ -1,6 +1,6 @@
 import type { TargetName } from "../../fleet/target.js";
-import { type CallContext, callError } from "../_shared/error-shaping.js";
-import type { OrcaBackendError } from "../errors.js";
+import { type CallContext, clientSafeMessage } from "../_shared/error-shaping.js";
+import { OrcaBackendError } from "../errors.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { mapOrcaFailure } from "./native-errors.js";
 import {
@@ -116,10 +116,19 @@ function numberField(fields: object, name: string, fallback: string): number | u
   return typeof value === "number" ? value : undefined;
 }
 
-/** The error for a blocked verdict, in Orca's own words (versions only, nothing secret). */
+/**
+ * The error for a blocked verdict: this server's words for the code, and Orca's own description of
+ * which side is too old as `orcaMessage`. That description is the vendored client's text built
+ * from the versions the target reported, so it is the target's words, never this server's.
+ */
 function incompatibleProtocol(
   verdict: RuntimeCompatVerdict,
   context: CallContext,
 ): OrcaBackendError {
-  return callError(context, "incompatible_protocol", describeRuntimeCompatBlock(verdict));
+  return new OrcaBackendError({
+    code: "incompatible_protocol",
+    target: context.target,
+    operation: context.operation,
+    orcaMessage: clientSafeMessage(describeRuntimeCompatBlock(verdict)),
+  });
 }

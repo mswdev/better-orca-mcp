@@ -5,7 +5,7 @@
  * script fixed words, never a host error.
  */
 import { z } from "zod";
-import { toErrorMessage } from "../../policy/access/untrusted-text.js";
+import { toErrorText } from "../../policy/access/untrusted-text.js";
 import type {
   DescribeRequest,
   HostAnswer,
@@ -60,6 +60,7 @@ const AnswerSchema = z.discriminatedUnion("status", [
     status: z.enum(["refused", "failed"]),
     code: z.string().regex(CODE_PATTERN),
     message: z.string(),
+    untrusted: z.object({ message: z.string() }).optional(),
     note: NoteSchema.optional(),
   }),
 ]);
@@ -99,8 +100,9 @@ export function toHostCallRequest(
  * @param host - The host.
  * @param call - The checked call.
  * @param context - The signal and the time left.
- * @returns The host's answer, with its message redacted and bounded, or a fixed `internal`
- *   failure when the host threw or answered anything else.
+ * @returns The host's answer, with its message and the target's own explanation redacted and
+ *   bounded apart from each other (`toErrorText`), or a fixed `internal` failure when the host
+ *   threw or answered anything else.
  */
 export async function callHost(
   host: SandboxHost,
@@ -120,7 +122,7 @@ export async function callHost(
   const checked = parsed.data as HostAnswer;
   return checked.status === "succeeded"
     ? checked
-    : { ...checked, message: toErrorMessage(checked.message) };
+    : { ...checked, ...toErrorText(checked.message, checked.untrusted?.message) };
 }
 
 /** Calls the one host method the call names. */
@@ -256,7 +258,12 @@ export interface AnswerDelivery {
 /** An answer message without its kind and sequence. */
 export type AnswerReply =
   | { readonly ok: true; readonly value: string }
-  | { readonly ok: false; readonly code: string; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+      readonly untrusted?: { readonly message: string };
+    };
 
 /**
  * Turns the host's answer into the record's end of the call and the reply for the script. A value
@@ -270,7 +277,8 @@ export type AnswerReply =
 export function deliverAnswer(answer: HostAnswer, limits: SandboxLimits): AnswerDelivery {
   const note = answer.note === undefined ? {} : { note: answer.note };
   if (answer.status !== "succeeded") {
-    const error = { code: answer.code, message: answer.message };
+    const { code, message, untrusted } = answer;
+    const error = { code, message, ...(untrusted === undefined ? {} : { untrusted }) };
     return { end: { status: answer.status, error, ...note }, reply: { ok: false, ...error } };
   }
   const bounds = { maxBytes: limits.hostValueBytes, maxDepth: limits.valueDepth };

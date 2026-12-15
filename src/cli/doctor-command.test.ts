@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OrcaBackendError } from "../backend/errors.js";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../backend/errors.js";
 import { loadCliFixture } from "../test-support/cli-fakes.js";
 import { type FakeStatusBackend, fakeOperatorSetup } from "../test-support/operator-fakes.js";
 import { DOCTOR_STATUS_OUTPUT_LIMIT_BYTES, doctor } from "./doctor-command.js";
@@ -107,6 +107,22 @@ describe("doctor", () => {
 
     expect(setup.stdout.text).toBe(
       `${CLI_LINE}harness: unhealthy, orca_error: bad\\u001b[2Jthing\n`,
+    );
+  });
+
+  it("shows Orca's own explanation after the server's words, marked as the target's", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS],
+      statuses: {
+        harness: new OrcaBackendError({ code: "orca_error", orcaMessage: "no\u001b[2Jsuch thing" }),
+      },
+    });
+
+    await doctor([], setup.dependencies);
+
+    expect(setup.stdout.text).toBe(
+      `${CLI_LINE}harness: unhealthy, orca_error: ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error}, ` +
+        "the target's Orca says: no\\u001b[2Jsuch thing\n",
     );
   });
 

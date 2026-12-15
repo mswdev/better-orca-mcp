@@ -86,7 +86,8 @@ describe("fanOutGated", () => {
         target: "failing",
         failure: {
           code: "target_unreachable",
-          message: "The target's Orca could not be reached.",
+          message:
+            "The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect.",
           retryable: true,
         },
       },

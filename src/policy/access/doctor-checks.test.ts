@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES } from "../../backend/errors.js";
 import {
   checkOrcaCli,
   describeListingFailure,
@@ -88,14 +89,14 @@ describe("describeListingFailure", () => {
 
     expect(describeListingFailure(failure)).toEqual({
       code: "target_unreachable",
-      words: "The targets could not be listed. The target's Orca could not be reached.",
+      words: `The targets could not be listed. ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.target_unreachable}`,
     });
   });
 
   it("counts anything else as internal", () => {
     expect(describeListingFailure(new Error("fake-secret"))).toEqual({
       code: "internal",
-      words: "The targets could not be listed. An internal error occurred while calling Orca.",
+      words: `The targets could not be listed. ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.internal}`,
     });
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES } from "../../../backend/errors.js";
 import { loadCliFixture } from "../../../test-support/cli-fakes.js";
 import {
   denied,
@@ -84,7 +85,7 @@ describe("checkTargetHealth", () => {
         authenticated: false,
         error: {
           code: "target_unauthenticated",
-          message: "The target's Orca refused this server's pairing.",
+          message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.target_unauthenticated,
         },
       },
     });
