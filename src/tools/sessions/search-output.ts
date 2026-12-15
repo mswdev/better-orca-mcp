@@ -147,7 +147,7 @@ function resultsOutput(
   answer: Extract<SessionSearchAnswer, { kind: "results" }>,
   binding: SearchBinding,
 ): SearchOutput {
-  const { hits, unreadable } = toSearchHits(answer.hits);
+  const { hits, unreadable } = toSearchHits(answer.hits, binding.scope);
   const { hasMore, cursor } = answer.page;
   const nextCursor = hasMore && cursor !== null ? wrapSearchCursor(cursor, binding) : undefined;
   return {

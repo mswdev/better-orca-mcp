@@ -24,7 +24,7 @@ import {
 } from "../../test-support/redaction/fake-offers.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
 import { ORCA_SESSION_SEARCH_TOOL, ORCA_SESSION_SEARCH_TOOL_NAME } from "./orca-session-search.js";
-import { MAX_SNIPPET_LENGTH } from "./search-hits.js";
+import { MAX_SNIPPET_LENGTH, WITHHELD_IDENTIFIER_SNIPPET } from "./search-hits.js";
 import { NOT_PAGEABLE_HINT, UNAVAILABLE_HINTS } from "./search-output.js";
 
 const ALPHA_AND_BETA = new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("beta")]);
@@ -336,6 +336,23 @@ describe("orca_session_search", () => {
     expect(kept).toHaveLength(snippets.length);
     expect(kept.every((snippet) => snippet.includes("[redacted]"))).toBe(true);
     expect(findKeptPiece([JSON.stringify(result)], code)).toBeUndefined();
+  });
+
+  it("withholds a snippet in the identifier index's form only when it asked Orca for scope all", async () => {
+    const [hit] = FIRST_PAGE.hits;
+    const snippet = "status [[probe]] 85d8985d9e089ba779efb3aa83b7364a32e1edf2";
+    const hits = [{ ...hit, evidence: { snippet, role: "user", timestamp: null } }];
+    const gate = searchGate((call) => succeeded(call, firstPage({ hits })));
+
+    const atAll = outputOf(await callSearch(gate, { scope: "all" }));
+    const atDefault = outputOf(await callSearch(gate, {}));
+
+    expect(flagsOf(gate.calls).map((flags) => (flags as { scope: string }).scope)).toEqual([
+      "all",
+      "conversation",
+    ]);
+    expect(atAll.hits[0]).toMatchObject({ untrusted: { snippet: WITHHELD_IDENTIFIER_SNIPPET } });
+    expect(atDefault.hits[0]).toMatchObject({ untrusted: { snippet } });
   });
 
   it("counts hits it cannot read, bounds snippets, and drops a session id that is not an id", async () => {
