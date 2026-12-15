@@ -8,8 +8,8 @@ import {
   BLOCKED_ON_VALUES,
 } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { ToolErrorDetailsSchema, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
 import {
   AgentReferenceSchema,
   MAX_LISTED_NAME_LENGTH,

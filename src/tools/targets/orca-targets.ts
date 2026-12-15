@@ -9,10 +9,10 @@ import {
   type TargetHealthCheck,
 } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
+import { toErrorText } from "../../policy/access/untrusted-text.js";
 import { POLICY_DENIAL_REASONS } from "../../policy/gate.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { type FittedPage, fitPage, pageFields } from "../_shared/result-pages.js";
-import { toErrorText } from "../_shared/untrusted-text.js";
 
 /** The tool's name. */
 export const ORCA_TARGETS_TOOL_NAME = "orca_targets";

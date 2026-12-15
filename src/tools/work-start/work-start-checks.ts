@@ -13,23 +13,45 @@ import {
   type WorktreePsAnswer,
   type WorktreePsRow,
 } from "../../policy/access/operations/worktree-ps.js";
-import { toolErrorFromCheckRefusal } from "../_shared/action-errors.js";
+import {
+  type ActingCheckWords,
+  toolErrorFromActingCheckRefusal,
+  toolErrorFromCheckRefusal,
+} from "../_shared/action-errors.js";
 import { ToolError, type ToolErrorCode } from "../_shared/tool-error.js";
 import type { AgentSnapshot, Placement, Repository } from "./work-start-plan.js";
 
 /**
- * The reads `orca_work_start` makes before it creates or launches anything, each a `read`
- * operation through the policy gate: the repository exists, the worktree name is free (or the
- * existing worktree exists in that repository), the agent is installed, and the model and effort
- * exist. Any failure stops the call before the launch, with nothing created or started.
+ * The checks `orca_work_start` makes before it creates or launches anything, each through the
+ * policy gate: the repository exists, the worktree name is free (or the existing worktree exists
+ * in that repository), and the agent is installed, with three `read` operations at once; then,
+ * when a model is asked for, that the model and effort exist. Any failure stops the call before
+ * the launch: no worktree is created and no agent is launched.
+ *
+ * The model check is not a read. `agent models` is classed `exec`: to answer, Orca may start the
+ * agent's own CLI on the target to list its models, and save that list (Orca reference, pinned
+ * commit: `src/cli/agents/agent-models.ts:84-101`, both forms with `waitForListing`;
+ * `src/main/native-chat/agent-model-catalog/agent-model-catalog-probe-runner.ts:92-105`;
+ * `agent-model-catalog-entry-lifetime.ts:232,255`). So once it has reached the target, a refusal
+ * says that it may have done so (`effect: partial`), never that nothing was started.
  */
 
 /** The `worktree ps` arguments: the same read limit `orca_worktree_list` uses. */
 const WORKTREE_PS_INPUT = { flags: { limit: String(WORKTREE_PS_READ_LIMIT) } };
 /** A branch's ref prefix. */
 const BRANCH_REF_PREFIX = "refs/heads/";
-/** Said by every refusal before the launch. */
+/** Said by every refusal before the model check: only reads have run. */
 const NOTHING_STARTED_SENTENCE = "Nothing was created or started.";
+/** What the tool certainly did not do when the model check, or what follows it, refuses. */
+const NOT_LAUNCHED_SENTENCE = "No worktree was created and no agent was launched.";
+/** What the model check may have done once it reached the target. */
+const MODEL_CHECK_MAY_HAVE_RUN_SENTENCE =
+  "The model check may have started the agent's CLI on the target to list its models, and Orca may have saved that list.";
+/** The words of a model check that failed. */
+const MODEL_CHECK_WORDS: ActingCheckWords = {
+  mayHaveRun: MODEL_CHECK_MAY_HAVE_RUN_SENTENCE,
+  notDone: NOT_LAUNCHED_SENTENCE,
+};
 
 /** What the checks are given. */
 export interface PreCheckRequest {
@@ -57,7 +79,8 @@ export interface PreCheckFindings {
  *
  * @param request - The caller, target and what is to be launched.
  * @returns The repository and, for an existing worktree, its row and the agents in it.
- * @throws ToolError (`effect: none`) for the first check that fails.
+ * @throws ToolError for the first check that fails: `effect: none` before the model check reached
+ *   the target, `effect: partial` after.
  */
 export async function runPreChecks(request: PreCheckRequest): Promise<PreCheckFindings> {
   const { caller, target } = request;
@@ -100,7 +123,7 @@ export function findWorktreeByName(
   );
 }
 
-/** A read's answer, or its failure as an error that says nothing was started. */
+/** A `read` operation's answer, or its failure as an error that says nothing was started. */
 async function readOrRefuse<Answer>(pending: Promise<GatedOutcome<Answer>>): Promise<Answer> {
   const outcome = await pending;
   if (outcome.status !== "succeeded") {
@@ -188,24 +211,37 @@ async function checkModel(
   if (existing !== undefined) {
     flags.worktree = `id:${existing.worktreeId}`;
   }
-  const answer = await readOrRefuse(
-    callGated(request.caller, { target, operation: AGENT_MODELS_OPERATION, input: { flags } }),
-  );
-  const found = answer.models.find((candidate) => candidate.id === model);
+  const outcome = await callGated(request.caller, {
+    target,
+    operation: AGENT_MODELS_OPERATION,
+    input: { flags },
+  });
+  if (outcome.status !== "succeeded") {
+    throw toolErrorFromActingCheckRefusal(outcome, MODEL_CHECK_WORDS);
+  }
+  const found = outcome.answer.models.find((candidate) => candidate.id === model);
   if (found === undefined) {
-    throw refusal(
-      "model_not_available",
-      "The agent offers no model with that id on the target.",
-      target,
-    );
+    throw modelRefusal("The agent offers no model with that id on the target.", target);
   }
   // When Orca could not learn the model's efforts, it lists none; the launch then judges.
   if (effort !== undefined && found.effortsKnown !== false && !found.efforts?.includes(effort)) {
-    throw refusal("model_not_available", "That model does not offer that effort.", target);
+    throw modelRefusal("That model does not offer that effort.", target);
   }
 }
 
-/** A refusal before the launch. */
+/** A refusal after the model check ran: it may have started the agent's CLI on the target. */
+function modelRefusal(message: string, target: Target): ToolError {
+  const { mayHaveRun, notDone } = MODEL_CHECK_WORDS;
+  return new ToolError({
+    code: "model_not_available",
+    message: `${message} ${mayHaveRun} ${notDone}`,
+    target: target.name,
+    retryable: false,
+    effect: "partial",
+  });
+}
+
+/** A refusal before the model check, when only reads have run. */
 function refusal(code: ToolErrorCode, message: string, target: Target): ToolError {
   return new ToolError({
     code,

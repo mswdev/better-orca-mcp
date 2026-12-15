@@ -6,8 +6,12 @@ import {
   type WorktreePsAnswer,
   type WorktreePsRow,
 } from "../../policy/access/operations/worktree-ps.js";
+import {
+  toKeyword,
+  toUntrustedIdentifier,
+  toUntrustedText,
+} from "../../policy/access/untrusted-text.js";
 import { ToolErrorDetailsSchema, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { toKeyword, toUntrustedIdentifier, toUntrustedText } from "../_shared/untrusted-text.js";
 
 /**
  * How `orca_worktree_list` reports a worktree and a target's listing. Only what a client needs

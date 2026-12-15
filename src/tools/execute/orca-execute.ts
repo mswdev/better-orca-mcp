@@ -4,6 +4,8 @@
  * input. It sees four functions and `console.log`; every `orca.run` call passes the policy gate
  * as this tool, with the sandbox as its origin, and is audited on its own.
  */
+
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { SandboxEngine, type SandboxEngineOptions } from "../../sandbox/engine/engine.js";
 import {
   MAX_CONCURRENT_SCRIPTS,
@@ -14,7 +16,6 @@ import {
 } from "../../sandbox/limits.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import type { ToolRegistration } from "../_shared/tool-context.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import { ExecuteHost } from "./execute-host.js";
 import { buildExecuteOutput, fitExecuteOutput, runLimitsFor } from "./execute-output.js";
 import {

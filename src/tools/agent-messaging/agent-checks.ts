@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { Target } from "../../fleet/target.js";
 import { type ResolvedAgent, resolveAgent } from "../../policy/access/agents/agent-resolution.js";
 import type { GatedCaller } from "../../policy/access/gated-call.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
 
 /**
  * What the agent tools share: finding the agent a caller names, the checks before anything is

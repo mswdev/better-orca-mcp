@@ -7,10 +7,13 @@ import {
   type GatedRefusal,
 } from "../../policy/access/gated-call.js";
 import {
+  ACTING_CHECK_NOT_FINISHED_SENTENCE,
   CHECK_NOT_FINISHED_SENTENCE,
   isActionOutcomeUnknown,
+  isRefusedByThisServer,
   mayHaveCompletedEarlierSteps,
   OUTCOME_UNKNOWN_SENTENCE,
+  toolErrorFromActingCheckRefusal,
   toolErrorFromActionRefusal,
   toolErrorFromCheckRefusal,
   withActionEffect,
@@ -195,6 +198,98 @@ describe("toolErrorFromCheckRefusal", () => {
   });
 });
 
+describe("isRefusedByThisServer", () => {
+  it.each([
+    "orca_error",
+    "invalid_arguments",
+    "not_supported",
+    "target_unauthenticated",
+    "incompatible_protocol",
+  ] as const)("is true for %s with neither Orca's code nor its explanation", (code) => {
+    expect(isRefusedByThisServer(failure(code).failure)).toBe(true);
+  });
+
+  it("is false once Orca's code or explanation is there", () => {
+    expect(isRefusedByThisServer(failure("invalid_arguments", "invalid_argument").failure)).toBe(
+      false,
+    );
+    expect(isRefusedByThisServer({ code: "orca_error", untrustedMessage: "No." })).toBe(false);
+  });
+
+  it.each(["timeout", "target_selection_rejected", "unexpected_answer"] as const)(
+    "is false for %s, whose words are not Orca's refusal",
+    (code) => {
+      expect(isRefusedByThisServer(failure(code).failure)).toBe(false);
+    },
+  );
+});
+
+describe("toolErrorFromActingCheckRefusal", () => {
+  const words = { mayHaveRun: "The check may have run a tool.", notDone: "Nothing launched." };
+  const denial: GatedRefusal = {
+    status: "denied",
+    target: ALPHA,
+    operation: OPERATION,
+    reason: "denied_by_pattern",
+    message: "Denied here.",
+  };
+
+  it.each([
+    ["a denial", denial, "Denied here. Nothing launched."],
+    ["this server's own refusal", failure("invalid_arguments"), "It failed. Nothing launched."],
+    [
+      "a call this server never started",
+      failure("backend_unavailable"),
+      "It failed. Nothing launched.",
+    ],
+    [
+      "a refused target selection",
+      failure("target_selection_rejected"),
+      "It failed. Nothing launched.",
+    ],
+  ])("says only what was not done after %s, with nothing done", (_name, refusal, message) => {
+    const error = toolErrorFromActingCheckRefusal(refusal, words);
+
+    expect(error.details).toMatchObject({ message, effect: "none" });
+  });
+
+  it("says Orca's refusal may have let the check run, and what was not done", () => {
+    const error = toolErrorFromActingCheckRefusal(
+      failure("orca_error", "model_catalog_unavailable"),
+      words,
+    );
+
+    expect(error.details).toMatchObject({
+      code: "orca_error",
+      orcaCode: "model_catalog_unavailable",
+      message: "It failed. The check may have run a tool. Nothing launched.",
+      effect: "partial",
+      retryable: true,
+    });
+  });
+
+  it.each([
+    ["timeout", undefined],
+    ["target_unreachable", undefined],
+    ["orca_error", "runtime_timeout"],
+  ] as const)("calls a check cut off by %s %s unfinished", (code, orcaCode) => {
+    const error = toolErrorFromActingCheckRefusal(failure(code, orcaCode), words);
+
+    expect(error.details).toMatchObject({
+      message: `${ACTING_CHECK_NOT_FINISHED_SENTENCE} The check may have run a tool. Nothing launched.`,
+      effect: "partial",
+    });
+  });
+
+  it("keeps the words of an answer this server could not read, which came back whole", () => {
+    const error = toolErrorFromActingCheckRefusal(failure("unexpected_answer"), words);
+
+    expect(error.details.message).toBe(
+      "It failed. The check may have run a tool. Nothing launched.",
+    );
+  });
+});
+
 describe("an action error's words agree with its effect", () => {
   const codes = [...Object.keys(GATED_FAILURE_WORDS)] as GatedFailureCode[];
   const orcaCodes = [undefined, "agent_prompt_blocked", "runtime_timeout", "operation_unknown"];
@@ -219,5 +314,31 @@ describe("an action error's words agree with its effect", () => {
     }
     expect(check.effect).toBe("none");
     expect(check.message).not.toMatch(mayHaveTakenEffect);
+  });
+
+  it.each(refusals)(
+    "for a check that is not a read, $failure.code with Orca's code $failure.orcaCode",
+    (refusal) => {
+      const words = { mayHaveRun: "The check may have run a tool.", notDone: "Nothing launched." };
+
+      const check = toolErrorFromActingCheckRefusal(refusal, words).details;
+
+      expect(check.message).not.toMatch(mayHaveTakenEffect);
+      expect(check.message).not.toMatch(/nothing was (created or )?started/i);
+      expect(check.message).toContain(words.notDone);
+      expect(check.message.includes(words.mayHaveRun)).toBe(check.effect === "partial");
+      expect(check.effect).not.toBe("unknown");
+    },
+  );
+
+  it.each(codes)("for a check that is not a read, this server's own %s", (code) => {
+    const words = { mayHaveRun: "The check may have run a tool.", notDone: "Nothing launched." };
+    const refusal = failure(code);
+    const own = { ...refusal, failure: { ...refusal.failure, message: GATED_FAILURE_WORDS[code] } };
+
+    const check = toolErrorFromActingCheckRefusal(own, words).details;
+
+    expect(check.message).not.toMatch(mayHaveTakenEffect);
+    expect(check.message.includes(words.mayHaveRun)).toBe(check.effect === "partial");
   });
 });

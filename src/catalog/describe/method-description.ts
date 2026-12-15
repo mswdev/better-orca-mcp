@@ -29,6 +29,7 @@ import {
   type OperationDescription,
 } from "./operation-description.js";
 import type { OperationNote } from "./operation-notes.js";
+import { valueShapeNotesOf } from "./value-shape-notes.js";
 
 /**
  * What the gate refuses on every runtime method's call, in words (`findRpcRefusals` in
@@ -270,7 +271,11 @@ export function describeMethod(
     preParserEntryPoint: undefined,
     backend: describeMethodHandling(method, row !== undefined),
     localPathFlags: [],
-    notes: [...toolOnlyNotesOf(method.name), ...fencedOrchestrationNotesOf(method.name)],
+    notes: [
+      ...toolOnlyNotesOf(method.name),
+      ...fencedOrchestrationNotesOf(method.name),
+      ...valueShapeNotesOf(method.name),
+    ],
     method,
     parameterReach: findParameterReach(method.name),
     parameterNotes: parameterNotesOf(method.name),

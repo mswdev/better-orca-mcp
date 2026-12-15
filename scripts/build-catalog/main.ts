@@ -27,7 +27,7 @@ import {
   PARSER_CALL,
   PRE_PARSER_FILES,
 } from "./local-only.js";
-import { assertNoMachinePaths } from "./machine-paths.js";
+import { assertNoMachinePaths, listMachinePaths } from "./machine-paths.js";
 import { loadOrcaModules, type OrcaModules } from "./orca-modules.js";
 import { buildMethodEntries } from "./rpc/method-entries.js";
 import { buildRpcCatalogDocument } from "./rpc/rpc-document.js";
@@ -91,8 +91,13 @@ async function generateRpcCatalogText(pin: OrcaPin, sourceDirectory: string): Pr
 
 /** Every path that names this machine, with symbolic links resolved too. */
 function machinePaths(sourceDirectory: string): string[] {
-  const paths = [homedir(), tmpdir(), sourceDirectory, REPOSITORY_ROOT];
-  return [...new Set([...paths, ...paths.map((path) => realpathSync(path))])];
+  const directories = {
+    home: homedir(),
+    temporary: tmpdir(),
+    checkout: sourceDirectory,
+    repository: REPOSITORY_ROOT,
+  };
+  return listMachinePaths(directories, (path) => realpathSync(path));
 }
 
 /** Writes the text to a fresh temporary directory and compares it with the committed file. */

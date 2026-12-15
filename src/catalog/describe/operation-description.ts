@@ -15,7 +15,9 @@ import {
   type OperationAddress,
   type OperationClass,
 } from "../operation.js";
+import { findBotChatNotes } from "./bot-chat-notes.js";
 import { findOperationNotes, type OperationNote } from "./operation-notes.js";
+import { findSenderNotes } from "./orchestration-sender-notes.js";
 
 /** Everything the catalog knows about one operation. */
 export interface OperationDescription {
@@ -127,6 +129,10 @@ function describeCommand(
     preParserEntryPoint: sources.catalog.findPreParserEntryPoint(name),
     backend: describeBackendHandling(name, row?.operationClass, hasPinnedFileFlag(command)),
     localPathFlags: findLocalPathFlags(name),
-    notes: findOperationNotes(command),
+    notes: [
+      ...findOperationNotes(command),
+      ...findBotChatNotes(command),
+      ...findSenderNotes(command),
+    ],
   };
 }

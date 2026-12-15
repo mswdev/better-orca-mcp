@@ -8,9 +8,9 @@ import {
   SESSION_SEARCH_OPERATION,
 } from "../../policy/access/operations/session-search.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 import {
   MAX_SEARCH_CURSOR_LENGTH,
   type SearchBinding,

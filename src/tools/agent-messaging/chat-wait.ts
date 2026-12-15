@@ -4,8 +4,8 @@ import {
   AGENT_WAIT_OPERATION,
   type AgentWaitAnswer,
 } from "../../policy/access/operations/messaging/agent-wait.js";
+import { toKeyword } from "../../policy/access/untrusted-text.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { toKeyword } from "../_shared/untrusted-text.js";
 import { argumentMismatchError } from "./agent-checks.js";
 import { type WaitOutput, type WaitRequest, waitIdentity } from "./wait-result.js";
 

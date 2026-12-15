@@ -10,6 +10,7 @@ import { MAX_JOURNAL_CURSOR_LENGTH } from "../../events/journal-cursor.js";
 import { GAP_MESSAGES, GAP_REASONS } from "../../events/journal-types.js";
 import { MAX_TARGET_NAME_LENGTH, type Target } from "../../fleet/target.js";
 import { listVisibleTargets, UnknownTargetError } from "../../policy/access/target-resolution.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import {
   AuditUnavailableError,
   POLICY_DENIAL_REASONS,
@@ -18,7 +19,6 @@ import {
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { ToolError } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
-import { UNTRUSTED_CONTENT_NOTE } from "../_shared/untrusted-text.js";
 
 /** The tool's name. */
 export const ORCA_EVENTS_SINCE_TOOL_NAME = "orca_events_since";

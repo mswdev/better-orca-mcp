@@ -7,9 +7,9 @@ import {
   TURN_OUTCOMES,
 } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
+import { boundText, toKeyword, toUntrustedIdentifier } from "../../policy/access/untrusted-text.js";
 import { redactContentText, redactLines } from "../../redaction.js";
 import { ToolErrorDetailsSchema, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { boundText, toKeyword, toUntrustedIdentifier } from "../_shared/untrusted-text.js";
 
 /**
  * How the agent tools report an agent and a target's listing. An agent's title, workspace and
