@@ -572,6 +572,30 @@ describe("removeAnswerSecrets", () => {
       prompt: { kind: "approve-in-browser", verificationUrl: "[redacted]", userCode: "[redacted]" },
     });
   });
+
+  it("replaces the state and nonce of an Orca account authorize request that its cancel answers", () => {
+    const prompt = {
+      authorizeEndpoint: "https://orca.example.com/authorize",
+      authorizeOrigin: "https://orca.example.com",
+      clientId: "client",
+      scope: "openid",
+      codeChallenge: "challenge",
+      codeChallengeMethod: "S256",
+      state: "fake-state-value",
+      nonce: "fake-nonce-value",
+      localProfileId: "profile",
+      machineLabel: "machine",
+      machinePlatform: "linux",
+      hostedCodePageUrl: "https://orca.example.com/code",
+    };
+
+    const removed = removeAnswerSecrets("orcaAccount.signIn.cancel", { flowId: "flow-1", prompt });
+
+    expect(removed).toEqual({
+      flowId: "flow-1",
+      prompt: { ...prompt, state: "[redacted]", nonce: "[redacted]" },
+    });
+  });
 });
 
 describe("findCallSecrets", () => {
