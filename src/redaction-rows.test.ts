@@ -23,6 +23,31 @@ const NARROWEST_WIDTH = 1;
 const WIDEST_WIDTH = 300;
 const LEVELS = ["strict", "content"] as const;
 
+/**
+ * Time for a test that redacts every cut of a code: about 1 s on a laptop and up to 8 s on a
+ * shared CI runner under coverage, so the 5 s default is too tight.
+ */
+const EVERY_CUT_TIMEOUT_MS = 30_000;
+
+/** Base64url JSON, as Orca's page cursors are encoded. */
+function base64urlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+/** Orca's page cursors at the pinned commit, by prefix, with fake values (see their encoders). */
+const CURSOR_PAYLOADS: readonly { prefix: string; payload: Record<string, unknown> }[] = [
+  {
+    prefix: "owr1_",
+    payload: { v: 1, d: "ctx-1", s: "transcript", i: "source-1", p: 1200, c: "checkpoint-1" },
+  },
+  {
+    prefix: "ss2.",
+    payload: { v: 2, i: "incarnation-1", g: 3, r: 0, k: "AbCdEfGhIjKlMnOp", o: 40, hits: [] },
+  },
+  { prefix: "orca.linear.v1.", payload: { workspaceId: "workspace-1", cursor: "provider-cursor" } },
+  { prefix: "", payload: { i: "incarnation-1", g: 3, o: 40, k: "AbCdEfGhIjKlMnOp" } },
+];
+
 afterEach(() => {
   clearSecretValues();
 });
@@ -78,20 +103,24 @@ describe.each(FAKE_OFFERS)("$name, wrapped by a screen", (fake) => {
 describe.each(FAKE_OFFERS)("$name, cut at both ends", (fake) => {
   const code = fakePairingCode(fake);
 
-  it("removes every cut of 12 characters or more at the content level", () => {
-    // Each start's cuts are redacted together, a space apart: the same runs, far fewer calls.
-    for (let start = 0; start + KEPT_PIECE_LENGTH <= code.length; start += 1) {
-      const cuts: string[] = [];
-      for (let end = start + KEPT_PIECE_LENGTH; end <= code.length; end += 1) {
-        cuts.push(code.slice(start, end));
+  it(
+    "removes every cut of 12 characters or more at the content level",
+    () => {
+      // Each start's cuts are redacted together, a space apart: the same runs, far fewer calls.
+      for (let start = 0; start + KEPT_PIECE_LENGTH <= code.length; start += 1) {
+        const cuts: string[] = [];
+        for (let end = start + KEPT_PIECE_LENGTH; end <= code.length; end += 1) {
+          cuts.push(code.slice(start, end));
+        }
+        const redacted = redactContentText(cuts.join(" ")).split(" ");
+        expect(
+          redacted.every((cut) => cut === REDACTED),
+          `cuts from ${start}`,
+        ).toBe(true);
       }
-      const redacted = redactContentText(cuts.join(" ")).split(" ");
-      expect(
-        redacted.every((cut) => cut === REDACTED),
-        `cuts from ${start}`,
-      ).toBe(true);
-    }
-  });
+    },
+    EVERY_CUT_TIMEOUT_MS,
+  );
 
   it("removes a cut wherever it sits in a line, at both levels", () => {
     const cut = code.slice(101, 160);
@@ -231,6 +260,21 @@ describe("page cursors", () => {
     const address = "https://e.example/list?pageToken=v1&page=2";
 
     expect(redactContentText(address)).toBe(address);
+  });
+
+  describe.each(CURSOR_PAYLOADS)("one of Orca's that starts '$prefix'", ({ prefix, payload }) => {
+    const clean = `${prefix}${base64urlJson(payload)}`;
+    const holdingCredential = `${prefix}${base64urlJson({ ...payload, accessToken: "fake-access-token-0001" })}`;
+
+    it("is kept whole at the content level when it holds no credential, as text and as a value", () => {
+      expect(redactContentText(clean)).toBe(clean);
+      expect(redactValue({ nextPageToken: clean }, "content")).toEqual({ nextPageToken: clean });
+    });
+
+    it("loses its encoded part at both levels when it holds a credential", () => {
+      expect(redactContentText(holdingCredential)).toBe(`${prefix}${REDACTED}`);
+      expect(redactText(holdingCredential)).toBe(`${prefix}${REDACTED}`);
+    });
   });
 });
 

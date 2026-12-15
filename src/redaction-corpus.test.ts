@@ -14,6 +14,19 @@ import {
   MUST_SURVIVE,
   SHORT_ROWS,
 } from "./test-support/redaction/corpus.js";
+import {
+  FAKE_REGISTERED_SECRETS,
+  randomRedactionInput,
+  seededRandom,
+} from "./test-support/redaction/random-text.js";
+
+/** How many random texts the property tests read, and their seed. */
+const RANDOM_TEXTS = 4_000;
+const RANDOM_SEED = 1;
+/** How many consecutive random texts are read together as rows. */
+const ROWS_PER_GROUP = 8;
+/** Time for the random texts on a slow runner. */
+const RANDOM_TEXTS_TIMEOUT_MS = 30_000;
 
 describe("ordinary output", () => {
   it.each(MUST_SURVIVE)("keeps %s at the content level", (_name, line) => {
@@ -94,4 +107,27 @@ describe("redaction time on rows", () => {
     const used = process.threadCpuUsage(before);
     return (used.user + used.system) / MICROSECONDS_PER_MILLISECOND;
   }
+});
+
+describe("random text", () => {
+  afterEach(() => {
+    clearSecretValues();
+  });
+
+  it(
+    "is redacted the same way a second time, at both levels, alone and as rows",
+    () => {
+      registerSecretValues(FAKE_REGISTERED_SECRETS);
+      const random = seededRandom(RANDOM_SEED);
+      const texts = Array.from({ length: RANDOM_TEXTS }, () => randomRedactionInput(random));
+
+      for (const level of ["strict", "content"] as const) {
+        for (let start = 0; start < texts.length; start += ROWS_PER_GROUP) {
+          const once = redactLines(texts.slice(start, start + ROWS_PER_GROUP), level);
+          expect(redactLines(once, level), `${level}, texts from ${start}`).toEqual(once);
+        }
+      }
+    },
+    RANDOM_TEXTS_TIMEOUT_MS,
+  );
 });

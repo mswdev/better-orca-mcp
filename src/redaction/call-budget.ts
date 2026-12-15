@@ -105,7 +105,9 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
 /**
  * Why a JSON-like value is over a budget, counting every string and key by its rows and length
  * and every other item as one row (see the module documentation). Walks the value once, with its
- * own stack rather than recursion, and stops as soon as a count passes its budget.
+ * own stack rather than recursion, and stops as soon as a count passes its budget. Each item is
+ * charged its first row when it goes on the stack, so the stack never holds more items than the
+ * row budget, whatever the value's shape.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param budget - The call's limits.
@@ -113,10 +115,7 @@ export function linesOverBudget(lines: readonly string[], budget: CallBudget): s
  */
 export function valueOverBudget(value: unknown, budget: CallBudget): string | undefined {
   const meter = new CallMeter(budget);
-  const pending: unknown[] = [value];
-  while (pending.length > 0 && !meter.isOver()) {
-    meter.addItem(pending.pop(), pending);
-  }
+  meter.addValue(value);
   return meter.withheldMarker();
 }
 
@@ -124,6 +123,13 @@ export function valueOverBudget(value: unknown, budget: CallBudget): string | un
 class CallMeter {
   private rows = 0;
   private characters = 0;
+  /**
+   * The items of a value still to read, each already charged one row. Every item is a row at
+   * least, so charging it when it is pushed keeps the stack within the row budget: an array that
+   * ends in another large array, level after level, is over the budget before its levels fill the
+   * stack, where counting each item only when it is read let every level's items wait at once.
+   */
+  private readonly pending: unknown[] = [];
 
   constructor(private readonly budget: CallBudget) {}
 
@@ -146,51 +152,51 @@ class CallMeter {
     this.characters += text.length;
   }
 
-  /** Counts one item of a value and pushes its children onto `pending`. */
-  addItem(item: unknown, pending: unknown[]): void {
-    if (typeof item === "string") {
-      this.addText(item);
-    } else if (Array.isArray(item)) {
-      this.addArray(item, pending);
-    } else if (item !== null && typeof item === "object") {
-      this.addObject(item, pending);
-    } else {
-      this.rows += 1;
+  /** Counts a whole value, item by item, until it is read or a count passes its budget. */
+  addValue(value: unknown): void {
+    this.rows += 1;
+    this.pending.push(value);
+    while (this.pending.length > 0 && !this.isOver()) {
+      this.addPendingItem(this.pending.pop());
     }
   }
 
-  /** Counts an array and pushes its items. */
-  private addArray(items: readonly unknown[], pending: unknown[]): void {
-    this.addContainer(items.length);
+  /** Counts an item whose first row was charged when it was pushed, and pushes its children. */
+  private addPendingItem(item: unknown): void {
+    if (typeof item === "string") {
+      this.rows -= 1;
+      this.addText(item);
+    } else if (Array.isArray(item)) {
+      this.addArray(item);
+    } else if (item !== null && typeof item === "object") {
+      this.addObject(item);
+    }
+  }
+
+  /**
+   * Charges an array's items a row each and pushes them. One with more items than rows are left
+   * is over at once, before any item is read.
+   */
+  private addArray(items: readonly unknown[]): void {
+    this.rows += items.length;
     if (this.isOver()) {
       return;
     }
     for (const item of items) {
-      pending.push(item);
+      this.pending.push(item);
     }
   }
 
-  /** Counts an object and its keys, and pushes its values. */
-  private addObject(object: object, pending: unknown[]): void {
+  /** Charges an object's values a row each, counts its keys, and pushes its values. */
+  private addObject(object: object): void {
     const keys = Object.keys(object);
-    this.addContainer(keys.length);
+    this.rows += keys.length;
     for (const key of keys) {
       if (this.isOver()) {
         return;
       }
       this.addText(key);
-      pending.push((object as Record<string, unknown>)[key]);
-    }
-  }
-
-  /**
-   * Counts an array or object as a row. One with more children than rows are left is over at
-   * once, before any child is read: every child is a row at least.
-   */
-  private addContainer(children: number): void {
-    this.rows += 1;
-    if (children > this.budget.rows - this.rows) {
-      this.rows = this.budget.rows + 1;
+      this.pending.push((object as Record<string, unknown>)[key]);
     }
   }
 }

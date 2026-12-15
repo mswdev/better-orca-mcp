@@ -87,9 +87,29 @@ export function densestShapes(cap: InputCap): BoundsInput[] {
     ["empty strings in an array", () => arrayOf(fits(cap, 3), () => "")],
     ["one-character strings in an array", () => arrayOf(fits(cap, 4), () => "a")],
     ["numbers in an array", () => new Array(fits(cap, 2)).fill(0)],
+    ["arrays of a million numbers, each ending in the next", () => arraysEndingInArrays(cap)],
     ...nestedArrayShapes(cap),
   ];
   return shapes.map(([name, build]) => atBothLevels(`${cap.name}: ${name}`, build));
+}
+
+/** The items of each level of {@link arraysEndingInArrays}: one level alone fits the budget. */
+const NESTED_LEVEL_ITEMS = 1_000_000;
+
+/**
+ * Arrays of numbers that each end in the next, as many levels as the cap holds: a count that read
+ * each item only when it reached it would hold every level's items on its stack at once.
+ */
+function arraysEndingInArrays(cap: InputCap): unknown[] {
+  const levels = Math.floor(fits(cap, 2) / NESTED_LEVEL_ITEMS);
+  let value: unknown[] = [];
+  for (let level = 0; level < levels; level += 1) {
+    // Built at its final length: a push would grow each level's store by half as much again.
+    const items: unknown[] = new Array(NESTED_LEVEL_ITEMS).fill(0);
+    items[NESTED_LEVEL_ITEMS - 1] = value;
+    value = items;
+  }
+  return value;
 }
 
 /** Small arrays in an array, where `JSON.parse` can build them at all. */

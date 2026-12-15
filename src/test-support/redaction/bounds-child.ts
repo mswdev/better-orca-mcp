@@ -133,11 +133,19 @@ function isWithheldWhole(redacted: unknown): boolean {
 
 registerSecretValues(FAKE_REGISTERED_SECRETS);
 
-// One value serves both levels: the redactor never changes its input, and two copies of the
-// largest inputs would not fit the heap together.
-for (const input of inputsOf(process.argv[2])) {
+/**
+ * Builds one input and redacts it at each of its levels. One value serves both levels: the
+ * redactor never changes its input, and two copies of the largest inputs would not fit the heap
+ * together. The value lives only in this call, so the previous input is garbage by the time the
+ * next is built: a loop variable would hold it while the next one is built.
+ */
+function redactInput(input: BoundsInput): void {
   const value = input.build();
   for (const level of input.levels) {
     redactTimed(input, level, value);
   }
+}
+
+for (const input of inputsOf(process.argv[2])) {
+  redactInput(input);
 }
