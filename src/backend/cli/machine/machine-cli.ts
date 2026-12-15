@@ -94,14 +94,18 @@ export class MachineCli {
    *
    * @param pairing - The name and the pairing code.
    * @returns What Orca saved: read it, because it may differ from what was asked.
-   * @throws Error when the name is not a usable target name; OrcaBackendError when Orca refuses
-   *   or answers in an unexpected form.
+   * @throws Error when the name is not a usable target name; OrcaBackendError, before Orca is
+   *   run, when the code holds a NUL or is too short to register as a secret (shorter than any
+   *   real code, and nothing could remove it from what Orca prints), and when Orca refuses or
+   *   answers in an unexpected form.
    */
   async addEnvironment(pairing: NewPairing): Promise<SavedPairing> {
     const target = createPairedTarget({ name: pairing.name, environmentName: pairing.name });
     const context = machineContext("environment add", target.name);
     assertNoNul(pairing.pairingCode, context);
-    registerSecretValues(secretFormsOf(pairing.pairingCode));
+    if (registerSecretValues(secretFormsOf(pairing.pairingCode)) > 0) {
+      throw callError(context, "invalid_arguments", SHORT_PAIRING_CODE_MESSAGE);
+    }
     // Orca takes the code only as `--pairing-code <code>` (src/cli/specs/environment.ts:54-56), so
     // it is in this child's argument list for the moment the exchange takes. The code is single
     // use and its offer expires.
@@ -148,6 +152,13 @@ function parseAnswer<Schema extends z.ZodType>(
   }
   return parsed.data;
 }
+
+/**
+ * Why a pairing code too short to register is refused. It names no value: the code is a secret
+ * however short.
+ */
+const SHORT_PAIRING_CODE_MESSAGE =
+  "The pairing code is too short to be one. Paste the whole code or link Orca printed.";
 
 /** The error context of a machine-scoped command. */
 function machineContext(command: MachineCommand, target?: TargetName): CallContext {
