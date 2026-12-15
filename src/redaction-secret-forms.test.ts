@@ -78,3 +78,26 @@ describe("the forms that are not covered", () => {
     expect(redactLines([form], "content")).toEqual([form]);
   });
 });
+
+/** A fake secret made only of characters a pairing offer's JSON holds: letters, digits and `-`. */
+const OFFER_CHARACTER_SECRET = "fake-basic-secret-0001";
+
+/** A user part of six bytes: two whole base64 groups, so the secret's own base64 follows intact. */
+const WHOLE_GROUPS_USER = "admin:";
+
+describe("the uncovered forms another rule removes", () => {
+  it("removes Basic credentials made only of letters, digits and JSON punctuation, as a piece of a pairing code", () => {
+    registerSecretValues([OFFER_CHARACTER_SECRET]);
+    const form = Buffer.from(`user:${OFFER_CHARACTER_SECRET}`).toString("base64");
+
+    expect(redactLines([`seen ${form} end`], "content")).toEqual([`seen ${REDACTED} end`]);
+  });
+
+  it("removes the secret's own base64 from Basic credentials whose user part fills whole groups", () => {
+    registerSecretValues([FAKE_SECRET]);
+    const form = Buffer.from(`${WHOLE_GROUPS_USER}${FAKE_SECRET}`).toString("base64");
+
+    const user = Buffer.from(WHOLE_GROUPS_USER).toString("base64");
+    expect(redactLines([`seen ${form} end`], "content")).toEqual([`seen ${user}${REDACTED} end`]);
+  });
+});

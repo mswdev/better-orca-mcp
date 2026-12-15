@@ -328,13 +328,13 @@ The redactor cannot catch:
 
 - up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;
 - a QR row with other text on it, such as a log prefix or a pane border;
-- a piece of a code with 12 or more letters or digits glued to it on the same row and no field name in it, such as a long word printed straight after it;
+- a piece of a code with letters or digits glued to it on the same row and no field name in it, such as a word printed straight after it: a piece of 32 characters or fewer with even one glued to it, and a longer one with 10 or more (most with 14 or more);
 - a short cut of a code beside a character no offer of Orca's own holds (an endpoint an operator wrote with `?`, `~` or `@`): it can keep the endpoint and at most one character of the device token;
 - cuts around a paired device id that holds such characters every few characters (Orca mints a plain UUID), which hold no device token;
-- the rest of a header's value after a line break other than `\n` inside it (`\r`, vertical tab, form feed, U+0085, U+2028 or U+2029): at the strict level the value is removed up to that break and the one word after it, not to the line's end (an HTTP header value cannot hold these characters);
+- the rest of a header's value after a line break other than `\n` inside it (`\r`, vertical tab, form feed, U+0085, U+2028 or U+2029): at the strict level the value is removed up to that break and the one word after it, not to the line's end, and a break straight after the colon leaves the whole value to the other rules (an HTTP header value cannot hold these characters);
 - up to 11 characters of a longer base64 run on each side of a given secret's base64 inside it: the secret's base64 goes exactly, and what is left on each side is judged as a run of its own;
-- a secret that one `rpc:` call itself sends, in that call's answer or error, when a row break cuts it or in another written form: there only the exact value is removed, string by string (the caller already holds it);
-- a secret it was given that is cut in half, in hex, in another case, HTML-escaped, escaped twice, or base64-encoded inside longer text such as `Basic` credentials;
+- a secret that one `rpc:` call itself sends, in that call's answer or error, when a row break cuts it or in another written form and no other rule matches what is left: there only the exact value is removed, string by string (the caller already holds it);
+- a secret it was given that is cut in half other than by a row break, in hex, in another case, HTML-escaped, escaped twice, or base64-encoded inside longer text such as `Basic` credentials, when no other rule matches that form (`Basic` credentials made only of letters, digits and JSON punctuation go as a piece of a pairing code would, and the secret's own base64 goes when it lands whole inside);
 - a secret the server was not given that matches none of these rules.
 
 ## Tools

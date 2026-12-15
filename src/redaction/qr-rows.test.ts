@@ -43,6 +43,8 @@ describe("findQrRows", () => {
     ["a row of spaces", "        "],
     ["an empty row", ""],
     ["text after blocks", "▀▀▀▀ done"],
+    ["a QR row after a log prefix (a named hole)", "[log] ▀▄█▀ ▄▄█"],
+    ["a QR row inside a pane border (a named hole)", "│▀▄█▀ ▄▄█│"],
   ])("leaves %s", (_name, row) => {
     expect(findQrRows([row, "▄▄▄▄"])[0]).toBe(false);
   });

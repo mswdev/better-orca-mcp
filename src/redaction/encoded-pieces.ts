@@ -36,7 +36,9 @@
  *
  * What it still keeps, and the tests pin as kept:
  *
- * - a piece with 12 or more characters glued to it that holds no field name;
+ * - a piece with run characters glued to it that holds no field name: one of 32 characters or
+ *   fewer, too short to hold a stretch at every cut, with even one glued to it, and a longer one
+ *   with 10 or more;
  * - a cut that holds a character outside the set and too little either side of it to judge: the
  *   endpoint and at most one character of the device token;
  * - cuts around a paired device id that holds characters outside the set every few characters

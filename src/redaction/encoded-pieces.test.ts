@@ -15,6 +15,7 @@ import {
   isOfferText,
   MAX_PIECE_LENGTH,
   MIN_PIECE_LENGTH,
+  MIN_STRETCH_BYTES,
 } from "./encoded-pieces.js";
 
 const CODE = fakePairingCode(FAKE_OFFERS[0]);
@@ -38,6 +39,54 @@ const EACH_OUTCOME_SHARE = 0.05;
 const GLUED_PIECE_LENGTH = 40;
 /** The farthest start in a code the glue table cuts a piece at. */
 const GLUED_PIECE_LAST_START = 340;
+
+/** Bits one base64 character carries. */
+const BITS_PER_CHARACTER = 6;
+/** Bits in one byte. */
+const BITS_PER_BYTE = 8;
+
+/**
+ * The shortest piece that holds {@link MIN_STRETCH_BYTES} whole bytes wherever it is cut: a cut
+ * can start up to one character's bits into a byte.
+ */
+const SHORTEST_STRETCH_PIECE = Math.ceil(
+  (MIN_STRETCH_BYTES * BITS_PER_BYTE + BITS_PER_CHARACTER) / BITS_PER_CHARACTER,
+);
+
+/**
+ * The most characters glued to a piece of {@link SHORTEST_STRETCH_PIECE} or more that it is always
+ * found with. The rule allows fewer than {@link MIN_PIECE_LENGTH} of the run's characters outside
+ * the stretch, and up to two of the piece's own fall outside it: one at the cut, one where the glue
+ * meets it.
+ */
+const MOST_GLUE_ALWAYS_FOUND = MIN_PIECE_LENGTH - 3;
+
+/** Words glued to a piece: a plain word, mixed letters and digits, and characters whose bytes fall outside the set. */
+const GLUE_WORDS = ["Waitingfor", "Q7mZk2LpXv", "z9z9z9z9z9"];
+
+/** The lengths of the pieces cut for the glue bound: one of each length modulo four. */
+const STRETCH_PIECE_LENGTHS = [0, 1, 2, 3].map((extra) => SHORTEST_STRETCH_PIECE + extra);
+
+/** Every cut of every clean fake code at {@link STRETCH_PIECE_LENGTHS}. */
+const stretchPieces = FAKE_OFFERS.flatMap((offer) => {
+  const code = fakePairingCode(offer);
+  return STRETCH_PIECE_LENGTHS.flatMap((length) =>
+    Array.from({ length: code.length - length + 1 }, (_unused, start) =>
+      code.slice(start, start + length),
+    ),
+  );
+});
+
+/** Whether a piece is kept with some start of a word, up to the bound, glued before or after it. */
+function keepsWithGlue(piece: string, word: string): boolean {
+  for (let length = 1; length <= MOST_GLUE_ALWAYS_FOUND; length += 1) {
+    const glue = word.slice(0, length);
+    if (!holdsEncodedOfferPiece(`${glue}${piece}`) || !holdsEncodedOfferPiece(`${piece}${glue}`)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 describe("isEncodedOfferPiece", () => {
   it.each([0, 1, 2, 3])(
@@ -121,7 +170,7 @@ describe("holdsEncodedOfferPiece", () => {
     expect(holdsEncodedOfferPiece(`WaitingForThePairing${piece}`)).toBe(true);
   });
 
-  it("keeps a piece with 12 or more characters glued to it that holds no field name (a named hole)", () => {
+  it("keeps a 40-character piece with a word of 12 or more characters glued to it that holds no field name (a named hole)", () => {
     const tokenStart = characterOf(String(FAKE_OFFERS[0].offer.deviceToken));
     const piece = CODE.slice(tokenStart + 2, tokenStart + 2 + GLUED_PIECE_LENGTH);
 
@@ -130,6 +179,31 @@ describe("holdsEncodedOfferPiece", () => {
     expect(holdsEncodedOfferPiece(`WaitingForThePairing${piece}`)).toBe(false);
     expect(holdsEncodedOfferPiece(`${piece}WaitingForThePairing`)).toBe(false);
   });
+
+  it("keeps a piece too short to hold a stretch with one character glued to it (a named hole)", () => {
+    const tokenStart = characterOf(String(FAKE_OFFERS[0].offer.deviceToken));
+    const piece = CODE.slice(tokenStart + 3, tokenStart + 3 + SHORTEST_STRETCH_PIECE - 1);
+
+    expect(holdsEncodedOfferPiece(piece)).toBe(true);
+    expect(holdsEncodedOfferPiece(`${piece}z`)).toBe(false);
+  });
+
+  it("keeps a longer piece with one more character glued to it than it is always found with (a named hole)", () => {
+    const piece = CODE.slice(3, 3 + SHORTEST_STRETCH_PIECE + 1);
+    const glue = "Waitingfor".slice(0, MOST_GLUE_ALWAYS_FOUND + 1);
+
+    expect(holdsEncodedOfferPiece(piece)).toBe(true);
+    expect(holdsEncodedOfferPiece(`${glue}${piece}`)).toBe(false);
+  });
+
+  it.each(GLUE_WORDS)(
+    "finds every piece long enough to hold a stretch with up to 9 characters of '%s' glued before or after it",
+    (word) => {
+      const kept = stretchPieces.filter((piece) => keepsWithGlue(piece, word));
+
+      expect(kept).toEqual([]);
+    },
+  );
 
   it.each(FOREIGN_CHARACTER_OFFERS)(
     "finds a cut of $name that runs past its foreign character",
