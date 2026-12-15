@@ -8,8 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * The redactor's work stays within the memory and time a small container gives it, on the largest
  * inputs a paired runtime can send: a child process with a fixed heap redacts each of them at both
  * levels (`test-support/redaction/bounds-child.ts`) and must exit 0 in time. The inputs come in
- * groups, one child each: long texts, and for each cap on what reaches the redactor, the shapes
- * densest in rows and those that fill the row budget (`test-support/redaction/bounds-inputs.ts`).
+ * groups, one child each: long texts; for each cap on what reaches the redactor, the shapes densest
+ * in rows and those that fill the row budget; one row dense with removals at each size an answer
+ * can have; and the strict level's shapes at its character budget and far over it
+ * (`test-support/redaction/bounds-inputs.ts`).
  */
 
 /**
@@ -22,8 +24,11 @@ const CONTAINER_HEAP_MIB = 560;
 /** How long one child may take; the slowest group takes about 12 seconds on a laptop. */
 const CHILD_TIME_LIMIT_MS = 60_000;
 
-/** The groups of inputs, one child each: long texts, then each cap's shapes by its index. */
-const INPUT_GROUPS = ["texts", "0", "1", "2"];
+/**
+ * The groups of inputs, one child each: long texts, each cap's shapes by its index, rows dense with
+ * removals at the content level, and the strict level's own shapes.
+ */
+const INPUT_GROUPS = ["texts", "0", "1", "2", "removals", "strict"];
 
 /** Time to bundle the child, and the whole test. */
 const BUILD_TIMEOUT_MS = 60_000;

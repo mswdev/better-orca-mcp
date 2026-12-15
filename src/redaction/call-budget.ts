@@ -1,0 +1,207 @@
+/**
+ * The redactor's budget for one call: how many rows it reads, and at the strict level how many
+ * characters. A call over either is withheld whole, before any per-row state is built or any
+ * pattern runs.
+ *
+ * Rows. The row model keeps a few values for every row of a call, and some of its rules read
+ * across rows with no bound on how far: a chain of narrow rows (`narrow-rows.ts`) goes on for as
+ * long as the rows stay narrow, and a registered secret cut by row breaks spans as many rows as it
+ * has characters (`row-breaks.ts`). So the rows cannot be redacted in windows of fixed size with
+ * the same result. Every string is one row, plus one for each line feed in it, whether it is a
+ * value or an object's key; every other item, and every array and object, is one row too, since
+ * walking and copying it costs a step and a slot.
+ *
+ * Characters, at the strict level only. Its key-value, flag and header rules remove a value with a
+ * callback per match, at about 300 bytes of heap a removal, so one row dense with `token=x` pairs
+ * ends a 560 MiB heap at 16 to 20 Mi characters. The strict level reads errors, log lines, audit
+ * records and confirmations, which are short by nature. Every string and key counts its length.
+ *
+ * Counting reads each string's line feeds with `indexOf` and stops as soon as either count passes
+ * its budget: it takes about 25 ms on a 64 MiB text, and about 140 ms on an object with half a
+ * million keys.
+ *
+ * The figures here were measured on Node 24 (the image's, and the one CI runs) and on Node 26,
+ * under a 560 MiB heap; a later Node may move them.
+ */
+
+/**
+ * The most rows one call redacts. An honest answer from Orca at the pin holds far fewer: a
+ * terminal read returns at most 2,000 lines, a file read at most 512 KiB, a paired runtime's
+ * answer at most 4 MiB, and a listing of a worktree's files one row per file. At this budget the
+ * costliest rows measured (rows of 62 base64 characters, and a key and a value per row) take at
+ * most about 2.5 seconds and fit in a 200 MiB heap; three times as many, with no budget, end a
+ * process with a 560 MiB heap. It bounds rows, not the removals within one row: the redactor's
+ * memory for one row dense in removals is bounded by the size of the answer, which the backends
+ * cap at 16 Mi; measured worst 59% of a 560 MiB heap there.
+ */
+export const ROW_BUDGET = 1_048_576;
+
+/**
+ * The most characters one call redacts at the strict level. Its largest honest input is one
+ * argument of a client's call in an audit record, which a request bounds: 1 MiB over HTTP, and
+ * 10 MiB over stdio (the MCP SDK's read buffer), where an argument over this budget is withheld on
+ * its own and the record keeps the rest. Orca's error messages and log lines are far shorter. At
+ * this budget the densest strict shapes measured (`token=x` pairs in one row or in a list) peak
+ * under 270 MiB resident, under half of a 560 MiB heap, and take under a second.
+ */
+export const STRICT_CHARACTER_BUDGET = 4 * 1_048_576;
+
+/**
+ * What replaces a value, a text or the first of a list of lines that has more rows than the
+ * budget. It is not the marker of a removed secret (`marker.ts`): a reader can tell "too many rows
+ * to check" from "a secret was here". No redaction rule changes it.
+ */
+export const WITHHELD = "[withheld: too many rows to check for secrets]";
+
+/**
+ * As {@link WITHHELD}, for a strict call with more characters than its budget. A call over both
+ * budgets gets whichever marker the count reaches first.
+ */
+export const WITHHELD_TOO_LONG = "[withheld: too long to check for secrets]";
+
+/** The limits of one call of the redactor, whatever its level. */
+export interface RedactionBudget {
+  /** The most rows, at both levels. */
+  readonly rows: number;
+  /** The most characters at the strict level, counting every string and key. */
+  readonly strictCharacters: number;
+}
+
+/** The budget the redactor uses outside tests of its boundary. */
+export const REDACTION_BUDGET: RedactionBudget = {
+  rows: ROW_BUDGET,
+  strictCharacters: STRICT_CHARACTER_BUDGET,
+};
+
+/** The limits of one call at its level. */
+export interface CallBudget {
+  /** The most rows. */
+  readonly rows: number;
+  /** The most characters, counting every string and key: unbounded at the content level. */
+  readonly characters: number;
+}
+
+/** Where a text breaks into rows, as the redactor splits it. */
+const ROW_BREAK = "\n";
+
+/**
+ * Why a list of lines, read as consecutive rows, is over a budget.
+ *
+ * @param lines - The lines a call redacts together.
+ * @param budget - The call's limits.
+ * @returns {@link WITHHELD} or {@link WITHHELD_TOO_LONG}, or `undefined` within the budget.
+ */
+export function linesOverBudget(lines: readonly string[], budget: CallBudget): string | undefined {
+  const meter = new CallMeter(budget);
+  for (const line of lines) {
+    meter.addText(line);
+    if (meter.isOver()) {
+      break;
+    }
+  }
+  return meter.withheldMarker();
+}
+
+/**
+ * Why a JSON-like value is over a budget, counting every string and key by its rows and length
+ * and every other item as one row (see the module documentation). Walks the value once, with its
+ * own stack rather than recursion, and stops as soon as a count passes its budget.
+ *
+ * @param value - A JSON-like value: no cycles, no class instances.
+ * @param budget - The call's limits.
+ * @returns {@link WITHHELD} or {@link WITHHELD_TOO_LONG}, or `undefined` within the budget.
+ */
+export function valueOverBudget(value: unknown, budget: CallBudget): string | undefined {
+  const meter = new CallMeter(budget);
+  const pending: unknown[] = [value];
+  while (pending.length > 0 && !meter.isOver()) {
+    meter.addItem(pending.pop(), pending);
+  }
+  return meter.withheldMarker();
+}
+
+/** The running counts of one call against its budget. */
+class CallMeter {
+  private rows = 0;
+  private characters = 0;
+
+  constructor(private readonly budget: CallBudget) {}
+
+  /** Whether either count has passed its budget. */
+  isOver(): boolean {
+    return this.rows > this.budget.rows || this.characters > this.budget.characters;
+  }
+
+  /** The marker for the count that passed its budget, if one did. */
+  withheldMarker(): string | undefined {
+    if (this.rows > this.budget.rows) {
+      return WITHHELD;
+    }
+    return this.characters > this.budget.characters ? WITHHELD_TOO_LONG : undefined;
+  }
+
+  /** Counts one text: its rows, up to one past the room left, and its length. */
+  addText(text: string): void {
+    this.rows += rowsOf(text, this.budget.rows - this.rows + 1);
+    this.characters += text.length;
+  }
+
+  /** Counts one item of a value and pushes its children onto `pending`. */
+  addItem(item: unknown, pending: unknown[]): void {
+    if (typeof item === "string") {
+      this.addText(item);
+    } else if (Array.isArray(item)) {
+      this.addArray(item, pending);
+    } else if (item !== null && typeof item === "object") {
+      this.addObject(item, pending);
+    } else {
+      this.rows += 1;
+    }
+  }
+
+  /** Counts an array and pushes its items. */
+  private addArray(items: readonly unknown[], pending: unknown[]): void {
+    this.addContainer(items.length);
+    if (this.isOver()) {
+      return;
+    }
+    for (const item of items) {
+      pending.push(item);
+    }
+  }
+
+  /** Counts an object and its keys, and pushes its values. */
+  private addObject(object: object, pending: unknown[]): void {
+    const keys = Object.keys(object);
+    this.addContainer(keys.length);
+    for (const key of keys) {
+      if (this.isOver()) {
+        return;
+      }
+      this.addText(key);
+      pending.push((object as Record<string, unknown>)[key]);
+    }
+  }
+
+  /**
+   * Counts an array or object as a row. One with more children than rows are left is over at
+   * once, before any child is read: every child is a row at least.
+   */
+  private addContainer(children: number): void {
+    this.rows += 1;
+    if (children > this.budget.rows - this.rows) {
+      this.rows = this.budget.rows + 1;
+    }
+  }
+}
+
+/** The rows of one text, counted up to `limit` at most: one, and one more per line feed. */
+function rowsOf(text: string, limit: number): number {
+  let rows = 1;
+  let breakAt = text.indexOf(ROW_BREAK);
+  while (breakAt !== -1 && rows < limit) {
+    rows += 1;
+    breakAt = text.indexOf(ROW_BREAK, breakAt + 1);
+  }
+  return rows;
+}

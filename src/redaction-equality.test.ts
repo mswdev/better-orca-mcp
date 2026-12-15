@@ -1,7 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REDACTED, ROW_BUDGET, redactContentText, redactValue } from "./redaction.js";
+import {
+  REDACTED,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  redactContentText,
+  redactValue,
+} from "./redaction.js";
 import { LARGE_TEXTS, MUST_GO, MUST_SURVIVE, SHORT_ROWS } from "./test-support/redaction/corpus.js";
 import {
   FAKE_OFFERS,
@@ -181,10 +187,16 @@ function cutsFrom(code: string, start: number): string[] {
 }
 
 /**
- * The row budgets the redactor is compared at: its own, which no input here reaches, and two so
- * small that the boundary falls inside most inputs, where a call over it must be withheld.
+ * The budgets the redactor is compared at: its own, which no input here reaches; two row budgets
+ * so small that the boundary falls inside most inputs, where a call over it must be withheld; and
+ * a strict character budget that does the same.
  */
-const ROW_BUDGETS = [ROW_BUDGET, 3, 7];
+const BUDGETS: ReadonlyArray<readonly [string, RedactionBudget]> = [
+  ["its own budget", REDACTION_BUDGET],
+  ["a row budget of 3", { ...REDACTION_BUDGET, rows: 3 }],
+  ["a row budget of 7", { ...REDACTION_BUDGET, rows: 7 }],
+  ["a strict character budget of 64", { ...REDACTION_BUDGET, strictCharacters: 64 }],
+];
 
 /**
  * Expects a report with nothing different, and shows the first difference when there is one.
@@ -192,7 +204,7 @@ const ROW_BUDGETS = [ROW_BUDGET, 3, 7];
  */
 function expectNoDifferences(report: ComparisonReport): void {
   expect(report.differences).toEqual([]);
-  if (report.rowBudget === ROW_BUDGET) {
+  if (report.budget === REDACTION_BUDGET) {
     expect(report.withheld).toBe(0);
   }
 }
@@ -202,15 +214,15 @@ function expectNoDifferences(report: ComparisonReport): void {
  * some redacted as before.
  */
 function expectBoundaryInside(report: ComparisonReport): void {
-  if (report.rowBudget !== ROW_BUDGET) {
+  if (report.budget !== REDACTION_BUDGET) {
     expect(report.withheld).toBeGreaterThan(0);
     expect(report.withheld).toBeLessThan(report.calls);
   }
 }
 
-describe.each(ROW_BUDGETS)(
-  "the redactor at a row budget of %i, against the copy of the one before it",
-  (rowBudget) => {
+describe.each(BUDGETS)(
+  "the redactor at %s, against the copy of the one before it",
+  (_name, budget) => {
     beforeAll(() => {
       registerSecretsInBoth(FAKE_REGISTERED_SECRETS);
     });
@@ -222,7 +234,7 @@ describe.each(ROW_BUDGETS)(
     it(
       "gives the same output on the corpus",
       () => {
-        const report = emptyReport(rowBudget);
+        const report = emptyReport(budget);
         const lines = [...MUST_SURVIVE.map(([, line]) => line), ...MUST_GO.map(([, line]) => line)];
 
         compareOnTexts(lines, report);
@@ -240,7 +252,7 @@ describe.each(ROW_BUDGETS)(
     );
 
     it("gives the same output on every recorded fixture, as text, rows, each line and values", () => {
-      const report = emptyReport(rowBudget);
+      const report = emptyReport(budget);
       const files = FIXTURE_DIRECTORIES.flatMap((directory) =>
         readdirSync(join(SOURCE_ROOT, directory)).map((name) => join(SOURCE_ROOT, directory, name)),
       );
@@ -263,13 +275,13 @@ describe.each(ROW_BUDGETS)(
         boundaryBodies().flatMap((body) => TAILS.map((tail) => `${lead}${body}${tail}`)),
       );
 
-      const report = compareOnTexts(texts, emptyReport(rowBudget));
+      const report = compareOnTexts(texts, emptyReport(budget));
 
       expectNoDifferences(report);
     });
 
     it("gives the same output on base64 JSON with white space or text after it, or cut short", () => {
-      const report = compareOnTexts(whiteSpaceJsonTexts(), emptyReport(rowBudget));
+      const report = compareOnTexts(whiteSpaceJsonTexts(), emptyReport(budget));
 
       expectNoDifferences(report);
     });
@@ -283,7 +295,7 @@ describe.each(ROW_BUDGETS)(
           texts.push(cutsFrom(code, start).join(" "), code.slice(0, start + 1), code.slice(start));
         }
 
-        const report = compareEachText(texts, emptyReport(rowBudget));
+        const report = compareEachText(texts, emptyReport(budget));
 
         expectNoDifferences(report);
       },
@@ -291,7 +303,7 @@ describe.each(ROW_BUDGETS)(
     );
 
     it.each(FAKE_OFFERS)("gives the same output on every wrap of $name", (fake) => {
-      const report = emptyReport(rowBudget);
+      const report = emptyReport(budget);
       const text = `$ orca pair: ${fakePairingLink(fake)} done`;
 
       for (let width = NARROWEST_WIDTH; width <= WIDEST_WIDTH; width += 1) {
@@ -310,7 +322,7 @@ describe.each(ROW_BUDGETS)(
         const random = seededRandom(RANDOM_SEED);
         const texts = Array.from({ length: RANDOM_STRINGS }, () => randomRedactionInput(random));
 
-        const report = compareOnTexts(texts, emptyReport(rowBudget));
+        const report = compareOnTexts(texts, emptyReport(budget));
 
         expectNoDifferences(report);
         expect(report.changed.content).toBeGreaterThan(RANDOM_STRINGS / 2);

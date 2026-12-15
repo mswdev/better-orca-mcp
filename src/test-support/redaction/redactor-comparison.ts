@@ -8,9 +8,11 @@ import * as develop from "./develop-redactor/redaction.js";
  * output for every input: through `redactText`, `redactContentText`, `redactLines` and
  * `redactValue`, at both levels. Both keep their own registered secrets, so register in both.
  *
- * The current redactor also withholds a call with more rows than its row budget. A report can give
- * it a small budget: then an input over the budget, counted here by a separate naive count, must
- * come back as the withheld stand-in, and every other input as the copy's output.
+ * The current redactor also withholds a call with more rows than its row budget, or at the strict
+ * level more characters than its character budget. A report can give it a small budget: then an
+ * input over it, counted here by a separate naive count, must come back as the withheld stand-in
+ * with the marker for the count it passed (either marker when it passed both), and every other
+ * input as the copy's output.
  */
 
 /** A redaction level: the same names in both redactors. */
@@ -36,9 +38,9 @@ export interface ComparisonReport {
   readonly changed: Record<ComparedLevel, number>;
   /** The first differences found, at most {@link MAX_KEPT_DIFFERENCES}. */
   readonly differences: RedactorDifference[];
-  /** The row budget given to the current redactor; the copy has none. */
-  readonly rowBudget: number;
-  /** Calls whose input had more rows than the budget, so the current redactor withheld it. */
+  /** The budget given to the current redactor; the copy has none. */
+  readonly budget: current.RedactionBudget;
+  /** Calls whose input was over the budget, so the current redactor withheld it. */
   withheld: number;
 }
 
@@ -51,16 +53,16 @@ const GROUP_SIZE = 8;
 /**
  * An empty report to add comparisons to.
  *
- * @param rowBudget - The row budget to give the current redactor: its own by default.
+ * @param budget - The budget to give the current redactor: its own by default.
  * @returns A report with nothing compared.
  */
-export function emptyReport(rowBudget = current.ROW_BUDGET): ComparisonReport {
+export function emptyReport(budget = current.REDACTION_BUDGET): ComparisonReport {
   return {
     texts: 0,
     calls: 0,
     changed: { strict: 0, content: 0 },
     differences: [],
-    rowBudget,
+    budget,
     withheld: 0,
   };
 }
@@ -126,17 +128,16 @@ export function compareEachText(
  * @param report - The report to add to.
  */
 export function compareRows(rows: readonly string[], report: ComparisonReport): void {
-  const isOver = sumOf(rows.map(naiveRowsOfText)) > report.rowBudget;
+  const size = { rows: sumOf(rows.map(naiveRowsOfText)), characters: sumOf(rows.map(lengthOf)) };
   for (const level of COMPARED_LEVELS) {
-    const expected = isOver ? withheldLines(rows.length) : develop.redactLines(rows, level);
-    const mine = current.redactLines(rows, level, report.rowBudget);
-    record(report, {
-      api: "redactLines",
-      level,
-      input: rows,
-      isSame: isDeepStrictEqual(mine, expected),
-    });
-    report.withheld += isOver ? 1 : 0;
+    const markers = markersFor(size, level, report);
+    const mine = current.redactLines(rows, level, report.budget);
+    const expected =
+      markers.length === 0
+        ? [develop.redactLines(rows, level)]
+        : markers.map((marker) => withheldLines(rows.length, marker));
+    const isSame = expected.some((candidate) => isDeepStrictEqual(mine, candidate));
+    record(report, { api: "redactLines", level, input: rows, isSame });
   }
 }
 
@@ -147,35 +148,77 @@ export function compareRows(rows: readonly string[], report: ComparisonReport): 
  * @param report - The report to add to.
  */
 export function compareValue(value: unknown, report: ComparisonReport): void {
-  const isOver = naiveRowsOfValue(value) > report.rowBudget;
+  const size = { rows: naiveRowsOfValue(value), characters: naiveCharactersOfValue(value) };
   for (const level of COMPARED_LEVELS) {
-    const expected = isOver ? withheldLike(value) : develop.redactValue(value, level);
-    const mine = current.redactValue(value, level, report.rowBudget);
-    record(report, {
-      api: "redactValue",
-      level,
-      input: value,
-      isSame: isDeepStrictEqual(mine, expected),
-    });
-    report.withheld += isOver ? 1 : 0;
+    const markers = markersFor(size, level, report);
+    const mine = current.redactValue(value, level, report.budget);
+    const expected =
+      markers.length === 0
+        ? [develop.redactValue(value, level)]
+        : markers.map((marker) => withheldLike(value, marker));
+    const isSame = expected.some((candidate) => isDeepStrictEqual(mine, candidate));
+    record(report, { api: "redactValue", level, input: value, isSame });
   }
 }
 
 /** Compares the redactors on one text alone, at both levels. */
 function compareText(text: string, report: ComparisonReport): void {
   report.texts += 1;
-  const isOver = naiveRowsOfText(text) > report.rowBudget;
+  const size = { rows: naiveRowsOfText(text), characters: text.length };
   const outputs = {
-    strict: [current.redactText(text, report.rowBudget), develop.redactText(text)],
-    content: [current.redactContentText(text, report.rowBudget), develop.redactContentText(text)],
+    strict: [current.redactText(text, report.budget), develop.redactText(text)],
+    content: [current.redactContentText(text, report.budget), develop.redactContentText(text)],
   };
   for (const level of COMPARED_LEVELS) {
     const [mine, theirs] = outputs[level];
-    const expected = isOver ? current.WITHHELD : theirs;
-    record(report, { api: "text", level, input: text, isSame: mine === expected });
+    const markers = markersFor(size, level, report);
+    const isSame = markers.length === 0 ? mine === theirs : markers.includes(mine);
+    record(report, { api: "text", level, input: text, isSame });
     report.changed[level] += mine === text ? 0 : 1;
-    report.withheld += isOver ? 1 : 0;
   }
+}
+
+/** The size of an input, counted the plain way. */
+interface NaiveSize {
+  readonly rows: number;
+  readonly characters: number;
+}
+
+/**
+ * The markers the current redactor may give an input at a level: none within the budget, the
+ * marker of the one count it passed, or either when it passed both, since the redactor names the
+ * one its walk reached first. Counts the call as withheld when there is one.
+ */
+function markersFor(size: NaiveSize, level: ComparedLevel, report: ComparisonReport): string[] {
+  const markers: string[] = [];
+  if (size.rows > report.budget.rows) {
+    markers.push(current.WITHHELD);
+  }
+  if (level === "strict" && size.characters > report.budget.strictCharacters) {
+    markers.push(current.WITHHELD_TOO_LONG);
+  }
+  report.withheld += markers.length === 0 ? 0 : 1;
+  return markers;
+}
+
+/** A text's characters. */
+function lengthOf(text: string): number {
+  return text.length;
+}
+
+/** A value's characters, counted the plain way: the length of every string and key. */
+function naiveCharactersOfValue(value: unknown): number {
+  if (typeof value === "string") {
+    return value.length;
+  }
+  if (Array.isArray(value)) {
+    return sumOf(value.map(naiveCharactersOfValue));
+  }
+  if (value === null || typeof value !== "object") {
+    return 0;
+  }
+  const entries = Object.entries(value);
+  return sumOf(entries.map(([key, entry]) => key.length + naiveCharactersOfValue(entry)));
 }
 
 /** A text's rows, counted the plain way: its pieces between line feeds. */
@@ -204,18 +247,16 @@ function sumOf(counts: readonly number[]): number {
 }
 
 /** What the current redactor must give for lines over its budget. */
-function withheldLines(count: number): string[] {
-  return Array.from({ length: count }, (_unused, index) => (index === 0 ? current.WITHHELD : ""));
+function withheldLines(count: number, marker: string): string[] {
+  return Array.from({ length: count }, (_unused, index) => (index === 0 ? marker : ""));
 }
 
 /** What the current redactor must give for a value over its budget, after the value's kind. */
-function withheldLike(value: unknown): unknown {
+function withheldLike(value: unknown, marker: string): unknown {
   if (Array.isArray(value)) {
-    return [current.WITHHELD];
+    return [marker];
   }
-  return value !== null && typeof value === "object"
-    ? { withheld: current.WITHHELD }
-    : current.WITHHELD;
+  return value !== null && typeof value === "object" ? { withheld: marker } : marker;
 }
 
 /** A value that holds a group of texts the ways a result does: alone, as rows, under keys. */

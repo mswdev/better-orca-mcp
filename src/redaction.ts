@@ -44,11 +44,13 @@
  * lengths are written as an exact count followed by `*`, because V8 overflows its stack on an
  * open-ended counted quantifier (`{16,}`) over a run of several megabytes.
  *
- * One call redacts at most {@link ROW_BUDGET} rows (`redaction/row-budget.ts`): the row model keeps
- * a few values per row, so a text dense in line feeds would otherwise cost memory and time out of
- * proportion to its size. A call over the budget is withheld whole, before any per-row work: a text
- * becomes {@link WITHHELD}, as does the first of a list of lines (the rest become empty), and a
- * value becomes {@link WITHHELD}, `[WITHHELD]` or `{ withheld: WITHHELD }`, after its kind.
+ * One call redacts at most {@link ROW_BUDGET} rows, and at the strict level at most
+ * {@link STRICT_CHARACTER_BUDGET} characters (`redaction/call-budget.ts`): the row model keeps a
+ * few values per row, so a text dense in line feeds would otherwise cost memory and time out of
+ * proportion to its size, and the strict level's key-value rules cost heap per removal. A call over
+ * a budget is withheld whole, before any per-row work: a text becomes {@link WITHHELD} (too many
+ * rows) or {@link WITHHELD_TOO_LONG}, as does the first of a list of lines (the rest become
+ * empty), and a value becomes that marker, `[marker]` or `{ withheld: marker }`, after its kind.
  *
  * Base64 runs are found by reading character codes (`redaction/base64-runs.ts`), not by one
  * pattern with a callback: a pattern that matched every word cost a match and a callback per
@@ -58,6 +60,17 @@
  */
 
 import { ENCODED_JSON_START, replaceBase64Runs } from "./redaction/base64-runs.js";
+import {
+  type CallBudget,
+  linesOverBudget,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  ROW_BUDGET,
+  STRICT_CHARACTER_BUDGET,
+  valueOverBudget,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+} from "./redaction/call-budget.js";
 import { isEncodedOfferPiece } from "./redaction/encoded-pieces.js";
 import { REDACTED } from "./redaction/marker.js";
 import { removePiecesAcrossNarrowRows } from "./redaction/narrow-rows.js";
@@ -66,14 +79,16 @@ import {
   extendRemovalsAcrossRowBreaks,
   removeSecretsAcrossRowBreaks,
 } from "./redaction/row-breaks.js";
-import {
-  linesExceedRowBudget,
-  ROW_BUDGET,
-  valueExceedsRowBudget,
-  WITHHELD,
-} from "./redaction/row-budget.js";
 
-export { REDACTED, ROW_BUDGET, WITHHELD };
+export {
+  REDACTED,
+  REDACTION_BUDGET,
+  type RedactionBudget,
+  ROW_BUDGET,
+  STRICT_CHARACTER_BUDGET,
+  WITHHELD,
+  WITHHELD_TOO_LONG,
+};
 
 /** Where text is split into rows. A `\r` before it stays with its row as trailing whitespace. */
 const ROW_BREAK = "\n";
@@ -391,13 +406,13 @@ function redactedLike(value: string): string {
  * early and leave the rest of a secret behind.
  *
  * @param text - Any text that may leave the process and is not observed content.
- * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
- * @returns The text with every secret replaced by {@link REDACTED}, or {@link WITHHELD} when it
- *   has more rows than the budget.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @returns The text with every secret replaced by {@link REDACTED}; over the budget,
+ *   {@link WITHHELD} or {@link WITHHELD_TOO_LONG}.
  * @example redactText("pair with orca://pair?code=eyJ2IjoyfQ now") // "pair with [redacted] now"
  */
-export function redactText(text: string, rowBudget = ROW_BUDGET): string {
-  return redactLines([text], "strict", rowBudget)[0];
+export function redactText(text: string, budget = REDACTION_BUDGET): string {
+  return redactLines([text], "strict", budget)[0];
 }
 
 /**
@@ -413,13 +428,13 @@ export function redactText(text: string, rowBudget = ROW_BUDGET): string {
  * the module documentation). Idempotent and linear-time.
  *
  * @param text - Observed content: terminal output, file contents, diffs, session text.
- * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
  * @returns The text with every recognised secret replaced by {@link REDACTED}, or
  *   {@link WITHHELD} when it has more rows than the budget.
  * @example redactContentText("const token = load(); // orca://pair?code=eyJ2IjoyfQ") // "const token = load(); // [redacted]"
  */
-export function redactContentText(text: string, rowBudget = ROW_BUDGET): string {
-  return redactLines([text], "content", rowBudget)[0];
+export function redactContentText(text: string, budget = REDACTION_BUDGET): string {
+  return redactLines([text], "content", budget)[0];
 }
 
 /**
@@ -431,26 +446,33 @@ export function redactContentText(text: string, rowBudget = ROW_BUDGET): string 
  *
  * @param lines - The strings, in order.
  * @param level - `strict` (the default) or `content`, as for the single-text functions.
- * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
- * @returns One redacted string for each line, in order; over the budget, {@link WITHHELD} and then
- *   an empty string for each other line.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
+ * @returns One redacted string for each line, in order; over the budget, {@link WITHHELD} or
+ *   {@link WITHHELD_TOO_LONG} and then an empty string for each other line.
  * @example redactLines(["orca://pair?code=eyJ2Ijoy", "LCJlbmRwb2ludCI6IndzOi8v"], "content") // ["[redacted]", "[redacted]"]
  */
 export function redactLines(
   lines: readonly string[],
   level: RedactionLevel = "strict",
-  rowBudget = ROW_BUDGET,
+  budget = REDACTION_BUDGET,
 ): string[] {
-  if (linesExceedRowBudget(lines, rowBudget)) {
-    return withheldLines(lines.length);
+  const marker = linesOverBudget(lines, callBudget(budget, level));
+  if (marker !== undefined) {
+    return withheldLines(lines.length, marker);
   }
   return redactLinesWithinBudget(lines, level);
 }
 
-/** As many lines as were given: {@link WITHHELD}, then empty strings. */
-function withheldLines(count: number): string[] {
+/** The limits of one call at a level: characters count at the strict level only. */
+function callBudget(budget: RedactionBudget, level: RedactionLevel): CallBudget {
+  const characters = level === "strict" ? budget.strictCharacters : Number.POSITIVE_INFINITY;
+  return { rows: budget.rows, characters };
+}
+
+/** As many lines as were given: the marker, then empty strings. */
+function withheldLines(count: number, marker: string): string[] {
   const lines = new Array<string>(count).fill("");
-  lines[0] = WITHHELD;
+  lines[0] = marker;
   return lines;
 }
 
@@ -795,40 +817,65 @@ const redactWholeString: StringRedactor = () => REDACTED;
  * or a list of output lines loses a secret wrapped across its rows. Numbers, booleans and null are
  * kept, so counts such as `inputTokens: 1200` survive. The input is not modified.
  *
- * A value with more rows than the budget is withheld whole: see {@link withheldValue}.
+ * A value over the budget is withheld whole: see {@link withheldValue}.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param level - `strict` (the default) for logs, errors and audit records; `content` for result
  *   payloads that carry observed content.
- * @param rowBudget - The most rows to redact: {@link ROW_BUDGET}, but for tests of the boundary.
+ * @param budget - The most to redact: {@link REDACTION_BUDGET}, but for tests of the boundary.
  * @returns A redacted copy.
  * @example redactValue({ stdout: "token = x", deviceToken: "y" }, "content") // { stdout: "token = x", deviceToken: "[redacted]" }
  */
 export function redactValue(
   value: unknown,
   level: RedactionLevel = "strict",
-  rowBudget = ROW_BUDGET,
+  budget = REDACTION_BUDGET,
 ): unknown {
-  if (valueExceedsRowBudget(value, rowBudget)) {
-    return withheldValue(value);
+  const marker = valueOverBudget(value, callBudget(budget, level));
+  if (marker !== undefined) {
+    return withheldValue(value, marker);
   }
   const rules = LEVEL_RULES[level];
   return redactValueWith(value, rules.redactText, rules);
 }
 
 /**
- * What a value over the row budget becomes, of the same kind so a caller that reads an array or an
- * object still gets one: {@link WITHHELD} for a string or any other item, `[WITHHELD]` for an
- * array, and `{ withheld: WITHHELD }` for an object. None of its text is kept.
+ * What a value over the budget becomes, of the same kind so a caller that reads an array or an
+ * object still gets one: the marker for a string or any other item, `[marker]` for an array, and
+ * `{ withheld: marker }` for an object. None of its text is kept.
  */
-function withheldValue(value: unknown): unknown {
+function withheldValue(value: unknown, marker: string): unknown {
   if (Array.isArray(value)) {
-    return [WITHHELD];
+    return [marker];
   }
   if (value !== null && typeof value === "object") {
-    return { withheld: WITHHELD };
+    return { [WITHHELD_KEY]: marker };
   }
-  return WITHHELD;
+  return marker;
+}
+
+/** The one key of the stand-in for an object over the budget. */
+const WITHHELD_KEY = "withheld";
+
+/**
+ * Whether a value is exactly a stand-in {@link redactValue} gives for a whole value over the row
+ * budget: {@link WITHHELD}, `[WITHHELD]`, or an object whose one key `withheld` holds
+ * {@link WITHHELD}. Nothing looser counts. It matches the row marker only: answers are redacted at
+ * the content level, which has no character budget. A target can send that same value as its own
+ * answer; recognising it only lets a target make its own answer unreadable, which it always could.
+ *
+ * @param value - A redacted value.
+ * @returns True when the value is a withheld stand-in.
+ */
+export function isWithheldValue(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length === 1 && value[0] === WITHHELD;
+  }
+  if (value === null || typeof value !== "object") {
+    return value === WITHHELD;
+  }
+  const keys = Object.keys(value);
+  return keys.length === 1 && keys[0] === WITHHELD_KEY && Object.values(value)[0] === WITHHELD;
 }
 
 /**
