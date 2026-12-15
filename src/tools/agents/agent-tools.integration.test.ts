@@ -35,7 +35,11 @@ interface Stubs {
   chat: string;
   chatAtQuestion: string;
   chatFailed: string;
+  chatLines: string;
 }
+
+/** A prompt of several lines; the stub chat answers `Stub reply: ` and the prompt. */
+const PROMPT_OF_LINES = "first line\nsecond line\n- a list item";
 
 /** One agent as orca_agent_list gives it. */
 interface AgentItem {
@@ -106,6 +110,7 @@ async function startStubs(): Promise<Stubs> {
       "waiting",
     ),
     chatFailed: await chatAt("tools-c-failed", `please ${STUB_DIRECTIVES.fail}`, "done"),
+    chatLines: await chatAt("tools-c-lines", PROMPT_OF_LINES, "done"),
   };
 }
 
@@ -214,6 +219,18 @@ describe("the agent read tools over stdio at the observe tier", () => {
       untrusted: { text: "hello tools" },
     });
     expect(read.conversation?.entries.at(-1)).toMatchObject({ kind: "message", role: "assistant" });
+  });
+
+  it("reads messages of several lines with their line feeds", async () => {
+    const read = await call<ReadOutput>(server.client, "orca_agent_read", {
+      target: HARNESS_ENVIRONMENT_NAME,
+      agent: `s.${stubs.chatLines}`,
+    });
+
+    const texts = read.conversation?.entries.map((entry) => entry.untrusted.text) ?? [];
+    expect(texts).toContain(PROMPT_OF_LINES);
+    expect(texts).toContain(`Stub reply: ${PROMPT_OF_LINES}`);
+    expect(texts.join("")).not.toContain("\uFFFD");
   });
 
   it("reads a terminal agent's transcript", async () => {
