@@ -11,7 +11,7 @@ describe("describeOperation", () => {
       address: "cli:worktree list",
       requested: "cli:worktree list",
       operationClass: "read",
-      classReason: "Lists worktrees.",
+      classReason: "Lists worktrees (worktree.list).",
       curated: false,
       backend: { alwaysRefused: false, refusedOnPairedTargets: false },
       localPathFlags: [],

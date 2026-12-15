@@ -180,8 +180,10 @@ export const WORKSPACE_ROWS: readonly ClassificationEntry[] = [
     argumentRule: SEARCH_RULE,
   }),
   entry("cli:status", "read", {
-    reason: "Reports app, runtime and graph readiness; changes nothing.",
-    source: "src/cli/specs/core.ts:25",
+    reason:
+      "Reports app, runtime and graph readiness (status.get) and the caller's own orchestration identity (orchestration.callerShow); changes nothing.",
+    source:
+      "src/cli/specs/core.ts:25; src/cli/runtime/commands/cli-lifecycle-handlers.ts:160-174; src/cli/runtime/client.ts:229-265; src/cli/runtime/status/status.ts:23-45; src/cli/runtime/status/status-caller.ts:25-31",
     argumentRule: STATUS_RULE,
   }),
   entry("cli:workspace cleanup preview", "read", {

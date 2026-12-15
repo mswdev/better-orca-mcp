@@ -19,6 +19,21 @@ export interface ReadCommandTwin {
  */
 export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
   {
+    command: "cli:agent installed",
+    method: "preflight.detectAgents",
+    reason:
+      "A fallback on a runtime without preflight.installedAgents. The method is stricter for `project`, which resolves a project's launch context and can boot a stopped WSL distro; the CLI never sends it, only the workspace, whose host must already be running.",
+    source:
+      "src/cli/agents/installed-agents.ts:47-70; src/main/runtime/rpc/methods/preflight/preflight.ts:64-80",
+  },
+  {
+    command: "cli:agent installed",
+    method: "settings.getAgentLaunch",
+    reason:
+      "A fallback on a runtime without preflight.installedAgents. The method's answer holds the agent default environment, which can hold credentials; the CLI keeps only the turned-off and default agents from it and prints each agent's id, name and whether it is the default.",
+    source: "src/cli/agents/installed-agents.ts:16-37,63-83",
+  },
+  {
     command: "cli:bot list",
     method: "bots.roster",
     reason:
@@ -94,6 +109,13 @@ export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
     source: "src/cli/skills/skill-guide-host-gate.ts:20-45; src/cli/skills/skill-guide-get.ts:137",
   },
   {
+    command: "cli:skills show",
+    method: "settings.get",
+    reason:
+      "Alias of skills get: the method returns every client setting, and settings can hold credentials; the CLI reads only artifactSharingEnabled and agentSkillSharingEnabled from the answer to choose the guide's sections, and prints the guide.",
+    source: "src/cli/skills/skill-guide-host-gate.ts:20-45; src/cli/skills/skill-guide-get.ts:137",
+  },
+  {
     command: "cli:slack find",
     method: "connector.act",
     reason:
@@ -108,10 +130,49 @@ export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
     source: "src/cli/slack/slack.ts:67-73,132-160,166",
   },
   {
+    command: "cli:terminal list",
+    method: "terminal.list",
+    reason:
+      "The method is stricter for `placeUnshownLiveTerminals`, which first places a workspace's unshown terminals in the layout; the CLI never sends it, only the workspace, a limit and whether to include layouts.",
+    source: "src/cli/terminals/terminal.ts:74-86",
+  },
+  {
     command: "cli:webhooks list",
     method: "webhooks.list",
     reason:
       "Each hook in the method's answer holds its URL, half a credential; the CLI leaves the URL out of both its JSON and its text.",
     source: "src/cli/webhooks/webhooks.ts:26-40,118-133",
+  },
+  {
+    command: "cli:worktree ps",
+    method: "bots.roster",
+    reason:
+      "Called only with --since, which the argument rule makes write and the backend refuses. Even then the CLI never asks with allComputers, and fills callerSessionId only from ORCA_AGENT_SESSION_ID, which this server never passes to the CLI.",
+    source:
+      "src/cli/workspaces/worktree-ps.ts:31-59; src/cli/automations/automation-caller-chat.ts:4-7; src/main/runtime/rpc/methods/bots.ts:126-142",
+  },
+];
+
+/** One CLI command classed `read` that calls no runtime method at all. */
+export interface CommandWithoutMethod {
+  /** The CLI operation, such as `cli:skills list`. */
+  readonly command: string;
+  /** What the command does instead, and why it calls no runtime method. */
+  readonly reason: string;
+  /** The Orca source the reason was checked against, at the pinned commit. */
+  readonly source: string;
+}
+
+/**
+ * Every `read` CLI command whose handler calls no runtime method, reviewed against Orca's source.
+ * Every other `read` row names, in its reason, each runtime method its handler can call; the test
+ * beside this file fails on a `read` row that names none and is not listed here.
+ */
+export const READ_COMMANDS_WITHOUT_METHODS: readonly CommandWithoutMethod[] = [
+  {
+    command: "cli:skills list",
+    reason:
+      "Prints the names and descriptions of the skill guides bundled with the CLI itself; it opens no connection to a runtime.",
+    source: "src/cli/skills/skills.ts:8-19",
   },
 ];

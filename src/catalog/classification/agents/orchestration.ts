@@ -1,4 +1,10 @@
 import {
+  TERMINAL_SELECTOR_READS,
+  TERMINAL_SELECTOR_SOURCE,
+  WORKSPACE_SELECTOR_READS,
+  WORKSPACE_SELECTOR_SOURCE,
+} from "../../_shared/reason-phrases.js";
+import {
   type ArgumentRule,
   type ClassificationEntry,
   entry,
@@ -431,8 +437,8 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/orchestration.ts:171; src/cli/orchestration/orchestration-handlers.ts",
   }),
   entry("cli:orchestration dispatch-show", "read", {
-    reason: "Shows a task's dispatch context.",
-    source: "src/cli/specs/orchestration.ts:201; src/cli/orchestration/orchestration-handlers.ts",
+    reason: `Shows a task's dispatch context (orchestration.dispatchShow). With --preamble and no --from it names the caller's own terminal in the preview: a handle from ORCA_TERMINAL_HANDLE, which this server never passes, is checked with terminal.resolveIdentity, terminal.show and terminal.resolvePane; otherwise ${TERMINAL_SELECTOR_READS}; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/orchestration.ts:201; src/cli/orchestration/dispatches/dispatch-handlers.ts:45-60; src/cli/orchestration/identity/terminal-identity.ts:17-52,58-95,107-117,170-197; ${TERMINAL_SELECTOR_SOURCE}; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: DISPATCH_SHOW_RULE,
   }),
   entry("cli:orchestration gate-create", "write", {
@@ -452,9 +458,9 @@ export const ORCHESTRATION_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/orchestration-gate-specs.ts:14; src/cli/orchestration/orchestration-handlers.ts",
   }),
   entry("cli:orchestration inbox", "read", {
-    reason: "Lists mailboxes without marking anything read.",
+    reason: "Lists mailboxes without marking anything read (orchestration.inbox).",
     source:
-      "src/cli/specs/orchestration.ts:103; src/main/runtime/rpc/methods/orchestration/messaging/message-methods.ts:19",
+      "src/cli/specs/orchestration.ts:103; src/cli/orchestration/messages/message-inbox-handlers.ts:61-71; src/main/runtime/rpc/methods/orchestration/messaging/message-methods.ts:19",
     argumentRule: INBOX_RULE,
   }),
   entry("cli:orchestration reply", "write", {

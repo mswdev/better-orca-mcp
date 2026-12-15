@@ -1,3 +1,9 @@
+import {
+  TERMINAL_SELECTOR_READS,
+  TERMINAL_SELECTOR_SOURCE,
+  WORKSPACE_SELECTOR_READS,
+  WORKSPACE_SELECTOR_SOURCE,
+} from "../../_shared/reason-phrases.js";
 import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
 
 /**
@@ -99,13 +105,13 @@ export const TERMINAL_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/core.ts:203; src/cli/terminals/terminal.ts (alias of terminal switch)",
   }),
   entry("cli:terminal list", "read", {
-    reason: "Lists live terminals.",
-    source: "src/cli/specs/core.ts:122",
+    reason: `Lists live terminals (terminal.list), and never asks it to place a workspace's unshown terminals first (placeUnshownLiveTerminals); ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/core.ts:122; src/cli/terminals/terminal.ts:74-86; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: TERMINAL_LIST_RULE,
   }),
   entry("cli:terminal read", "read", {
-    reason: "Reads bounded terminal output.",
-    source: "src/cli/specs/core.ts:138",
+    reason: `Reads bounded terminal output (terminal.read); ${TERMINAL_SELECTOR_READS}; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/core.ts:138; src/cli/terminals/terminal.ts:93-125; ${TERMINAL_SELECTOR_SOURCE}; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: TERMINAL_READ_RULE,
   }),
   entry("cli:terminal rename", "write", {
@@ -121,8 +127,8 @@ export const TERMINAL_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/terminal-set-pane-title.ts:5; src/cli/terminals/terminal.ts",
   }),
   entry("cli:terminal show", "read", {
-    reason: "Shows one terminal's metadata and preview.",
-    source: "src/cli/specs/core.ts:132",
+    reason: `Shows one terminal's metadata and preview (terminal.show); ${TERMINAL_SELECTOR_READS}; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/core.ts:132; src/cli/terminals/terminal.ts:87-92; ${TERMINAL_SELECTOR_SOURCE}; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: TERMINAL_SHOW_RULE,
   }),
   entry("cli:terminal split", "exec", {
@@ -139,8 +145,8 @@ export const TERMINAL_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/core.ts:203; src/cli/terminals/terminal.ts",
   }),
   entry("cli:terminal wait", "read", {
-    reason: "Waits for a terminal to exit or go idle; sends no input.",
-    source: "src/cli/specs/core.ts:165",
+    reason: `Waits for a terminal to exit or go idle (terminal.wait); sends no input; ${TERMINAL_SELECTOR_READS}; ${WORKSPACE_SELECTOR_READS}.`,
+    source: `src/cli/specs/core.ts:165; src/cli/terminals/terminal.ts:127-145; ${TERMINAL_SELECTOR_SOURCE}; ${WORKSPACE_SELECTOR_SOURCE}`,
     argumentRule: TERMINAL_WAIT_RULE,
   }),
   entry("cli:terminal-daemon restart", "destructive", {

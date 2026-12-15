@@ -103,9 +103,9 @@ export const CALENDAR_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/google-write.ts:178; src/cli/google/google-write.ts (alias of calendar delete)",
   }),
   entry("cli:calendar show", "read", {
-    reason: "Alias of calendar get.",
+    reason: "Alias of calendar get: shows one event (google.calendar.get).",
     source:
-      "src/cli/specs/google-read.ts:67; src/cli/google/google-read.ts (alias of calendar get)",
+      "src/cli/specs/google-read.ts:67; src/cli/google/google-read.ts:99-104 (alias of calendar get)",
     argumentRule: CALENDAR_GET_RULE,
   }),
   entry("cli:calendar suggest-time", "read", {

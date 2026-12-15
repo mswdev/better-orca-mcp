@@ -1,4 +1,20 @@
+import {
+  WORKSPACE_SELECTOR_READS,
+  WORKSPACE_SELECTOR_SOURCE,
+} from "../../_shared/reason-phrases.js";
 import { type ArgumentRule, type ClassificationEntry, entry } from "../../classification-row.js";
+
+/**
+ * What labelling a workspace whose parent lives in another Orca store reads, and where: the
+ * installation id of the Orca on the machine running the CLI, which for a paired target is this
+ * server's own machine, not the target.
+ */
+const CROSS_STORE_PARENT_READ =
+  "to label a workspace whose parent lives in another Orca store it reads the store id of the Orca on the machine running the CLI (worktree.lineageList), which for a paired target is this server's own, not the target";
+
+/** Where the CLI reads that store id. */
+const CROSS_STORE_PARENT_SOURCE =
+  "src/cli/workspaces/worktree-address-annotation.ts:23-33; src/cli/workspaces/workspace-address.ts:72-84,294-303; src/cli/workspaces/worktree-parent-fields.ts:28-30";
 
 /** `worktree current` takes no flags of its own; any flag a later Orca adds is not trusted. */
 const WORKTREE_CURRENT_RULE: ArgumentRule = { plainFlags: [], otherFlags: [], otherwise: "write" };
@@ -67,8 +83,8 @@ export const WORKTREE_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/worktree-create.ts:5",
   }),
   entry("cli:worktree current", "read", {
-    reason: "Shows the worktree for the CLI's current directory.",
-    source: "src/cli/specs/core.ts:72; src/cli/workspaces/worktree.ts",
+    reason: `Shows the worktree for the CLI's current directory (worktree.show); ${WORKSPACE_SELECTOR_READS}; ${CROSS_STORE_PARENT_READ}.`,
+    source: `src/cli/specs/core.ts:72; src/cli/workspaces/worktree.ts:103-108; ${WORKSPACE_SELECTOR_SOURCE}; ${CROSS_STORE_PARENT_SOURCE}`,
     argumentRule: WORKTREE_CURRENT_RULE,
   }),
   entry("cli:worktree delete", "destructive", {
@@ -76,13 +92,13 @@ export const WORKTREE_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/core.ts:84; src/cli/workspaces/worktree.ts (alias of worktree rm)",
   }),
   entry("cli:worktree list", "read", {
-    reason: "Lists worktrees.",
-    source: "src/cli/specs/core.ts:48",
+    reason: "Lists worktrees (worktree.list).",
+    source: "src/cli/specs/core.ts:48; src/cli/workspaces/worktree.ts:85-95",
     argumentRule: WORKTREE_LIST_RULE,
   }),
   entry("cli:worktree ps", "read", {
-    reason: "Summarises worktrees and the agents in them.",
-    source: "src/cli/specs/core.ts:111",
+    reason: `Summarises worktrees and the agents in them (worktree.ps); ${CROSS_STORE_PARENT_READ}. Only --since, which the backend refuses, also reads every paired server's workspaces and the bot roster (bots.roster).`,
+    source: `src/cli/specs/core.ts:111; src/cli/workspaces/worktree-ps.ts:25-59; ${CROSS_STORE_PARENT_SOURCE}`,
     argumentRule: WORKTREE_PS_RULE,
   }),
   entry("cli:worktree remove", "destructive", {
@@ -100,8 +116,8 @@ export const WORKTREE_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/worktree-set.ts:5; src/cli/workspaces/worktree.ts",
   }),
   entry("cli:worktree show", "read", {
-    reason: "Shows one worktree.",
-    source: "src/cli/specs/core.ts:55",
+    reason: `Shows one worktree (worktree.show); ${WORKSPACE_SELECTOR_READS}; ${CROSS_STORE_PARENT_READ}.`,
+    source: `src/cli/specs/core.ts:55; src/cli/workspaces/worktree.ts:96-102; ${WORKSPACE_SELECTOR_SOURCE}; ${CROSS_STORE_PARENT_SOURCE}`,
     argumentRule: WORKTREE_SHOW_RULE,
   }),
 ];

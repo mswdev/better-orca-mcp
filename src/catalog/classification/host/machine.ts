@@ -102,8 +102,10 @@ export const MACHINE_ROWS: readonly ClassificationEntry[] = [
       "src/cli/specs/skills.ts:26; src/cli/skills/skill-sharing.ts:40 (rejectForwardedSkillFilesystem)",
   }),
   entry("cli:skills show", "read", {
-    reason: "Alias of skills get.",
-    source: "alias of `skills get` in src/cli/specs/skills.ts:57",
+    reason:
+      "Alias of skills get: prints a skill guide bundled with the CLI, reading the target's sharing settings to choose its sections (settings.get).",
+    source:
+      "alias of `skills get` in src/cli/specs/skills.ts:57; src/cli/skills/skill-guide-get.ts:137; src/cli/skills/skill-guide-host-gate.ts:23",
     argumentRule: SKILLS_GET_RULE,
   }),
   self("cli:skills update", {
