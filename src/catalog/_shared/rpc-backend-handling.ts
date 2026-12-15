@@ -1026,9 +1026,9 @@ export const RPC_CLI_RULE_TWINS: readonly CliRuleTwin[] = [
   },
   {
     cliRule: "command orchestration approve",
-    twin: "orchestration.approvalAnswer",
+    twin: "RPC_REFUSED_METHODS orchestration.approvalAnswer",
     reason:
-      "the method behind it; Orca's contract fence refuses it from the native backend, which sends no orchestration contract version",
+      "the method behind it, refused whole for the same reason: an approval is allowed only through orca_agent_respond",
   },
   {
     cliRule: "command pair",
