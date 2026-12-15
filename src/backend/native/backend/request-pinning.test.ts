@@ -138,6 +138,17 @@ describe("pinRpcParams", () => {
     },
   );
 
+  it("refuses a value of the wrong shape, naming the parameter and never the value", () => {
+    const climbing = { repo: "id:r", path: `../../${SENTINEL}`, status: "added" };
+    const call = () => pin("github.prFileContents", climbing);
+
+    expect(call).toThrow(/`path` is refused by this server for github.prFileContents/);
+    expect(call).not.toThrow(new RegExp(SENTINEL));
+    expect(() =>
+      pin("github.workItemByOwnerRepo", { owner: "x", ownerRepo: "../../user?", host: "h" }),
+    ).toThrow(/`ownerRepo` is refused/);
+  });
+
   it("refuses the debugging address however a command line quotes it", () => {
     expect(() => pin("browser.exec", { command: 'get "cdp"-url' })).toThrow(/`command`/);
   });

@@ -10,6 +10,10 @@ import {
 import { getRpcCatalog } from "../../../catalog/_shared/rpc-catalog.js";
 import { isRefusedIdentityKey } from "../../../catalog/_shared/rpc-parameter-refusals.js";
 import { RPC_PARAMETER_REACH } from "../../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import {
+  RPC_VALUE_SHAPE_RULES,
+  type ValueShape,
+} from "../../../catalog/_shared/rpc-value-shapes.js";
 import { parseOperationAddress } from "../../../catalog/operation.js";
 import { createLocalTarget, type LocalTarget, parseTargetName } from "../../../fleet/target.js";
 import { joinRefusalSentences } from "../../../policy/engine/argument-check.js";
@@ -40,6 +44,13 @@ const NEUTRAL_METHOD = "git.diff";
 const PLAIN = "plain-value";
 /** A value that names another runtime as an execution host. */
 const RUNTIME_HOST = "runtime:env-2";
+/** A value of the wrong shape, for each shape. */
+const MISSHAPEN: Readonly<Record<ValueShape, string>> = {
+  "url-path": "../../user",
+  "github-owner": "-owner",
+  "github-repository": "..",
+};
+
 /** Parameters holding one value at a rules-table path: lists of one item, and maps of one key. */
 function paramsAt(path: string, value: unknown): Record<string, unknown> {
   const [head = "", ...rest] = path.split(".");
@@ -108,6 +119,7 @@ function probes(): Probe[] {
       atPath(rule, rule.values === "every-value" ? PLAIN : RUNTIME_HOST),
     ),
     ...RPC_REFUSED_VALUES.map((rule) => atPath(rule, rule.values[0])),
+    ...RPC_VALUE_SHAPE_RULES.map((rule) => atPath(rule, MISSHAPEN[rule.shape])),
     ...names.filter(isRefusedIdentityKey).flatMap((name) => byName(name, PLAIN)),
     ...names
       .filter((name) => RPC_HOST_KEY_PATTERN.test(name))

@@ -256,6 +256,28 @@ describe("findRpcRefusals: refused values", () => {
   });
 });
 
+describe("findRpcRefusals: values of the wrong shape", () => {
+  it("refuses a pull-request file path that steps up, naming the parameter and never the value", () => {
+    const params = { repo: "id:r", path: "../../../../user/emails", status: "added" };
+
+    const sentences = refusals("github.prFileContents", params);
+
+    expect(sentences).toEqual([expect.stringMatching(/^`path` is refused for this value: /)]);
+    expect(sentences.join(" ")).not.toContain("user/emails");
+  });
+
+  it("refuses a work-item repository outside Orca's pattern, and passes a real one", () => {
+    const preview = { repo: "id:r", host: "github.com", preview: true, type: "pr", number: 1 };
+
+    expect(
+      refusals("github.workItemByOwnerRepo", { ...preview, owner: "x", ownerRepo: "../../user?" }),
+    ).toEqual([expect.stringMatching(/^`ownerRepo` is refused for this value: /)]);
+    expect(
+      refusals("github.workItemByOwnerRepo", { ...preview, owner: "stablyai", ownerRepo: "orca" }),
+    ).toEqual([]);
+  });
+});
+
 describe("the two methods whose parameter names the pinned catalog cannot list", () => {
   it.each(["plugins.panelAction", "ui.recordFeatureInteraction"])(
     "refuses %s whole, before any parameter is read",

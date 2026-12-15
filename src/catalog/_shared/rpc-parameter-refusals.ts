@@ -12,6 +12,7 @@ import {
   type SelectorValueRule,
 } from "./rpc-backend-handling.js";
 import { keysIn, pathSegments, stringsIn, valuesAtPath } from "./rpc-parameter-walk.js";
+import { findMisshapenValues } from "./rpc-value-shapes.js";
 
 /**
  * The refusals of a runtime method's parameters that the policy gate's `rpc:` check and the native
@@ -46,7 +47,7 @@ const NAMES_THE_CALLER = "names who the caller is, which this server never takes
 
 /**
  * Every parameter of one call that this server refuses, by the rules in
- * `rpc-backend-handling.ts` and the reach table's caller rows.
+ * `rpc-backend-handling.ts`, `rpc-value-shapes.ts` and the reach table's caller rows.
  *
  * @param request - The method, its parameters and its caller paths.
  * @returns The refusals, in a fixed order; empty when every parameter may go on.
@@ -63,6 +64,7 @@ export function findParameterRefusals(request: ParameterRefusalRequest): Paramet
     ...RPC_REFUSED_VALUES.filter(
       (rule) => rule.method === method && hasRefusedValue(rule, params),
     ).map(valueRefusal),
+    ...findMisshapenValues(method, params).map(valueRefusal),
   ];
 }
 
