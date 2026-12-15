@@ -79,6 +79,7 @@ import {
   extendRemovalsAcrossRowBreaks,
   removeSecretsAcrossRowBreaks,
 } from "./redaction/row-breaks.js";
+import { writtenForms } from "./redaction/secret-forms.js";
 
 export {
   REDACTED,
@@ -325,9 +326,11 @@ let registeredSecrets: readonly string[] = [];
  * Registers literal secret values (bearer token, operator password) to be removed from all
  * output. Registration is additive: each caller adds its own values and none drops another's.
  * A value shorter than {@link MIN_REGISTERED_SECRET_LENGTH} is not registered, so it is not
- * removed from output; the count tells the caller to say so. Text is redacted one row at a time,
- * so a value with line breaks in it also registers each of its lines that is long enough; a
- * shorter line of it is not removed on its own.
+ * removed from output; the count tells the caller to say so. Each value's written forms are
+ * registered beside it: JSON-escaped, percent- and form-encoded, shell single-quoted, and base64
+ * and base64url of the whole value (`redaction/secret-forms.ts`, which names what is not covered).
+ * Text is redacted one row at a time, so a value or form with line breaks in it also registers
+ * each of its lines that is long enough; a shorter line of it is not removed on its own.
  *
  * @param values - Secret values; empty and undefined entries are ignored.
  * @returns How many non-empty values were too short to register.
@@ -336,7 +339,8 @@ export function registerSecretValues(values: readonly (string | undefined)[]): n
   const present = values.filter((value): value is string => Boolean(value));
   const added = present.filter((value) => value.length >= MIN_REGISTERED_SECRET_LENGTH);
   const forms = added
-    .flatMap((value) => [value, ...value.split(SECRET_LINE_BREAK)])
+    .flatMap((value) => [value, ...writtenForms(value)])
+    .flatMap((form) => [form, ...form.split(SECRET_LINE_BREAK)])
     .filter((form) => form.length >= MIN_REGISTERED_SECRET_LENGTH);
   const unique = new Set([...registeredSecrets, ...forms]);
   registeredSecrets = [...unique].sort((first, second) => second.length - first.length);

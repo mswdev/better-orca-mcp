@@ -299,7 +299,7 @@ With `ORCA_MCP_DATA_DIR` set, every call the server makes to Orca writes two JSO
 
 Everything the server returns, logs or records passes one redactor. It always removes:
 
-- the secrets it was given: the bearer token, the operator password, every paired runtime's device token and keys, and a pairing code being added;
+- the secrets it was given: the bearer token, the operator password, every paired runtime's device token and keys, and a pairing code being added. Each also goes in the forms it is written in: inside a JSON string, percent- or form-encoded, between shell single quotes, and base64 or base64url of the whole value;
 - `orca://` pairing links and the web client's `pairing=` parameter;
 - a credential-named parameter in a web address's query or fragment (`?token=`, `#access_token=`);
 - JWTs, and base64 JSON that holds a credential;
@@ -327,6 +327,7 @@ The redactor cannot catch:
 - up to 11 characters of a code at the edge of a string with no row next to it, such as a search snippet that ends a few characters into a code;
 - a QR row with other text on it, such as a log prefix or a pane border;
 - a piece of a code with letters or digits glued to it on the same row, with no space or punctuation between, such as text printed straight after it or a colour code before it in a raw output stream;
+- a secret it was given that is cut in half, in hex, in another case, HTML-escaped, escaped twice, or base64-encoded inside longer text such as `Basic` credentials;
 - a secret the server was not given that matches none of these rules.
 
 ## Tools
