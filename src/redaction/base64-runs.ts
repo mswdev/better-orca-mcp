@@ -1,4 +1,5 @@
 import { MIN_PIECE_LENGTH } from "./encoded-pieces.js";
+import { startAfterEscapeSequence } from "./escape-sequences.js";
 import {
   endOfPadding,
   endOfSegment,
@@ -20,6 +21,10 @@ import {
  *    code straight after `=`, `/` or `-` is caught.
  * 3. Any other run of base64 or base64url characters. A `+`, `/`, `_` or `-` just before `eyJ`
  *    ends the run there, so the second kind gets that text.
+ *
+ * A run that starts inside a terminal escape sequence, such as the `32m` of the colour code
+ * `ESC[32m`, starts its tokens after the sequence's final byte, and base64 JSON may start straight
+ * after it (`escape-sequences.ts`). The sequence's bytes join no token.
  *
  * Only a token of the second kind, or of the third kind with at least {@link MIN_PIECE_LENGTH}
  * characters, goes to the judge: a shorter run is never a piece of a pairing code, and is kept.
@@ -94,6 +99,8 @@ export function replaceBase64Runs(row: string, judge: RunJudge): string {
 /** Reads the tokens of one row's long runs, from left to right, judging each that needs it. */
 class RunScanner {
   private readonly edits: Edit[] = [];
+  /** Where the last escape sequence a run started inside ends; base64 JSON may start there. */
+  private sequenceEnd = -1;
   /** The first separator before `eyJ` at or after {@link separatorSearchStart}. */
   private nextSeparator = -1;
   private separatorSearchStart = Number.POSITIVE_INFINITY;
@@ -117,13 +124,51 @@ class RunScanner {
    * past it when base64 JSON takes padding or JWT segments after the run.
    */
   private scanRun(run: RunSpan): number {
-    let index = this.followsPercentEscape(run.start)
-      ? run.start + PERCENT_ESCAPE_DIGITS
-      : run.start;
+    let index = this.tokensStart(run.start);
+    if (this.leavesTooFewAfterSequence(run, index)) {
+      index = run.start;
+    }
     while (index < run.end) {
       index = this.scanToken(index, run.end);
     }
     return index;
+  }
+
+  /**
+   * Where the tokens of a run that starts at `start` begin: after the hex digits of a percent
+   * escape before it, after an escape sequence it starts inside, or at `start`.
+   */
+  private tokensStart(start: number): number {
+    if (this.followsPercentEscape(start)) {
+      return start + PERCENT_ESCAPE_DIGITS;
+    }
+    const afterSequence = startAfterEscapeSequence(this.row, start);
+    if (afterSequence === start) {
+      return start;
+    }
+    // `ESC` or `ESC[` straight before `eyJ` reads as a sequence whose final byte is the `e`.
+    // That `e` is read as base64 JSON's first character instead: removing too much is safe.
+    const finalByte = afterSequence - 1;
+    this.sequenceEnd = this.row.startsWith(ENCODED_JSON_START, finalByte)
+      ? finalByte
+      : afterSequence;
+    return this.sequenceEnd;
+  }
+
+  /**
+   * Whether a run that starts inside an escape sequence leaves too few characters after the
+   * sequence to be judged, while its first token from its own start has enough. Then the run is
+   * read from its own start: a piece whose first characters read as a sequence's last bytes
+   * (`ESC[` and then `12m…`) would otherwise show whole, those bytes as the sequence and the rest
+   * too short to judge.
+   */
+  private leavesTooFewAfterSequence(run: RunSpan, tokensStart: number): boolean {
+    if (tokensStart === run.start) {
+      return false;
+    }
+    const ownEnd = Math.min(this.separatorAt(run.start + 1), run.end);
+    const afterEnd = Math.min(this.separatorAt(tokensStart + 1), run.end);
+    return afterEnd - tokensStart < MIN_PIECE_LENGTH && ownEnd - run.start >= MIN_PIECE_LENGTH;
   }
 
   /** Whether the run's first two characters are the hex digits of a percent escape before it. */
@@ -165,7 +210,7 @@ class RunScanner {
 
   /**
    * Whether base64 JSON starts at `index`: `eyJ` and enough run characters after it, after
-   * anything but a letter or digit, or after a percent escape.
+   * anything but a letter or digit, after a percent escape, or straight after an escape sequence.
    */
   private startsEncodedJson(index: number, end: number): boolean {
     if (!this.row.startsWith(ENCODED_JSON_START, index)) {
@@ -176,7 +221,11 @@ class RunScanner {
     }
     const before = this.row.charAt(index - 1);
     const escapeBefore = this.row.slice(Math.max(0, index - PERCENT_ESCAPE_LENGTH), index);
-    return !LETTER_OR_DIGIT.test(before) || PERCENT_ESCAPE.test(escapeBefore);
+    return (
+      !LETTER_OR_DIGIT.test(before) ||
+      PERCENT_ESCAPE.test(escapeBefore) ||
+      index === this.sequenceEnd
+    );
   }
 
   /**
