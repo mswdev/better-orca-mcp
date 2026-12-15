@@ -27,38 +27,6 @@ export const READ_COMMAND_TWINS: readonly ReadCommandTwin[] = [
       "src/cli/bots/bot.ts:150-160; src/cli/automations/automation-caller-chat.ts:4-7; src/main/runtime/rpc/methods/bots.ts:136-141",
   },
   {
-    command: "cli:computer list-apps",
-    method: "computer.listApps",
-    reason:
-      "The method only asks Orca's computer sidecar for the running apps; it is classed by Orca's desktop-control permission, not its effect. The command takes no flags.",
-    source:
-      "src/cli/computer/computer.ts:48-51; src/main/runtime/rpc/methods/computer/computer.ts:43-49; src/main/computer/sidecar-transport/sidecar-client.ts:66-68",
-  },
-  {
-    command: "cli:computer list-windows",
-    method: "computer.listWindows",
-    reason:
-      "The method only asks Orca's computer sidecar for an app's windows; it is classed by Orca's desktop-control permission, not its effect.",
-    source:
-      "src/cli/computer/computer.ts:91-96; src/main/runtime/rpc/methods/computer/computer.ts:83-90; src/main/computer/sidecar-transport/sidecar-client.ts:81-85",
-  },
-  {
-    command: "cli:computer wait",
-    method: "computer.listWindows",
-    reason:
-      "Only --window-title keeps the command a read, and that wait polls the window list, which only reads; the method is classed by Orca's desktop-control permission, not its effect.",
-    source:
-      "src/cli/computer/computer-wait-command.ts:27-31,50-57; src/cli/computer/computer-wait.ts:78-92",
-  },
-  {
-    command: "cli:computer wait",
-    method: "computer.getAppState",
-    reason:
-      "Only --text and --enabled poll the app state, which replaces the element list other actions use, and the argument rule makes both exec; the CLI needs exactly one condition, so a read call never reaches the method.",
-    source:
-      "src/cli/computer/computer-wait-command.ts:50-57; src/cli/computer/computer-wait.ts:45-60",
-  },
-  {
     command: "cli:emulator logcat",
     method: "emulator.logcat",
     reason:

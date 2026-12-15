@@ -1,3 +1,4 @@
+import { DESKTOP_CONTROL_READ, DESKTOP_CONTROL_SOURCE } from "../../_shared/reason-phrases.js";
 import { rpcSource } from "../../_shared/rpc-source.js";
 import { type ClassificationEntry, entry } from "../../classification-row.js";
 
@@ -51,19 +52,19 @@ export const RPC_COMPUTER_ROWS: readonly ClassificationEntry[] = [
     ),
   }),
   entry("rpc:computer.listApps", "exec", {
-    reason:
-      "Lists the host's running apps; a read, but Orca puts it behind its desktop-control permission, the grant that drives the desktop, so it is not read here.",
+    reason: `Lists the host's running apps (computer.listApps); ${DESKTOP_CONTROL_READ}.`,
     source: rpcSource(
       "computer/computer.ts:43",
       "src/main/computer/sidecar-transport/sidecar-client.ts:66",
+      DESKTOP_CONTROL_SOURCE,
     ),
   }),
   entry("rpc:computer.listWindows", "exec", {
-    reason:
-      "Lists an app's windows and their titles; a read, but Orca puts it behind its desktop-control permission, the grant that drives the desktop, so it is not read here.",
+    reason: `Lists an app's windows and their titles (computer.listWindows); ${DESKTOP_CONTROL_READ}.`,
     source: rpcSource(
       "computer/computer.ts:84",
       "src/main/computer/sidecar-transport/sidecar-client.ts:80",
+      DESKTOP_CONTROL_SOURCE,
     ),
   }),
   entry("rpc:computer.pasteText", "exec", {
