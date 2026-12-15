@@ -8,8 +8,14 @@ import {
   localPaths,
   mainProcessInputs,
   oversize,
+  substituteImportCount,
   unexpectedExternals,
+  unsubstitutedWs,
 } from "./bundle-checks.js";
+import { WS_SUBSTITUTE } from "./client-bundle.js";
+
+/** One import of the declared `ws` substitute, as the generator writes it. */
+const SUBSTITUTE_IMPORT = `import WebSocket from "${WS_SUBSTITUTE.specifier}";`;
 
 const LOCATION = { checkout: "/path/to/orca-checkout", repositoryRoot: "/path/to/repository" };
 
@@ -73,12 +79,45 @@ describe("unexpectedExternals", () => {
       { path: "tweetnacl", external: true },
       { path: "left-pad", external: true },
       { path: "@scope/thing/sub", external: true },
+      { path: WS_SUBSTITUTE.specifier, external: true },
+      { path: "../socket/other.js", external: true },
       { path: "./bundled.js", external: false },
     ]);
 
     expect(unexpectedExternals(built)).toEqual([
       "unexpected external: left-pad",
       "unexpected external: @scope/thing/sub",
+      "unexpected external: ../socket/other.js",
+    ]);
+  });
+});
+
+describe("unsubstitutedWs", () => {
+  it("passes an output that imports ws only through the substitute", () => {
+    const code = `${SUBSTITUTE_IMPORT}\n${SUBSTITUTE_IMPORT.replace("WebSocket", "WebSocket2")}`;
+
+    expect(substituteImportCount(code)).toBe(2);
+    expect(unsubstitutedWs(code)).toEqual([]);
+  });
+
+  it("refuses any import of ws itself, as an import, a require or a dynamic import", () => {
+    const code = [
+      SUBSTITUTE_IMPORT,
+      'import WebSocket2 from "ws";',
+      'const receiver = require("ws/lib/receiver.js");',
+      'const later = import("ws");',
+    ].join("\n");
+
+    expect(unsubstitutedWs(code)).toEqual([
+      'ws imported without the substitute: from "ws"',
+      'ws imported without the substitute: require("ws/lib/receiver.js"',
+      'ws imported without the substitute: import("ws"',
+    ]);
+  });
+
+  it("refuses an output that imports the substitute nowhere", () => {
+    expect(unsubstitutedWs("const nothing = 1;")).toEqual([
+      `no import of the ws substitute ${WS_SUBSTITUTE.specifier}`,
     ]);
   });
 });
@@ -138,12 +177,12 @@ describe("oversize", () => {
 describe("checkBundle", () => {
   it("passes a clean bundle and collects every problem of a bad one", () => {
     const clean = {
-      code: 'import { WebSocket } from "ws";',
+      code: SUBSTITUTE_IMPORT,
       metafile: metafile({ "src/shared/a.ts": ["ws"] }),
     };
     const bad = { code: 'process.env.HOME; "/etc/x"', metafile: metafile({ "src/main/x.ts": [] }) };
 
     expect(checkBundle(clean, LOCATION)).toEqual([]);
-    expect(checkBundle(bad, LOCATION)).toHaveLength(3);
+    expect(checkBundle(bad, LOCATION)).toHaveLength(4);
   });
 });

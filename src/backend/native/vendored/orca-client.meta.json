@@ -8,8 +8,8 @@
   "esbuild": "0.28.2",
   "bundle": {
     "file": "orca-client.js",
-    "bytes": 224616,
-    "sha256": "4e5ac9ec8eb5039f436a430abb5a6c0a0d0a3cb261b9c72ec2c9a556a3541458"
+    "bytes": 224706,
+    "sha256": "eb355e30fc218c3cfd9207d413d3c76c5fb12fba59a41065790f84e682e356fa"
   },
   "entries": [
     {
@@ -432,6 +432,13 @@
       "installed": "4.6.7"
     }
   ],
+  "moduleSubstitutions": [
+    {
+      "package": "ws",
+      "specifier": "../socket/deferred-web-socket.js",
+      "imports": 3
+    }
+  ],
   "streamingMethods": [
     "accounts.antigravityChatSignInSubscribe",
     "accounts.antigravityLoginSubscribe",
@@ -472,6 +479,7 @@
   "notes": {
     "fingerprints": "Each value under entries and facadeTypes is the SHA-256 of that Orca declaration's source text with whitespace collapsed (scripts/vendor-orca-client/signature-fingerprints.ts).",
     "watchedSources": "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
+    "moduleSubstitutions": "The bundle imports each listed package from this server's module at specifier instead (imports counts the import lines rewritten): only the specifier changes (scripts/vendor-orca-client/client-bundle.ts, WS_SUBSTITUTE).",
     "streamingMethods": "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): the client cannot tell a streamed reply from a whole one, so the backend uses this list."
   }
 }

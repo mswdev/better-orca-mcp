@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OrcaPin } from "../../src/config/orca-pin.js";
-import { BUNDLE_FILE_NAME, type ClientBundle } from "./client-bundle.js";
+import { substituteImportCount } from "./bundle-checks.js";
+import { BUNDLE_FILE_NAME, type ClientBundle, WS_SUBSTITUTE } from "./client-bundle.js";
 import type { Entries, EntryGroup } from "./entries.js";
 import type { LockedExternal } from "./locked-versions.js";
 import { declarationFingerprint } from "./signature-fingerprints.js";
@@ -89,6 +90,7 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
     facadeTypes: inputs.entries.typesOnly,
     watchedSources: inputs.entries.watched,
     externals: inputs.externals,
+    moduleSubstitutions: [{ ...WS_SUBSTITUTE, imports: substituteImportCount(inputs.bundle.code) }],
     streamingMethods: inputs.registry.streaming,
     registryMethodCount: inputs.registry.total,
     notes: {
@@ -98,6 +100,10 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
       watchedSources:
         "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this " +
         "server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
+      moduleSubstitutions:
+        "The bundle imports each listed package from this server's module at specifier instead " +
+        "(imports counts the import lines rewritten): only the specifier changes " +
+        "(scripts/vendor-orca-client/client-bundle.ts, WS_SUBSTITUTE).",
       streamingMethods:
         "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): " +
         "the client cannot tell a streamed reply from a whole one, so the backend uses this list.",
