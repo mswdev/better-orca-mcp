@@ -124,6 +124,37 @@ function boundaryBodies(): string[] {
   ];
 }
 
+/** JSON objects, short and long, one holding a credential, for the white-space cases. */
+const WHITE_SPACE_OBJECTS = [
+  '{"a":1}',
+  '{"page":2,"note":"hello there"}',
+  '{"token":"fake-token-value-0001","page":2}',
+];
+
+/** What may follow a JSON object: JSON's own white space, and other text. */
+const AFTER_OBJECT = ["\n", "  ", "\r\n", "\t", " \n\t\r ", "x", " trailing words", "}"];
+
+/** How many characters to cut from the end of an object, so it is cut before it ends. */
+const OBJECT_CUTS = [1, 2, 5];
+
+/**
+ * Base64 JSON whose decoded text ends in white space or other text after the object, or is cut
+ * before the object ends, in both alphabets, alone and inside longer text: a random generator does
+ * not make these, and they decide whether the decoded text is parsed at all.
+ */
+function whiteSpaceJsonTexts(): string[] {
+  const payloads = WHITE_SPACE_OBJECTS.flatMap((object) => [
+    ...AFTER_OBJECT.map((after) => `${object}${after}`),
+    ...OBJECT_CUTS.map((cut) => object.slice(0, object.length - cut)),
+    `{}${object}`,
+  ]);
+  const encoded = payloads.flatMap((payload) => [
+    Buffer.from(payload).toString("base64"),
+    Buffer.from(payload).toString("base64url"),
+  ]);
+  return encoded.flatMap((run) => [run, `see ${run} and more`, `x=${run}&next=1`]);
+}
+
 /** Orca's page cursors at the pinned commit, by prefix, with fake values (see their encoders). */
 const CURSOR_PAYLOADS: readonly { prefix: string; payload: Record<string, unknown> }[] = [
   {
@@ -233,6 +264,12 @@ describe.each(ROW_BUDGETS)(
       );
 
       const report = compareOnTexts(texts, emptyReport(rowBudget));
+
+      expectNoDifferences(report);
+    });
+
+    it("gives the same output on base64 JSON with white space or text after it, or cut short", () => {
+      const report = compareOnTexts(whiteSpaceJsonTexts(), emptyReport(rowBudget));
 
       expectNoDifferences(report);
     });

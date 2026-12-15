@@ -621,13 +621,44 @@ function decodeBase64Prefix(run: string): string {
 /** Whether a base64 JSON run holds a credential, judged on its parsed JSON when it parses. */
 function holdsCredential(run: string): boolean {
   const text = decodeBase64Prefix(run);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
+  const parsed = parsedJson(text);
+  if (parsed === NOT_JSON) {
     return isEncodedOfferPiece(run) || showsCredential(run, text);
   }
   return hasCredentialAtAnyDepth(parsed);
+}
+
+/** What {@link parsedJson} gives for text that does not parse. */
+const NOT_JSON: unique symbol = Symbol("not JSON");
+
+/** JSON's white space, which may follow a value: space, tab, line feed and carriage return. */
+const JSON_WHITE_SPACE = new Set([" ", "\t", "\n", "\r"]);
+
+/**
+ * Decoded base64 JSON parsed, or {@link NOT_JSON}. Every run judged here starts with `eyJ`, which
+ * decodes to `{"`, so its text parses only as an object, whose last character before JSON's white
+ * space is `}`: text whose last such character is anything else would make the parse throw, and is
+ * refused without one. A parse that throws builds an error and its stack, which was most of the
+ * time spent on a text of millions of short base64 JSON words.
+ */
+function parsedJson(text: string): unknown {
+  if (lastCharacterBeforeJsonWhiteSpace(text) !== "}") {
+    return NOT_JSON;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return NOT_JSON;
+  }
+}
+
+/** The last character of a text that is not JSON's white space, or "" when there is none. */
+function lastCharacterBeforeJsonWhiteSpace(text: string): string {
+  let end = text.length - 1;
+  while (end >= 0 && JSON_WHITE_SPACE.has(text[end])) {
+    end -= 1;
+  }
+  return text.charAt(end);
 }
 
 /**
