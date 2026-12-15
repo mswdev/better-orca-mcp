@@ -256,6 +256,46 @@ describe("findRpcRefusals: refused values", () => {
   });
 });
 
+describe("the two methods whose parameter names the pinned catalog cannot list", () => {
+  it.each(["plugins.panelAction", "ui.recordFeatureInteraction"])(
+    "refuses %s whole, before any parameter is read",
+    (method) => {
+      const hostile = { callerSessionId: SENTINEL, executionHostId: SENTINEL };
+
+      expect(
+        declaredParameterNames(getRpcCatalog().findMethod(method)?.params ?? { kind: "none" }),
+      ).toBe(undefined);
+      expect(refusals(method, hostile)).toEqual([
+        expect.stringMatching(/is refused through this server: its parameters cannot be listed/),
+      ]);
+    },
+  );
+
+  it("still applies the path, value, caller-key and host-key rules to such a method if one were not refused whole", () => {
+    const entry = getRpcCatalog().findMethod("worktree.create");
+    const unlisted = entry && {
+      ...entry,
+      params: { kind: "unconverted" as const, reason: "test" },
+    };
+    const params = {
+      crossStoreParent: "p",
+      parentWorktree: "current",
+      callerSessionId: SENTINEL,
+      layout: [{ hostId: SENTINEL }],
+      notDeclared: 1,
+    };
+
+    const sentences = findRpcRefusals("worktree.create", unlisted, { kind: "rpc", params });
+
+    expect(sentences).toEqual([
+      expect.stringMatching(/^`crossStoreParent` is refused: /),
+      expect.stringMatching(/^`callerSessionId` is refused: /),
+      expect.stringMatching(/^`hostId` is refused: a `runtime:` host/),
+      expect.stringMatching(/^`parentWorktree` is refused for this value: /),
+    ]);
+  });
+});
+
 describe("findUnclassifiedNames", () => {
   it("refuses, at any depth, a name for another machine or a caller, once each", () => {
     const params = {

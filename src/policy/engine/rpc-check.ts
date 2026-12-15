@@ -1,25 +1,22 @@
 import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import {
-  isRefusedValue,
-  type RefusedValueRule,
   RPC_ANSWER_SECRET_PATHS,
-  RPC_BACKEND_SET_PARAMETERS,
-  RPC_HOST_KEY_PATTERN,
-  RPC_IDENTITY_NAME_EXCEPTIONS,
-  RPC_IDENTITY_NAME_PATTERN,
   RPC_REFUSED_METHODS,
-  RPC_REFUSED_PARAMETERS,
-  RPC_REFUSED_VALUES,
-  RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
   RPC_TOOL_ONLY_METHODS,
   RPC_UNCLASSIFIED_NAME_EXCEPTIONS,
   RPC_UNCLASSIFIED_NAME_PATTERNS,
   RPC_UNCLASSIFIED_REFUSED_NAMES,
-  type SelectorValueRule,
 } from "../../catalog/_shared/rpc-backend-handling.js";
 import { getRpcCatalog, type RpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
-import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import {
+  findParameterRefusals,
+  isRefusedIdentityKey,
+} from "../../catalog/_shared/rpc-parameter-refusals.js";
+import {
+  findCallerParameterPaths,
+  findParameterReach,
+} from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
 import type { RpcMethodEntry, RpcParams } from "../../catalog/catalog-entry.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { isCredentialKey, REDACTED } from "../../redaction.js";
@@ -29,7 +26,6 @@ import {
   keysIn,
   MAX_RPC_PARAMS_DEPTH,
   nestsDeeperThan,
-  pathSegments,
   replaceAtPath,
   replaceUnderKeys,
   stringsIn,
@@ -43,9 +39,6 @@ import {
  */
 
 const ACCEPTED: ArgumentCheck = { opensLocalPath: false };
-
-/** A value that names another Orca runtime by its execution host id, as Orca reads it (trimmed). */
-const RUNTIME_HOST_ID = /^\s*runtime:/i;
 
 /**
  * Checks one `rpc:` call before the tier matrix decides it, and returns its refusal sentences
@@ -202,11 +195,6 @@ function isUnclassifiedRefusedName(method: string, key: string): boolean {
   );
 }
 
-/** Whether the caller-identity backstop refuses a key on every method. */
-function isRefusedIdentityKey(key: string): boolean {
-  return RPC_IDENTITY_NAME_PATTERN.test(key) && !Object.hasOwn(RPC_IDENTITY_NAME_EXCEPTIONS, key);
-}
-
 /**
  * A method's answer with each credential `RPC_ANSWER_SECRET_PATHS` names for it replaced by
  * `[redacted]`: credentials under keys that are ordinary words elsewhere, so no global rule names
@@ -253,11 +241,20 @@ export function findRpcRefusals(
       `The parameters nest deeper than ${MAX_RPC_PARAMS_DEPTH} levels, which the server cannot check.`,
     ];
   }
-  return [...findNameRefusals(name, method, params), ...findValueRefusals(name, params)];
+  const shared = findParameterRefusals({
+    method: name,
+    params,
+    callerPaths: findCallerParameterPaths(name),
+  });
+  return [...findUndeclaredNames(name, method, params), ...shared.map((row) => row.sentence)];
 }
 
-/** Refusals by parameter name: undeclared, set by the server, or naming the caller. */
-function findNameRefusals(
+/**
+ * Top-level names the method's schema does not declare. A method whose names the pinned catalog
+ * cannot list, or that the catalog lacks, has none refused here; every other parameter rule still
+ * applies to it.
+ */
+function findUndeclaredNames(
   name: string,
   method: RpcMethodEntry | undefined,
   params: Record<string, unknown>,
@@ -265,11 +262,7 @@ function findNameRefusals(
   const declared = method === undefined ? undefined : declaredParameterNames(method.params);
   const undeclared =
     declared === undefined ? [] : Object.keys(params).filter((key) => !declared.has(key));
-  return [
-    ...undeclared.map((key) => `\`${key}\` is not a parameter of ${name}.`),
-    ...findRefusedPaths(name, params),
-    ...findIdentityKeys(params),
-  ];
+  return undeclared.map((key) => `\`${key}\` is not a parameter of ${name}.`);
 }
 
 /**
@@ -321,84 +314,6 @@ function namesOfAlternative(alternative: unknown): Set<string> | undefined {
 /** True for the schema of `null`. */
 function isNullSchema(schema: unknown): boolean {
   return isJsonObject(schema) && schema.type === "null";
-}
-
-/** Parameters present at a path this server refuses from a caller, whatever their value. */
-function findRefusedPaths(name: string, params: Record<string, unknown>): string[] {
-  const reach = findParameterReach(name)
-    .filter((row) => row.kind === "caller" || row.callerOnly === true)
-    .map((row) => ({
-      parameter: row.parameter,
-      reason: "names who the caller is, which this server never takes from a client",
-    }));
-  const refused = RPC_REFUSED_PARAMETERS.filter((row) => row.method === name);
-  const setByServer = RPC_BACKEND_SET_PARAMETERS.filter(
-    (row) => row.method === name && row.refusedFromCaller,
-  ).map((row) => ({ parameter: row.parameter, reason: "is set by this server" }));
-  return [...reach, ...refused, ...setByServer]
-    .filter((row) => valuesAtPath(params, row.parameter).length > 0)
-    .map((row) => `\`${row.parameter}\` is refused: ${row.reason}.`);
-}
-
-/** Keys at any depth whose name claims a caller identity, by the backstop pattern. */
-function findIdentityKeys(params: Record<string, unknown>): string[] {
-  const names = new Set(
-    keysIn(params)
-      .map((key) => key.name)
-      .filter(isRefusedIdentityKey),
-  );
-  return [...names].map(
-    (key) =>
-      `\`${key}\` is refused: it names who the caller is, which this server never takes from a client.`,
-  );
-}
-
-/** Refusals by value: another runtime named, or a value refused for the method. */
-function findValueRefusals(name: string, params: Record<string, unknown>): string[] {
-  const selectors = RPC_SELECTOR_VALUE_RULES.filter(
-    (rule) => rule.method === name && namesAnotherRuntime(rule, params),
-  );
-  const refusedLeaves = new Set(selectors.map((rule) => pathSegments(rule.parameter).at(-1)));
-  const backstop = findRuntimeUnderHostKeys(params).filter((key) => !refusedLeaves.has(key));
-  const valueRefusals = RPC_REFUSED_VALUES.filter((rule) => rule.method === name).flatMap((rule) =>
-    refusedValue(rule, params),
-  );
-  return [
-    ...selectors.map((rule) => `\`${rule.parameter}\` is refused: it ${rule.reason}.`),
-    ...backstop.map(
-      (key) => `\`${key}\` is refused: a \`runtime:\` host names another Orca runtime.`,
-    ),
-    ...valueRefusals,
-  ];
-}
-
-/** Whether a selector's value, in this call, names another runtime. */
-function namesAnotherRuntime(rule: SelectorValueRule, params: Record<string, unknown>): boolean {
-  const values = valuesAtPath(params, rule.parameter);
-  if (rule.values === "every-value") {
-    return values.length > 0;
-  }
-  return (
-    rule.values === "runtime-host-id" &&
-    stringsIn(values).some((value) => RUNTIME_HOST_ID.test(value))
-  );
-}
-
-/** The backstop: every host-like key, at any depth, whose value holds a `runtime:` host. */
-function findRuntimeUnderHostKeys(params: Record<string, unknown>): string[] {
-  const names = keysIn(params)
-    .filter((key) => RPC_HOST_KEY_PATTERN.test(key.name))
-    .filter((key) => stringsIn(key.value).some((value) => RUNTIME_HOST_ID.test(value)))
-    .map((key) => key.name);
-  return [...new Set(names)];
-}
-
-/** The refusal of one value rule, when a value it refuses is present. */
-function refusedValue(rule: RefusedValueRule, params: Record<string, unknown>): string[] {
-  const values = stringsIn(valuesAtPath(params, rule.parameter));
-  return values.some((value) => isRefusedValue(rule, value))
-    ? [`\`${rule.parameter}\` is refused for this value: ${rule.reason}.`]
-    : [];
 }
 
 /**

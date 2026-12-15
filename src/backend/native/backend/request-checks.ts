@@ -1,4 +1,3 @@
-import { RPC_HOST_KEY_PATTERN } from "../../../catalog/_shared/rpc-backend-handling.js";
 import type { Target, TargetName } from "../../../fleet/target.js";
 import { assertUsableLimits } from "../../_shared/call-limits.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
@@ -20,23 +19,10 @@ export interface CheckedCall {
 }
 
 /**
- * How Orca spells an execution host that is another runtime: `runtime:<environment id>`
- * (`parseExecutionHostId` in `src/shared/execution-host/execution-host.ts`, which trims first).
- * Any case is refused, which is stricter than Orca.
- */
-const RUNTIME_HOST_ID = /^\s*runtime:/i;
-/**
- * Keys that may name an execution host or a saved connection: `executionHostId`, `hostId`,
- * `connectionId`, `host`, ...
- */
-const HOST_KEY = RPC_HOST_KEY_PATTERN;
-/** How deep {@link namesAnotherRuntime} looks; Orca's deepest parameters (pane layouts) are far shallower. */
-export const MAX_PARAMS_DEPTH = 64;
-
-/**
  * Checks what every native request must be: an `rpc:` operation with `rpc` arguments, usable
- * limits, parameters that are a plain object or absent, and no execution host that names
- * another runtime; then applies the backend's pins (`pinRpcParams`).
+ * limits, and parameters that are a plain object or absent; then applies the backend's pins
+ * (`pinRpcParams`), which refuse what the gate refuses by its parameter rules, an execution host
+ * that names another runtime at any depth among them.
  *
  * @param request - The request.
  * @returns The method, parameters and context to send with.
@@ -52,13 +38,6 @@ export function checkRequest(request: BackendRequest): CheckedCall {
   const params = (request.args as RpcArgs).params;
   if (params !== undefined && !isPlainObject(params)) {
     throw callError(context, "invalid_arguments", "params must be a plain JSON object.");
-  }
-  if (namesAnotherRuntime(params, 0)) {
-    throw callError(
-      context,
-      "invalid_arguments",
-      `params must not name another runtime as an execution host or nest deeper than ${MAX_PARAMS_DEPTH} levels.`,
-    );
   }
   const method = request.operation.name;
   return {
@@ -76,29 +55,4 @@ function isPlainObject(value: unknown): value is Readonly<Record<string, unknown
   }
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-/**
- * True when a host-named key holds `runtime:<id>`, alone or in a list. An execution host is the
- * target's own machine or one of its SSH targets; another runtime is reached only by naming
- * another target, which the backend resolves itself. Deeper than {@link MAX_PARAMS_DEPTH} counts
- * as naming one, so nothing is let through unchecked.
- */
-function namesAnotherRuntime(value: unknown, depth: number): boolean {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  if (depth > MAX_PARAMS_DEPTH) {
-    return true;
-  }
-  return Object.entries(value).some(
-    ([key, entry]) =>
-      (HOST_KEY.test(key) && holdsRuntimeHostId(entry)) || namesAnotherRuntime(entry, depth + 1),
-  );
-}
-
-/** True for `runtime:<id>`, or a list holding one. */
-function holdsRuntimeHostId(value: unknown): boolean {
-  const values = Array.isArray(value) ? value : [value];
-  return values.some((entry) => typeof entry === "string" && RUNTIME_HOST_ID.test(entry));
 }

@@ -128,6 +128,16 @@ describe("pinRpcParams", () => {
     },
   );
 
+  it.each(["plugins.panelAction", "ui.recordFeatureInteraction"])(
+    "refuses %s, whose parameter names cannot be listed, whole, whatever it is sent",
+    (method) => {
+      const call = () => pin(method, { callerSessionId: SENTINEL, executionHostId: "runtime:x" });
+
+      expect(call).toThrow(expect.objectContaining({ code: "not_supported" }));
+      expect(call).toThrow(/its parameters cannot be listed/);
+    },
+  );
+
   it("refuses the debugging address however a command line quotes it", () => {
     expect(() => pin("browser.exec", { command: 'get "cdp"-url' })).toThrow(/`command`/);
   });

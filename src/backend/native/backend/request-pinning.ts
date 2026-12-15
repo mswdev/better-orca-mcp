@@ -1,20 +1,15 @@
 import {
   type BackendSetParameter,
-  isRefusedValue,
   RPC_BACKEND_SET_PARAMETERS,
   RPC_REFUSED_METHODS,
-  RPC_REFUSED_VALUES,
-  RPC_RUNTIME_HOST_ID_PATTERN,
-  RPC_SELECTOR_VALUE_RULES,
   RPC_SUBSCRIPTION_ENDING_METHODS,
-  type SelectorValueRule,
 } from "../../../catalog/_shared/rpc-backend-handling.js";
+import { findParameterRefusals } from "../../../catalog/_shared/rpc-parameter-refusals.js";
 import {
   MAX_RPC_PARAMS_DEPTH,
   nestsDeeperThan,
-  stringsIn,
-  valuesAtPath,
 } from "../../../catalog/_shared/rpc-parameter-walk.js";
+import { findCallerParameterPaths } from "../../../catalog/_shared/rpc-parameters/parameter-reach.js";
 import { callError } from "../../_shared/error-shaping.js";
 import type { RpcParams, TargetContext } from "./request-checks.js";
 
@@ -56,9 +51,11 @@ function refuseWholeMethod(method: string, context: TargetContext): void {
 
 /**
  * Refuses a method that ends a subscription or that the gate refuses whole, parameters nested
- * deeper than the gate reads, what only the backend sets, every selector value that names another
- * runtime at any depth, and refused values; then sets what the backend sets. Selectors and values
- * are found with the gate's own walk (`valuesAtPath`), so both lines read the same paths.
+ * deeper than the gate reads, and every parameter the gate refuses by its rules
+ * (`findParameterRefusals`, the same code the gate runs): paths refused from a caller, the reach
+ * table's caller rows and what only the backend sets, keys that claim a caller identity, selectors
+ * and host keys at any depth that name another runtime, refused values and values of the wrong
+ * shape. Then it sets what the backend sets.
  * The backend's own subscriptions end when their sockets close (`NativeSubscription.close`), never
  * through a call, so this refusal never stands in their way.
  *
@@ -66,7 +63,7 @@ function refuseWholeMethod(method: string, context: TargetContext): void {
  * @returns The parameters to send.
  * @throws OrcaBackendError `not_supported` for a method that ends a subscription or that the
  *   gate refuses whole;
- *   `invalid_arguments` naming the parameter, never its value.
+ *   `invalid_arguments` naming the parameter and why, never its value.
  */
 export function pinRpcParams(request: PinnedRequest): RpcParams {
   const { method, params, context } = request;
@@ -78,12 +75,16 @@ export function pinRpcParams(request: PinnedRequest): RpcParams {
       `params nest deeper than ${MAX_RPC_PARAMS_DEPTH} levels, which this server cannot check.`,
     );
   }
-  const refused = findPinnedRefusal(method, params ?? {});
+  const [refused] = findParameterRefusals({
+    method,
+    params: params ?? {},
+    callerPaths: findCallerParameterPaths(method),
+  });
   if (refused !== undefined) {
     throw callError(
       context,
       "invalid_arguments",
-      `\`${refused}\` is refused by this server for ${method}.`,
+      `\`${refused.parameter}\` is refused by this server for ${method}: ${refused.reason}.`,
     );
   }
   const sets = RPC_BACKEND_SET_PARAMETERS.filter(
@@ -104,43 +105,5 @@ function appliesTo(row: BackendSetParameter, params: RpcParams): boolean {
   return !row.unlessGiven.some(
     (name) =>
       params !== undefined && Object.hasOwn(params, name) && typeof params[name] === "string",
-  );
-}
-
-/** The first parameter the backend refuses on this method, if any, by its path. */
-function findPinnedRefusal(
-  method: string,
-  params: Readonly<Record<string, unknown>>,
-): string | undefined {
-  const setByServer = RPC_BACKEND_SET_PARAMETERS.filter(
-    (row) => row.method === method && row.refusedFromCaller && Object.hasOwn(params, row.parameter),
-  );
-  const selectors = RPC_SELECTOR_VALUE_RULES.filter(
-    (rule) => rule.method === method && namesAnotherRuntime(rule, params),
-  );
-  const refusedValue = RPC_REFUSED_VALUES.filter(
-    (rule) =>
-      rule.method === method &&
-      stringsIn(valuesAtPath(params, rule.parameter)).some((value) => isRefusedValue(rule, value)),
-  );
-  return [...setByServer, ...selectors, ...refusedValue][0]?.parameter;
-}
-
-/**
- * Whether a selector's values in this call name another runtime: any value of an `every-value`
- * selector, and a `runtime:` host id under a `runtime-host-id` one, at whatever depth its path
- * leads.
- */
-function namesAnotherRuntime(
-  rule: SelectorValueRule,
-  params: Readonly<Record<string, unknown>>,
-): boolean {
-  const values = valuesAtPath(params, rule.parameter);
-  if (rule.values === "every-value") {
-    return values.length > 0;
-  }
-  return (
-    rule.values === "runtime-host-id" &&
-    stringsIn(values).some((value) => RPC_RUNTIME_HOST_ID_PATTERN.test(value))
   );
 }
