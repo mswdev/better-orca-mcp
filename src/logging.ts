@@ -1,5 +1,5 @@
 import pino, { type DestinationStream, type Logger } from "pino";
-import { redactText, redactValue } from "./redaction.js";
+import { redactFieldByField, redactText, redactValue } from "./redaction.js";
 
 const STDERR_FD = 2;
 /** Pino ends every line with a newline (its default, non-CRLF line end). */
@@ -9,9 +9,11 @@ const LINE_END = "\n";
 export type DestinationFactory = (fd: number) => DestinationStream;
 
 /**
- * Redacts one finished log line. The line is parsed, every key and value goes through
- * `redactValue`, and it is serialized again; redacting before serializing keeps escaped quotes
- * from hiding a value. A line that is not JSON goes through `redactText` whole.
+ * Redacts one finished log line. The line is parsed, every key and value goes through the strict
+ * redactor, and it is serialized again; redacting before serializing keeps escaped quotes from
+ * hiding a value. Each field of the line is redacted on its own (`redactFieldByField`), so a field
+ * over the redactor's budget withholds only itself and the line keeps its level, time and message.
+ * A line that is not JSON goes through `redactText` whole.
  *
  * @param line - One line as pino would write it.
  * @returns The redacted line, still one JSON object followed by a newline.
@@ -23,7 +25,13 @@ export function redactLogLine(line: string): string {
   } catch {
     return redactText(line);
   }
-  return JSON.stringify(redactValue(parsed)) + LINE_END;
+  const redacted = isFieldObject(parsed) ? redactFieldByField(parsed) : redactValue(parsed);
+  return JSON.stringify(redacted) + LINE_END;
+}
+
+/** Whether a parsed line is an object of fields, as every line pino writes is. */
+function isFieldObject(parsed: unknown): parsed is Readonly<Record<string, unknown>> {
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
 }
 
 /**

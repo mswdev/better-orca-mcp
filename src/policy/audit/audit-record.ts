@@ -1,4 +1,4 @@
-import { redactValue } from "../../redaction.js";
+import { type FieldSplits, redactFieldByField } from "../../redaction.js";
 import type {
   AuditDecisionEvent,
   AuditEvent,
@@ -32,17 +32,37 @@ import { limitStrings, limitStructure } from "./bounded-value.js";
 export type AuditRecord = Readonly<Record<string, unknown>>;
 
 /**
- * Turns an event into its audit record. The whole record goes through the shared redactor at its
- * strict level, because the client name and the arguments come from the client, and prompts or
- * terminal input can hold secrets. Containers are bounded before redaction and strings after it.
+ * Turns an event into its audit record. Every field goes through the shared redactor at its strict
+ * level, because the client name and the arguments come from the client, and prompts or terminal
+ * input can hold secrets. Containers are bounded before redaction and strings after it.
+ *
+ * Each field is redacted as its own call (`redactFieldByField`), and each argument too, so an
+ * argument over the redactor's budget withholds only itself: what this server wrote about the call
+ * stays in the record.
  *
  * @param event - The event, with raw arguments.
  * @returns The record, safe to write anywhere.
  * @throws RangeError when the event's time is not a valid date.
  */
 export function buildAuditRecord(event: AuditEvent): AuditRecord {
-  return limitStrings(redactValue(limitStructure(rawFields(event)))) as AuditRecord;
+  const bounded = limitStructure(rawFields(event)) as Record<string, unknown>;
+  return limitStrings(redactFieldByField(bounded, RECORD_SPLITS)) as AuditRecord;
 }
+
+/**
+ * A record's arguments are redacted one by one: a CLI call's positionals (as one list, since they
+ * are rows of one command line), its execution host and each of its flags; an RPC call's each
+ * parameter.
+ */
+const RECORD_SPLITS: FieldSplits = new Map([
+  [
+    "args",
+    new Map([
+      ["flags", new Map()],
+      ["params", new Map()],
+    ]),
+  ],
+]);
 
 /** The record's fields, before bounding and redaction. */
 function rawFields(event: AuditEvent): Record<string, unknown> {

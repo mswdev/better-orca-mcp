@@ -879,6 +879,68 @@ export function isWithheldValue(value: unknown): boolean {
 }
 
 /**
+ * Which fields of an object hold fields of their own for {@link redactFieldByField} to redact one
+ * by one, and which of theirs in turn: a map from a field's key to the splits below it.
+ */
+export type FieldSplits = ReadonlyMap<string, FieldSplits>;
+
+/** No field is redacted apart from the rest of its value. */
+const NO_SPLITS: FieldSplits = new Map();
+
+/**
+ * Redacts an object at the strict level one field at a time, each as its own call on an object
+ * holding only that field, and the fields named in `splits` one level further down, so a field
+ * over the budget withholds only itself. For what this server writes about a call or an event
+ * (an audit record, a log line), where one field from a client or a target must not withhold the
+ * rest.
+ *
+ * Within the budget the output is the same as {@link redactValue} over the whole object: that
+ * redacts each value of an object on its own (the `Object.entries(value).map` in
+ * {@link redactValueWith}) and reads strings together as rows only inside one array, and each field
+ * keeps its key, so a credential-named key still replaces every string below it. A field named in
+ * `splits` must not be credential-named. A field over the budget becomes its key, redacted on its
+ * own, holding {@link WITHHELD} or {@link WITHHELD_TOO_LONG}.
+ *
+ * @param fields - An object of JSON-like values.
+ * @param splits - The fields whose own fields are redacted one by one; none by default.
+ * @param budget - The most to redact in one call: {@link REDACTION_BUDGET}, but for tests.
+ * @returns A redacted copy.
+ * @example redactFieldByField({ msg: "started", note: "\n".repeat(2_000_000) }) // { msg: "started", note: WITHHELD }
+ */
+export function redactFieldByField(
+  fields: Readonly<Record<string, unknown>>,
+  splits: FieldSplits = NO_SPLITS,
+  budget = REDACTION_BUDGET,
+): Record<string, unknown> {
+  // Each part is gathered as entries and built with `Object.fromEntries`, as `redactValue` builds
+  // an object: a key such as `__proto__` from parsed JSON stays an own field, where assigning it
+  // would set the result's prototype and drop the field.
+  const entries = Object.entries(fields).flatMap(([key, value]) => {
+    const below = splits.get(key);
+    if (below !== undefined && isPlainObject(value)) {
+      return [[key, redactFieldByField(value, below, budget)]];
+    }
+    return Object.entries(redactField(key, value, budget));
+  });
+  return Object.fromEntries(entries);
+}
+
+/** One field, redacted at the strict level as its own call; over the budget, its key and why. */
+function redactField(key: string, value: unknown, budget: RedactionBudget): object {
+  const field = { [key]: value };
+  const marker = valueOverBudget(field, callBudget(budget, "strict"));
+  if (marker !== undefined) {
+    return { [redactText(key, budget)]: marker };
+  }
+  return redactValueWith(field, LEVEL_RULES.strict.redactText, LEVEL_RULES.strict) as object;
+}
+
+/** Whether a value is an object that is not an array. */
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
  * Walks a JSON-like value, redacting each string with `redactString` and each key with the
  * level's text redactor; below a credential-named key every string is replaced whole.
  */
