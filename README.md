@@ -261,7 +261,8 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 - **Who a stdio client is.** A stdio client is whoever started the server. A bearer token is one identity shared by every holder. To a paired target, every client of this server is the same paired device, so what Orca keys by device is shared: one client can feed, finish or cancel another's dictation (`rpc:speech.dictation.*`, which Orca refuses on `local`).
 - **Session search.** These limits apply to `orca_session_search` and `cli:search`:
   - At a tier that may write, a search with scope `all` returns Orca's scores and cursors. Through the run tools and scripts it also returns Orca's snippets from the identifier index, as Orca sends them. A pairing link that a message quoted can be pieced together from those parts, but those tiers can already run commands on the target.
-  - At scope `conversation`, three things in Orca's answer still depend on matches in the identifier index: its truncation flag, its page cursor and its timing figure. They tell a client whether a part exists, not where it is, though timing alone could in principle tell the order of parts.
+  - At scope `conversation`, two things in Orca's answer still depend on matches in the identifier index: its truncation flag and its page cursor. They tell a client whether a part exists, not where it is.
+  - Orca's own timing figure (`durationMs`) is removed from every `cli:search` answer, because it could tell the order of parts. The time a whole call takes is the only timing a client still sees.
   - Orca's page cursor is readable JSON that a client can rewrite. With a rewritten cursor, a search at scope `conversation` returns a window of up to 12 words around terms the client picks, from any user or assistant message in any session on the target that holds one of them.
 - **The targets themselves.** A tier limits this server's requests. It does not change what a paired runtime or its pairing allows anyone else.
 
@@ -365,7 +366,7 @@ Searches inside past agent sessions on one target: sessions whose messages hold 
 - `conversation` (the default) searches what people and agents wrote in their messages.
 - `all` also searches Orca's identifier index: the parts of identifiers in those messages, split at case changes and at `_`, `.`, `/` and `-`, so `terminal` finds `resolveTerminalPath`. It needs a tier that may write (`full-confirm` or `full`); at `observe` and `message` it is refused with `policy_denied`.
 
-Neither scope searches tool output, which Orca does not index. The default has changed: a search no longer matches parts of identifiers unless `all` is asked for. The same rule holds for `cli:search` through `orca_run_read`, `orca_run_write` and scripts: it is a `read` only with `--scope conversation`, or with `--index-status`, which only reads the index report; without `--scope`, Orca searches at `all`, so that call is a `write`.
+Neither scope searches tool output, which Orca does not index. A search matches parts of identifiers only when `all` is asked for. The same rule holds for `cli:search` through `orca_run_read`, `orca_run_write` and scripts: it is a `read` only with `--scope conversation`, or with `--index-status`, which only reads the index report; without `--scope`, Orca searches at `all`, so that call is a `write`.
 
 ### `orca_agent_send`
 
