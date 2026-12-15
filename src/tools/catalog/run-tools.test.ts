@@ -21,6 +21,12 @@ import {
   errorOf,
   type ToolServerSetup,
 } from "../../test-support/gate/tool-client.js";
+import {
+  FAKE_OFFERS,
+  fakePairingCode,
+  findKeptPiece,
+  wrapWithShortLastPiece,
+} from "../../test-support/redaction/fake-offers.js";
 import { ORCA_RUN_READ_TOOL, RUN_READ_CLASS_HINT } from "./orca-run-read.js";
 import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
 
@@ -408,6 +414,26 @@ describe("the run tools' output", () => {
     expect(text).not.toContain(pairingLink);
     expect(text).not.toContain("fake-code-1");
     expect(text).toContain(REDACTED);
+  });
+
+  it("removes a pairing link wrapped over a screen's rows from the answer, audit and log", async () => {
+    const fake = FAKE_OFFERS[2];
+    const { rows } = wrapWithShortLastPiece(fake, "done");
+    const screen = { terminal: { status: "running", tail: rows, truncated: false } };
+    const world = buildWorld(() => screen);
+
+    const result = await callToolOnce(setupFor(world, "observe", "stdio"), "orca_run_read", {
+      target: "paired",
+      operation: "cli:terminal read",
+      flags: { terminal: "term_fake", screen: true },
+    });
+    const records = world.events.map(buildAuditRecord);
+    const logLines = records.map((record) => redactLogLine(JSON.stringify(record)));
+
+    const tail = (result.structuredContent as { untrusted: typeof screen }).untrusted.terminal.tail;
+    expect(tail.at(-1)).toBe(`${REDACTED} done`);
+    const code = fakePairingCode(fake);
+    expect(findKeptPiece([JSON.stringify(result), ...logLines], code)).toBeUndefined();
   });
 
   it("keeps a page token in the answer, so the client can send it back for the next page", async () => {

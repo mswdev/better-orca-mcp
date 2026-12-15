@@ -6,7 +6,7 @@ import {
 } from "../../policy/access/operations/agent-read.js";
 import type { TerminalScreenAnswer } from "../../policy/access/operations/terminal-screen.js";
 import { toKeyword } from "../_shared/untrusted-text.js";
-import { toUntrustedTextWithin } from "./agent-items.js";
+import { toUntrustedLinesWithin, toUntrustedTextWithin } from "./agent-items.js";
 
 /**
  * How `orca_agent_read` reports what it read: a conversation's entries, or a terminal's screen.
@@ -122,7 +122,8 @@ export function toScreen(answer: TerminalScreenAnswer): Screen {
     available: terminal.source !== SCREEN_UNAVAILABLE,
     terminalStatus: toKeyword(terminal.status),
     untrusted: {
-      lines: terminal.tail.map((line) => toUntrustedTextWithin(line, MAX_SCREEN_LINE_LENGTH)),
+      // The rows of one screen: a link wrapped over several of them must go from each.
+      lines: toUntrustedLinesWithin(terminal.tail, MAX_SCREEN_LINE_LENGTH),
     },
   };
 }

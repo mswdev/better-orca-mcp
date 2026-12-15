@@ -23,6 +23,15 @@ import {
   errorOf,
   type ToolClient,
 } from "../../test-support/gate/tool-client.js";
+import {
+  FAKE_OFFERS,
+  fakePairingCode,
+  fakePairingLink,
+  findKeptPiece,
+  wrapRows,
+  wrapWithShortLastPiece,
+} from "../../test-support/redaction/fake-offers.js";
+import { FAKE_QR_UTF8_ROWS } from "../../test-support/redaction/fake-qr.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
 import { MAX_ENTRY_TEXT_LENGTH } from "./agent-read-content.js";
 import {
@@ -215,6 +224,67 @@ describe("orca_agent_read", () => {
       terminalStatus: "exited",
       untrusted: { lines: [] },
     });
+  });
+
+  describe("a pairing link on the screen", () => {
+    const fake = FAKE_OFFERS[1];
+    const code = fakePairingCode(fake);
+    const { rows, lastPiece } = wrapWithShortLastPiece(fake, "done");
+
+    /** Reads the screen when Orca's answer holds these rows. */
+    async function readScreenOf(tail: readonly string[]) {
+      const screen = { terminal: { status: "running", tail, truncated: false, source: "screen" } };
+      const gate = chatsAndTerminalGate({
+        alpha: {
+          agents: [TERMINAL_ROW],
+          psAgents: [matchingPsRow({ orcaSessionId: TERMINAL_SESSION_ID })],
+          overrides: { "terminal read": (call) => succeeded(call, screen) },
+        },
+      });
+      return callRead(gate, { agent: TERMINAL_REFERENCE, mode: "screen" });
+    }
+
+    it.each([
+      ["wrapped over several rows", rows],
+      ["without its first row", rows.slice(1)],
+      ["beside its QR code", [...rows, ...FAKE_QR_UTF8_ROWS]],
+    ])("leaves no piece of the code in the result when %s", async (_name, tail) => {
+      const result = await readScreenOf(tail);
+
+      const lines = outputOf(result).screen?.untrusted.lines ?? [];
+      expect(lines.length).toBeGreaterThan(0);
+      expect(findKeptPiece(lines, code)).toBeUndefined();
+      expect(findKeptPiece([JSON.stringify(result)], code)).toBeUndefined();
+      expect(lines.filter((line) => /[▀▄█]/.test(line))).toEqual([]);
+    });
+
+    it("removes the last few characters of the code, which only the row before shows to be code", async () => {
+      const result = await readScreenOf(rows);
+
+      const lines = outputOf(result).screen?.untrusted.lines ?? [];
+      expect(lastPiece.length).toBeLessThan(12);
+      expect(lines.at(-1)).toBe("[redacted] done");
+    });
+  });
+
+  it("leaves no piece of a pairing link wrapped inside a conversation entry", async () => {
+    const fake = FAKE_OFFERS[0];
+    const text = wrapRows(`paired with ${fakePairingLink(fake)}`, 37).join("\n");
+    const answer = {
+      orcaSessionId: FAILED_CHAT.orcaSessionId,
+      kind: "terminal",
+      source: "transcript",
+      limited: false,
+      entries: [{ kind: "message", role: "assistant", text }],
+    };
+    const gate = chatsAndTerminalGate({
+      alpha: { agents: CHATS, overrides: { "agent read": (call) => succeeded(call, answer) } },
+    });
+
+    const result = await callRead(gate, { agent: CHAT_REFERENCE });
+
+    expect(outputOf(result).conversation?.entries).toHaveLength(1);
+    expect(findKeptPiece([JSON.stringify(result)], fakePairingCode(fake))).toBeUndefined();
   });
 
   it("refuses a screen read of a chat, and a conversation read of an unnamed terminal agent", async () => {

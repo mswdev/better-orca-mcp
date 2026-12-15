@@ -7,6 +7,12 @@ import {
 } from "../../test-support/gate/gate-fakes.js";
 import { connectToolClient } from "../../test-support/gate/tool-client.js";
 import {
+  FAKE_OFFERS,
+  fakePairingCode,
+  findKeptPiece,
+  wrapWithShortLastPiece,
+} from "../../test-support/redaction/fake-offers.js";
+import {
   connectExecuteWorld,
   type ExecuteWorld,
   type ExecuteWorldSetup,
@@ -38,6 +44,33 @@ async function connect(setup: ExecuteWorldSetup = {}): Promise<ExecuteWorld> {
 function decisions(audit: readonly AuditEvent[]): AuditDecisionEvent[] {
   return audit.filter((event): event is AuditDecisionEvent => event.kind === "decision");
 }
+
+describe("orca_execute and a pairing link on a screen", () => {
+  it(
+    "returns and prints the screen's rows with no piece of the code",
+    async () => {
+      const fake = FAKE_OFFERS[0];
+      const { rows } = wrapWithShortLastPiece(fake, "done");
+      const world = await connect({
+        answer: () => ({ terminal: { status: "running", tail: rows, truncated: false } }),
+      });
+      const script = `
+        const answer = await orca.run("alpha", "cli:terminal read", {
+          flags: { terminal: "term_fake", screen: true },
+        });
+        for (const row of answer.terminal.tail) console.log(row);
+        return answer.terminal.tail;`;
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.status).toBe("completed");
+      expect(output?.untrusted.output.at(-1)).toBe("[redacted] done");
+      expect((output?.untrusted.result as string[]).at(-1)).toBe("[redacted] done");
+      expect(findKeptPiece([JSON.stringify(output)], fakePairingCode(fake))).toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
 
 describe("orca_execute in the tool list", () => {
   it("is listed with its worst-case annotations", async () => {

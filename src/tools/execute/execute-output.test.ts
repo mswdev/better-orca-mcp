@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { HostCallRecord } from "../../sandbox/engine/call-ledger.js";
 import { failure, type SandboxRunResult } from "../../sandbox/engine/run-result.js";
 import { MAX_OUTPUT_BYTES, MAX_RESULT_BYTES } from "../../sandbox/limits.js";
+import {
+  FAKE_OFFERS,
+  fakePairingCode,
+  findKeptPiece,
+  wrapWithShortLastPiece,
+} from "../../test-support/redaction/fake-offers.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
 import { buildExecuteOutput, fitExecuteOutput, runLimitsFor } from "./execute-output.js";
 import type { ExecuteOutput } from "./execute-schema.js";
@@ -51,18 +57,29 @@ describe("runLimitsFor", () => {
 });
 
 describe("buildExecuteOutput", () => {
+  it("reads the console lines as rows, so a link a script prints row by row goes from each", () => {
+    const fake = FAKE_OFFERS[1];
+    const { rows } = wrapWithShortLastPiece(fake, "done");
+    const run = runResult({ output: { lines: rows, truncated: false } });
+
+    const output = buildExecuteOutput(run).untrusted.output;
+
+    expect(output.at(-1)).toBe("[redacted] done");
+    expect(findKeptPiece(output, fakePairingCode(fake))).toBeUndefined();
+  });
+
   it("puts the result and output under untrusted, cleared of secrets, and counts the calls", () => {
     const run = runResult({
       outcome: { status: "completed", result: { link: PAIRING_LINK } },
       calls: [runCall(1), runCall(2, "running")],
-      output: { lines: [`saw ${PAIRING_LINK}`, "bell\u0007"], truncated: true },
+      output: { lines: ["bell\u0007", `saw ${PAIRING_LINK}`], truncated: true },
     });
 
     const output = buildExecuteOutput(run);
 
     expect(output).toEqual({
       status: "completed",
-      untrusted: { result: { link: "[redacted]" }, output: ["saw [redacted]", "bell�"] },
+      untrusted: { result: { link: "[redacted]" }, output: ["bell�", "saw [redacted]"] },
       outputTruncated: true,
       calls: [expect.objectContaining({ sequence: 1 }), expect.objectContaining({ sequence: 2 })],
       callCounts: { succeeded: 1, failed: 0, refused: 0, running: 1 },

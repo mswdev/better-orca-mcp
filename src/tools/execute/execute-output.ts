@@ -6,7 +6,7 @@
  * end, while `callCounts` always counts every call.
  */
 import { boundText, MAX_ERROR_MESSAGE_LENGTH } from "../../policy/access/untrusted-text.js";
-import { redactContentText, redactValue } from "../../redaction.js";
+import { redactContentText, redactLines, redactValue } from "../../redaction.js";
 import {
   failureWords,
   type SandboxFailureCode,
@@ -58,7 +58,7 @@ export function buildExecuteOutput(run: SandboxRunResult): ExecuteOutput {
     ...errorField(run.outcome),
     untrusted: {
       ...resultField(run),
-      output: run.output.lines.map(toUntrustedLine),
+      output: toUntrustedLines(run.output.lines),
       ...scriptErrorField(run),
     },
     outputTruncated: run.output.truncated,
@@ -77,12 +77,12 @@ function errorField(outcome: SandboxOutcome): Pick<ExecuteOutput, "error"> {
 }
 
 /**
- * One console line, cleared of secrets at the content level and with control characters
- * replaced. It is not cut: the engine already bounds all output together.
+ * The console lines, cleared of secrets at the content level as consecutive rows (a script that
+ * prints a screen row by row must not leave a wrapped link's pieces), with control characters
+ * replaced. They are not cut: the engine already bounds all output together.
  */
-function toUntrustedLine(line: string): string {
-  const redacted = redactContentText(line);
-  return boundText(redacted, redacted.length);
+function toUntrustedLines(lines: readonly string[]): string[] {
+  return redactLines(lines, "content").map((line) => boundText(line, line.length));
 }
 
 /** The script's result, cleared of secrets, when it returned one. */
