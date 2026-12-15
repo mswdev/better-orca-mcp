@@ -332,6 +332,8 @@ The redactor cannot catch:
 - a short cut of a code beside a character no offer of Orca's own holds (an endpoint an operator wrote with `?`, `~` or `@`): it can keep the endpoint and at most one character of the device token;
 - cuts around a paired device id that holds such characters every few characters (Orca mints a plain UUID), which hold no device token;
 - the rest of a header's value after a line break other than `\n` inside it (`\r`, vertical tab, form feed, U+0085, U+2028 or U+2029): at the strict level the value is removed up to that break and the one word after it, not to the line's end (an HTTP header value cannot hold these characters);
+- up to 11 characters of a longer base64 run on each side of a given secret's base64 inside it: the secret's base64 goes exactly, and what is left on each side is judged as a run of its own;
+- a secret that one `rpc:` call itself sends, in that call's answer or error, when a row break cuts it or in another written form: there only the exact value is removed, string by string (the caller already holds it);
 - a secret it was given that is cut in half, in hex, in another case, HTML-escaped, escaped twice, or base64-encoded inside longer text such as `Basic` credentials;
 - a secret the server was not given that matches none of these rules.
 
