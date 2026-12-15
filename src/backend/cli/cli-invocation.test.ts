@@ -12,6 +12,7 @@ import {
   createCliInvoker,
   MAX_CLI_STDOUT_BYTES,
 } from "./cli-invocation.js";
+import { longWaitSlotsFor } from "./long-waits.js";
 import {
   KILL_GRACE_PERIOD_MS,
   PIPE_DRAIN_MS,
@@ -34,8 +35,39 @@ function invokerWith(runProcess: ProcessRunner, limit = 1): CliInvoker {
     environment: { PATH: "/usr/bin" },
     workingDirectory: "/",
     limiter: new ConcurrencyLimiter(limit),
+    longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(limit)),
     runProcess,
   });
+}
+
+/** Slots per target in the long-wait tests: two for waits, one kept for ordinary calls. */
+const SLOTS = 3;
+
+/** A call that waits on purpose, named by its first argument. */
+function longWait(name: string): CliInvocation {
+  return { ...INVOCATION, argv: [name], isLongWait: true };
+}
+
+/** An ordinary call, named by its first argument. */
+function ordinary(name: string): CliInvocation {
+  return { ...INVOCATION, argv: [name] };
+}
+
+/** A runner that records each run's first argument and holds it until released. */
+function holdingRunner() {
+  const spawned: string[] = [];
+  const releases: (() => void)[] = [];
+  const runner: ProcessRunner = async (request) => {
+    spawned.push(request.args[0] ?? "");
+    await new Promise<void>((resolve) => releases.push(resolve));
+    return { outcome: "exited", exitCode: 0, stdout: '{"ok":true,"result":{}}', stderr: "" };
+  };
+  const releaseAll = () => {
+    for (const release of releases.splice(0)) {
+      release();
+    }
+  };
+  return { runner, spawned, releaseAll };
 }
 
 /** A runner that ends every run with an outcome other than a normal exit. */
@@ -202,6 +234,40 @@ describe("CliInvoker", () => {
     expect(spawned).toBe(1);
   });
 
+  it("keeps one of a target's slots for ordinary calls while long waits queue", async () => {
+    const { runner, spawned, releaseAll } = holdingRunner();
+    const invoker = invokerWith(runner, SLOTS);
+    const waits = ["first", "second", "third"].map((name) => longWait(name));
+
+    const running = [...waits, ordinary("ordinary")].map((each) => invoker.invoke(each));
+    await new Promise((resolve) => setImmediate(resolve));
+    const spawnedWhileHeld = [...spawned];
+    releaseAll();
+    await Promise.all(running.slice(0, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseAll();
+    await Promise.all(running);
+
+    expect([...spawnedWhileHeld].sort()).toEqual(["first", "ordinary", "second"]);
+    expect(spawned.at(-1)).toBe("third");
+  });
+
+  it("maps an abort while waiting for a long-wait slot to cancelled, and never spawns it", async () => {
+    const { runner, spawned, releaseAll } = holdingRunner();
+    const invoker = invokerWith(runner, 1);
+    const controller = new AbortController();
+
+    const first = invoker.invoke(longWait("first"));
+    const queued = failureOf(invoker, { ...longWait("second"), signal: controller.signal });
+    controller.abort();
+    const error = await queued;
+    releaseAll();
+    await first;
+
+    expect(error.code).toBe("cancelled");
+    expect(spawned).toEqual(["first"]);
+  });
+
   it("passes on an unexpected error from the runner", async () => {
     const runner: ProcessRunner = async () => {
       throw new TypeError("unexpected");
@@ -268,6 +334,7 @@ describe("CliInvoker with real processes", () => {
       environment: { PATH: process.env.PATH ?? "" },
       workingDirectory: process.cwd(),
       limiter: new ConcurrencyLimiter(1),
+      longWaitLimiter: new ConcurrencyLimiter(1),
       runProcess,
     });
     const held = { ...INVOCATION, argv: ["-e", holdingScript()], timeoutMs: SHORT_TIMEOUT_MS };

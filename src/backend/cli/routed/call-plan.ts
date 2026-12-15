@@ -10,6 +10,7 @@ import {
   renderPositionals,
 } from "../argument-rendering.js";
 import type { CliInvocation } from "../cli-invocation.js";
+import { isLongWait } from "../long-waits.js";
 import { commandCandidates } from "./command-candidates.js";
 import { applyCommandPinning } from "./command-pinning.js";
 
@@ -49,13 +50,13 @@ const ENVIRONMENT_FAMILY = "environment";
  *
  * @param call - Target, operation and CLI arguments.
  * @param actsOnThisMachine - The catalog's predicate.
- * @returns Everything but the limits: argument list, context and queue key.
+ * @returns Everything but the limits: argument list, context, queue key and whether it waits.
  * @throws OrcaBackendError `target_selection_rejected`, `invalid_arguments` or `not_supported`.
  */
 export function planCliCall(
   call: CliCall,
   actsOnThisMachine: ActsOnThisMachine,
-): Pick<CliInvocation, "argv" | "context" | "queueKey"> {
+): Pick<CliInvocation, "argv" | "context" | "queueKey" | "isLongWait"> {
   const context: CallContext = { target: call.target.name, operation: call.operation };
   const positionals = renderPositionals(call.args.positionals, context);
   const flagTokens = renderFlagTokens(call.args.flags, context);
@@ -79,7 +80,8 @@ export function planCliCall(
     ...routingTokens(call.target, candidates, actsHere),
     ...hostTokens(call.args.executionHost, context),
   ];
-  return { argv, context, queueKey: call.target.name };
+  const waits = isLongWait(candidates, call.args.flags);
+  return { argv, context, queueKey: call.target.name, isLongWait: waits };
 }
 
 /**

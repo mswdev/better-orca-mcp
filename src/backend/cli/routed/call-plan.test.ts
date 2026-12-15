@@ -55,6 +55,17 @@ describe("planCliCall", () => {
     expect(plan.context).toEqual({ target: "harness", operation: planned.operation });
   });
 
+  it("marks a call that waits on purpose, by its command, its positionals or its flags", () => {
+    const plans = [
+      call("agent wait"),
+      call("agent", { positionals: ["wait"] }),
+      call("orchestration check", { flags: { wait: true } }),
+      call("worktree list"),
+    ].map((planned) => planCliCall(planned, ACTS_ON_THIS_MACHINE));
+
+    expect(plans.map((plan) => plan.isLongWait)).toEqual([true, true, true, false]);
+  });
+
   it("pins the local target to the local runtime", () => {
     const plan = planCliCall(call("worktree list", {}, LOCAL), ACTS_ON_THIS_MACHINE);
 

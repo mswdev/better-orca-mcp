@@ -6,6 +6,7 @@ import { buildChildEnvironment } from "./child-environment.js";
 import { neutralWorkingDirectory, resolveCliExecutable } from "./cli-executable.js";
 import { parseCliEnvelope } from "./envelope.js";
 import { mapCliFailure } from "./error-mapping.js";
+import { longWaitSlotsFor } from "./long-waits.js";
 import {
   type ProcessOutcome,
   type ProcessRunner,
@@ -29,6 +30,8 @@ export interface CliInvocation {
   readonly queueKey: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /** Whether the call waits on purpose (see `isLongWait`); it then also takes a long-wait slot. */
+  readonly isLongWait?: boolean;
 }
 
 /** A successful run. */
@@ -61,6 +64,11 @@ export interface CliInvokerOptions {
   readonly workingDirectory: string;
   /** Per-target concurrency. */
   readonly limiter: ConcurrencyLimiter;
+  /**
+   * Per-target slots for long waits, one fewer than `limiter` has (see `longWaitSlotsFor`). A
+   * long wait takes one of these before its slot in `limiter`, so waits never hold every slot.
+   */
+  readonly longWaitLimiter: ConcurrencyLimiter;
   /** Runs one process; {@link runProcess} in production. */
   readonly runProcess: ProcessRunner;
 }
@@ -115,17 +123,26 @@ export class CliInvoker implements CliCommandRunner {
   /** Waits for a slot, then runs the process. */
   private async runQueued(invocation: CliInvocation): Promise<ProcessRunResult> {
     try {
-      return await this.options.limiter.run(
-        invocation.queueKey,
-        () => this.spawn(invocation),
-        invocation.signal,
-      );
+      return await this.runInSlot(invocation);
     } catch (error) {
       if (error instanceof QueueWaitAbortedError) {
         return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
       }
       throw error;
     }
+  }
+
+  /**
+   * Runs the process in one of the target's slots. A long wait first takes a long-wait slot and
+   * only then queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once.
+   */
+  private runInSlot(invocation: CliInvocation): Promise<ProcessRunResult> {
+    const { queueKey, signal } = invocation;
+    const inSlot = () => this.options.limiter.run(queueKey, () => this.spawn(invocation), signal);
+    if (invocation.isLongWait !== true) {
+      return inSlot();
+    }
+    return this.options.longWaitLimiter.run(queueKey, inSlot, signal);
   }
 
   /** Starts the process with this invoker's program, environment and directory. */
@@ -172,6 +189,7 @@ export function createCliInvoker(configuration: CliInvokerConfiguration): CliInv
     }),
     workingDirectory: neutralWorkingDirectory(),
     limiter: new ConcurrencyLimiter(configuration.concurrency),
+    longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(configuration.concurrency)),
     runProcess,
   });
 }
