@@ -22,6 +22,7 @@ import {
   executeScript,
   hangUntilAborted,
 } from "../../test-support/sandbox/execute-world.js";
+import { EARLIER_STEPS_SENTENCE } from "../_shared/action-errors.js";
 import { ORCA_EXECUTE_TOOL, ORCA_EXECUTE_TOOL_NAME } from "./orca-execute.js";
 
 /** Real workers start in tens of milliseconds; a whole test gets this long. */
@@ -71,6 +72,75 @@ describe("orca_execute and a pairing link on a screen", () => {
       const returned = output?.untrusted.result as string[] | undefined;
       expect(returned?.at(-1)).toBe("[redacted] done");
       expect(findKeptPiece([JSON.stringify(output)], fakePairingCode(fake))).toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+/** The script that runs one write and returns what it caught. */
+const CATCH_ONE_WRITE = `
+  try { await orca.run("alpha", "cli:repo hide"); }
+  catch (error) { return { code: error.code, message: error.message, untrusted: error.untrusted }; }`;
+
+/** The codes whose fixed words name the target's Orca as the one that refused. */
+const CODES_NAMING_ORCA = [
+  ["invalid_arguments", "File flags read this server's files; pass the text instead."],
+  ["not_supported", "This command bypasses Orca's command parser."],
+  [
+    "target_unauthenticated",
+    "No single saved pairing matches this target; list the targets again or re-pair it.",
+  ],
+  ["incompatible_protocol", "This server speaks no protocol this target takes."],
+  ["orca_error", "This server stopped the call before it was sent."],
+] as const;
+
+/** A world whose backend fails every call with one error. */
+function failingWith(error: OrcaBackendError): ExecuteWorldSetup {
+  return {
+    answer: () => {
+      throw error;
+    },
+  };
+}
+
+/** The error codes the audit log recorded for the calls' outcomes. */
+function auditedErrorCodes(audit: readonly AuditEvent[]): (string | undefined)[] {
+  return audit.flatMap((event) => (event.kind === "outcome" ? [event.errorCode] : []));
+}
+
+describe("orca_execute and the words of a failed call", () => {
+  it.each(CODES_NAMING_ORCA)(
+    "gives a script this server's own sentence for %s it raised itself",
+    async (code, sentence) => {
+      const world = await connect(failingWith(new OrcaBackendError({ code, message: sentence })));
+
+      const { output } = await executeScript(world, CATCH_ONE_WRITE);
+
+      expect(output?.untrusted.result).toEqual({ code, message: sentence });
+      expect(output?.calls[0]?.error).toEqual({ code, message: sentence });
+      expect(auditedErrorCodes(world.audit)).toEqual([code]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each(CODES_NAMING_ORCA)(
+    "keeps the fixed words, Orca's code and the earlier-steps sentence for %s from Orca",
+    async (code, sentence) => {
+      const failure = { code, message: sentence, orcaCode: "refused_here", orcaMessage: "No." };
+      const world = await connect(failingWith(new OrcaBackendError(failure)));
+
+      const { output } = await executeScript(world, CATCH_ONE_WRITE);
+
+      const message = [
+        GATED_FAILURE_WORDS[code],
+        "Orca's code: refused_here.",
+        EARLIER_STEPS_SENTENCE,
+        UNTRUSTED_EXPLANATION_SENTENCE,
+      ].join(" ");
+      const error = { code, message, untrusted: { message: "No." } };
+      expect(output?.untrusted.result).toEqual(error);
+      expect(output?.calls[0]?.error).toEqual(error);
+      expect(auditedErrorCodes(world.audit)).toEqual([code]);
     },
     TEST_TIMEOUT_MS,
   );

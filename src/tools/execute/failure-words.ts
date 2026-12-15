@@ -1,19 +1,27 @@
 /**
- * The words a script, and the tool's list of calls, get when a host call gives no value. Every
- * sentence here is fixed. An error's own text can carry a path, a host name or Orca's words, so
- * it never passes as the server's words: a failure of a call to Orca gets the same fixed sentence
- * for its code as a tool reports (`GATED_FAILURE_WORDS`), and Orca's own explanation reaches the
- * script only apart from them, as `error.untrusted.message`. The gate's denial messages are fixed
- * sentences too (`policy/engine/denial-messages.ts`), and they are the only text taken from an
- * outcome.
+ * The words a script, and the tool's list of calls, get when a host call gives no value. Orca's
+ * own words never pass as this server's: a backend error's `message` is this server's sentence,
+ * and Orca's explanation reaches the script only apart from it, as `error.untrusted.message`.
+ *
+ * - A failure the target's Orca gave, or one cut off or lost on the way, gets the same fixed
+ *   sentence for its code as a tool reports (`GATED_FAILURE_WORDS`).
+ * - A refusal this server made before the target's Orca was asked (`isRefusedByThisServer`) gets
+ *   the sentence a tool shows for it, bounded and redacted as a tool's error is: it says what to
+ *   change, and the fixed sentence for its code would name the target's Orca as the refuser.
+ *   Every such sentence is fixed, or holds only a constant, a catalog address, the call's surface,
+ *   or the method or parameter name the script itself sent; none holds a path, a host name or
+ *   Orca's words.
+ * - The gate's denial messages are taken as they are (`policy/engine/denial-messages.ts`): fixed
+ *   sentences that likewise name only the script's own flags, parameters and method.
  */
 import {
   GATED_FAILURE_WORDS,
   type GatedFailure,
   type GatedFailureCode,
 } from "../../policy/access/gated-call.js";
-import { toOrcaCode } from "../../policy/access/untrusted-text.js";
+import { toErrorMessage, toOrcaCode } from "../../policy/access/untrusted-text.js";
 import type { HostAnswer, HostCallNote } from "../../sandbox/host.js";
+import { isRefusedByThisServer } from "../_shared/action-errors.js";
 
 /** One fixed sentence per code a call to Orca can fail with: the tools' words for the code. */
 export const FAILURE_WORDS: Readonly<Record<GatedFailureCode, string>> = GATED_FAILURE_WORDS;
@@ -51,22 +59,27 @@ export function refusal(code: string, message: string, note?: HostCallNote): Hos
 }
 
 /**
- * A failure of a call to Orca, in fixed words, with Orca's code when it is a plain code, and
- * Orca's own explanation apart from the words, for the script to read as `untrusted.message`.
+ * A failure of a call to Orca, in this server's words, with Orca's code when it is a plain code,
+ * and Orca's own explanation apart from the words, for the script to read as `untrusted.message`.
  *
- * @param failure - The failure: its code, Orca's code and Orca's explanation, if any.
+ * @param failure - The failure: its code, this server's sentence, Orca's code and Orca's
+ *   explanation, if any.
  * @param note - Facts for the call record.
  * @param addedSentence - A fixed sentence the caller adds last, such as what may have run.
- * @returns The answer.
+ * @returns The answer: for a refusal this server made, the sentence a tool shows for it; for any
+ *   other failure, the fixed sentence for its code.
  */
 export function failed(
-  failure: Pick<GatedFailure, "code" | "orcaCode" | "untrustedMessage">,
+  failure: Pick<GatedFailure, "code" | "message" | "orcaCode" | "untrustedMessage">,
   note: HostCallNote,
   addedSentence?: string,
 ): HostAnswer {
   const safeCode = toOrcaCode(failure.orcaCode);
   const codeSentence = safeCode === undefined ? undefined : `Orca's code: ${safeCode}.`;
-  const message = [FAILURE_WORDS[failure.code], codeSentence, addedSentence]
+  const words = isRefusedByThisServer(failure)
+    ? toErrorMessage(failure.message)
+    : FAILURE_WORDS[failure.code];
+  const message = [words, codeSentence, addedSentence]
     .filter((sentence): sentence is string => sentence !== undefined)
     .join(" ");
   const untrusted =
