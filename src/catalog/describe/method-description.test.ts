@@ -66,7 +66,7 @@ describe("a runtime method's handling", () => {
     expect(describeMethod("git.diff")?.backend.refusedArguments.join(" ")).toMatch(
       /`runtime:<id>` value under any key named like a host/,
     );
-    expect(() => checkRequest(request("runtime:env-1"))).toThrow(/another runtime/);
+    expect(() => checkRequest(request("runtime:env-1"))).toThrow(/another Orca runtime/);
     expect(() => checkRequest(request("ssh:build-box"))).not.toThrow();
   });
 

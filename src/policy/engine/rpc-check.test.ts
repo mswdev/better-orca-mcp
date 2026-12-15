@@ -256,6 +256,68 @@ describe("findRpcRefusals: refused values", () => {
   });
 });
 
+describe("findRpcRefusals: values of the wrong shape", () => {
+  it("refuses a pull-request file path that steps up, naming the parameter and never the value", () => {
+    const params = { repo: "id:r", path: "../../../../user/emails", status: "added" };
+
+    const sentences = refusals("github.prFileContents", params);
+
+    expect(sentences).toEqual([expect.stringMatching(/^`path` is refused for this value: /)]);
+    expect(sentences.join(" ")).not.toContain("user/emails");
+  });
+
+  it("refuses a work-item repository outside Orca's pattern, and passes a real one", () => {
+    const preview = { repo: "id:r", host: "github.com", preview: true, type: "pr", number: 1 };
+
+    expect(
+      refusals("github.workItemByOwnerRepo", { ...preview, owner: "x", ownerRepo: "../../user?" }),
+    ).toEqual([expect.stringMatching(/^`ownerRepo` is refused for this value: /)]);
+    expect(
+      refusals("github.workItemByOwnerRepo", { ...preview, owner: "stablyai", ownerRepo: "orca" }),
+    ).toEqual([]);
+  });
+});
+
+describe("the two methods whose parameter names the pinned catalog cannot list", () => {
+  it.each(["plugins.panelAction", "ui.recordFeatureInteraction"])(
+    "refuses %s whole, before any parameter is read",
+    (method) => {
+      const hostile = { callerSessionId: SENTINEL, executionHostId: SENTINEL };
+
+      expect(
+        declaredParameterNames(getRpcCatalog().findMethod(method)?.params ?? { kind: "none" }),
+      ).toBe(undefined);
+      expect(refusals(method, hostile)).toEqual([
+        expect.stringMatching(/is refused through this server: its parameters cannot be listed/),
+      ]);
+    },
+  );
+
+  it("still applies the path, value, caller-key and host-key rules to such a method if one were not refused whole", () => {
+    const entry = getRpcCatalog().findMethod("worktree.create");
+    const unlisted = entry && {
+      ...entry,
+      params: { kind: "unconverted" as const, reason: "test" },
+    };
+    const params = {
+      crossStoreParent: "p",
+      parentWorktree: "current",
+      callerSessionId: SENTINEL,
+      layout: [{ hostId: SENTINEL }],
+      notDeclared: 1,
+    };
+
+    const sentences = findRpcRefusals("worktree.create", unlisted, { kind: "rpc", params });
+
+    expect(sentences).toEqual([
+      expect.stringMatching(/^`crossStoreParent` is refused: /),
+      expect.stringMatching(/^`callerSessionId` is refused: /),
+      expect.stringMatching(/^`hostId` is refused: a `runtime:` host/),
+      expect.stringMatching(/^`parentWorktree` is refused for this value: /),
+    ]);
+  });
+});
+
 describe("findUnclassifiedNames", () => {
   it("refuses, at any depth, a name for another machine or a caller, once each", () => {
     const params = {
@@ -508,6 +570,30 @@ describe("removeAnswerSecrets", () => {
     expect(removed).toEqual({
       flowId: "flow-1",
       prompt: { kind: "approve-in-browser", verificationUrl: "[redacted]", userCode: "[redacted]" },
+    });
+  });
+
+  it("replaces the state and nonce of an Orca account authorize request that its cancel answers", () => {
+    const prompt = {
+      authorizeEndpoint: "https://orca.example.com/authorize",
+      authorizeOrigin: "https://orca.example.com",
+      clientId: "client",
+      scope: "openid",
+      codeChallenge: "challenge",
+      codeChallengeMethod: "S256",
+      state: "fake-state-value",
+      nonce: "fake-nonce-value",
+      localProfileId: "profile",
+      machineLabel: "machine",
+      machinePlatform: "linux",
+      hostedCodePageUrl: "https://orca.example.com/code",
+    };
+
+    const removed = removeAnswerSecrets("orcaAccount.signIn.cancel", { flowId: "flow-1", prompt });
+
+    expect(removed).toEqual({
+      flowId: "flow-1",
+      prompt: { ...prompt, state: "[redacted]", nonce: "[redacted]" },
     });
   });
 });

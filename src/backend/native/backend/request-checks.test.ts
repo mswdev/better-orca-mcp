@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { RPC_SENDER_LABEL } from "../../../catalog/_shared/rpc-backend-handling.js";
+import { MAX_RPC_PARAMS_DEPTH } from "../../../catalog/_shared/rpc-parameter-walk.js";
 import { type LocalTarget, parseTargetName } from "../../../fleet/target.js";
 import type { BackendRequest } from "../../request.js";
-import { checkRequest, MAX_PARAMS_DEPTH } from "./request-checks.js";
+import { checkRequest } from "./request-checks.js";
 
 const TARGET: LocalTarget = { kind: "local", name: parseTargetName("local") };
 
@@ -87,11 +88,13 @@ describe("checkRequest", () => {
     ["a padded id", { executionHostId: "  runtime:env-2" }],
     ["a nested hostId", { worktree: { hostId: "runtime:env-2" } }],
     ["a list of host ids", { visibleExecutionHostIds: ["local", "runtime:env-2"] }],
+    ["a host id nested under a host key", { executionHost: { targetId: "runtime:env-2" } }],
+    ["a host key deep in a list", { tabs: [{ layout: { connection: ["runtime:env-2"] } }] }],
   ])("refuses another runtime named as an execution host: %s", (_case, params) => {
     expect(() => checkRequest(rpcRequest(params))).toThrow(
       expect.objectContaining({
         code: "invalid_arguments",
-        message: expect.stringMatching(/another runtime/),
+        message: expect.stringMatching(/is refused by this server for worktree\.list/),
       }),
     );
   });
@@ -102,12 +105,14 @@ describe("checkRequest", () => {
     expect(checkRequest(rpcRequest(params)).params).toEqual(params);
   });
 
-  it("refuses parameters nested deeper than it checks", () => {
-    // The pins refuse one level sooner, at the policy gate's bound (MAX_RPC_PARAMS_DEPTH counts the
-    // value under the deepest object as a level too).
-    expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH - 1)))).not.toThrow();
-    expect(() => checkRequest(rpcRequest(nested(MAX_PARAMS_DEPTH + 2)))).toThrow(
-      expect.objectContaining({ code: "invalid_arguments" }),
+  it("refuses parameters nested deeper than the policy gate reads", () => {
+    // MAX_RPC_PARAMS_DEPTH counts the value under the deepest object as a level too.
+    expect(() => checkRequest(rpcRequest(nested(MAX_RPC_PARAMS_DEPTH - 1)))).not.toThrow();
+    expect(() => checkRequest(rpcRequest(nested(MAX_RPC_PARAMS_DEPTH)))).toThrow(
+      expect.objectContaining({
+        code: "invalid_arguments",
+        message: expect.stringMatching(/nest deeper than/),
+      }),
     );
   });
 });
@@ -115,9 +120,11 @@ describe("checkRequest", () => {
 describe("checkRequest: the backend's second line", () => {
   it("refuses a runtime host under a connection key and in any case, which the gate also refuses", () => {
     expect(() => checkRequest(rpcRequest({ connectionId: "runtime:env" }))).toThrow(
-      /another runtime/,
+      /`connectionId` is refused by this server/,
     );
-    expect(() => checkRequest(rpcRequest({ hostId: " RUNTIME:env" }))).toThrow(/another runtime/);
+    expect(() => checkRequest(rpcRequest({ hostId: " RUNTIME:env" }))).toThrow(
+      /`hostId` is refused by this server/,
+    );
   });
 
   it("applies the backend's pins to the parameters it returns", () => {

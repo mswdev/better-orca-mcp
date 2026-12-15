@@ -40,6 +40,7 @@ import { getRpcCatalog } from "./rpc-catalog.js";
 import { valuesAtPath } from "./rpc-parameter-walk.js";
 import { RPC_PARAMETER_REACH } from "./rpc-parameters/parameter-reach.js";
 import type { RpcParameterReach } from "./rpc-parameters/reach-row.js";
+import { RPC_VALUE_SHAPE_RULES } from "./rpc-value-shapes.js";
 
 const rpc = getRpcCatalog();
 const cli = getCliCatalog();
@@ -120,6 +121,7 @@ describe("the rules' methods and parameters", () => {
       ...RPC_REFUSED_VALUES,
       ...RPC_REFUSED_PARAMETERS,
       ...RPC_ANSWER_SECRET_PATHS,
+      ...RPC_VALUE_SHAPE_RULES,
       ...Object.keys(RPC_REFUSED_METHODS).map((method) => ({ method })),
     ].map((row) => row.method);
 
@@ -127,7 +129,12 @@ describe("the rules' methods and parameters", () => {
   });
 
   it("name parameters the method declares", () => {
-    const rows = [...RPC_BACKEND_SET_PARAMETERS, ...RPC_REFUSED_VALUES, ...RPC_REFUSED_PARAMETERS];
+    const rows = [
+      ...RPC_BACKEND_SET_PARAMETERS,
+      ...RPC_REFUSED_VALUES,
+      ...RPC_REFUSED_PARAMETERS,
+      ...RPC_VALUE_SHAPE_RULES,
+    ];
 
     expect(rows.filter((row) => !schemaDeclares(row.method, row.parameter)).map(keyOf)).toEqual([]);
   });

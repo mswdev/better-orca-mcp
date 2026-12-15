@@ -491,6 +491,13 @@ const HOST_SIGN_IN_CANCEL_PROMPT =
 /** Where `orcaAccount.signIn.cancel` answers the same flow state, whose prompt can be an approval page and its code. */
 const ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT =
   "src/main/runtime/rpc/methods/orca-account.ts:68-73; src/main/orca-profiles/orca-server-sign-in.ts:98-100; src/main/runtime/caller-owned-sign-in-flows.ts:19,247-260; src/shared/orca-account-server-sign-in.ts:52-59,73,81-89";
+/**
+ * Where the same prompt can instead be the authorize request: its `state` is what
+ * `orcaAccount.signIn.complete` checks a pasted code against, and its `nonce` binds the token
+ * the code redeems. Both are fresh secrets of the run.
+ */
+const ORCA_ACCOUNT_SIGN_IN_CANCEL_AUTHORIZE =
+  "src/shared/orca-account-server-sign-in.ts:33-48,73; src/main/orca-profiles/cloud-auth/profile-cloud-pkce.ts:39-52; src/main/orca-profiles/orca-server-sign-in-run.ts:85,108-111; src/main/runtime/rpc/methods/orca-account.ts:60-73";
 
 /** A place in one method's answer that holds a credential under an ordinary-looking key. */
 export interface AnswerSecretPath {
@@ -516,7 +523,8 @@ export interface AnswerSecretPath {
  * terminal, a caller identity Orca keeps from paired clients in its own status records
  * (`src/shared/agent-status/contracts/agent-status-types.ts:189`). The two sign-in cancels answer
  * a sign-in's prompt, its address and one-time code, when the sign-in has not ended within Orca's
- * wait.
+ * wait; an Orca account's prompt can instead be the authorize request, whose `state` and `nonce`
+ * belong to the run that is stopping.
  */
 export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
   { method: "connector.act", path: "result.download.ticket", source: CONNECTOR_DOWNLOAD },
@@ -543,6 +551,16 @@ export const RPC_ANSWER_SECRET_PATHS: readonly AnswerSecretPath[] = [
     method: "orcaAccount.signIn.cancel",
     path: "prompt.userCode",
     source: ORCA_ACCOUNT_SIGN_IN_CANCEL_PROMPT,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.state",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_AUTHORIZE,
+  },
+  {
+    method: "orcaAccount.signIn.cancel",
+    path: "prompt.nonce",
+    source: ORCA_ACCOUNT_SIGN_IN_CANCEL_AUTHORIZE,
   },
 ];
 

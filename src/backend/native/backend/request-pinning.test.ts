@@ -128,6 +128,27 @@ describe("pinRpcParams", () => {
     },
   );
 
+  it.each(["plugins.panelAction", "ui.recordFeatureInteraction"])(
+    "refuses %s, whose parameter names cannot be listed, whole, whatever it is sent",
+    (method) => {
+      const call = () => pin(method, { callerSessionId: SENTINEL, executionHostId: "runtime:x" });
+
+      expect(call).toThrow(expect.objectContaining({ code: "not_supported" }));
+      expect(call).toThrow(/its parameters cannot be listed/);
+    },
+  );
+
+  it("refuses a value of the wrong shape, naming the parameter and never the value", () => {
+    const climbing = { repo: "id:r", path: `../../${SENTINEL}`, status: "added" };
+    const call = () => pin("github.prFileContents", climbing);
+
+    expect(call).toThrow(/`path` is refused by this server for github.prFileContents/);
+    expect(call).not.toThrow(new RegExp(SENTINEL));
+    expect(() =>
+      pin("github.workItemByOwnerRepo", { owner: "x", ownerRepo: "../../user?", host: "h" }),
+    ).toThrow(/`ownerRepo` is refused/);
+  });
+
   it("refuses the debugging address however a command line quotes it", () => {
     expect(() => pin("browser.exec", { command: 'get "cdp"-url' })).toThrow(/`command`/);
   });

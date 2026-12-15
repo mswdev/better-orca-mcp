@@ -132,3 +132,17 @@ function compareReach(left: RpcParameterReach, right: RpcParameterReach): number
 export function findParameterReach(method: string): readonly RpcParameterReach[] {
   return RPC_PARAMETER_REACH.filter((row) => row.method === method);
 }
+
+/**
+ * The paths of one method's parameters that name the caller: its `caller` rows, and the secrets
+ * marked `callerOnly`. This server refuses every one from a client, at the gate and again in the
+ * native backend.
+ *
+ * @param method - A runtime method name.
+ * @returns The paths, possibly none.
+ */
+export function findCallerParameterPaths(method: string): string[] {
+  return findParameterReach(method)
+    .filter((row) => row.kind === "caller" || row.callerOnly === true)
+    .map((row) => row.parameter);
+}
