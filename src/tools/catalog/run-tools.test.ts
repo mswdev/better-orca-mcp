@@ -410,6 +410,30 @@ describe("the run tools' output", () => {
     expect(text).toContain(REDACTED);
   });
 
+  it("keeps a page token in the answer, so the client can send it back for the next page", async () => {
+    const pageToken = "CiAKGjBpNDd2Nmp2Zml2cXRwYjBpOXA";
+    const world = buildWorld(() => ({ files: [], nextPageToken: pageToken }));
+    const setup = setupFor(world, "observe", "stdio");
+
+    const first = await callToolOnce(setup, "orca_run_read", {
+      target: "paired",
+      operation: "rpc:google.drive.list",
+      params: { folder: "root" },
+    });
+    const next = (first.structuredContent as { untrusted: { nextPageToken: string } }).untrusted;
+    await callToolOnce(setup, "orca_run_read", {
+      target: "paired",
+      operation: "rpc:google.drive.list",
+      params: { folder: "root", pageToken: next.nextPageToken },
+    });
+
+    expect(next.nextPageToken).toBe(pageToken);
+    expect(world.backend.requests[1]?.args).toEqual({
+      kind: "rpc",
+      params: { folder: "root", pageToken },
+    });
+  });
+
   it("sends an answer larger than the output limit as the start of its JSON text, marked", async () => {
     const world = buildWorld(() => ({ text: "x".repeat(200_000) }));
 

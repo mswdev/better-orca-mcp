@@ -207,3 +207,28 @@ describe("redactValue on arrays", () => {
     expect(redactValue({ token: ["a", 1, "b"] })).toEqual({ token: [REDACTED, 1, REDACTED] });
   });
 });
+
+describe("page cursors", () => {
+  it.each(["pageToken", "nextPageToken", "historyToken"])(
+    "keeps the value of %s at both levels",
+    (key) => {
+      const value = { [key]: "CiAKGjBpNDd2Nmp2Zml2cXRwYjBpOXA" };
+
+      for (const level of LEVELS) {
+        expect(redactValue(value, level)).toEqual(value);
+      }
+    },
+  );
+
+  it("still removes a secret held in a cursor key", () => {
+    const value = { pageToken: fakePairingLink(FAKE_OFFERS[0]) };
+
+    expect(redactValue(value, "content")).toEqual({ pageToken: REDACTED });
+  });
+
+  it("keeps a page token in a web address's query", () => {
+    const address = "https://e.example/list?pageToken=v1&page=2";
+
+    expect(redactContentText(address)).toBe(address);
+  });
+});

@@ -263,6 +263,20 @@ const CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
 const EVIDENCE_ONLY_KEYS: ReadonlySet<string> = new Set(["attachmentid", "connectionincarnation"]);
 
 /**
+ * Keys that hold the word `token` but name a page cursor, which a client must send back to read
+ * the next page: they are no credential at either level. A value under them that a pattern
+ * recognises as a secret is still removed.
+ *
+ * Orca reference (pinned commit): `pageToken` and `nextPageToken` are Google's own page tokens,
+ * passed through (`PageToken` in `src/shared/rpc-contract/google-read-params.ts`,
+ * `src/main/google/google-drive.ts`, `google-calendar-read.ts`), and the sidebar feed's page
+ * (`src/shared/sidebar-list/feed/sidebar-inputs-feed-contract.ts`); `historyToken` is a random UUID
+ * naming a pinned git history query (`GitHistoryTokenStore.put` in
+ * `src/shared/git/history/git-history-token-store.ts`).
+ */
+const CURSOR_KEYS: ReadonlySet<string> = new Set(["pagetoken", "nextpagetoken", "historytoken"]);
+
+/**
  * Keys that appear only inside a pairing offer, compared the same way: the host descriptor's
  * (`RuntimeHostDescriptorSchema` in `src/shared/remote-runtime/host-status/runtime-host-descriptor.ts`).
  * A pairing code cut exactly around that nested object decodes to whole JSON with no credential
@@ -497,7 +511,8 @@ function redactAddressQuery(address: string): string {
  * Replaces the value of every credential parameter in one query or fragment, keeping its name and
  * every parameter before it. A parameter is a credential when {@link isCredentialKey} names it, the
  * same words that make an object key a credential at both levels: `token`, `access_token`,
- * `client_secret`, `api_key`, and also `pageToken`. Linear-time: each segment is read once.
+ * `client_secret`, `api_key`; page cursors such as `pageToken` are not credentials. Linear-time:
+ * each segment is read once.
  */
 function redactQueryCredentials(query: string): string {
   return query.replace(QUERY_SEGMENT_PATTERN, redactQuerySegment);
@@ -634,8 +649,9 @@ function childrenOf(value: unknown): unknown[] {
 /**
  * Whether an object key names a credential, by {@link CREDENTIAL_KEY_WORDS} or
  * {@link CREDENTIAL_KEYS}. Bare `code` is not one: Orca's error envelopes use it for error codes.
- * At the content level the {@link EVIDENCE_ONLY_KEYS} (`attachmentId`, `connectionIncarnation`)
- * are ordinary ids.
+ * Nor are page cursors ({@link CURSOR_KEYS}: `pageToken`, `nextPageToken`, `historyToken`) at
+ * either level. At the content level the {@link EVIDENCE_ONLY_KEYS} (`attachmentId`,
+ * `connectionIncarnation`) are ordinary ids.
  *
  * @param key - An object key.
  * @param level - The redaction level; `strict` by default.
@@ -643,6 +659,9 @@ function childrenOf(value: unknown): unknown[] {
  */
 export function isCredentialKey(key: string, level: RedactionLevel = "strict"): boolean {
   const normalized = normalizeKey(key);
+  if (CURSOR_KEYS.has(normalized)) {
+    return false;
+  }
   if (level === "content" && EVIDENCE_ONLY_KEYS.has(normalized)) {
     return false;
   }
