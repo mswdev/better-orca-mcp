@@ -49,7 +49,7 @@ const InputSchema = z.strictObject({
     .max(MAX_AGENT_REFERENCE_LENGTH)
     .describe("The agent's reference, from orca_agent_list or orca_work_start."),
   message: clientTextSchema({ maxBytes: MAX_MESSAGE_BYTES, allowLineBreaks: true }).describe(
-    `The message, at most ${MAX_MESSAGE_BYTES} bytes. Line feeds and tabs are kept; other control characters are refused.`,
+    `The message, at most ${MAX_MESSAGE_BYTES} bytes. Line feeds and tabs are kept; other control characters and the Unicode line and paragraph separators are refused.`,
   ),
 });
 

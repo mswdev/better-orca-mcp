@@ -44,7 +44,13 @@ export interface EnvSources {
   readFile?: SecretFileReader;
 }
 
-/** One configuration problem: the variable it concerns and why. */
+/**
+ * One configuration problem: the variable it concerns and why. The message is a clause that
+ * follows the variable's name ("is required when ..."), so the line reads `<NAME> <message>` and
+ * never `<NAME>: <words>`: the fatal line goes through the strict redactor, which removes what
+ * follows `<credential-named setting>:` and would take the verb with it. No message holds a
+ * setting's value or a secret's length.
+ */
 interface EnvIssue {
   variable: string;
   message: string;
@@ -134,9 +140,9 @@ function withoutEmptyValues(
   return Object.fromEntries(Object.entries(variables).filter(([, value]) => value !== ""));
 }
 
-/** Builds one error listing every issue. */
+/** Builds one error listing every issue, each as the variable's name and then why. */
 function configurationError(issues: readonly EnvIssue[]): Error {
-  const summary = issues.map((issue) => `${issue.variable}: ${issue.message}`).join("; ");
+  const summary = issues.map((issue) => `${issue.variable} ${issue.message}`).join("; ");
   return new Error(`Invalid environment configuration: ${summary}`);
 }
 
@@ -159,7 +165,10 @@ function findSecretConflicts(raw: RawEnv): EnvIssue[] {
   ] as const;
   return pairs
     .filter(([, value, file]) => value !== undefined && file !== undefined)
-    .map(([name]) => ({ variable: name, message: `set ${name} or ${name}_FILE, not both` }));
+    .map(([name]) => ({
+      variable: name,
+      message: `and ${name}_FILE are both set: set one of them, not both`,
+    }));
 }
 
 /** Reads file-based secrets and derives defaults that depend on other variables. */
@@ -252,7 +261,7 @@ function findHttpAuthIssues(env: Env): EnvIssue[] {
     {
       variable: "MCP_TRANSPORT",
       message:
-        "http requires MCP_HTTP_BEARER_TOKEN (or _FILE) or MCP_OAUTH_ENABLED=true, or MCP_HTTP_ALLOW_UNAUTHENTICATED=true to run an open endpoint on a trusted network",
+        "is http, which requires MCP_HTTP_BEARER_TOKEN (or _FILE) or MCP_OAUTH_ENABLED=true, or MCP_HTTP_ALLOW_UNAUTHENTICATED=true to run an open endpoint on a trusted network",
     },
   ];
 }
@@ -273,7 +282,7 @@ function findOauthIssues(env: Env): EnvIssue[] {
   ];
   const issues = missing
     .filter(([, value]) => value === undefined)
-    .map(([variable]) => ({ variable, message: "required when MCP_OAUTH_ENABLED=true" }));
+    .map(([variable]) => ({ variable, message: "is required when MCP_OAUTH_ENABLED=true" }));
   const urlProblem =
     env.MCP_PUBLIC_URL === undefined ? undefined : findOAuthPublicUrlProblem(env.MCP_PUBLIC_URL);
   if (urlProblem !== undefined) {

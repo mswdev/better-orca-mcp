@@ -9,6 +9,7 @@ import { type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig, isTargetAllowed } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   denied,
   FakeBackend,
@@ -407,32 +408,35 @@ describe("orca_worktree_list", () => {
     expect(untrusted?.pullRequestTitle).toBe("Fix\ufffd[2J login");
   });
 
-  it("keeps a worktree's names on one line: a line feed in each is U+FFFD", async () => {
-    const linkedPR = { number: 42, state: "open", title: "Fix\nlogin" };
-    const gate = new FakePolicyGate((call) =>
-      succeeded(
-        call,
-        answerWith((row) => ({
-          ...row,
-          repo: "repo\nname",
-          path: "/path/to\n/data",
-          branch: "feature\nwork",
-          displayName: "Feature\nwork",
-          linkedPR,
-        })),
-      ),
-    );
+  it.each(ONE_LINE_BREAKS)(
+    "keeps a worktree's names on one line: %s in each is U+FFFD",
+    async (_name, lineBreak) => {
+      const linkedPR = { number: 42, state: "open", title: `Fix${lineBreak}login` };
+      const gate = new FakePolicyGate((call) =>
+        succeeded(
+          call,
+          answerWith((row) => ({
+            ...row,
+            repo: `repo${lineBreak}name`,
+            path: `/path/to${lineBreak}/data`,
+            branch: `feature${lineBreak}work`,
+            displayName: `Feature${lineBreak}work`,
+            linkedPR,
+          })),
+        ),
+      );
 
-    const result = await callList(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+      const result = await callList(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
 
-    expect(outputOf(result).worktrees[0]?.untrusted).toMatchObject({
-      repository: "repo\ufffdname",
-      path: "/path/to\ufffd/data",
-      branch: "feature\ufffdwork",
-      title: "Feature\ufffdwork",
-      pullRequestTitle: "Fix\ufffdlogin",
-    });
-  });
+      expect(outputOf(result).worktrees[0]?.untrusted).toMatchObject({
+        repository: "repo\ufffdname",
+        path: "/path/to\ufffd/data",
+        branch: "feature\ufffdwork",
+        title: "Feature\ufffdwork",
+        pullRequestTitle: "Fix\ufffdlogin",
+      });
+    },
+  );
 
   it("reads a row from an older host, without activity time or pull request title", async () => {
     const linkedPR = { number: 9, state: "merged" };

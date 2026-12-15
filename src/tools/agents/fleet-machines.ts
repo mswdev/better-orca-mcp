@@ -146,13 +146,19 @@ function toWaitingAgent(record: AgentRecord): WaitingAgent {
 }
 
 /**
+ * What ends a line of a message: CRLF, a carriage return, a line feed, or a Unicode line or
+ * paragraph separator (U+2028, U+2029), which a client may also draw as a line break.
+ */
+const LINE_BREAKS = /\r\n|[\r\n\u2028\u2029]/;
+
+/**
  * The last line of a message that holds anything but spaces, cut to {@link MAX_LAST_LINE_LENGTH}.
  *
  * @param message - The agent's last message.
  * @returns The line, or `null` for no message or one of only blank lines.
  */
 export function lastLineOf(message: string | null): string | null {
-  const lines = (message ?? "").split(/\r\n|\r|\n/).map((each) => each.trim());
+  const lines = (message ?? "").split(LINE_BREAKS).map((each) => each.trim());
   const line = lines.filter((each) => each.length > 0).at(-1);
   return line === undefined ? null : toUntrustedTextWithin(line, MAX_LAST_LINE_LENGTH);
 }

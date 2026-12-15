@@ -12,6 +12,10 @@ describe("cleanClientName", () => {
     expect(cleanClientName(hostile)).toBe("Example[31mclient");
   });
 
+  it("removes the Unicode line and paragraph separators", () => {
+    expect(cleanClientName("Example\u2028client\u2029")).toBe("Exampleclient");
+  });
+
   it("cuts a long name without splitting a character", () => {
     const long = `${"a".repeat(MAX_CLIENT_NAME_LENGTH - 1)}😀😀`;
 

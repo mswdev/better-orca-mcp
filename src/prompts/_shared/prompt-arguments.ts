@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isValidTargetName, MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
+import { isControlOrSeparatorCharacter } from "../../policy/access/untrusted-text.js";
 
 /**
  * The schemas of prompt arguments. MCP prompt arguments are always strings, typed by a person in
@@ -9,12 +10,6 @@ import { isValidTargetName, MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js
 
 /** Line feed and tab: the only control characters a multi-line argument may hold. */
 const LINE_CONTROL_CHARACTERS = new Set(["\n", "\t"]);
-/** Highest C0 control character code. */
-const LAST_C0_CONTROL = 0x1f;
-/** DEL, the first code of the DEL and C1 control range. */
-const FIRST_DEL_OR_C1_CONTROL = 0x7f;
-/** Highest C1 control character code. */
-const LAST_C1_CONTROL = 0x9f;
 
 /** The rule a target name follows, as a refusal message. */
 const TARGET_NAME_RULE =
@@ -28,24 +23,19 @@ export interface WordsRules {
   readonly allowLineBreaks: boolean;
 }
 
-/** Whether one character is a C0, DEL or C1 control character. */
-function isControlCharacter(character: string): boolean {
-  const code = character.charCodeAt(0);
-  return code <= LAST_C0_CONTROL || (code >= FIRST_DEL_OR_C1_CONTROL && code <= LAST_C1_CONTROL);
-}
-
 /**
- * Whether text holds a control character it may not: any for one-line text; any but line feed
- * and tab for multi-line text.
+ * Whether text holds a control character or a Unicode line or paragraph separator (U+2028,
+ * U+2029) it may not: any for one-line text; any but line feed and tab for multi-line text.
  *
  * @param value - The text.
  * @param allowLineBreaks - Whether line feed and tab are allowed.
- * @returns True when the text holds a refused control character.
+ * @returns True when the text holds a refused character.
  */
 export function hasRefusedControlCharacter(value: string, allowLineBreaks: boolean): boolean {
   return Array.from(value).some(
     (character) =>
-      isControlCharacter(character) && !(allowLineBreaks && LINE_CONTROL_CHARACTERS.has(character)),
+      isControlOrSeparatorCharacter(character) &&
+      !(allowLineBreaks && LINE_CONTROL_CHARACTERS.has(character)),
   );
 }
 
@@ -77,8 +67,8 @@ export function optionalTargetArgument(description: string): z.ZodOptional<z.Zod
 /** The bounded text every words argument is: a byte bound and no refused control character. */
 function wordsText(rules: WordsRules): z.ZodString {
   const controls = rules.allowLineBreaks
-    ? "No control characters but line feed and tab."
-    : "One line, with no control characters.";
+    ? "No control characters but line feed and tab, and no Unicode line or paragraph separators."
+    : "One line, with no control characters or Unicode line or paragraph separators.";
   return z
     .string()
     .refine((value) => Buffer.byteLength(value, "utf8") <= rules.maxBytes, {

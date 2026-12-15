@@ -20,6 +20,8 @@ const LAST_C0_CONTROL = 0x1f;
 const FIRST_DEL_OR_C1_CONTROL = 0x7f;
 /** Highest C1 control character code. */
 const LAST_C1_CONTROL = 0x9f;
+/** U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR: line breaks a name may not hold. */
+const UNICODE_LINE_BREAK_CODES: ReadonlySet<number> = new Set([0x2028, 0x2029]);
 
 /** A validated target name. Build one with {@link parseTargetName}. */
 export type TargetName = string & { readonly __brand: "TargetName" };
@@ -127,18 +129,27 @@ function assertUsableEnvironmentName(environmentName: string): void {
     throw new Error(`Environment name must be 1-${MAX_ENVIRONMENT_NAME_LENGTH} characters`);
   }
   if (hasControlCharacter(environmentName) || environmentName.startsWith("-")) {
-    throw new Error("Environment name must not contain control characters or start with '-'");
+    throw new Error(
+      "Environment name must not contain control characters or line separators, or start with '-'",
+    );
   }
   if (normalizeLikeOrca(environmentName) === LOCAL_TARGET_NAME) {
     throw new Error(`"${LOCAL_TARGET_NAME}" always means Orca's own machine, never a pairing`);
   }
 }
 
-/** C0 controls, DEL and C1 controls are never valid in a name passed to the Orca CLI. */
+/**
+ * C0 controls, DEL, C1 controls and the Unicode line and paragraph separators are never valid in
+ * a name passed to the Orca CLI: a name is one line, as this server shows it (`untrusted-text.ts`
+ * in `policy/`, which this layer may not import, replaces the same characters).
+ */
 function hasControlCharacter(value: string): boolean {
   return [...value].some((character) => {
-    // Every control character is in the Basic Multilingual Plane, so one UTF-16 unit is enough.
+    // Every one of them is in the Basic Multilingual Plane, so one UTF-16 unit is enough.
     const code = character.charCodeAt(0);
+    if (UNICODE_LINE_BREAK_CODES.has(code)) {
+      return true;
+    }
     return code <= LAST_C0_CONTROL || (code >= FIRST_DEL_OR_C1_CONTROL && code <= LAST_C1_CONTROL);
   });
 }

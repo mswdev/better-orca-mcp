@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isControlOrSeparatorCharacter } from "../../policy/access/untrusted-text.js";
 
 /**
  * Text a client asks a tool to send, type or start an agent with (a message, a prompt, an answer).
@@ -9,32 +10,21 @@ import { z } from "zod";
 /** Line feed and tab: the only control characters a multi-line text may hold. */
 const LINE_CONTROL_CHARACTERS = new Set(["\n", "\t"]);
 
-/** Highest C0 control character code. */
-const LAST_C0_CONTROL = 0x1f;
-/** DEL, the first code of the DEL and C1 control range. */
-const FIRST_DEL_OR_C1_CONTROL = 0x7f;
-/** Highest C1 control character code. */
-const LAST_C1_CONTROL = 0x9f;
-
-/** Whether one character is a C0, DEL or C1 control character. */
-function isControlCharacter(character: string): boolean {
-  const code = character.charCodeAt(0);
-  return code <= LAST_C0_CONTROL || (code >= FIRST_DEL_OR_C1_CONTROL && code <= LAST_C1_CONTROL);
-}
-
 /**
- * Whether text holds a control character it may not: any at all for single-line text; any but
- * line feed and tab for multi-line text. Carriage return is always refused: typed into a
- * terminal it presses Enter.
+ * Whether text holds a control character or a Unicode line or paragraph separator (U+2028,
+ * U+2029) it may not: any at all for single-line text; any but line feed and tab for multi-line
+ * text. Carriage return is always refused: typed into a terminal it presses Enter. The two
+ * separators are always refused: a line break this server never keeps in text it shows.
  *
  * @param value - The text.
  * @param allowLineBreaks - Whether line feed and tab are allowed.
- * @returns True when the text holds a refused control character.
+ * @returns True when the text holds a refused character.
  */
 export function hasRefusedControlCharacter(value: string, allowLineBreaks: boolean): boolean {
   return Array.from(value).some(
     (character) =>
-      isControlCharacter(character) && !(allowLineBreaks && LINE_CONTROL_CHARACTERS.has(character)),
+      isControlOrSeparatorCharacter(character) &&
+      !(allowLineBreaks && LINE_CONTROL_CHARACTERS.has(character)),
   );
 }
 
@@ -48,7 +38,7 @@ export interface ClientTextRules {
 
 /**
  * The schema of one client text: at least one character that is not white space, at most
- * `maxBytes` UTF-8 bytes, and no refused control character (see
+ * `maxBytes` UTF-8 bytes, and no refused control character or line separator (see
  * {@link hasRefusedControlCharacter}).
  *
  * @param rules - The byte bound and whether line breaks are allowed.
@@ -57,8 +47,8 @@ export interface ClientTextRules {
  */
 export function clientTextSchema(rules: ClientTextRules): z.ZodString {
   const controls = rules.allowLineBreaks
-    ? "no control characters but line feed and tab"
-    : "no control characters";
+    ? "no control characters but line feed and tab, and no Unicode line or paragraph separators"
+    : "no control characters and no Unicode line or paragraph separators";
   return z
     .string()
     .max(rules.maxBytes)

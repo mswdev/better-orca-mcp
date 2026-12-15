@@ -27,6 +27,20 @@ export function redactLogLine(line: string): string {
 }
 
 /**
+ * The line the process writes to stderr when it cannot start, before or without a logger: the
+ * error's message through the strict redactor, as every log line goes. A configuration error
+ * names each setting and why, never a value (`loadEnv`), and reads whole after redaction.
+ *
+ * @param error - What stopped the process; anything thrown.
+ * @returns `Fatal: <redacted message>` and a line end.
+ * @example formatFatalLine(new Error("ORCA_MCP_TIER is empty")) // "Fatal: ORCA_MCP_TIER is empty\n"
+ */
+export function formatFatalLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return `Fatal: ${redactText(message)}${LINE_END}`;
+}
+
+/**
  * Creates a structured logger that writes to stderr only. stdout is reserved
  * for the MCP stdio transport: logging there would corrupt the protocol.
  *

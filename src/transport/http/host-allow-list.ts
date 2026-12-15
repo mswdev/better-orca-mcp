@@ -51,7 +51,7 @@ function parseAllowedHost(entry: string): string {
     return host;
   }
   throw new Error(
-    "MCP_HTTP_ALLOWED_HOSTS: each entry must be a host name or a bracketed IPv6 address, without scheme, port or path",
+    "MCP_HTTP_ALLOWED_HOSTS must hold only host names or bracketed IPv6 addresses, without scheme, port or path",
   );
 }
 

@@ -3,6 +3,7 @@ import type { CliArgs } from "../../backend/request.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { AgentRecord } from "../../policy/access/agents/agent-record.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   RECORDED_EPOCH_MS,
   recordedAgentRows,
@@ -195,26 +196,29 @@ describe("orca_agent_list", () => {
     expect(untrusted.title).not.toContain("\u001b");
   });
 
-  it("keeps listed text on one line: a line feed in a name, a title or the last message is U+FFFD", async () => {
-    const agents = [
-      {
-        ...CHATS[0],
-        workspace: "feature\nwork",
-        repo: "repo\nname",
-        title: "Fix\nlogin",
-        lastAssistantMessage: "Done.\nTests pass.",
-      },
-    ];
+  it.each(ONE_LINE_BREAKS)(
+    "keeps listed text on one line: %s in a name, a title or the last message is U+FFFD",
+    async (_name, lineBreak) => {
+      const agents = [
+        {
+          ...CHATS[0],
+          workspace: `feature${lineBreak}work`,
+          repo: `repo${lineBreak}name`,
+          title: `Fix${lineBreak}login`,
+          lastAssistantMessage: `Done.${lineBreak}Tests pass.`,
+        },
+      ];
 
-    const result = await callList(agentGate({ alpha: { agents } }), { target: "alpha" });
+      const result = await callList(agentGate({ alpha: { agents } }), { target: "alpha" });
 
-    expect(outputOf(result).agents[0]?.untrusted).toMatchObject({
-      workspace: "feature\uFFFDwork",
-      repository: "repo\uFFFDname",
-      title: "Fix\uFFFDlogin",
-      lastMessage: "Done.\uFFFDTests pass.",
-    });
-  });
+      expect(outputOf(result).agents[0]?.untrusted).toMatchObject({
+        workspace: "feature\uFFFDwork",
+        repository: "repo\uFFFDname",
+        title: "Fix\uFFFDlogin",
+        lastMessage: "Done.\uFFFDTests pass.",
+      });
+    },
+  );
 
   it("pages by agent across targets, and refuses the cursor for other filters", async () => {
     const gate = agentGate({ alpha: { agents: CHATS }, beta: { agents: CHATS } });

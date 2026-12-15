@@ -6,6 +6,7 @@ import {
   integerField,
   listWithEntriesField,
   NO_ENTRIES_MESSAGE,
+  oneOfField,
   parseCommaList,
 } from "./env-fields.js";
 import { LOG_LEVELS, TIERS, TRANSPORT_MODES } from "./literals.js";
@@ -61,7 +62,7 @@ const DEFAULT_EVENTS_RETRY_MS = 60 * MILLISECONDS_PER_SECOND;
 
 /** How clients reach the server, and logging. */
 const transportShape = {
-  MCP_TRANSPORT: z.enum(TRANSPORT_MODES).default("stdio"),
+  MCP_TRANSPORT: oneOfField(TRANSPORT_MODES).default("stdio"),
   MCP_HTTP_HOST: z.string().min(1).default(DEFAULT_HTTP_HOST),
   MCP_HTTP_PORT: integerField({ min: MIN_PORT, max: MAX_PORT, defaultValue: DEFAULT_HTTP_PORT }),
   MCP_HTTP_ALLOWED_HOSTS: listWithEntriesField(),
@@ -70,7 +71,7 @@ const transportShape = {
     .optional()
     .transform((value, context) => parseTrustedProxies(value, context)),
   MCP_PUBLIC_URL: httpUrlField(),
-  LOG_LEVEL: z.enum(LOG_LEVELS).default("info"),
+  LOG_LEVEL: oneOfField(LOG_LEVELS).default("info"),
 };
 
 /** HTTP authentication. Each secret may come from the variable or from a file named by `<NAME>_FILE`. */
@@ -94,7 +95,7 @@ const authShape = {
 
 /** What callers may do. Target names and deny patterns stay raw strings; higher layers parse them. */
 const policyShape = {
-  ORCA_MCP_TIER: z.enum(TIERS).default("full"),
+  ORCA_MCP_TIER: oneOfField(TIERS).default("full"),
   ORCA_MCP_EXECUTE: booleanField(true),
   ORCA_MCP_TARGETS: listWithEntriesField(),
   ORCA_MCP_DENY: listWithEntriesField(),
@@ -174,7 +175,7 @@ function parseRedirectUris(
   const entries = parseCommaList(value);
   for (const entry of entries ?? []) {
     if (!URL.canParse(entry)) {
-      context.addIssue({ code: "custom", message: "each entry must be an absolute URL" });
+      context.addIssue({ code: "custom", message: "must hold only absolute URLs" });
     }
   }
   return entries;
@@ -202,7 +203,7 @@ function parseClientMetadataHosts(
     context.addIssue({
       code: "custom",
       message:
-        "each entry must be a DNS host name such as claude.ai: no scheme, port, path, wildcard, IP address or loopback name",
+        "must hold only DNS host names such as claude.ai: no scheme, port, path, wildcard, IP address or loopback name",
     });
   }
   return hosts.filter((host) => host !== undefined);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createLocalTarget } from "../../fleet/target.js";
 import { AUDIT_UNAVAILABLE_MESSAGE } from "../../policy/gate.js";
+import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   NOTIFICATION_TERMINAL_DONE,
   SESSION_SUMMARY,
@@ -120,41 +121,53 @@ describe("orca_events_since", () => {
     expect(backend.orcaCallCount).toBe(callsAfterWatching);
   });
 
-  it("keeps every event's text on one line: a line feed in each field is U+FFFD", async () => {
-    const { call, backend } = await connect();
-    const first = outputOf(await call({ targets: ["alpha"] }));
-    const [tab] = TABS_TERMINAL_AGENT.tabs;
-    const agentStatus = { ...tab?.agentStatus, prompt: "p\nq", lastAssistantMessage: "a\nb" };
-    const session = { ...SESSION_SUMMARY, latestPrompt: "p\nq", lastAssistantMessage: "a\nb" };
+  it.each(ONE_LINE_BREAKS)(
+    "keeps every event's text on one line: %s in each field is U+FFFD",
+    async (_name, lineBreak) => {
+      const { call, backend } = await connect();
+      const first = outputOf(await call({ targets: ["alpha"] }));
+      const [tab] = TABS_TERMINAL_AGENT.tabs;
+      const agentStatus = {
+        ...tab?.agentStatus,
+        prompt: `p${lineBreak}q`,
+        lastAssistantMessage: `a${lineBreak}b`,
+      };
+      const session = {
+        ...SESSION_SUMMARY,
+        latestPrompt: `p${lineBreak}q`,
+        lastAssistantMessage: `a${lineBreak}b`,
+      };
 
-    backend
-      .stream("alpha", STREAM_METHODS.notifications)
-      .emit({ type: "data", data: { ...NOTIFICATION_TERMINAL_DONE, title: "t\nu", body: "a\nb" } });
-    backend.stream("alpha", STREAM_METHODS.sessionTabs).emit({
-      type: "data",
-      data: { ...TABS_TERMINAL_AGENT, tabs: [{ ...tab, title: "t\nu", agentStatus }] },
-    });
-    backend.stream("alpha", STREAM_METHODS.agentStatus).emit({
-      type: "data",
-      data: { type: "status", session: { ...session, conversationName: "t\nu" } },
-    });
-    const second = outputOf(await call({ targets: ["alpha"], cursor: first.cursor }));
+      backend.stream("alpha", STREAM_METHODS.notifications).emit({
+        type: "data",
+        data: { ...NOTIFICATION_TERMINAL_DONE, title: `t${lineBreak}u`, body: `a${lineBreak}b` },
+      });
+      backend.stream("alpha", STREAM_METHODS.sessionTabs).emit({
+        type: "data",
+        data: { ...TABS_TERMINAL_AGENT, tabs: [{ ...tab, title: `t${lineBreak}u`, agentStatus }] },
+      });
+      backend.stream("alpha", STREAM_METHODS.agentStatus).emit({
+        type: "data",
+        data: { type: "status", session: { ...session, conversationName: `t${lineBreak}u` } },
+      });
+      const second = outputOf(await call({ targets: ["alpha"], cursor: first.cursor }));
 
-    const texts = untrustedTextsOf(second.events);
-    expect(texts.map(([key]) => key).sort()).toEqual(
-      [
-        "body",
-        "conversationName",
-        "lastAssistantMessage",
-        "lastAssistantMessage",
-        "latestPrompt",
-        "prompt",
-        "title",
-        "title",
-      ].sort(),
-    );
-    expect(texts.every(([, text]) => /^.\uFFFD.$/u.test(text))).toBe(true);
-  });
+      const texts = untrustedTextsOf(second.events);
+      expect(texts.map(([key]) => key).sort()).toEqual(
+        [
+          "body",
+          "conversationName",
+          "lastAssistantMessage",
+          "lastAssistantMessage",
+          "latestPrompt",
+          "prompt",
+          "title",
+          "title",
+        ].sort(),
+      );
+      expect(texts.every(([, text]) => /^.\uFFFD.$/u.test(text))).toBe(true);
+    },
+  );
 
   it("returns at most the limit, and says more remain", async () => {
     const { call, backend } = await connect();

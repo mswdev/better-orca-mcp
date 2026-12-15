@@ -298,6 +298,20 @@ const ALLOW_GUARD_TABLE: readonly AllowGuardRow[] = [
     shownInShortField: `one${REPLACEMENT}[2Jtwo`,
   },
   {
+    name: "a line separator (U+2028)",
+    text: "one\u2028two",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}two`,
+    shownInShortField: `one${REPLACEMENT}two`,
+  },
+  {
+    name: "a paragraph separator (U+2029)",
+    text: "one\u2029two",
+    allowRefusal: undefined,
+    shownInLongField: `one${REPLACEMENT}two`,
+    shownInShortField: `one${REPLACEMENT}two`,
+  },
+  {
     name: "a bidirectional control",
     text: `one${RIGHT_TO_LEFT_OVERRIDE}two`,
     allowRefusal: "not_shown_whole",
@@ -326,6 +340,48 @@ describe("viewPrompt's allow guard, prompt by prompt", () => {
 
     expect(viewed.allowRefusal).toBe(row.allowRefusal);
     expect(approvalTextOf(viewed.view).title).toBe(row.shownInShortField);
+  });
+});
+
+/** An approval with one character in its title, its command and an option's label. */
+function approvalHolding(character: string): ChatPrompt {
+  return approval({
+    title: `Allow${character}Bash?`,
+    detail: `echo one${character}echo two`,
+    options: [
+      { id: "allow", label: `Al${character}low`, intent: "allow_once" },
+      { id: "deny", label: "Deny", intent: "reject_once" },
+    ],
+  });
+}
+
+describe("viewPrompt and the line breaks it never keeps", () => {
+  it.each([
+    ["a carriage return", "\r"],
+    ["a line separator (U+2028)", "\u2028"],
+    ["a paragraph separator (U+2029)", "\u2029"],
+  ])("shows %s in a title, a command and an option as U+FFFD, and may allow it", (_name, sent) => {
+    const viewed = viewPrompt(approvalHolding(sent));
+
+    expect(viewed.allowRefusal).toBeUndefined();
+    expect(approvalTextOf(viewed.view)).toMatchObject({
+      title: `Allow${REPLACEMENT}Bash?`,
+      detail: `echo one${REPLACEMENT}echo two`,
+    });
+    expect(viewed.view.kind === "approval" && viewed.view.options[0]?.untrusted.label).toBe(
+      `Al${REPLACEMENT}low`,
+    );
+  });
+
+  it.each([
+    ["a line separator (U+2028)", "\u2028"],
+    ["a paragraph separator (U+2029)", "\u2029"],
+  ])("treats %s exactly as a carriage return", (_name, sent) => {
+    const withCarriageReturn = viewPrompt(approvalHolding("\r"));
+
+    const viewed = viewPrompt(approvalHolding(sent));
+
+    expect(viewed).toEqual(withCarriageReturn);
   });
 });
 

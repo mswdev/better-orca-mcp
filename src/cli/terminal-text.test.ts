@@ -13,4 +13,8 @@ describe("printable", () => {
       "a\\u001b[2Jb\\u0007c\\u007fd\\u009be\\u000af",
     );
   });
+
+  it("escapes the Unicode line and paragraph separators", () => {
+    expect(printable("one\u2028two\u2029three")).toBe("one\\u2028two\\u2029three");
+  });
 });

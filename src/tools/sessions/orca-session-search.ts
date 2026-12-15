@@ -36,7 +36,7 @@ const InputSchema = z.strictObject({
     .string()
     .min(1)
     .max(MAX_SESSION_SEARCH_QUERY_LENGTH)
-    .regex(/^[^\r\n]+$/, "The query is one line.")
+    .regex(/^[^\r\n\u2028\u2029]+$/, "The query is one line.")
     .describe("Words to find in what agents and people wrote in past agent sessions."),
   limit: z
     .number()
