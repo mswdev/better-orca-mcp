@@ -244,4 +244,14 @@ describe("registerSecretValues", () => {
     expect(refused).toBe(1);
     expect(redactText(`${short} ${long}`)).toBe(`${short} ${REDACTED}`);
   });
+
+  it("removes each long line of a secret with line breaks, since rows are redacted one by one", () => {
+    const secret = "fake-first-line-0123\r\nshort\nfake-third-line-4567";
+    registerSecretValues([secret]);
+
+    const redacted = redactText(`before ${secret} after`);
+
+    // The short middle line is not registered; it goes only as the word after a removal.
+    expect(redacted).toBe(`before ${REDACTED}\r\n${REDACTED}\n${REDACTED} after`);
+  });
 });
