@@ -55,6 +55,8 @@ const UNNAMED_TERMINAL = {
   agents: [{ ...RECORDED_TERMINAL_ROW, orcaSessionId: null }],
   psAgents: [matchingPsRow({ orcaSessionId: null })],
 };
+/** A credential-shaped value the redactor removes: a fake JSON Web Token. */
+const FAKE_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJlLW5vdC1yZWFs";
 const opened: ToolClient[] = [];
 
 afterEach(async () => {
@@ -285,6 +287,36 @@ describe("orca_agent_read", () => {
 
     expect(outputOf(result).conversation?.entries).toHaveLength(1);
     expect(findKeptPiece([JSON.stringify(result)], fakePairingCode(fake))).toBeUndefined();
+  });
+
+  it("reads a message of several lines with its line feeds, as escaped line feeds in the text copy", async () => {
+    const body = "Plan:\n1. read the diff\n2. run the tests\n\n```sh\nnpm test\n```";
+    const answer = {
+      orcaSessionId: FAILED_CHAT.orcaSessionId,
+      kind: "chat",
+      source: "chat",
+      limited: false,
+      entries: [
+        { kind: "message", role: "assistant", text: body },
+        { kind: "message", role: "assistant", text: `export TOKEN\n${FAKE_JWT}\necho done` },
+      ],
+    };
+    const gate = chatsAndTerminalGate({
+      alpha: { agents: CHATS, overrides: { "agent read": (call) => succeeded(call, answer) } },
+    });
+
+    const result = await callRead(gate, { agent: CHAT_REFERENCE });
+
+    const [plain, secret] = (outputOf(result).conversation?.entries ?? []).map(
+      (entry) => (entry.untrusted as { text: string }).text,
+    );
+    expect(plain).toBe(body);
+    expect(secret).not.toContain(FAKE_JWT);
+    // The lines stay; a removal that reaches a row's edge also takes the word across the break.
+    expect(secret?.split("\n")).toEqual(["export [redacted]", "[redacted]", "[redacted] done"]);
+    const [copy] = result.content as { type: string; text: string }[];
+    expect(copy?.text).not.toMatch(/[\n\r]/);
+    expect(JSON.parse(copy?.text ?? "")).toEqual(result.structuredContent);
   });
 
   it("refuses a screen read of a chat, and a conversation read of an unnamed terminal agent", async () => {

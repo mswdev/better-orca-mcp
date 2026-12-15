@@ -331,6 +331,31 @@ describe("orca_work_start with a launch answer it does not expect", () => {
     expect(result.structuredContent?.agentNote).toEqual(expect.any(String));
   });
 
+  it("keeps the created worktree's names and the receipt's sentence on one line", async () => {
+    const world = new LaunchWorld();
+    world.handlers.set("worktree create", (call) => {
+      const launch = terminalLaunch(worktreeIdOf(NEW_NAME));
+      const receipt = {
+        ...(launch.receipt as object),
+        detail: "Started in a terminal.\nAs asked.",
+      };
+      const answer = createAnswer(NEW_NAME, { ...launch, receipt });
+      return succeeded(call, {
+        ...answer,
+        worktree: { id: worktreeIdOf(NEW_NAME), branch: "fix\nlogin", displayName: "Fix\nlogin" },
+      });
+    });
+
+    const result = await start(world, { newWorktreeName: NEW_NAME });
+
+    expect(result.structuredContent?.worktree).toMatchObject({
+      untrusted: { branch: "fix\uFFFDlogin", title: "Fix\uFFFDlogin" },
+    });
+    expect(result.structuredContent?.launch).toMatchObject({
+      receipt: { untrusted: { detail: "Started in a terminal.\uFFFDAs asked." } },
+    });
+  });
+
   it("reports the created worktree from Orca's answer when it reports none of its own", async () => {
     const world = new LaunchWorld();
     world.handlers.set("worktree create", (call) =>

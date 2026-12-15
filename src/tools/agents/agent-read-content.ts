@@ -6,12 +6,26 @@ import {
 } from "../../policy/access/operations/agent-read.js";
 import type { TerminalScreenAnswer } from "../../policy/access/operations/terminal-screen.js";
 import { toKeyword } from "../../policy/access/untrusted-text.js";
-import { toUntrustedLinesWithin, toUntrustedTextWithin } from "./agent-items.js";
+import {
+  toUntrustedLinesWithin,
+  toUntrustedMultilineTextWithin,
+  toUntrustedTextWithin,
+} from "./agent-items.js";
 
 /**
  * How `orca_agent_read` reports what it read: a conversation's entries, or a terminal's screen.
  * Everything an agent wrote (messages, questions, errors, tool names, screen lines) is under
  * `untrusted`, with secrets removed, control characters replaced and a length bound.
+ *
+ * A message's text and a question's text keep their line feeds: Orca joins a message's text blocks
+ * and a prompt's questions with them (`agentChatEntryOf`,
+ * `src/shared/agent-conversations/agent-chat-entries.ts:36-42` and `:63-66`; a transcript's
+ * messages in `src/main/runtime/agent-conversations/agent-conversation-read.ts:203-206`). An
+ * approval's text is its title (`:57`), and an error's is the failure sentence every error row
+ * at the pinned commit gets from `agentSessionFailureWords` (`src/shared/agent-session/failures/`).
+ * Both stay on one line, as do tool names and screen rows: a line feed in the provider's words that
+ * a failure sentence quotes (at most 512 characters) shows as U+FFFD, as in every error message. Every other control character, a carriage return included, is U+FFFD, one for one,
+ * so the bound and the `shortened` mark count characters as before.
  */
 
 /** The longest entry text returned, in characters. */
@@ -39,7 +53,12 @@ export const ConversationEntrySchema = z.object({
     .describe("This entry is the error a turn ended with: the turn failed or was cut short."),
   shortened: z.literal(true).optional().describe("Orca or this server cut the text short."),
   untrusted: z.object({
-    text: z.string().optional(),
+    text: z
+      .string()
+      .optional()
+      .describe(
+        "The entry's text. A message's or a question's text keeps its line feeds; an approval's and an error's text is one line. Every other control character, a carriage return included, shows as U+FFFD.",
+      ),
     toolNames: z
       .array(z.string())
       .optional()
@@ -138,13 +157,13 @@ function toConversationEntry(entry: AgentReadEntry): ConversationEntry {
     case "tool":
       return { ...toolEntry(entry), ...mark };
     case "error":
-      return { kind: "error", failedTurn: true, ...mark, untrusted: { text: textOf(entry.text) } };
+      return { kind: "error", failedTurn: true, ...mark, untrusted: { text: lineOf(entry.text) } };
     default:
       return {
         kind: entry.kind,
         pending: entry.pending,
         ...mark,
-        untrusted: { text: textOf(entry.text) },
+        untrusted: { text: entry.kind === "question" ? bodyOf(entry.text) : lineOf(entry.text) },
       };
   }
 }
@@ -154,7 +173,7 @@ function messageEntry(entry: Extract<AgentReadEntry, { kind: "message" }>): Conv
   return {
     kind: "message",
     role: toKeyword(entry.role),
-    untrusted: { text: textOf(entry.text), ...toolNamesOf(entry.tools) },
+    untrusted: { text: bodyOf(entry.text), ...toolNamesOf(entry.tools) },
   };
 }
 
@@ -172,8 +191,13 @@ function isLongerThanBound(entry: AgentReadEntry): boolean {
   return "text" in entry && entry.text.length > MAX_ENTRY_TEXT_LENGTH;
 }
 
-/** Entry text, bounded. */
-function textOf(text: string): string {
+/** A message's or a question's text, bounded, its line feeds kept. */
+function bodyOf(text: string): string {
+  return toUntrustedMultilineTextWithin(text, MAX_ENTRY_TEXT_LENGTH);
+}
+
+/** An approval's or an error's text, bounded, on one line. */
+function lineOf(text: string): string {
   return toUntrustedTextWithin(text, MAX_ENTRY_TEXT_LENGTH);
 }
 

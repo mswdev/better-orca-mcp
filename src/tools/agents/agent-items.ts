@@ -7,7 +7,12 @@ import {
   TURN_OUTCOMES,
 } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
-import { boundText, toKeyword, toUntrustedIdentifier } from "../../policy/access/untrusted-text.js";
+import {
+  boundMultilineText,
+  boundText,
+  toKeyword,
+  toUntrustedIdentifier,
+} from "../../policy/access/untrusted-text.js";
 import { redactContentText, redactLines } from "../../redaction.js";
 import { ToolErrorDetailsSchema, toolErrorFromRefusal } from "../_shared/tool-error.js";
 
@@ -116,6 +121,20 @@ export type TargetAgents = z.infer<typeof TargetAgentsSchema>;
  */
 export function toUntrustedTextWithin(value: string, maxLength: number): string {
   return boundText(redactContentText(value), maxLength);
+}
+
+/**
+ * Untrusted text of several lines, such as a message's body, with secrets removed from the text as
+ * Orca sent it, its line feeds kept and every other control character replaced, one for one, then
+ * cut to a length. A carriage return, even one before a line feed, is replaced too.
+ *
+ * @param value - Text from the target.
+ * @param maxLength - The most characters to return; a kept line feed counts as one.
+ * @returns The text, safe to show as data.
+ * @example toUntrustedMultilineTextWithin("one\r\ntwo", 100) // "one\ufffd\ntwo"
+ */
+export function toUntrustedMultilineTextWithin(value: string, maxLength: number): string {
+  return boundMultilineText(redactContentText(value), maxLength);
 }
 
 /**
