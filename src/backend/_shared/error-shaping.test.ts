@@ -10,6 +10,7 @@ import {
   clientSafeMessage,
   MAX_ORCA_DATA_BYTES,
   MAX_ORCA_MESSAGE_LENGTH,
+  MAX_REDACTED_ORCA_DATA_LENGTH,
 } from "./error-shaping.js";
 
 const context: CallContext = {
@@ -102,6 +103,21 @@ describe("boundedOrcaData", () => {
     expect(boundedOrcaData(data)).toEqual({
       requestSent: false,
       orchestrationRequestId: "req-1",
+      truncated: true,
+    });
+  });
+
+  it("cuts data too long to redact whole to its retry-safety scalars, redacted", () => {
+    registerSecretValues([FAKE_SECRET]);
+    const data = {
+      requestSent: true,
+      orchestrationRequestId: FAKE_SECRET,
+      detail: "\n".repeat(MAX_REDACTED_ORCA_DATA_LENGTH),
+    };
+
+    expect(boundedOrcaData(data)).toEqual({
+      requestSent: true,
+      orchestrationRequestId: REDACTED,
       truncated: true,
     });
   });
