@@ -46,7 +46,7 @@ describe("findSenderNotes", () => {
     const [note] = findSenderNotes(catalog.findCommand("orchestration reply"));
 
     expect(note?.text).toContain("does not check that the caller is that party");
-    expect(note?.text).toContain("any party it names");
+    expect(note?.text).toContain("a party other than the one calling");
   });
 
   it("adds that --from is dropped with --run on the two lists", () => {
@@ -54,7 +54,7 @@ describe("findSenderNotes", () => {
       const texts = findSenderNotes(catalog.findCommand(name)).map((note) => note.text);
 
       expect(texts).toEqual([
-        expect.stringContaining("any party it names"),
+        expect.stringContaining("does not check that the caller is that party"),
         expect.stringContaining("With --run"),
       ]);
     }

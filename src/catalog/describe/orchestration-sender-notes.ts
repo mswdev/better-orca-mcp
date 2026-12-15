@@ -13,9 +13,9 @@ import type { OperationNote } from "./operation-notes.js";
  */
 
 const SENDER_NOTE: OperationNote = {
-  text: "--from names the party this call is made as, by its terminal handle. Orca's CLI passes it on as given, and Orca takes it as the caller: it looks that terminal up itself and does not check that the call comes from it (it refuses only a paired Orca's coordinator address). This server does not check that the caller is that party either, so a client can act here as any party it names.",
+  text: "--from names the party this call is made as. Orca's CLI sends it on as given, and this server does not check that the caller is that party, so a call made here can name a party other than the one calling.",
   source:
-    "src/cli/orchestration/identity/terminal-identity.ts:16-31 (resolveOrchestrationTerminalHandle); src/main/runtime/orchestration/workers/reports/reminted-worker-reporter.ts:264-267; src/main/runtime/rpc/methods/orchestration/access/orchestration-method-access.ts:83-87; src/main/runtime/rpc/methods/orchestration/access/peer-run-access.ts:161-169",
+    "src/cli/orchestration/identity/terminal-identity.ts:16-31 (resolveOrchestrationTerminalHandle); src/cli/discovery/help.ts:151",
 };
 
 const RUN_SCOPED_LIST_NOTE: OperationNote = {
