@@ -134,8 +134,10 @@ export interface AuditSink {
    *
    * @param event - The event, with raw arguments.
    * @returns Resolves once the record reached at least one destination.
-   * @throws Error when no destination took the record. The gate then refuses to run a call
-   *   whose decision could not be recorded.
+   * @throws Error when no destination took the record, or when the record gates an action (an
+   *   allowed call's decision, a subscription's opening, a read of the journal) and a destination
+   *   that must keep it could not: with a data directory, the audit file. The gate then refuses
+   *   the call, the subscription or the read.
    */
   record(event: AuditEvent): Promise<void>;
 }
