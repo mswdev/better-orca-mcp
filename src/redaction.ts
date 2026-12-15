@@ -43,8 +43,15 @@
  * because retrying `[\w-]*` from every position inside a long run is quadratic; and minimum
  * lengths are written as an exact count followed by `*`, because V8 overflows its stack on an
  * open-ended counted quantifier (`{16,}`) over a run of several megabytes.
+ *
+ * Base64 runs are found by reading character codes (`redaction/base64-runs.ts`), not by one
+ * pattern with a callback: a pattern that matched every word cost a match and a callback per
+ * word, 50 to 90 bytes of heap per character of prose, and its repeated group overflowed the stack
+ * on a run of 8 Mi characters. Now a row with no run of 12 characters costs one sparse read of its
+ * characters, and no call or string.
  */
 
+import { ENCODED_JSON_START, replaceBase64Runs } from "./redaction/base64-runs.js";
 import { isEncodedOfferPiece } from "./redaction/encoded-pieces.js";
 import { REDACTED } from "./redaction/marker.js";
 import { removePiecesAcrossNarrowRows } from "./redaction/narrow-rows.js";
@@ -164,28 +171,6 @@ const KEY_VALUE_PATTERN =
 
 /** A bearer credential on its own, as in a header passed on a command line. */
 const BEARER_PATTERN = /(?<![\w-])(Bearer[ \t]+)[\w.~+/-]{8}[\w.~+/-]*=*/g;
-
-/** How base64 of a JSON object starts: the encoding of `{"`. */
-const ENCODED_JSON_START = "eyJ";
-
-/**
- * Every run of base64 characters, in three alternatives, tried in this order at each position:
- *
- * 1. A percent escape (`%3D`), kept as it is, so the hex digits of `pair%3Fcode%3D<code>` do not
- *    join the code's run.
- * 2. Base64 or base64url text of a JSON object (it starts `eyJ`, the encoding of `{"`): a bare
- *    Orca pairing code, a JWT with its dot-separated segments, or one of Orca's page cursors. It may
- *    follow any character but a letter or digit (or follow a percent escape), so a code straight
- *    after `=`, `/` or `-` is caught. A match can fail only within its first 19 characters, and a
- *    successful match consumes its run.
- * 3. Any other run of base64 or base64url characters, judged by `isEncodedOfferPiece`. A `+`, `/`,
- *    `_` or `-` just before `eyJ` ends the run there, so the second alternative gets that text.
- *
- * Linear-time: every match consumes its run, and a failed second alternative is followed by a
- * third that consumes at least the same characters.
- */
-const BASE64_RUN_PATTERN =
-  /(%[0-9A-Fa-f]{2})|((?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))eyJ[\w+/-]{16}[\w+/-]*=*(?:\.[\w+/=-]+)*)|(?:[A-Za-z0-9]|[+/_-](?!eyJ))+/g;
 
 /**
  * The most characters of one base64 JSON run the content level decodes: Orca's
@@ -475,7 +460,7 @@ function secretsWithin(rows: readonly string[]): readonly string[] {
 
 /** One row at the strict level: see {@link redactText}. */
 function redactStrictRow(row: string, secrets: readonly string[]): string {
-  return redactLiteralValues(row, secrets)
+  const redacted = redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
@@ -483,57 +468,43 @@ function redactStrictRow(row: string, secrets: readonly string[]): string {
     .replace(SECRET_FLAG_PATTERN, `$1${REDACTED}`)
     .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
     .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
-    .replace(BEARER_PATTERN, `$1${REDACTED}`)
-    .replace(BASE64_RUN_PATTERN, redactStrictBase64Run);
+    .replace(BEARER_PATTERN, `$1${REDACTED}`);
+  return replaceBase64Runs(redacted, judgeStrictRun);
 }
 
 /** One row at the content level: see {@link redactContentText}. */
 function redactContentRow(row: string, secrets: readonly string[]): string {
-  return redactLiteralValues(row, secrets)
+  const redacted = redactLiteralValues(row, secrets)
     .replace(ORCA_LINK_PATTERN, REDACTED)
     .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
     .replace(PAIRING_URL_PARAMETER_PATTERN, `$1${REDACTED}`)
     .replace(WEB_ADDRESS_PATTERN, redactAddressQuery)
-    .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
-    .replace(BASE64_RUN_PATTERN, redactContentBase64Run);
+    .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`);
+  return replaceBase64Runs(redacted, judgeContentRun);
 }
 
 /**
- * One match of {@link BASE64_RUN_PATTERN} at the strict level: a percent escape is kept, base64
- * JSON is removed, and any other run is removed when it is a piece of a pairing code.
+ * One base64 run at the strict level (see `redaction/base64-runs.ts` for which runs are judged):
+ * base64 JSON is removed, and any other run is removed when it is a piece of a pairing code.
  */
-function redactStrictBase64Run(
-  match: string,
-  percentEscape: string | undefined,
-  encodedJson: string | undefined,
-): string {
-  if (percentEscape !== undefined) {
-    return match;
-  }
-  return encodedJson !== undefined || isEncodedOfferPiece(match) ? REDACTED : match;
+function judgeStrictRun(run: string, isEncodedJson: boolean): string {
+  return isEncodedJson || isEncodedOfferPiece(run) ? REDACTED : run;
 }
 
 /**
- * One match of {@link BASE64_RUN_PATTERN} at the content level: a percent escape is kept, base64
- * JSON is judged by {@link redactEncodedJsonRun}, and any other run is removed when it is a piece
- * of a pairing code, unless it is whole base64 JSON too short for the pattern's second
- * alternative (a small page cursor such as `{"page":2}`), which is judged as JSON instead.
+ * One base64 run at the content level (see `redaction/base64-runs.ts` for which runs are judged):
+ * base64 JSON is judged by {@link redactEncodedJsonRun}, and any other run is removed when it is a
+ * piece of a pairing code, unless it is whole base64 JSON too short to count as base64 JSON (a
+ * small page cursor such as `{"page":2}`), which is judged as JSON instead.
  */
-function redactContentBase64Run(
-  match: string,
-  percentEscape: string | undefined,
-  encodedJson: string | undefined,
-): string {
-  if (percentEscape !== undefined) {
-    return match;
+function judgeContentRun(run: string, isEncodedJson: boolean): string {
+  if (isEncodedJson) {
+    return redactEncodedJsonRun(run);
   }
-  if (encodedJson !== undefined) {
-    return redactEncodedJsonRun(encodedJson);
+  if (!isEncodedOfferPiece(run)) {
+    return run;
   }
-  if (!isEncodedOfferPiece(match)) {
-    return match;
-  }
-  return match.startsWith(ENCODED_JSON_START) ? redactEncodedJsonRun(match) : REDACTED;
+  return run.startsWith(ENCODED_JSON_START) ? redactEncodedJsonRun(run) : REDACTED;
 }
 
 /** One web address with the credential values in its query and fragment replaced. */
