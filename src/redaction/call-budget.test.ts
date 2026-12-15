@@ -26,7 +26,14 @@ describe("linesOverBudget", () => {
     ["no lines", [], 0, undefined],
     ["three lines over two", ["a", "b", "c"], 2, WITHHELD],
     ["CRLF, one break", ["a\r\nb"], 2, undefined],
-    ["a lone carriage return, no break", ["a\rb"], 1, undefined],
+    ["a lone carriage return, a break", ["a\rb"], 1, WITHHELD],
+    ["a vertical tab, a break", ["a\vb"], 1, WITHHELD],
+    ["a form feed, a break", ["a\fb"], 1, WITHHELD],
+    ["a next line, a break", ["a\u0085b"], 1, WITHHELD],
+    ["a line separator, a break", ["a\u2028b"], 1, WITHHELD],
+    ["a paragraph separator, a break", ["a\u2029b"], 1, WITHHELD],
+    ["LF CR, two breaks", ["a\n\rb"], 2, WITHHELD],
+    ["a tab, no break", ["a\tb"], 1, undefined],
   ] as const)("counts %s", (_name, lines, rows, expected) => {
     expect(linesOverBudget(lines, rowsOnly(rows))).toBe(expected);
   });

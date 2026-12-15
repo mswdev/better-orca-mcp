@@ -1,6 +1,74 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../test-support/redaction/random-text.js";
 import { REDACTED } from "./marker.js";
-import { extendRemovalsAcrossRowBreaks, removeSecretsAcrossRowBreaks } from "./row-breaks.js";
+import {
+  countRows,
+  extendRemovalsAcrossRowBreaks,
+  rejoinRows,
+  removeSecretsAcrossRowBreaks,
+  splitRows,
+} from "./row-breaks.js";
+
+/** Every row break, `\r\n` as one. */
+const ROW_BREAKS = ["\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"] as const;
+
+/** Pieces of the random texts the count and the split are compared on: breaks and ordinary text. */
+const TEXT_PIECES = [...ROW_BREAKS, "a", "bc", " ", "\t", "\u00a0", "\u2027", "\r\r", "\n\r"];
+
+/** Random texts compared, and the most pieces in one. */
+const RANDOM_TEXTS = 2000;
+const MOST_PIECES = 24;
+
+/** A random text of the pieces above, made the same on every run. */
+function randomText(random: () => number): string {
+  const count = Math.floor(random() * MOST_PIECES);
+  return Array.from(
+    { length: count },
+    () => TEXT_PIECES[Math.floor(random() * TEXT_PIECES.length)],
+  ).join("");
+}
+
+describe("splitRows", () => {
+  it.each(ROW_BREAKS)("cuts at %j, and keeps the break to put back", (rowBreak) => {
+    expect(splitRows(`a${rowBreak}b`)).toEqual({ rows: ["a", "b"], breaks: [rowBreak] });
+  });
+
+  it("takes \\r\\n as one break and \\n\\r as two", () => {
+    expect(splitRows("a\r\nb\n\rc").rows).toEqual(["a", "b", "", "c"]);
+  });
+
+  it("does not cut at a tab, a no-break space or other spacing", () => {
+    expect(splitRows("a\tb\u00a0c\u2027d").rows).toEqual(["a\tb\u00a0c\u2027d"]);
+  });
+
+  it("gives back the text it was given when rejoined, and counts what it cuts", () => {
+    const random = seededRandom(RANDOM_TEXTS);
+    const mismatches: string[] = [];
+
+    for (let index = 0; index < RANDOM_TEXTS; index += 1) {
+      const text = randomText(random);
+      const { rows, breaks } = splitRows(text);
+      const isSame = rejoinRows(rows, breaks) === text && countRows(text, Infinity) === rows.length;
+      if (!isSame) {
+        mismatches.push(JSON.stringify(text));
+      }
+    }
+
+    expect(mismatches).toEqual([]);
+  });
+});
+
+describe("countRows", () => {
+  it("stops at the limit", () => {
+    expect(countRows("a\nb\u2028c\rd", 2)).toBe(2);
+  });
+
+  it("starts again for each text", () => {
+    countRows("a\nb\nc", 2);
+
+    expect(countRows("a\nb", 5)).toBe(2);
+  });
+});
 
 const SECRET = "fake-registered-secret";
 

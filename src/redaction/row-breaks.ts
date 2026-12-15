@@ -16,6 +16,81 @@ import { REDACTED } from "./marker.js";
  */
 
 /**
+ * The row breaks other than a line feed, as the inside of a pattern's character class (see
+ * {@link ROW_BREAK_SOURCE}): carriage return, vertical tab, form feed, next line, line separator
+ * and paragraph separator. A pattern that must tell them from a line feed builds its class from
+ * this, so the list stays in one place.
+ */
+export const BREAKS_BESIDE_LINE_FEED = String.raw`\r\v\f\u0085\u2028\u2029`;
+
+/**
+ * Every row break, as a pattern's source: Unicode's mandatory line breaks (UAX #14 classes BK, CR,
+ * LF and NL), with `\r\n` one break. Line feed ends a row everywhere. A screen read's rows come
+ * from the terminal, where vertical tab, form feed and next line already start a new row, but a
+ * transcript or a tool's raw output can hold any of them, and a viewer shows each as a line end.
+ * Orca's stream read keeps a lone carriage return (`normalizeTerminalChunk` in
+ * `src/main/runtime/terminal/output/terminal-ansi-normalization.ts` at the pinned commit), and the
+ * line and paragraph separators pass every source unchanged.
+ */
+const ROW_BREAK_SOURCE = `\\r\\n|[\\n${BREAKS_BESIDE_LINE_FEED}]`;
+
+/** One row break, captured: splitting a text at it gives its rows and the breaks between them. */
+const CAPTURED_ROW_BREAK = new RegExp(`(${ROW_BREAK_SOURCE})`);
+
+/** Every row break, for counting them. */
+const ROW_BREAKS = new RegExp(ROW_BREAK_SOURCE, "g");
+
+/** A text cut into rows, with the break that ended each row but the last. */
+export interface RowsOfText {
+  readonly rows: readonly string[];
+  readonly breaks: readonly string[];
+}
+
+/**
+ * Cuts a text into rows at every row break (see the module's breaks above): the one place the
+ * redactor decides where a row ends, beside {@link countRows}, which the call budget counts with.
+ *
+ * @param text - Any text.
+ * @returns Its rows, and the breaks between them, one fewer.
+ * @example splitRows("a\r\nb\u2028c") // { rows: ["a", "b", "c"], breaks: ["\r\n", "\u2028"] }
+ */
+export function splitRows(text: string): RowsOfText {
+  const parts = text.split(CAPTURED_ROW_BREAK);
+  return {
+    rows: parts.filter((_part, index) => index % 2 === 0),
+    breaks: parts.filter((_part, index) => index % 2 === 1),
+  };
+}
+
+/**
+ * Joins rows with the breaks that were between them: the inverse of {@link splitRows}.
+ *
+ * @param rows - Rows, in order.
+ * @param breaks - The break after each row but the last.
+ * @returns The text.
+ */
+export function rejoinRows(rows: readonly string[], breaks: readonly string[]): string {
+  return rows.map((row, index) => row + (breaks[index] ?? "")).join("");
+}
+
+/**
+ * How many rows a text has, as {@link splitRows} cuts it, counted up to a limit: one, and one more
+ * for each row break.
+ *
+ * @param text - Any text.
+ * @param limit - The count to stop at.
+ * @returns The rows, at most `limit`.
+ */
+export function countRows(text: string, limit: number): number {
+  let rows = 1;
+  ROW_BREAKS.lastIndex = 0;
+  while (rows < limit && ROW_BREAKS.test(text)) {
+    rows += 1;
+  }
+  return rows;
+}
+
+/**
  * A character that ends a link or a token: whitespace, a quote, `<`, `>`, a backtick or a
  * backslash, where the redactor's `orca://` pattern ends a link. Every other character can continue
  * a secret into the next row.

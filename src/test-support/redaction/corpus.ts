@@ -163,4 +163,12 @@ export const LARGE_TEXTS: readonly (readonly [string, string])[] = [
         .match(/.{1,11}/g) ?? []
     ).join("\n"),
   ],
+  [
+    "a credential's double-quoted value left open over 120,000 row breaks",
+    `token="${"\r\v\f\u0085\u2028\u2029".repeat(20_000)}`,
+  ],
+  [
+    "a credential's single-quoted value left open over 120,000 row breaks",
+    `password='${"\u2029\u2028\u0085\f\v\r".repeat(20_000)}`,
+  ],
 ];
