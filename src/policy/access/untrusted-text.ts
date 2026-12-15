@@ -71,7 +71,7 @@ export function toUntrustedIdentifier(value: string): string | undefined {
  * @returns The bounded text.
  */
 export function boundText(value: string, maxLength: number): string {
-  return cutToLength(replaceControlCharacters(value), maxLength);
+  return replaceControlCharacters(cutToLength(value, maxLength));
 }
 
 /** The one control character {@link boundMultilineText} keeps. */
@@ -91,15 +91,20 @@ const LINE_FEED = "\n";
  * @example boundMultilineText("one\r\ntwo\u2028three", 100) // "one\ufffd\ntwo\ufffdthree"
  */
 export function boundMultilineText(value: string, maxLength: number): string {
-  return cutToLength(replaceControlCharacters(value, LINE_FEED), maxLength);
+  return replaceControlCharacters(cutToLength(value, maxLength), LINE_FEED);
 }
 
-/** Text cut to a length, marking the cut. */
-function cutToLength(cleaned: string, maxLength: number): string {
-  if (cleaned.length <= maxLength) {
-    return cleaned;
+/**
+ * Text cut to a length, marking the cut. The bound functions cut before they replace control
+ * characters: each replacement is one UTF-16 unit for one, and the marker holds none, so the text
+ * is the same as replacing first, and only the part kept is read. (Replacing first read the whole
+ * of a field Orca sent, megabytes at most, to keep 512 characters of it.)
+ */
+function cutToLength(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
   }
-  return `${cleaned.slice(0, maxLength - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`;
+  return `${value.slice(0, maxLength - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`;
 }
 
 /** Replaces every control character and line separator, except one kept character if named. */

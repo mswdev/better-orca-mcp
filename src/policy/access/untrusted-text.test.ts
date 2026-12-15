@@ -45,6 +45,97 @@ describe("toUntrustedText", () => {
   });
 });
 
+/**
+ * The bound functions as they were before they cut first: replace every control character, then
+ * cut. Kept here to show that cutting first gives the same text.
+ */
+function replacedThenCut(value: string, maxLength: number, keptCharacter?: string): string {
+  const replaced = Array.from(value, (character) =>
+    isControlOrSeparatorCharacter(character) && character !== keptCharacter ? "\ufffd" : character,
+  ).join("");
+  if (replaced.length <= maxLength) {
+    return replaced;
+  }
+  return `${replaced.slice(0, maxLength - TRUNCATION_MARKER.length)}${TRUNCATION_MARKER}`;
+}
+
+/** Every bound a caller passes (`src/tools/**`, `src/policy/access/untrusted-text.ts`). */
+const CALLER_BOUNDS = [
+  128,
+  200,
+  256,
+  500,
+  512,
+  600,
+  4000,
+  MAX_ERROR_MESSAGE_LENGTH - (UNTRUSTED_EXPLANATION_SENTENCE.length + 1),
+];
+
+/** Pieces of text that a cut or a replacement could treat differently. */
+const PIECES = [
+  "a",
+  "word ",
+  "\n",
+  "\r",
+  "\u0000",
+  "\u001b",
+  "\u007f",
+  "\u0085",
+  "\u009f",
+  "\u2028",
+  "\u2029",
+  "\u{1F600}",
+  "\ud800",
+  "\udc00",
+  "\ufffd",
+  "…",
+];
+
+/** A small, seeded generator, so a failure names the same text every run. */
+function seededRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+}
+
+/** Text of about `length` units, drawn from {@link PIECES}. */
+function randomText(random: () => number, length: number): string {
+  let text = "";
+  while (text.length < length) {
+    text += PIECES[Math.floor(random() * PIECES.length)];
+  }
+  return text;
+}
+
+/** Text whose cut falls on `piece`, placed at `offset` from where the kept part ends. */
+function pieceAtCut(maxLength: number, piece: string, offset: number): string {
+  const cut = maxLength - TRUNCATION_MARKER.length;
+  return `${"x".repeat(cut + offset)}${piece}${"y".repeat(maxLength)}`;
+}
+
+describe("boundText and boundMultilineText cut before they replace", () => {
+  it.each(CALLER_BOUNDS)("give the same text as replacing first, at a bound of %i", (maxLength) => {
+    const random = seededRandom(maxLength);
+    const lengths = [0, 1, maxLength - 1, maxLength, maxLength + 1, maxLength + 7, 3 * maxLength];
+    const texts = lengths.flatMap((length) =>
+      Array.from({ length: 40 }, () => randomText(random, length)),
+    );
+    const edges = ["\u{1F600}", "\ud800", "\udc00", "\u2028", "\u0000"].flatMap((piece) =>
+      [-2, -1, 0, 1].map((offset) => pieceAtCut(maxLength, piece, offset)),
+    );
+
+    const differing = [...texts, ...edges].filter(
+      (text) =>
+        boundText(text, maxLength) !== replacedThenCut(text, maxLength) ||
+        boundMultilineText(text, maxLength) !== replacedThenCut(text, maxLength, "\n"),
+    );
+
+    expect(differing).toEqual([]);
+  });
+});
+
 describe("boundMultilineText", () => {
   it("keeps line feeds, and replaces every other control character one for one", () => {
     const value = "one\ntwo\r\nthree\rfour\tfive\u001b[2Jsix\u007fseven\u0085eight";
