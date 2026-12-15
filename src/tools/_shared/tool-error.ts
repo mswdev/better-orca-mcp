@@ -62,7 +62,9 @@ export type ToolErrorCode =
  * - `none`: nothing was sent, typed or started (refused before the call, or Orca refused it);
  * - `unknown`: the call may have taken effect (it timed out, the connection was lost, or Orca
  *   could not tell): check before you retry, or it may happen twice;
- * - `partial`: part of it happened; the message says which part.
+ * - `partial`: part of it happened, or may have: for example text typed without its Enter, or a
+ *   check before the action that is not a read and reached the target; the message says which
+ *   part, and what was not done.
  */
 export const ACTION_EFFECTS = ["none", "unknown", "partial"] as const;
 

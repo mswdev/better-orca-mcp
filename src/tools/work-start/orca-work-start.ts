@@ -96,7 +96,7 @@ type Input = z.infer<typeof InputSchema>;
 
 const DESCRIPTION = [
   "Start a coding agent in Orca on a target: in a new git worktree of a repository, or in an existing worktree.",
-  "Checks first that the repository, the worktree, the agent and the model exist; nothing is created when a check fails.",
+  "Checks first that the repository, the worktree, the agent and the model exist; no worktree is created and no agent launched when a check fails. Checking a model may start the agent's CLI on the target to list its models.",
   "WARNING: the agent runs without asking permission by default, so it can change files and run commands on the target.",
   "A new worktree runs the repository's setup scripts unless runSetupScripts is false.",
   "The result says what exists: the worktree, the agent's reference (pass it to orca_agent_send and orca_agent_wait), the surface Orca started and Orca's launch receipt.",
@@ -133,9 +133,10 @@ export function createWorkStartTool(timing: PollTiming): ToolRegistration {
 export const ORCA_WORK_START_TOOL = createWorkStartTool(REAL_POLL_TIMING);
 
 /**
- * Order: check the arguments; authorize the launch's operation (no backend call); the read-only
- * checks (repository, worktree, agent, model); the one call that launches; then the agent's
- * reference, or one look at what exists after a failure.
+ * Order: check the arguments; authorize the launch's operation (no backend call); the checks
+ * (repository, worktree and agent, which only read; then the model, which may start the agent's
+ * CLI on the target to list its models); the one call that launches; then the agent's reference,
+ * or one look at what exists after a failure.
  */
 async function startWork(call: ToolCall<Input>, timing: PollTiming): Promise<WorkStartOutput> {
   const { input, caller } = call;

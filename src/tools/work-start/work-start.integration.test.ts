@@ -185,7 +185,7 @@ describe.each(TRANSPORTS)("orca_work_start over %s at the full tier", (transport
     expect(await worktreeNamed(name)).toBeUndefined();
   });
 
-  it("refuses an unknown model at the check, creating nothing", async () => {
+  it("refuses an unknown model at the check, creating no worktree", async () => {
     const name = newName();
     const before = actionsAudited(server);
 
@@ -195,7 +195,11 @@ describe.each(TRANSPORTS)("orca_work_start over %s at the full tier", (transport
       model: "no-such-model",
     });
 
-    expect(started.error).toMatchObject({ code: "model_not_available", effect: "none" });
+    // The model check may have started the agent's CLI to list its models, so not `none`.
+    expect(started.error).toMatchObject({ code: "model_not_available", effect: "partial" });
+    expect(String(started.error?.message)).toContain(
+      "No worktree was created and no agent was launched.",
+    );
     expect(actionsAudited(server)).toEqual(before);
     expect(await worktreeNamed(name)).toBeUndefined();
   });

@@ -8,7 +8,13 @@ import {
   realGateAt,
   TERMINAL_REFERENCE,
 } from "../../test-support/gate/agent-fakes.js";
-import { FakeTargetRegistry, pairedTarget, succeeded } from "../../test-support/gate/gate-fakes.js";
+import {
+  denied,
+  FakeTargetRegistry,
+  failed,
+  pairedTarget,
+  succeeded,
+} from "../../test-support/gate/gate-fakes.js";
 import {
   chatLaunch,
   createAnswer,
@@ -30,6 +36,11 @@ import {
 } from "./orca-work-start.js";
 
 const TARGETS = new FakeTargetRegistry([pairedTarget("alpha")]);
+/** What a refusal after the model check reached the target says it may have done. */
+const MODEL_CHECK_RAN =
+  "The model check may have started the agent's CLI on the target to list its models, and Orca may have saved that list.";
+/** What every refusal at or after the model check says was not done. */
+const NOT_LAUNCHED = "No worktree was created and no agent was launched.";
 const CHAT_SESSION = recordedUuid(70);
 const NEW_NAME = "fix-login";
 const EXISTING_NAME = "existing";
@@ -275,7 +286,52 @@ describe("orca_work_start refuses before creating or starting anything", () => {
 
     const result = await start(world, { newWorktreeName: NEW_NAME, ...args });
 
-    expect(errorOf(result)).toMatchObject({ code: "model_not_available", effect: "none" });
+    expect(errorOf(result)).toMatchObject({ code: "model_not_available", effect: "partial" });
+    expect(String(errorOf(result).message)).toContain(MODEL_CHECK_RAN);
+    expect(String(errorOf(result).message)).toContain(NOT_LAUNCHED);
+    expect(String(errorOf(result).message)).not.toContain("Nothing was created or started.");
+    expect(world.commands()).not.toContain("worktree create");
+  });
+
+  it.each([
+    [
+      "refused by the gate",
+      () => denied("denied_by_pattern", "Denied by the operator."),
+      { code: "policy_denied", effect: "none" },
+      "Denied by the operator.",
+    ],
+    [
+      "refused by this server's backend",
+      () => failed("invalid_arguments", { message: "Arguments may not contain NUL characters." }),
+      { code: "invalid_arguments", effect: "none" },
+      "Arguments may not contain NUL characters.",
+    ],
+    [
+      "refused by Orca after it listed",
+      () => failed("orca_error", { orcaCode: "model_catalog_unavailable", orcaMessage: "No." }),
+      { code: "orca_error", orcaCode: "model_catalog_unavailable", effect: "partial" },
+      "The target's Orca reported an error for this operation.",
+    ],
+    [
+      "cut off",
+      () => failed("timeout"),
+      { code: "timeout", effect: "partial", retryable: true },
+      "A check this tool makes before it acts did not finish.",
+    ],
+  ])("a model check %s says what it may have done and what was not done", async (...cases) => {
+    const [, answer, details, lead] = cases;
+    const world = worldThatCreates();
+    world.handlers.set("agent models", answer);
+
+    const result = await start(world, { newWorktreeName: NEW_NAME, model: "sonnet" });
+
+    const error = errorOf(result);
+    const message = String(error.message);
+    expect(error).toMatchObject(details);
+    expect(message.startsWith(lead)).toBe(true);
+    expect(message).toContain(NOT_LAUNCHED);
+    expect(message.includes(MODEL_CHECK_RAN)).toBe(details.effect === "partial");
+    expect(message).not.toMatch(/may have taken effect|Nothing was created or started|A read/i);
     expect(world.commands()).not.toContain("worktree create");
   });
 
