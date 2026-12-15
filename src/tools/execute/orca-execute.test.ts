@@ -65,7 +65,8 @@ describe("orca_execute and a pairing link on a screen", () => {
 
       expect(output?.status).toBe("completed");
       expect(output?.untrusted.output.at(-1)).toBe("[redacted] done");
-      expect((output?.untrusted.result as string[]).at(-1)).toBe("[redacted] done");
+      const returned = output?.untrusted.result as string[] | undefined;
+      expect(returned?.at(-1)).toBe("[redacted] done");
       expect(findKeptPiece([JSON.stringify(output)], fakePairingCode(fake))).toBeUndefined();
     },
     TEST_TIMEOUT_MS,
