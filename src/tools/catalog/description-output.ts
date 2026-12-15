@@ -98,6 +98,12 @@ export const DescriptionOutputSchema = z.object({
   curated: z.boolean().describe("True when one of this server's own tools calls it."),
   server: z.object({
     alwaysRefused: z.boolean(),
+    refusal: z
+      .string()
+      .nullable()
+      .describe(
+        "For a command this server refuses on every call: why, and what to use instead. Null otherwise; a runtime method's whole-call refusal is in `refusedArguments`.",
+      ),
     refusedOnPairedTargets: z.boolean().describe("True when it acts on this server's own machine."),
     refusedArguments: z.array(z.string()),
     addedFlags: z.array(z.string()).describe("Flags the server sets on every call of it."),
@@ -168,6 +174,7 @@ export function toDescriptionOutput(description: OperationDescription): Descript
     curated: description.curated,
     server: {
       alwaysRefused: description.backend.alwaysRefused,
+      refusal: description.backend.refusal ?? null,
       refusedOnPairedTargets: description.backend.refusedOnPairedTargets,
       refusedArguments: [...description.backend.refusedArguments],
       addedFlags: [...description.backend.addedFlags],

@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { findBackendRefusal } from "../../catalog/backend-handling.js";
 import { OPERATION_CLASSES, OPERATION_SURFACES } from "../../catalog/operation.js";
 import {
+  type CommandSearchResult,
   DEFAULT_SEARCH_LIMIT,
   findCommands,
   MAX_SEARCH_LIMIT,
@@ -64,6 +66,12 @@ export const CommandMatchSchema = z.object({
     .enum(OPERATION_CLASSES)
     .nullable()
     .describe("The class of an ordinary call; arguments can raise it. Null when unclassified."),
+  refusal: z
+    .string()
+    .optional()
+    .describe(
+      "Present only for a command this server refuses on every call (found with includeRefused): why, and what to use instead.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -106,6 +114,13 @@ export const ORCA_SEARCH_TOOL = defineTool<Input, Output>({
   handle: search,
 });
 
+/** A result as this tool shows it: a command refused on every call says why and what to use instead. */
+function toCommandMatch(result: CommandSearchResult): CommandMatch {
+  const listing = toCommandListing(result);
+  const refusal = result.surface === "cli" ? findBackendRefusal(result.name) : undefined;
+  return refusal === undefined ? listing : { ...listing, refusal };
+}
+
 /** One page of the commands and methods that match. */
 async function search(call: ToolCall<Input>): Promise<Output> {
   const { input, dependencies } = call;
@@ -125,7 +140,7 @@ async function search(call: ToolCall<Input>): Promise<Output> {
   const start = readPageStart(input.cursor, query);
   const items: CommandMatch[] = findCommands(input.query, options)
     .filter((result) => input.surface === undefined || result.surface === input.surface)
-    .map(toCommandListing);
+    .map(toCommandMatch);
   const render = (page: FittedPage<CommandMatch>): Output => ({
     commands: [...page.items],
     ...pageFields(page, query),
