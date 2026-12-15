@@ -10,7 +10,7 @@ import { DATA_FILE_MODE } from "../../config/data-layout.js";
  */
 
 /** The schema version this build writes, kept in SQLite's `user_version`. */
-export const OAUTH_SCHEMA_VERSION = 2;
+export const OAUTH_SCHEMA_VERSION = 3;
 
 /** How long a write waits for another process's write to finish before failing. */
 const BUSY_TIMEOUT_MS = 5000;
@@ -24,9 +24,20 @@ const COMPANION_FILE_SUFFIXES = ["-wal", "-shm"] as const;
  *   Times are milliseconds since the epoch, except `consumed_at`, which is the provider's own
  *   `consumed` value in seconds. `active_at` is set only on registered clients: the last time
  *   one was seen holding a grant (see `record-sweep.ts`).
- * - `login_state`: the one row of the password check's failure count and lockout, so a lockout
- *   survives a restart.
+ * - `login_state`: the one row of the server-wide count of wrong passwords, its window and its
+ *   lock, so a lock survives a restart.
+ * - `login_source`: the same for each source a wrong password came from (an IPv4 address or an
+ *   IPv6 /64), bounded by the password check.
  */
+/** The per-source counts of wrong passwords (version 3). */
+const LOGIN_SOURCE_TABLE = `
+CREATE TABLE login_source (
+  source TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL,
+  window_started_at INTEGER,
+  locked_until INTEGER
+) STRICT;`;
+
 const SCHEMA = `
 CREATE TABLE oauth_record (
   model TEXT NOT NULL,
@@ -49,15 +60,21 @@ CREATE INDEX oauth_record_by_expiry ON oauth_record (expires_at);
 CREATE TABLE login_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   failures INTEGER NOT NULL,
-  locked_until INTEGER
+  locked_until INTEGER,
+  window_started_at INTEGER
 ) STRICT;
+${LOGIN_SOURCE_TABLE}
 `;
 
-/** What version 2 adds to a version 1 database: the grant's client name. */
-const UPGRADE_FROM_VERSION_1 = "ALTER TABLE oauth_record ADD COLUMN client_name TEXT;";
-
-/** The schema version that only lacks {@link UPGRADE_FROM_VERSION_1}. */
-const SCHEMA_VERSION_1 = 1;
+/**
+ * What each version adds to the one before, in order from version 1: version 2 the grant's
+ * client name, version 3 the window of the server-wide count and the per-source counts. A
+ * database is upgraded one step at a time, so `UPGRADES[n - 1]` upgrades version `n`.
+ */
+const UPGRADES: readonly string[] = [
+  "ALTER TABLE oauth_record ADD COLUMN client_name TEXT;",
+  `ALTER TABLE login_state ADD COLUMN window_started_at INTEGER;${LOGIN_SOURCE_TABLE}`,
+];
 
 /**
  * Opens (creating it when missing) the OAuth database. The directory must exist
@@ -139,7 +156,8 @@ function migrate(database: DatabaseSync): void {
       throw new Error("The OAuth database was written by a newer version of better-orca-mcp");
     }
     if (row.user_version < OAUTH_SCHEMA_VERSION) {
-      database.exec(row.user_version === SCHEMA_VERSION_1 ? UPGRADE_FROM_VERSION_1 : SCHEMA);
+      const steps = row.user_version === 0 ? [SCHEMA] : UPGRADES.slice(row.user_version - 1);
+      database.exec(steps.join("\n"));
       database.exec(`PRAGMA user_version = ${OAUTH_SCHEMA_VERSION}`);
     }
   });

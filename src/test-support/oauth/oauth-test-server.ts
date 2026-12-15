@@ -11,6 +11,7 @@ import { openOAuthDatabase } from "../../auth/oauth/oauth-database.js";
 import { loadOrCreateOAuthKeys } from "../../auth/oauth/oauth-keys.js";
 import { createOAuthServer, type OAuthServer } from "../../auth/oauth/web/provider/oauth-server.js";
 import { loadEnv } from "../../config/env.js";
+import type { TrustedProxyRange } from "../../config/trusted-proxies.js";
 import type { Tier } from "../../policy/tier.js";
 import { buildServer } from "../../server.js";
 import type { AuthenticationResult, RequestAuthenticator } from "../../transport/authenticator.js";
@@ -58,7 +59,17 @@ export interface OAuthTestServerOptions {
   readonly realFetch?: boolean;
   /** Wraps the storage adapter, to watch which models the library reaches. */
   readonly wrapAdapter?: (adapter: AdapterFactory) => AdapterFactory;
+  /**
+   * Proxies whose `X-Forwarded-For` is believed. Every test request comes from 127.0.0.1, so
+   * trusting it lets a test send each browser's requests from an address of its own.
+   */
+  readonly trustedProxies?: readonly TrustedProxyRange[];
 }
+
+/** Trusts the test's own loopback address as a proxy, so `X-Forwarded-For` names the source. */
+export const LOOPBACK_PROXY: readonly TrustedProxyRange[] = [
+  { network: "127.0.0.1", prefix: 32, family: "ipv4" },
+];
 
 /** A running server. */
 export interface OAuthTestServer {
@@ -176,6 +187,7 @@ async function oauthServerOptions(options: OAuthTestServerOptions, mount: OAuthM
     dynamicRegistration: options.dynamicRegistration ?? false,
     logger: mount.logger,
     ...(options.redirectUris === undefined ? {} : { redirectUris: options.redirectUris }),
+    ...(options.trustedProxies === undefined ? {} : { trustedProxies: options.trustedProxies }),
     ...(options.realFetch === true ? {} : { fetch: mount.documents.fetch }),
     ...(now === undefined ? {} : { now }),
     ...(adapter === undefined ? {} : { adapter }),

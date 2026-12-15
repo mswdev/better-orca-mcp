@@ -6,7 +6,11 @@ import {
   revokeAllGrants,
   revokeGrant,
 } from "../auth/oauth/grant-records.js";
-import { clearLoginState } from "../auth/oauth/login-state.js";
+import {
+  type ClearedLogin,
+  clearLoginState,
+  type LoginCounter,
+} from "../auth/oauth/login-state.js";
 import { openOAuthDatabase } from "../auth/oauth/oauth-database.js";
 import { readSingleTier } from "../auth/oauth/web/tier-scopes.js";
 import { OperatorUsageError, parseOperatorOptions } from "./operator-arguments.js";
@@ -102,8 +106,9 @@ export async function grantsRevoke(
 }
 
 /**
- * `oauth unlock`: clears the sign-in lock and the count of wrong passwords, and says whether a
- * lock was in force and when it would have ended. Approvals already given are not touched.
+ * `oauth unlock`: clears every sign-in lock and count of wrong passwords, server-wide and for
+ * every source, and says which locks were in force and when they would have ended. Approvals
+ * already given are not touched.
  *
  * @param args - Arguments after `oauth unlock`; none are accepted.
  * @param dependencies - Standard streams and the OAuth database.
@@ -116,16 +121,40 @@ export async function oauthUnlock(
 ): Promise<number> {
   parseOperatorOptions(args, []);
   return withOAuthStore(dependencies, (database) => {
-    const previous = clearLoginState(database);
-    const now = Date.now();
-    const message =
-      previous.lockedUntil !== undefined && previous.lockedUntil > now
-        ? `Sign-in was locked until ${new Date(previous.lockedUntil).toISOString()}; the lock is cleared.`
-        : "Sign-in was not locked.";
-    const reset = previous.failures > 0 ? " The count of wrong passwords is reset." : "";
-    dependencies.stdout.write(`${message}${reset}\n`);
+    const cleared = clearLoginState(database);
+    dependencies.stdout.write(`${describeClearedLogin(cleared, Date.now())}\n`);
     return EXIT_SUCCESS;
   });
+}
+
+/** What `oauth unlock` says it cleared: each lock in force, and whether any count was kept. */
+function describeClearedLogin(cleared: ClearedLogin, now: number): string {
+  const isLockedAt = (counter: LoginCounter): counter is LockedCounter =>
+    (counter.lockedUntil ?? 0) > now;
+  const lockedSources = cleared.sources.filter(isLockedAt);
+  const locks: string[] = [];
+  if (isLockedAt(cleared.server)) {
+    locks.push(`Sign-in was locked for everyone until ${isoTime(cleared.server.lockedUntil)}.`);
+  }
+  if (lockedSources.length > 0) {
+    const latest = Math.max(...lockedSources.map((counter) => counter.lockedUntil));
+    const count =
+      lockedSources.length === 1 ? "1 source was" : `${lockedSources.length} sources were`;
+    locks.push(`Sign-in from ${count} locked, the last until ${isoTime(latest)}.`);
+  }
+  const counts = [cleared.server, ...cleared.sources].some((counter) => counter.failures > 0);
+  const reset = counts ? " The counts of wrong passwords are reset." : "";
+  const summary =
+    locks.length === 0 ? "Sign-in was not locked." : `${locks.join(" ")} Every lock is cleared.`;
+  return `${summary}${reset}`;
+}
+
+/** A counter whose lock was in force. */
+type LockedCounter = LoginCounter & { readonly lockedUntil: number };
+
+/** A time in milliseconds since the epoch, as ISO 8601. */
+function isoTime(milliseconds: number): string {
+  return new Date(milliseconds).toISOString();
 }
 
 /** One grant as the commands print it. */

@@ -10,6 +10,7 @@ import {
 } from "./env-fields.js";
 import { LOG_LEVELS, TIERS, TRANSPORT_MODES } from "./literals.js";
 import { DEFAULT_CLIENT_METADATA_HOSTS, normalizeClientMetadataHost } from "./oauth-settings.js";
+import { parseTrustedProxies } from "./trusted-proxies.js";
 
 const DEFAULT_HTTP_HOST = "127.0.0.1";
 const DEFAULT_HTTP_PORT = 3000;
@@ -64,6 +65,10 @@ const transportShape = {
   MCP_HTTP_HOST: z.string().min(1).default(DEFAULT_HTTP_HOST),
   MCP_HTTP_PORT: integerField({ min: MIN_PORT, max: MAX_PORT, defaultValue: DEFAULT_HTTP_PORT }),
   MCP_HTTP_ALLOWED_HOSTS: listWithEntriesField(),
+  MCP_HTTP_TRUSTED_PROXIES: z
+    .string()
+    .optional()
+    .transform((value, context) => parseTrustedProxies(value, context)),
   MCP_PUBLIC_URL: httpUrlField(),
   LOG_LEVEL: z.enum(LOG_LEVELS).default("info"),
 };

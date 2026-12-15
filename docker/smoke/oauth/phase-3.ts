@@ -6,7 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { MAX_FAILED_LOGINS } from "../../../src/auth/oauth/web/operator-login.js";
+import { MAX_FAILED_LOGINS_PER_SOURCE } from "../../../src/auth/oauth/web/operator-login.js";
 import { redactText, registerSecretValues } from "../../../src/redaction.js";
 import { dockerOutput } from "../docker-cli.js";
 import { checkDataModes } from "../phase-2.js";
@@ -30,9 +30,16 @@ const SERVER_ENTRY = ["node", "/app/dist/index.js"];
 const OAUTH_DIRECTORY = "/data/oauth";
 const OAUTH_FILES = [`${OAUTH_DIRECTORY}/oauth.sqlite`, `${OAUTH_DIRECTORY}/keys.json`];
 const PRIVATE_FILE_MODE = "600";
+/**
+ * The addresses the client steps come from. The server trusts its own loopback address as a
+ * proxy, and each step sends its address as `X-Forwarded-For`, as a proxy in front would.
+ */
+const STRANGER_SOURCE = "203.0.113.7";
+const OPERATOR_SOURCE = "198.51.100.20";
 /** The OAuth server, at debug so the log scan sees every line the server can write. */
 const OAUTH_VARIABLES = {
   MCP_OAUTH_ENABLED: "true",
+  MCP_HTTP_TRUSTED_PROXIES: "127.0.0.1",
   MCP_PUBLIC_URL: "http://127.0.0.1:3000",
   MCP_OAUTH_DYNAMIC_REGISTRATION: "true",
   ORCA_MCP_TIER: SERVER_TIER,
@@ -87,8 +94,7 @@ export async function runPhaseThree(run: SmokeRun): Promise<void> {
   printSection("Phase 3: OAuth, with a full sign-in from a client container");
   const server = await startOAuthServer(run);
   await reportClient(runClient(server, { mode: "anonymous" }));
-  await checkLockAndUnlock(server);
-  const states = [await signIn(server), await signIn(server)];
+  const states = [await checkLockAndUnlock(server), await signIn(server, STRANGER_SOURCE)];
   await checkRevocations(server, states);
   await check("the OAuth store and keys are 0600 under /data/oauth", () => checkOAuthFiles(server));
   await check("/data and its subdirectories are 0700, files 0600", () =>
@@ -121,12 +127,16 @@ async function startOAuthServer(run: SmokeRun): Promise<OAuthServer> {
  * Runs one client step in a throwaway container in the server's network namespace. The password
  * and the state reach it by name from the Docker CLI's environment, never on a command line.
  */
-function runClient(server: OAuthServer, step: { mode: string; state?: unknown }): ClientOutcome {
+function runClient(
+  server: OAuthServer,
+  step: { mode: string; state?: unknown; source?: string },
+): ClientOutcome {
   const args = [
     ...["run", "--rm", "--interactive", ...server.run.labelArguments()],
     ...["--network", `container:${server.container}`, "--entrypoint", "node"],
     ...["--env", `SMOKE_OAUTH_MODE=${step.mode}`, "--env", `SMOKE_OAUTH_TIER=${CHOSEN_TIER}`],
-    ...["--env", `SMOKE_OAUTH_ATTEMPTS=${MAX_FAILED_LOGINS}`],
+    ...["--env", `SMOKE_OAUTH_ATTEMPTS=${MAX_FAILED_LOGINS_PER_SOURCE}`],
+    ...["--env", `SMOKE_OAUTH_SOURCE=${step.source ?? ""}`],
     ...["--env", "MCP_OAUTH_OPERATOR_PASSWORD", "--env", "SMOKE_OAUTH_STATE"],
     ...[server.run.imageTag, "--input-type=module", "-"],
   ];
@@ -152,19 +162,25 @@ async function reportClient(outcome: ClientOutcome): Promise<void> {
   }
 }
 
-/** Wrong passwords lock sign-in; the operator command clears the lock while the server runs. */
-async function checkLockAndUnlock(server: OAuthServer): Promise<void> {
-  await reportClient(runClient(server, { mode: "lock" }));
+/**
+ * A stranger's wrong passwords lock sign-in from their address only: the operator signs in from
+ * another address while the lock holds, and the operator command then clears it while the
+ * server runs. Returns the operator's signed-in state.
+ */
+async function checkLockAndUnlock(server: OAuthServer): Promise<ClientState> {
+  await reportClient(runClient(server, { mode: "lock", source: STRANGER_SOURCE }));
+  const state = await signIn(server, OPERATOR_SOURCE);
   await check("oauth unlock, run in the running container, reports and clears the lock", () => {
     const output = runOperator(server, ["oauth", "unlock"]);
-    expectThat(output.startsWith("Sign-in was locked until "), output);
+    expectThat(output.startsWith("Sign-in from 1 source was locked, the last until "), output);
     return output;
   });
+  return state;
 }
 
-/** One full sign-in through the client container, returning its state. */
-async function signIn(server: OAuthServer): Promise<ClientState> {
-  const outcome = runClient(server, { mode: "sign-in" });
+/** One full sign-in through the client container, from an address, returning its state. */
+async function signIn(server: OAuthServer, source: string): Promise<ClientState> {
+  const outcome = runClient(server, { mode: "sign-in", source });
   await reportClient(outcome);
   expectThat(outcome.state !== undefined, "the sign-in returned no state");
   return outcome.state as ClientState;

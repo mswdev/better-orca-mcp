@@ -2,7 +2,9 @@ import type { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import Provider, { type AdapterFactory, type errors } from "oidc-provider";
 import type { Logger } from "pino";
+import type { TrustedProxyRange } from "../../../../config/trusted-proxies.js";
 import type { Tier } from "../../../../policy/tier.js";
+import { ClientSourceResolver } from "../../../../transport/http/client-source.js";
 import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
 import { findLiveAccessToken } from "../../access-token-lookup.js";
 import { clientHoldsGrant } from "../../grant-records.js";
@@ -23,8 +25,10 @@ import { writeOAuthRefusal } from "../request-body.js";
 import {
   MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE,
   MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
+  MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
   MAX_NEW_REGISTRATIONS_PER_MINUTE,
   RequestCeiling,
+  SourceCeiling,
 } from "../request-ceiling.js";
 import { createAuthorizationHandler, createResumeHandler } from "./authorization-request.js";
 import { InteractionFormGuard } from "./form-token.js";
@@ -70,6 +74,11 @@ export interface OAuthServerOptions {
   readonly clientMetadataHosts: readonly string[];
   /** `MCP_OAUTH_DYNAMIC_REGISTRATION`. */
   readonly dynamicRegistration: boolean;
+  /**
+   * `MCP_HTTP_TRUSTED_PROXIES`: the proxies whose `X-Forwarded-For` names a sign-in's source.
+   * None by default, so every request is counted by its connection's own address.
+   */
+  readonly trustedProxies?: readonly TrustedProxyRange[];
   /** The server's logger. */
   readonly logger: Logger;
   /**
@@ -103,10 +112,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const redirects = new RedirectAllowList(options.redirectUris);
   const provider = createProvider(options, urls, redirects);
   const now = options.now ?? Date.now;
+  const sources = new ClientSourceResolver(options.trustedProxies);
+  const library: ConfiguredLibrary = { provider, urls, redirects, sources };
   return {
     routes: [
-      ...libraryRoutes(libraryHandlers({ provider, urls, redirects }, options)),
-      ...interactionRoutes(provider, urls, options),
+      ...libraryRoutes(libraryHandlers(library, options)),
+      ...interactionRoutes(library, options),
       ...protectedResourceMetadataRoutes(urls, options.serverTier),
     ],
     authenticator: new OAuthAuthenticator({
@@ -122,18 +133,25 @@ interface ConfiguredLibrary {
   readonly provider: Provider;
   readonly urls: OAuthUrls;
   readonly redirects: RedirectAllowList;
+  /** Decides which source a request came from, for the sign-in limits. */
+  readonly sources: ClientSourceResolver;
 }
 
 /** The handlers of the library's routes: passed on, or checked first. */
 function libraryHandlers(library: ConfiguredLibrary, options: OAuthServerOptions): LibraryHandlers {
-  const { provider, urls, redirects } = library;
+  const { provider, urls, redirects, sources } = library;
   const forward = createProviderHandler(provider, urls.origin);
   const now = options.now ?? Date.now;
+  const limits = {
+    perSource: MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
+    perServer: MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
+  };
   const authorize = createAuthorizationHandler({
     provider,
     forward,
     redirects,
-    ceiling: new RequestCeiling(MAX_NEW_AUTHORIZATIONS_PER_MINUTE, now),
+    ceiling: new SourceCeiling(limits, now),
+    sourceOf: (request) => sources.sourceOf(request),
     serverTier: options.serverTier,
     origin: urls.origin,
   });
@@ -262,12 +280,8 @@ function registrationHandler(
 }
 
 /** The login and consent page's two routes. */
-function interactionRoutes(
-  provider: Provider,
-  urls: OAuthUrls,
-  options: OAuthServerOptions,
-): HttpRoute[] {
-  const pages = createInteractionPages(provider, urls, options);
+function interactionRoutes(library: ConfiguredLibrary, options: OAuthServerOptions): HttpRoute[] {
+  const pages = createInteractionPages(library, options);
   return [
     {
       method: "GET",
@@ -284,8 +298,7 @@ function interactionRoutes(
 
 /** The page's handlers, with the operator login and a form guard keyed by the cookie key. */
 function createInteractionPages(
-  provider: Provider,
-  urls: OAuthUrls,
+  { provider, urls, sources }: ConfiguredLibrary,
   options: OAuthServerOptions,
 ): InteractionPages {
   const [cookieKey] = options.keys.cookieKeys;
@@ -301,5 +314,6 @@ function createInteractionPages(
     serverTier: options.serverTier,
     database,
     logger: options.logger,
+    sourceOf: (request) => sources.sourceOf(request),
   });
 }

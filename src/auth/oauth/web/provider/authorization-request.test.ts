@@ -12,6 +12,7 @@ import { OAuthBrowser, parseForm } from "../../../../test-support/oauth/oauth-br
 import { authorizationUrl, pkcePair } from "../../../../test-support/oauth/oauth-requests.js";
 import {
   FAKE_OPERATOR_PASSWORD,
+  LOOPBACK_PROXY,
   type OAuthTestServer,
   type OAuthTestServerOptions,
   startOAuthTestServer,
@@ -20,7 +21,8 @@ import { RedirectAllowList } from "../redirect-allow-list.js";
 import {
   CEILING_WINDOW_MS,
   MAX_NEW_AUTHORIZATIONS_PER_MINUTE,
-  RequestCeiling,
+  MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
+  SourceCeiling,
 } from "../request-ceiling.js";
 import { createAuthorizationHandler, createResumeHandler } from "./authorization-request.js";
 
@@ -43,10 +45,49 @@ async function start(options: OAuthTestServerOptions = {}): Promise<OAuthTestSer
   return server;
 }
 
-/** Opens an authorization for the local client, changed by `params`, in a new browser. */
-async function authorize(server: OAuthTestServer, params: Record<string, string | undefined>) {
-  const browser = new OAuthBrowser(server.origin);
+/**
+ * Opens an authorization for the local client, changed by `params`, in a new browser, from an
+ * address a trusted proxy forwards when one is given.
+ */
+async function authorize(
+  server: OAuthTestServer,
+  params: Record<string, string | undefined>,
+  address?: string,
+) {
+  const headers: Record<string, string> =
+    address === undefined ? {} : { "x-forwarded-for": address };
+  const browser = new OAuthBrowser(server.origin, headers);
   return await browser.open(authorizationUrl(server.origin, pkcePair(), params));
+}
+
+/** Opens `count` authorizations from an address; returns their statuses. */
+async function authorizeMany(
+  server: OAuthTestServer,
+  count: number,
+  address: string,
+): Promise<(number | undefined)[]> {
+  const statuses: (number | undefined)[] = [];
+  for (let made = 0; made < count; made += 1) {
+    statuses.push((await authorize(server, {}, address)).page?.status);
+  }
+  return statuses;
+}
+
+/**
+ * Fills what is left of the server-wide ceiling from as many addresses as it takes, none past
+ * its own ceiling. Returns every status.
+ */
+async function fillServerCeiling(
+  server: OAuthTestServer,
+  alreadyTaken = 0,
+): Promise<(number | undefined)[]> {
+  const perSource = MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE;
+  const statuses: (number | undefined)[] = [];
+  for (let taken = alreadyTaken; taken < MAX_NEW_AUTHORIZATIONS_PER_MINUTE; taken += perSource) {
+    const count = Math.min(perSource, MAX_NEW_AUTHORIZATIONS_PER_MINUTE - taken);
+    statuses.push(...(await authorizeMany(server, count, `198.51.100.${taken}`)));
+  }
+  return statuses;
 }
 
 describe("the redirect allow-list", () => {
@@ -179,26 +220,73 @@ describe("the client", () => {
 });
 
 describe("the ceiling on new authorizations", () => {
-  it("refuses past the ceiling for the rest of the minute, then lets sign-ins start again", async () => {
+  const STRANGER = "203.0.113.7";
+  const OPERATOR = "192.0.2.20";
+
+  it("refuses one address past its own ceiling for the rest of the minute; others still start", async () => {
     let time = Date.now();
-    const server = await start({ now: () => time });
-    const statuses: (number | undefined)[] = [];
+    const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
 
-    for (let count = 0; count <= MAX_NEW_AUTHORIZATIONS_PER_MINUTE; count += 1) {
-      statuses.push((await authorize(server, {})).page?.status);
-    }
+    const stranger = await authorizeMany(
+      server,
+      MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE + 1,
+      STRANGER,
+    );
+    const refused = await authorize(server, {}, STRANGER);
+    const operator = await authorize(server, {}, OPERATOR);
     time += CEILING_WINDOW_MS;
-    const afterWindow = await authorize(server, {});
+    const afterWindow = await authorize(server, {}, STRANGER);
 
-    expect(statuses.slice(0, -1).every((status) => status === 200)).toBe(true);
-    expect(statuses.at(-1)).toBe(429);
+    expect(stranger).toEqual([200, 200, 200, 429]);
+    expect(refused.page?.html).toContain("started from your address in the last minute");
+    expect(operator.page?.status).toBe(200);
     expect(afterWindow.page?.status).toBe(200);
+  });
+
+  it("refuses everyone past the server-wide ceiling for the rest of the minute", async () => {
+    let time = Date.now();
+    const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
+
+    await fillServerCeiling(server);
+    const refused = await authorize(server, {}, OPERATOR);
+    time += CEILING_WINDOW_MS;
+    const afterWindow = await authorize(server, {}, OPERATOR);
+
+    expect(refused.page?.status).toBe(429);
+    expect(refused.page?.html).toContain("started on this server in the last minute");
+    expect(afterWindow.page?.status).toBe(200);
+  });
+
+  it("takes nothing server-wide for a request its own address's ceiling refused", async () => {
+    const time = Date.now();
+    const server = await start({ now: () => time, trustedProxies: LOOPBACK_PROXY });
+    await authorizeMany(server, MAX_NEW_AUTHORIZATIONS_PER_MINUTE * 2, STRANGER);
+
+    const others = await fillServerCeiling(server, MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE);
+    const refused = await authorize(server, {}, OPERATOR);
+
+    expect(others.every((status) => status === 200)).toBe(true);
+    expect(others).toHaveLength(
+      MAX_NEW_AUTHORIZATIONS_PER_MINUTE - MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
+    );
+    expect(refused.page?.html).toContain("started on this server");
+  });
+
+  it("counts every client of an untrusted peer as one address", async () => {
+    const time = Date.now();
+    const server = await start({ now: () => time });
+
+    await authorizeMany(server, MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE, STRANGER);
+    const operator = await authorize(server, {}, OPERATOR);
+
+    expect(operator.page?.status).toBe(429);
+    expect(operator.page?.html).toContain("from your address");
   });
 
   it("is taken before the client is looked up, so a refused flood fetches nothing", async () => {
     const time = Date.now();
     const server = await start({ now: () => time });
-    for (let count = 0; count < MAX_NEW_AUTHORIZATIONS_PER_MINUTE; count += 1) {
+    for (let count = 0; count < MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE; count += 1) {
       await authorize(server, {
         client_id: `https://${CLIENT_METADATA_HOST}/oauth/flood-${count}.json`,
       });
@@ -275,7 +363,8 @@ describe("the handler", () => {
       provider,
       forward: async () => undefined,
       redirects: new RedirectAllowList(),
-      ceiling: new RequestCeiling(1, Date.now),
+      ceiling: new SourceCeiling({ perSource: 1, perServer: 1 }, Date.now),
+      sourceOf: () => "192.0.2.1",
       serverTier: "full",
       origin: new URL("http://127.0.0.1:1"),
     });

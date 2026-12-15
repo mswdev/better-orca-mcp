@@ -125,6 +125,7 @@ docker run -d --name better-orca-mcp \
 - **`MCP_PUBLIC_URL`**: the origin clients reach, https and no path. It is the OAuth issuer, and `<MCP_PUBLIC_URL>/mcp` is the protected resource. The OAuth endpoints take their scheme and host from it, never from forwarding headers.
 - **The operator password**, at least 12 characters: `MCP_OAUTH_OPERATOR_PASSWORD_FILE` (preferred) or `MCP_OAUTH_OPERATOR_PASSWORD`. It is what you type to approve a client.
 - **`ORCA_MCP_DATA_DIR`** (`/data` in the image): the grant store and keys live in its `oauth/` directory, with mode 0600. Treat it as a secret, like the pairings.
+- **`MCP_HTTP_TRUSTED_PROXIES`** behind a reverse proxy: the proxy's address, or a CIDR range (comma-separated, for example `192.0.2.10`). The sign-in limits below count by the address a request comes from. Behind a proxy every connection comes from the proxy, so **without this setting every client shares one address, and a stranger's wrong passwords lock your sign-in too**; the server warns at startup when OAuth is on, it listens on a non-loopback address and the setting is unset. With it, `X-Forwarded-For` is read only on connections from a listed proxy, and the source is its right-most address that is not itself a listed proxy; everything left of that may be forged. List only proxies you run, since a listed address can claim any source. The address to list is the one the server sees, which in a container may be a Docker network's gateway rather than the proxy host's own; each refused password is logged with the source it was counted under.
 
 In the client, add a custom connector (or remote MCP server) with the URL `https://orca.example.com/mcp`, and leave the client id and secret empty. The client then identifies itself with a client metadata document that the server fetches from the client's own host: `claude.ai` for Claude Code, and `chatgpt.com` for ChatGPT when client metadata documents (CIMD) are the registration method chosen for the connector. Anthropic's documentation does not give the host of hosted Claude's document; if its sign-in shows "Unknown client", see [Metadata hosts and redirect URIs](#metadata-hosts-and-redirect-uris).
 
@@ -134,7 +135,7 @@ The client then opens your browser at the sign-in page. It shows the client's na
 
 - The page offers every tier up to `ORCA_MCP_TIER`, with none preselected. A client that asks for a narrower scope is offered only the tiers in it.
 - The client's tokens carry the tier you chose (scope `orca:<tier>`). Restarting with a lower `ORCA_MCP_TIER` lowers every client above it; a higher one raises no one, so sign in again to choose a higher tier.
-- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it.
+- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
 
 ### Grants and the sign-in lock
 
@@ -142,28 +143,36 @@ The client then opens your browser at the sign-in page. It shows the client's na
 better-orca-mcp grants list [--json]       # id, tier, live tokens, created, client name, client id
 better-orca-mcp grants revoke <grant-id>   # one grant and all its tokens
 better-orca-mcp grants revoke --all
-better-orca-mcp oauth unlock               # clears the sign-in lock
+better-orca-mcp oauth unlock               # clears every sign-in lock
 ```
 
 These commands need only `ORCA_MCP_DATA_DIR`, not the password or the transport settings, and they work while the server runs: in the container, `docker exec better-orca-mcp node /app/dist/index.js grants list`. They never print a token. A revoked client is refused from its next request on.
 
 When a client revokes its own access token, its tokens go and its grant is listed with no live token until the server removes it: every 15 minutes it removes grants that have had no live token or code for 15 minutes.
 
-Five wrong passwords in a row lock sign-in for 15 minutes, for everyone, and the lock survives a restart; while it holds, even the right password is refused. **Anyone who can reach the sign-in page can trigger the lock**, without knowing anything. It stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears it at once and says whether a lock was in force and until when.
+Wrong passwords are limited three ways. The counts and locks survive a restart, except the count of one sign-in.
+
+- **One sign-in accepts three passwords.** After the third wrong one it ends ("Sign-in ended"), and the browser has to start again from the client.
+- **Five wrong passwords in 15 minutes from one address lock sign-in from that address for 15 minutes.** An IPv4 address counts on its own; an IPv6 address counts with its whole /64 network. Every other address carries on, so a stranger who locks their own address does not lock you out. While the lock holds, a password from that address is refused without being checked and the lock is not extended; the right password gets the same answer as a wrong one.
+- **A hundred wrong passwords in an hour, from all addresses together, lock sign-in for everyone for an hour.** This backstop limits someone with many addresses to about a hundred guesses an hour. Holding it shut takes wrong passwords from at least 20 addresses every hour, which someone with an IPv6 network of their own can afford.
+
+The right password from an address that is not locked signs in whatever other addresses did, unless the backstop holds. A lock stops only new approvals: clients you already approved keep working and refreshing. `oauth unlock` clears every lock at once and says which were in force and until when.
+
+The server counts up to 1,024 addresses at once. When every one of them has had a wrong password in the last 15 minutes, each further address is counted with the others past that number, as one, so they lock sooner, never later; the backstop holds as before.
 
 ### Keep the sign-in page private
 
 Only your own browser needs the sign-in page: `/oauth/authorize`, the paths under it, and `/oauth/interaction`. A hosted client's servers need `/mcp`, the two `/.well-known/` metadata documents, `/oauth/token` and `/oauth/revoke` (and `/oauth/register` with dynamic registration). If your proxy can, serve the sign-in paths only to the networks your browser uses.
 
-Two ceilings, each for the whole server and each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
+Ceilings, each a fixed one-minute window, stop a flood from filling the store or making the server fetch without limit:
 
-- **30 new sign-ins a minute.** Past it, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on.
-- **10 client metadata documents fetched a minute.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
+- **3 new sign-ins a minute from one address, 30 from all addresses together.** Past either, opening a sign-in shows "Too many sign-ins" (`429`) until the minute is over; sign-ins already open carry on. A sign-in refused by its address's ceiling takes nothing from the shared one, so filling the shared one takes at least 10 addresses. Addresses are counted as for wrong passwords (see `MCP_HTTP_TRUSTED_PROXIES` above).
+- **10 client metadata documents fetched a minute, for the whole server.** Past it, nothing is fetched until the minute is over, and a client the server does not already know is treated as unknown: its sign-in shows "Unknown client" (`400`), and its token and revocation requests fail with `invalid_client`. Anyone who can reach the token endpoint can fill this ceiling. A client you approved keeps working through it:
   - The server keeps a fetched document for at least an hour, or longer if its publisher allows, up to a day. So a refresh every ten minutes needs no fetch, and **a client that changes its own document is seen within the hour**.
   - While the ceiling is full, a client whose document has run out of that hour gets the last good copy the server fetched, if that copy is no more than a day old. The server keeps a few dozen copies, those of clients you approved before any other. A copy is never used in place of a fetch that failed, and a document found removed is forgotten.
   - A flood that lasts longer than a day, or a restart during one (copies are kept in memory only), can still stop a client you approved until one of its fetches gets through.
 
-With dynamic registration on, a third ceiling allows 8 registrations a minute; past it, registration answers `429`.
+With dynamic registration on, another ceiling allows 8 registrations a minute; past it, registration answers `429`.
 
 ### Metadata hosts and redirect URIs
 

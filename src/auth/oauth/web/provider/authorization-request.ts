@@ -1,10 +1,11 @@
+import type { IncomingMessage } from "node:http";
 import type Provider from "oidc-provider";
 import { errors } from "oidc-provider";
 import type { Tier } from "../../../../policy/tier.js";
 import type { HttpRouteHandler } from "../../../../transport/routes.js";
 import { type HtmlPage, writeHtmlPage } from "../html-response.js";
 import type { RedirectAllowList } from "../redirect-allow-list.js";
-import type { RequestCeiling } from "../request-ceiling.js";
+import type { SourceCeiling } from "../request-ceiling.js";
 import { tierScopesUpTo } from "../tier-scopes.js";
 import { messagePage } from "./interaction-page.js";
 
@@ -13,8 +14,9 @@ import { messagePage } from "./interaction-page.js";
  *
  * 1. its redirect URI is on the operator's allow-list (the library checks it only against the
  *    client's own list);
- * 2. the global ceiling on new authorizations has room, so a flood cannot evict a sign-in in
- *    progress or make the server fetch metadata documents without end;
+ * 2. the ceilings on new authorizations, for the request's source and server-wide, have room, so
+ *    a flood cannot evict a sign-in in progress or make the server fetch metadata documents
+ *    without end, and one source cannot use up the server-wide ceiling alone;
  * 3. the client is known: a registered client, or a metadata document from an allowed host;
  * 4. it asks for at least one tier the operator could give it. A client that asks for none (or
  *    only `offline_access`) is given every tier it may have, so that the page always offers a
@@ -35,8 +37,10 @@ export interface AuthorizationCheckOptions {
   readonly forward: HttpRouteHandler;
   /** The operator's redirect allow-list. */
   readonly redirects: RedirectAllowList;
-  /** The ceiling on new authorizations. */
-  readonly ceiling: RequestCeiling;
+  /** The ceilings on new authorizations, per source and server-wide. */
+  readonly ceiling: SourceCeiling;
+  /** The source a request came from (`ClientSourceResolver.sourceOf`). */
+  readonly sourceOf: (request: IncomingMessage) => string;
   /** The server tier. */
   readonly serverTier: Tier;
   /** The public origin, to parse request targets against. */
@@ -45,6 +49,12 @@ export interface AuthorizationCheckOptions {
 
 /** The path separator before the resume step's interaction id. */
 const SEGMENT_SEPARATOR = "/";
+
+/** What the checks look at: the query and the request's source. */
+interface AuthorizationRequest {
+  readonly query: URLSearchParams;
+  readonly source: string;
+}
 
 /** A refusal page, or the query to hand on. */
 type Decision = { readonly refusal: HtmlPage } | { readonly query: URLSearchParams };
@@ -58,7 +68,8 @@ type Decision = { readonly refusal: HtmlPage } | { readonly query: URLSearchPara
 export function createAuthorizationHandler(options: AuthorizationCheckOptions): HttpRouteHandler {
   return async (request, response) => {
     const url = new URL(request.url ?? "", options.origin);
-    const decision = await decide(url.searchParams, options);
+    const source = options.sourceOf(request);
+    const decision = await decide({ query: url.searchParams, source }, options);
     if ("refusal" in decision) {
       writeHtmlPage(response, decision.refusal);
       return;
@@ -100,10 +111,10 @@ export function createResumeHandler(
 
 /** Runs the checks in order. */
 async function decide(
-  query: URLSearchParams,
+  { query, source }: AuthorizationRequest,
   options: AuthorizationCheckOptions,
 ): Promise<Decision> {
-  const entryRefusal = checkEntry(query.get("redirect_uri"), options);
+  const entryRefusal = checkEntry({ redirectUri: query.get("redirect_uri"), source }, options);
   if (entryRefusal !== undefined) {
     return entryRefusal;
   }
@@ -126,11 +137,11 @@ async function decide(
 }
 
 /**
- * The checks that need no lookup: the redirect URI, then the ceiling, which is taken only by a
+ * The checks that need no lookup: the redirect URI, then the ceilings, which are taken only by a
  * request whose redirect URI is allowed. `undefined` to go on.
  */
 function checkEntry(
-  redirectUri: string | null,
+  { redirectUri, source }: { readonly redirectUri: string | null; readonly source: string },
   options: AuthorizationCheckOptions,
 ): Decision | undefined {
   if (redirectUri === null || !options.redirects.allows(redirectUri)) {
@@ -140,11 +151,13 @@ function checkEntry(
       "This client asked to return to an address that this server does not allow.",
     );
   }
-  if (!options.ceiling.tryTake()) {
+  const refusal = options.ceiling.tryTake(source);
+  if (refusal !== undefined) {
+    const where = refusal === "source" ? "from your address" : "on this server";
     return refuse(
       HTTP_TOO_MANY_REQUESTS,
       "Too many sign-ins",
-      "Too many sign-ins were started in the last minute. Wait a minute and start again from your client.",
+      `Too many sign-ins were started ${where} in the last minute. Wait a minute and start again from your client.`,
     );
   }
   return undefined;
