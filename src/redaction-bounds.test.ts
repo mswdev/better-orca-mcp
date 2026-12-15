@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 /**
  * The redactor's work stays within the memory and time a small container gives it, on the largest
  * inputs a paired runtime can send: a child process with a fixed heap redacts each of them at both
- * levels (`test-support/redaction/bounds-child.ts`) and must exit 0 in time.
+ * levels (`test-support/redaction/bounds-child.ts`) and must exit 0 in time. The inputs come in
+ * groups, one child each: long texts, and for each cap on what reaches the redactor, the shapes
+ * densest in rows and those that fill the row budget (`test-support/redaction/bounds-inputs.ts`).
  */
 
 /**
@@ -17,8 +19,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  */
 const CONTAINER_HEAP_MIB = 560;
 
-/** How long the child may take; it takes about 6 seconds on a laptop. */
-const CHILD_TIME_LIMIT_MS = 30_000;
+/** How long one child may take; the slowest group takes about 12 seconds on a laptop. */
+const CHILD_TIME_LIMIT_MS = 60_000;
+
+/** The groups of inputs, one child each: long texts, then each cap's shapes by its index. */
+const INPUT_GROUPS = ["texts", "0", "1", "2"];
 
 /** Time to bundle the child, and the whole test. */
 const BUILD_TIMEOUT_MS = 60_000;
@@ -48,12 +53,12 @@ afterAll(() => {
 });
 
 describe("the redactor's bounds", () => {
-  it(
-    "redacts every large input at both levels within the heap and time of a small container",
-    () => {
+  it.each(INPUT_GROUPS)(
+    "redacts every large input of group %s at both levels within the heap and time of a small container",
+    (group) => {
       const run = spawnSync(
         process.execPath,
-        [`--max-heap-size=${CONTAINER_HEAP_MIB}`, join(buildDirectory, "bounds-child.mjs")],
+        [`--max-heap-size=${CONTAINER_HEAP_MIB}`, join(buildDirectory, "bounds-child.mjs"), group],
         { encoding: "utf8", timeout: CHILD_TIME_LIMIT_MS, env: { PATH: process.env.PATH } },
       );
 
