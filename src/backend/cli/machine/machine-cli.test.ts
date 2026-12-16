@@ -7,6 +7,7 @@ import { parseTargetName } from "../../../fleet/target.js";
 import type { SavedEnvironment } from "../../../fleet/target-naming.js";
 import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
 import { FakeCommandRunner, loadCliFixture } from "../../../test-support/cli-fakes.js";
+import { AnswerTurns, type TurnRecord } from "../../_shared/answer-turns.js";
 import { OrcaBackendError } from "../../errors.js";
 import {
   type CliCommandRunner,
@@ -423,5 +424,72 @@ describe("MachineCli's listing when a listing never answers", () => {
     expect(second.ms).toBeLessThanOrEqual(
       2 * (LISTING_TIMEOUT_MS + KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS),
     );
+  });
+});
+
+describe("MachineCli's shared listing in the answer turns", () => {
+  const EXECUTABLE_MODE = 0o755;
+  /** How often the test looks for the listing's answer waiting at its turn. */
+  const POLL_MS = 5;
+  const directories: string[] = [];
+
+  afterEach(() => {
+    for (const directory of directories.splice(0)) {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  /** A stand-in CLI that prints the recorded `environment list` answer. */
+  function listingOrca(): string {
+    const directory = mkdtempSync(join(tmpdir(), "listing-orca-"));
+    directories.push(directory);
+    const answer = join(directory, "answer.json");
+    writeFileSync(answer, loadCliFixture("environment-list").stdout);
+    const path = join(directory, "orca");
+    writeFileSync(path, `#!/bin/sh\nexec cat "${answer}"\n`);
+    chmodSync(path, EXECUTABLE_MODE);
+    return path;
+  }
+
+  /** Runs every scheduled hop, and the hops they schedule, until none is left. */
+  async function runHops(hops: (() => void)[]): Promise<void> {
+    for (let next = hops.shift(); next !== undefined; next = hops.shift()) {
+      next();
+      await nextTurn();
+    }
+  }
+
+  it("reads the listing in a run of its own: a sharer's cancel and close neither fail nor strand the others", async () => {
+    const hops: (() => void)[] = [];
+    const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+    const records: TurnRecord[] = [];
+    turns.watch((record) => records.push(record));
+    const cli = new MachineCli(
+      createCliInvoker({ cliPath: listingOrca(), concurrency: 1, turns }),
+      TIMEOUT_MS,
+    );
+    // Each caller's own run, opened as the gate opens it before the call resolves its target.
+    const leaving = new AbortController();
+    const leavingRun = turns.open(leaving.signal);
+    const stayingRun = turns.open();
+    const left = cli.listEnvironments(leaving.signal).catch((error: unknown) => error);
+    const stayed = cli.listEnvironments();
+    while (hops.length === 0) {
+      await delay(POLL_MS);
+    }
+
+    leaving.abort();
+    leavingRun.close();
+    await runHops(hops);
+
+    expect(await left).toMatchObject({ code: "cancelled" });
+    const recorded = recordedResult("environment-list") as { environments: SavedEnvironment[] };
+    expect(await stayed).toEqual(recorded.environments.map(({ id, name }) => ({ id, name })));
+    await runHops(hops);
+    const listingRun = stayingRun.id + 1;
+    const grantedRuns = records.flatMap((record) => (record.kind === "grant" ? [record.run] : []));
+    expect(new Set(grantedRuns)).toEqual(new Set([listingRun]));
+    expect(records).toContainEqual({ kind: "release", run: listingRun });
+    stayingRun.close();
   });
 });
