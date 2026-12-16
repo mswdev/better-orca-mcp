@@ -3,10 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { getClassificationLookup } from "../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../catalog/operation.js";
-import { loadOperatorEnv } from "../config/env.js";
+import { loadEnv, loadOperatorEnv } from "../config/env.js";
 import { parseTargetName } from "../fleet/target.js";
+import { AllowedTargetRegistry } from "../policy/access/allowed-target-registry.js";
+import { callCatalogOperation } from "../policy/access/catalog-call.js";
+import type { GatedCaller } from "../policy/access/gated-call.js";
+import { resolveTarget } from "../policy/access/target-resolution.js";
+import { createPolicyConfig } from "../policy/engine/policy-config.js";
+import { AuditedPolicyGate } from "../policy/engine/policy-gate.js";
 import { clearSecretValues } from "../redaction.js";
+import { stdioAuth } from "../test-support/gate/gate-fakes.js";
 import { writeStandInOrca } from "../test-support/gate/stand-in-orca.js";
 import { compatibleStatus } from "../test-support/native/fake-replies.js";
 import {
@@ -15,6 +23,7 @@ import {
   type ScriptedRequest,
 } from "../test-support/native/scripted-local-runtime.js";
 import { FREE_ANSWER_BYTES } from "./_shared/answer-slots.js";
+import { SurfaceBackendRouter } from "./backend-router.js";
 import { createOrcaAccess } from "./orca-access.js";
 
 const directories: string[] = [];
@@ -215,5 +224,51 @@ describe("createOrcaAccess's one large answer at a time for a target", () => {
 
     expect(endedWhileCliHeld).toEqual([]);
     expect(ended).toEqual(["cli", "runtime"]);
+  });
+});
+
+describe("createOrcaAccess's one listing of the targets at a time", () => {
+  /** As many calls as the largest `ORCA_MCP_CLI_CONCURRENCY` the measurements used. */
+  const CALLS_AT_ONCE = 32;
+
+  it("starts at most two listings for 32 rpc: calls at once, each resolving its target", async () => {
+    const orca = standIn();
+    const dataDirectory = mkdtempSync(join(tmpdir(), "orca-access-data-"));
+    directories.push(dataDirectory);
+    const env = loadEnv({
+      variables: { ORCA_CLI_PATH: orca.path, ORCA_USER_DATA_PATH: dataDirectory },
+    });
+    const access = createOrcaAccess(env);
+    const caller: GatedCaller = {
+      gate: new AuditedPolicyGate({
+        lookup: getClassificationLookup(),
+        config: createPolicyConfig(env),
+        router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
+        audit: { record: async () => undefined },
+      }),
+      auth: stdioAuth("observe"),
+      mode: "stdio",
+      tool: "orca_run",
+    };
+    const targets = new AllowedTargetRegistry(access.registry, () => true);
+
+    // What a tool does for each call: resolve the target, then call through the gate.
+    const outcomes = await Promise.all(
+      Array.from({ length: CALLS_AT_ONCE }, async () => {
+        const target = await resolveTarget(targets, "local");
+        return await callCatalogOperation(caller, {
+          target,
+          operation: parseOperationAddress("rpc:status.get"),
+        });
+      }),
+    );
+
+    const listings = orca
+      .runs()
+      .filter((run) => run.argv.slice(0, 2).join(" ") === "environment list");
+    expect(listings.length).toBeGreaterThanOrEqual(1);
+    expect(listings.length).toBeLessThanOrEqual(2);
+    // The data directory holds no runtime metadata, so every call ends there, reaching no runtime.
+    expect(new Set(outcomes.map((outcome) => outcome.target))).toEqual(new Set(["local"]));
   });
 });

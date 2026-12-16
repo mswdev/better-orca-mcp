@@ -15,9 +15,11 @@ export interface SavedTargetSources {
    */
   readonly includeLocal: boolean;
   /**
-   * Lists Orca's saved environments. In production this runs `orca environment list --json`
-   * through the CLI backend's machine-scoped path, so Orca's own store reader stays the source of
-   * truth and this process never reads the store file, which also holds pairing credentials.
+   * Lists Orca's saved environments. In production this is the machine CLI's `listEnvironments`:
+   * `orca environment list --json` through the machine-scoped path, so Orca's own store reader
+   * stays the source of truth and this process never reads the store file, which also holds
+   * pairing credentials. Its answer comes from a listing that started after the call, one at a
+   * time in this process.
    */
   readonly listEnvironments: () => Promise<readonly SavedEnvironment[]>;
 }
@@ -32,8 +34,9 @@ export interface TargetInventory {
 
 /**
  * The target registry: `local` (stdio mode only) plus one paired target per saved Orca
- * environment. It reads Orca's store on every call, so a pairing added or removed with the Orca
- * CLI shows up at once.
+ * environment. It keeps nothing between calls: each call's answer comes from a listing of Orca's
+ * store that started after the call, so a pairing added or removed before a call is in that call's
+ * answer, or missing from it. Calls that ask before a listing starts share it.
  */
 export class SavedTargetRegistry implements TargetRegistry {
   /**
