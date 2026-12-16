@@ -39,6 +39,38 @@ server.close();
 console.log(JSON.stringify({ protocolVersion: RUNTIME_PROTOCOL_VERSION, capability: RUNTIME_RPC_STAGED_REPLY_CLIENT_CAPABILITY, kind: backend.kind, opened }));
 `;
 
+/**
+ * Runs in the same way: through the built client, opens a call socket and a stream socket to a
+ * loopback server that sends two pings and two data frames in one write, and reports the frame
+ * events of each, whether two of them were handled in one loop turn, the permessage-deflate offer
+ * of each handshake, and how a dial ends against a server that answers with the extension anyway.
+ */
+const FRAME_TURNS_SCRIPT = `
+import { VENDORED_ORCA_CLIENT } from "./orca-client.js";
+import { hasSharedTurn, pingFrame, recordFrameTurns, startOneChunkServer, textFrame } from "./one-chunk-frames.js";
+
+const frames = [pingFrame("1"), pingFrame("2"), textFrame("{}"), textFrame("{}")];
+const connectionTo = (url) => ({ endpoint: url, hostPublicKeyB64: Buffer.alloc(32, 1).toString("base64"), credential: "not-a-real-device-token" });
+const callOn = (url) => VENDORED_ORCA_CLIENT.sendRemoteRuntimeRequestOnSocket(connectionTo(url), "status.get", {}, 2000, undefined, undefined, undefined, []);
+const streamOn = (url) => VENDORED_ORCA_CLIENT.subscribeRemoteRuntimeTransport(connectionTo(url), "agentSession.subscribeStatus", {}, 2000, { onResponse() {}, onError() {} });
+const report = (turns) => ({ events: turns.slice(0, 3).map((entry) => entry.event), sharedTurn: hasSharedTurn(turns) });
+const refusal = (dial) => dial.then(() => "opened", (error) => error.code);
+
+async function check(open) {
+  const server = await startOneChunkServer(frames);
+  const turns = await recordFrameTurns(() => open(server.url), 3, 2000);
+  const forcing = await startOneChunkServer(frames, { extensions: "permessage-deflate" });
+  const forced = await refusal(open(forcing.url));
+  await server.close();
+  await forcing.close();
+  const offers = server.handshakes.map((headers) => headers["sec-websocket-extensions"] ?? null);
+  return { ...report(turns), offers, forced };
+}
+
+console.log(JSON.stringify({ call: await check(callOn), stream: await check(streamOn) }));
+process.exit(0);
+`;
+
 describe("the native backend, built with the project's tsup config", () => {
   let outDir: string;
   let elsewhere: string;
@@ -53,12 +85,14 @@ describe("the native backend, built with the project's tsup config", () => {
       entry: {
         "native-backend": join(REPOSITORY_ROOT, "src/backend/native/backend/native-backend.ts"),
         "orca-client": join(REPOSITORY_ROOT, "src/backend/native/orca-client.ts"),
+        "one-chunk-frames": join(REPOSITORY_ROOT, "src/test-support/native/one-chunk-frames.ts"),
       },
       outDir,
     });
     // Packages stay external, as in the server's own build; they resolve from node_modules.
     symlinkSync(join(REPOSITORY_ROOT, "node_modules"), join(outDir, "node_modules"), "dir");
     writeFileSync(join(outDir, "check.mjs"), CHECK_SCRIPT);
+    writeFileSync(join(outDir, "frame-turns.mjs"), FRAME_TURNS_SCRIPT);
   }, BUILD_TIMEOUT_MS);
 
   afterAll(() => {
@@ -83,6 +117,33 @@ describe("the native backend, built with the project's tsup config", () => {
     },
     BUILD_TIMEOUT_MS,
   );
+
+  it(
+    "handles one frame per loop turn and offers no permessage-deflate on the built client's call and stream sockets",
+    async () => {
+      const { stdout } = await run(process.execPath, [join(outDir, "frame-turns.mjs")], {
+        cwd: elsewhere,
+      });
+
+      const expected = {
+        events: ["ping", "ping", "message"],
+        sharedTurn: false,
+        offers: [null],
+        forced: "remote_runtime_unavailable",
+      };
+      expect(JSON.parse(stdout.trim())).toEqual({ call: expected, stream: expected });
+    },
+    BUILD_TIMEOUT_MS,
+  );
+
+  it("imports ws once, in the module the vendored client's sockets are built from", () => {
+    for (const entry of ["native-backend.js", "orca-client.js"]) {
+      const built = readFileSync(join(outDir, entry), "utf8");
+
+      expect(built.split('from "ws"').length - 1).toBe(1);
+      expect(built).toContain("// src/backend/native/socket/deferred-web-socket.ts");
+    }
+  });
 
   it("inlines the vendored client and its metadata instead of importing them", () => {
     const built = readdirSync(outDir)

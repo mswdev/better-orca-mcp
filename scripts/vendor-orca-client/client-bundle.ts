@@ -2,7 +2,7 @@
  * Builds the vendored Orca client: one ESM file holding exactly the named exports listed in
  * `entries.json`, bundled from an Orca checkout at the pinned commit.
  */
-import { build, version as esbuildVersion, type Metafile } from "esbuild";
+import { build, version as esbuildVersion, type Metafile, type Plugin } from "esbuild";
 import type { OrcaPin } from "../../src/config/orca-pin.js";
 import type { EntryGroup } from "./entries.js";
 
@@ -14,6 +14,30 @@ export const BUNDLE_FILE_NAME = "orca-client.js";
  * installed, as optional speed-ups, and the product does not install them.
  */
 const OPTIONAL_WS_ADDONS = ["bufferutil", "utf-8-validate"];
+
+/**
+ * The one package the bundle imports from a module of this server's instead: every bare `ws`
+ * import becomes an import of `specifier`, relative to the vendored directory, and stays external.
+ * The bundle's output differs only in those import lines, and `npm run vendor:check` compares it
+ * byte for byte. The module there is `ws`'s WebSocket with `allowSynchronousEvents: false`, so
+ * Orca's client handles one frame per loop turn on each socket it opens
+ * (`src/backend/native/socket/deferred-web-socket.ts`).
+ */
+export const WS_SUBSTITUTE = {
+  package: "ws",
+  specifier: "../socket/deferred-web-socket.js",
+} as const;
+
+/** Resolves the bundle's bare `ws` imports to {@link WS_SUBSTITUTE}'s module, kept external. */
+const substituteWs: Plugin = {
+  name: "substitute-ws",
+  setup(pluginBuild) {
+    pluginBuild.onResolve({ filter: /^ws$/ }, () => ({
+      path: WS_SUBSTITUTE.specifier,
+      external: true,
+    }));
+  },
+};
 
 /**
  * Defines `require`, `__filename` and `__dirname` for code bundled into an ES module. Orca's
@@ -77,6 +101,7 @@ export async function buildClientBundle(
     target: "node24",
     packages: "external",
     external: OPTIONAL_WS_ADDONS,
+    plugins: [substituteWs],
     banner: { js: `${generatedHeader(pin)}\n${MODULE_SCOPE_SHIM}` },
     legalComments: "eof",
     metafile: true,

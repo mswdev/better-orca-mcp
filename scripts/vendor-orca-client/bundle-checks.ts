@@ -6,6 +6,7 @@
 import { builtinModules } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import type { Metafile } from "esbuild";
+import { WS_SUBSTITUTE } from "./client-bundle.js";
 
 /** Largest bundle accepted, in bytes. The pinned build is about 220 KB. */
 export const BUNDLE_BUDGET_BYTES = 400_000;
@@ -36,6 +37,9 @@ export const ALLOWED_ENVIRONMENT_READS: ReadonlySet<string> = new Set([
   "ORCA_DISABLE_MOBILE_COMPRESSED_FRAMES",
   "CODEX_SANDBOX",
 ]);
+
+/** An import, require or dynamic import of `ws` itself (or a file inside it) in the output text. */
+const BARE_WS_IMPORT = /(?:from\s*|require\(\s*|import\(\s*)["']ws(?:\/[^"']*)?["']/g;
 
 /** Shorter host names are not looked for: they would match ordinary words in the code. */
 const MIN_HOST_NAME_LENGTH = 6;
@@ -77,6 +81,7 @@ export function checkBundle(bundle: BuiltBundle, location: BuildLocation): strin
     ...mainProcessInputs(bundle.metafile),
     ...electronImports(bundle),
     ...unexpectedExternals(bundle.metafile),
+    ...unsubstitutedWs(bundle.code),
     ...localPaths(bundle.code, location),
     ...environmentReads(bundle.code),
     ...oversize(bundle.code),
@@ -102,7 +107,10 @@ export function electronImports(bundle: BuiltBundle): string[] {
   return problems;
 }
 
-/** External imports that are neither Node modules nor {@link ALLOWED_PACKAGES}. */
+/**
+ * External imports that are neither Node modules, {@link ALLOWED_PACKAGES} nor the declared
+ * `ws` substitute ({@link WS_SUBSTITUTE}).
+ */
 export function unexpectedExternals(metafile: Metafile): string[] {
   const externals = Object.values(metafile.outputs)
     .flatMap((output) => output.imports)
@@ -110,7 +118,30 @@ export function unexpectedExternals(metafile: Metafile): string[] {
     .map((imported) => imported.path);
   return [...new Set(externals)]
     .filter((path) => !isNodeModule(path) && !ALLOWED_PACKAGES.has(packageName(path)))
+    .filter((path) => path !== WS_SUBSTITUTE.specifier)
     .map((path) => `unexpected external: ${path}`);
+}
+
+/**
+ * How many imports of {@link WS_SUBSTITUTE}'s module the output holds: one per Orca module that
+ * imports `ws`.
+ */
+export function substituteImportCount(code: string): number {
+  return code.split(`from "${WS_SUBSTITUTE.specifier}"`).length - 1;
+}
+
+/**
+ * Any import of `ws` itself left in the output, and an output that imports the substitute
+ * nowhere: either would let a socket handle more than one frame per loop turn.
+ */
+export function unsubstitutedWs(code: string): string[] {
+  const problems = [...code.matchAll(BARE_WS_IMPORT)].map(
+    (match) => `ws imported without the substitute: ${match[0]}`,
+  );
+  if (substituteImportCount(code) === 0) {
+    problems.push(`no import of the ws substitute ${WS_SUBSTITUTE.specifier}`);
+  }
+  return problems;
 }
 
 /**

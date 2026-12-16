@@ -2158,7 +2158,7 @@ function refuseRelayOnlyHostWithoutLink(connection) {
 }
 
 // src/shared/remote-runtime/requests/remote-runtime-request-own-socket.ts
-import WebSocket from "ws";
+import WebSocket from "../socket/deferred-web-socket.js";
 
 // src/shared/concurrency/abort-signal-reason.ts
 var normalizedAbortReasons = /* @__PURE__ */ new WeakMap();
@@ -4436,7 +4436,7 @@ function invalidStagedReply() {
 import { randomUUID as randomUUID3 } from "node:crypto";
 
 // src/shared/remote-runtime/requests/remote-runtime-subscription-dial.ts
-import WebSocket3 from "ws";
+import WebSocket3 from "../socket/deferred-web-socket.js";
 
 // src/shared/remote-runtime/remote-runtime-socket-close.ts
 function closeRemoteRuntimeSocket(socket) {
@@ -4603,7 +4603,7 @@ var RemoteRuntimeSubscriptionFrameRouter = class {
 };
 
 // src/shared/remote-runtime/requests/remote-runtime-subscription-outbound.ts
-import WebSocket2 from "ws";
+import WebSocket2 from "../socket/deferred-web-socket.js";
 
 // src/shared/network/websocket/ws-outbound-priority-lanes.ts
 var LANE_COMPACTION_HEAD_THRESHOLD = 64;
