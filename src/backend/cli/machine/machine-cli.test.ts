@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
+import type { SavedEnvironment } from "../../../fleet/target-naming.js";
 import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
 import { FakeCommandRunner, loadCliFixture } from "../../../test-support/cli-fakes.js";
 import { OrcaBackendError } from "../../errors.js";
+import type { CliCommandRunner, CliInvocation, CliInvocationResult } from "../cli-invocation.js";
 import { parseCliEnvelope } from "../envelope.js";
 import { MACHINE_COMMANDS, MACHINE_QUEUE_KEY, MachineCli } from "./machine-cli.js";
 
@@ -176,5 +178,169 @@ describe("MachineCli", () => {
     });
 
     await expect(failure).rejects.toBe(refused);
+  });
+});
+
+/**
+ * A runner standing in for Orca's store: `environment list` reads the saved names when it starts
+ * and answers when the test releases it; `environment rm` and `environment add` change the store
+ * at once.
+ */
+class StoreRunner implements CliCommandRunner {
+  /** Every invocation received, in order. */
+  readonly invocations: CliInvocation[] = [];
+  private readonly releases: Array<(outcome: CliInvocationResult | Error) => void> = [];
+
+  /** @param saved - The names saved now; the runner changes this set as Orca would. */
+  constructor(private readonly saved: Set<string>) {}
+
+  /** The listings started so far. */
+  get listings(): number {
+    return this.invocations.filter((invocation) => invocation.argv[1] === "list").length;
+  }
+
+  /** {@inheritDoc CliCommandRunner.invoke} */
+  async invoke(invocation: CliInvocation): Promise<CliInvocationResult> {
+    this.invocations.push(invocation);
+    if (invocation.argv[1] !== "list") {
+      return this.change(invocation.argv);
+    }
+    const environments = [...this.saved].map((name) => ({ id: `id-${name}`, name }));
+    const outcome = await new Promise<CliInvocationResult | Error>((release) => {
+      this.releases.push(release);
+    });
+    if (outcome instanceof Error) {
+      throw outcome;
+    }
+    return { result: { environments } };
+  }
+
+  /**
+   * Lets listing `index` answer with what it read, or fail.
+   *
+   * @param index - Which listing, counted from 0.
+   * @param failure - The error to fail it with instead.
+   */
+  release(index: number, failure?: Error): void {
+    this.releases[index]?.(failure ?? { result: null });
+  }
+
+  /** Saves or removes the environment the command names. */
+  private change(argv: readonly string[]): CliInvocationResult {
+    const name = (argv.find((token) => token.startsWith("--")) ?? "").split("=")[1] ?? "";
+    if (argv[1] === "rm") {
+      this.saved.delete(name);
+      return { result: null };
+    }
+    this.saved.add(name);
+    return { result: { environment: { id: `id-${name}`, name } } };
+  }
+}
+
+/** Lets the event loop take two turns, so a listing that just ended lets the next one start. */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+}
+
+/** The names a listing answered with. */
+async function namesOf(listing: Promise<readonly SavedEnvironment[]>): Promise<string[]> {
+  return (await listing).map((environment) => environment.name);
+}
+
+describe("MachineCli's listing of saved environments", () => {
+  it("starts one listing for callers that ask together, and one more for those that ask while it runs", async () => {
+    const runner = new StoreRunner(new Set(["harness"]));
+    const cli = new MachineCli(runner, TIMEOUT_MS);
+    const together = [cli.listEnvironments(), cli.listEnvironments(), cli.listEnvironments()];
+    await nextTurn();
+
+    const whileItRuns = [cli.listEnvironments(), cli.listEnvironments()];
+    await nextTurn();
+    const listingsWhileTheFirstRuns = runner.listings;
+    runner.release(0);
+    await nextTurn();
+    runner.release(1);
+
+    expect(listingsWhileTheFirstRuns).toBe(1);
+    await Promise.all([...together, ...whileItRuns]);
+    expect(runner.listings).toBe(2);
+  });
+
+  it("never lists a pairing to a caller that asked after its removal ended", async () => {
+    const runner = new StoreRunner(new Set(["harness", "build-server"]));
+    const cli = new MachineCli(runner, TIMEOUT_MS);
+    const before = namesOf(cli.listEnvironments());
+    await nextTurn();
+
+    await cli.removeEnvironment({
+      name: parseTargetName("build-server"),
+      environmentName: "build-server",
+    });
+    const after = namesOf(cli.listEnvironments());
+    runner.release(0);
+    await nextTurn();
+    runner.release(1);
+
+    await expect(before).resolves.toEqual(["harness", "build-server"]);
+    await expect(after).resolves.toEqual(["harness"]);
+  });
+
+  it("lists a pairing to every caller that asked after its addition ended", async () => {
+    const runner = new StoreRunner(new Set(["harness"]));
+    const cli = new MachineCli(runner, TIMEOUT_MS);
+    const before = namesOf(cli.listEnvironments());
+    await nextTurn();
+
+    await cli.addEnvironment({ name: "build-server", pairingCode: FAKE_CODE });
+    const after = namesOf(cli.listEnvironments());
+    runner.release(0);
+    await nextTurn();
+    runner.release(1);
+
+    await expect(before).resolves.toEqual(["harness"]);
+    await expect(after).resolves.toEqual(["harness", "build-server"]);
+  });
+
+  it("fails the callers that shared a failed listing with its error, and the next caller lists afresh", async () => {
+    const runner = new StoreRunner(new Set(["harness"]));
+    const cli = new MachineCli(runner, TIMEOUT_MS);
+    const timedOut = new OrcaBackendError({ code: "timeout" });
+    const sharers = [cli.listEnvironments(), cli.listEnvironments()].map((listing) =>
+      listing.then(
+        () => undefined,
+        (error: unknown) => error,
+      ),
+    );
+    await nextTurn();
+
+    runner.release(0, timedOut);
+    const next = namesOf(cli.listEnvironments());
+    await nextTurn();
+    runner.release(1);
+
+    await expect(Promise.all(sharers)).resolves.toEqual([timedOut, timedOut]);
+    await expect(next).resolves.toEqual(["harness"]);
+  });
+
+  it("answers a caller that stops waiting with a cancelled listing, and the others with the list", async () => {
+    const runner = new StoreRunner(new Set(["harness"]));
+    const cli = new MachineCli(runner, TIMEOUT_MS);
+    const leaving = new AbortController();
+    const leaver = cli.listEnvironments(leaving.signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const stayer = namesOf(cli.listEnvironments());
+    await nextTurn();
+
+    leaving.abort();
+    runner.release(0);
+
+    expect(await leaver).toMatchObject({
+      code: "cancelled",
+      operation: { surface: "cli", name: "environment list" },
+    });
+    await expect(stayer).resolves.toEqual(["harness"]);
+    expect(runner.listings).toBe(1);
   });
 });
