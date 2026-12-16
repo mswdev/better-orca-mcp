@@ -41,7 +41,7 @@ const CallSchema = z.object({
   status: z
     .enum(CALL_STATUSES)
     .describe(
-      "succeeded; failed; refused (nothing ran: the gate, the server or the sandbox turned it down); running (still running when the script ended: it may have taken effect).",
+      "succeeded; failed (its error says whether it may have taken effect: one this server never started, for want of a slot in time, did not run); refused (nothing ran: the gate, the server or the sandbox turned it down); running (still running when the script ended: it may have taken effect).",
     ),
   target: z.string().optional().describe("The target the call ran on, for orca.run."),
   operation: z.string().optional().describe("The operation, such as cli:worktree list."),

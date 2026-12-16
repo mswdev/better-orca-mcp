@@ -1,5 +1,12 @@
-import { type CallContext, callError } from "../_shared/error-shaping.js";
+import { type CallContext, callError, neverStartedError } from "../_shared/error-shaping.js";
 import type { OrcaBackendError } from "../errors.js";
+
+/** What a call whose time ran out while it waited for a slot to its target tells its caller. */
+const NOT_SENT_TIMEOUT_MESSAGE =
+  "No slot to reach the target was free before the call's timeout; the call was not sent, so it can be retried.";
+/** What a call cancelled while it waited for a slot to its target tells its caller. */
+const NOT_SENT_CANCELLED_MESSAGE =
+  "The call was cancelled while it waited for a slot to reach the target; it was not sent.";
 
 /** The shortest wait handed to Orca, so a nearly spent deadline still gives a valid timeout. */
 const MIN_REMAINING_MS = 1;
@@ -52,6 +59,19 @@ export class CallDeadline {
    */
   abortError(context: CallContext): OrcaBackendError {
     return this.hasTimedOut ? callError(context, "timeout") : callError(context, "cancelled");
+  }
+
+  /**
+   * The error for a call stopped by this deadline before its request was sent: `timeout` or
+   * `cancelled` as {@link abortError} says, flagged as never started, in words that say so.
+   *
+   * @param context - The call.
+   * @returns The error.
+   */
+  notSentError(context: CallContext): OrcaBackendError {
+    return this.hasTimedOut
+      ? neverStartedError(context, "timeout", NOT_SENT_TIMEOUT_MESSAGE)
+      : neverStartedError(context, "cancelled", NOT_SENT_CANCELLED_MESSAGE);
   }
 
   /** Stops the clock and forgets the caller's signal. Call once the call has settled. */

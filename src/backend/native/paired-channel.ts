@@ -14,7 +14,7 @@ import {
   type RuntimeRpcResponse,
   readRuntimeRpcStagedReply,
 } from "./orca-client.js";
-import type { RuntimeChannel } from "./runtime-channel.js";
+import { holdForPart, holdToSend, type RuntimeChannel, type SlotHold } from "./runtime-channel.js";
 
 /**
  * Orca's code for an answer kept to be read in parts (`RUNTIME_RPC_REPLY_STAGED_CODE`,
@@ -128,7 +128,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     params: Readonly<Record<string, unknown>> | undefined,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const reply = await this.dial(method, params, deadline);
+    const reply = await this.dial({ method, params, deadline }, holdToSend);
     if (!isStagedHandle(reply)) {
       return reply;
     }
@@ -158,7 +158,9 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     const { maxLength } = this.options.stagedReplies;
     const parts = new LastPartTurn(length, this.options.run);
     const readPart = (partParams: unknown) =>
-      parts.read(() => this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline));
+      parts.read(() =>
+        this.dial({ method: RUNTIME_RPC_READ_STAGED_REPLY_METHOD, params: partParams, deadline }),
+      );
     const counted = new CountedParse();
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
@@ -170,15 +172,16 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   /**
    * One request on its own socket, once the target has a free slot. A final answer keeps the slot
    * until the call's run closes ({@link keepOrRelease}); otherwise it is freed when the socket's
-   * request ends.
+   * request ends. The call's own request takes its slot with {@link holdToSend}, so a wait that
+   * ends unsent says so; a staged answer's part, sent after the call ran, with {@link holdForPart}.
    */
   private async dial(
-    method: string,
-    params: unknown,
-    deadline: CallDeadline,
+    request: DialRequest,
+    hold: SlotHold = holdForPart,
   ): Promise<RuntimeRpcResponse<unknown>> {
+    const { method, params, deadline } = request;
     const { client, connection, limiter, target } = this.options;
-    const release = await limiter.hold(target, deadline.signal);
+    const release = await hold(limiter, target, deadline);
     try {
       const reply = await client.sendRemoteRuntimeRequestOnSocket<unknown>(
         connection,
@@ -218,6 +221,13 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     }
     run.keep(release);
   }
+}
+
+/** One request a {@link PairedRuntimeChannel} dials. */
+interface DialRequest {
+  readonly method: string;
+  readonly params: unknown;
+  readonly deadline: CallDeadline;
 }
 
 /** Whether a reply is Orca's handle for an answer staged to be read in parts. */

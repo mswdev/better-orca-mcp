@@ -78,6 +78,32 @@ export function callError(
 }
 
 /**
+ * The error for a call this server never started: `timeout` when no slot came before its time
+ * ran out, `cancelled` when its caller cancelled it while it waited. Either way nothing reached
+ * the target, and the error says so in this server's own flag (`serverNeverStarted`), which
+ * nothing Orca sends can set, and in Orca's own form (`requestSent: false`).
+ *
+ * @param context - The call.
+ * @param code - `timeout` or `cancelled`.
+ * @param message - This server's words, saying the call did not run.
+ * @returns The error.
+ */
+export function neverStartedError(
+  context: CallContext,
+  code: "timeout" | "cancelled",
+  message: string,
+): OrcaBackendError {
+  return new OrcaBackendError({
+    code,
+    message,
+    target: context.target,
+    operation: context.operation,
+    orcaData: { effectsApplied: false, requestSent: false },
+    serverNeverStarted: true,
+  });
+}
+
+/**
  * Orca's message, redacted at the strict level and cut to {@link MAX_ORCA_MESSAGE_LENGTH}. It is
  * still the target's words: it belongs in an error's `orcaMessage`, never its `message`.
  *

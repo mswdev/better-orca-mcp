@@ -10,7 +10,7 @@ import {
   type RuntimeRpcResponse,
 } from "../orca-client.js";
 import { registerCredentialSecrets } from "../paired-connections.js";
-import type { RuntimeChannel } from "../runtime-channel.js";
+import { holdToSend, type RuntimeChannel } from "../runtime-channel.js";
 import {
   type LocalReplyLimits,
   type LocalSender,
@@ -75,7 +75,7 @@ export class LocalRuntimeChannel implements RuntimeChannel {
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { slots, limits, run, send = sendLocalRequest } = this.options;
-    const release = await this.options.limiter.hold(this.options.target, deadline.signal);
+    const release = await holdToSend(this.options.limiter, this.options.target, deadline);
     try {
       const reply = await send({ metadata: this.readMetadata(), method, params }, deadline, {
         slots,

@@ -88,12 +88,18 @@ const NO_EFFECT_CLAIM_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a failed action call may still have taken effect.
+ * Whether a failed action call may still have taken effect. A call this server never started
+ * (it waited in line for a slot until its time ran out or its caller cancelled it) did not: only
+ * the backend's own flag says so, never anything Orca sends, so a call that started and was then
+ * cut off is still unknown.
  *
  * @param failure - The failure of the call that acts.
  * @returns True when the action may have happened.
  */
 export function isActionOutcomeUnknown(failure: GatedFailure): boolean {
+  if (failure.serverNeverStarted === true) {
+    return false;
+  }
   if (OUTCOME_UNKNOWN_CODES.has(failure.code)) {
     return true;
   }
@@ -101,8 +107,9 @@ export function isActionOutcomeUnknown(failure: GatedFailure): boolean {
 }
 
 /**
- * The tool error for the call that acts. A denial, arguments refused before the call, or Orca's
- * own refusal did nothing (`effect: none`). A failure after which the action may have happened
+ * The tool error for the call that acts. A denial, arguments refused before the call, a call this
+ * server never started, or Orca's own refusal did nothing (`effect: none`); a call never started
+ * keeps this server's words, which say it did not run. A failure after which the action may have happened
  * is `effect: unknown`, never retryable, and says so.
  *
  * @param refusal - The denied or failed outcome of the action call.
@@ -218,7 +225,11 @@ export function toolErrorFromActingCheckRefusal(
 
 /** Whether a failed call never reached the target: refused by this server, or never started. */
 function neverReachedTarget(failure: GatedFailure): boolean {
-  return DID_NOT_RUN_CODES.has(failure.code) || isRefusedByThisServer(failure);
+  return (
+    DID_NOT_RUN_CODES.has(failure.code) ||
+    failure.serverNeverStarted === true ||
+    isRefusedByThisServer(failure)
+  );
 }
 
 /**

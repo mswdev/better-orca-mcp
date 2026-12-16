@@ -8,9 +8,9 @@ import {
   QueueWaitAbortedError,
   QueueWaitTimedOutError,
 } from "../_shared/concurrency-limiter.js";
-import { type CallContext, callError } from "../_shared/error-shaping.js";
+import { type CallContext, callError, neverStartedError } from "../_shared/error-shaping.js";
 import { withoutDroppedResultKeys } from "../_shared/result-shaping.js";
-import { OrcaBackendError } from "../errors.js";
+import type { OrcaBackendError } from "../errors.js";
 import { buildChildEnvironment } from "./child-environment.js";
 import { neutralWorkingDirectory, resolveCliExecutable } from "./cli-executable.js";
 import { parseCliEnvelope } from "./envelope.js";
@@ -137,7 +137,7 @@ const PROCESS_FAILURES: Readonly<
  * the pinned commit).
  */
 const NOT_STARTED_MESSAGE =
-  "No Orca CLI slot was free before the call's timeout; the call did not run.";
+  "No Orca CLI slot was free before the call's timeout; the call did not run, so it can be retried.";
 /** What a call cancelled while it waited for a slot tells its caller: nothing ran. */
 const WITHDRAWN_MESSAGE =
   "The call was cancelled while it waited for a free Orca CLI slot; it did not run.";
@@ -355,15 +355,9 @@ function processFailure(
  * server's own flag (`serverNeverStarted`), which nothing Orca sends can set.
  */
 function unsentError(context: CallContext, outcome: "not_started" | "withdrawn"): OrcaBackendError {
-  const isTimeout = outcome === "not_started";
-  return new OrcaBackendError({
-    code: isTimeout ? "timeout" : "cancelled",
-    message: isTimeout ? NOT_STARTED_MESSAGE : WITHDRAWN_MESSAGE,
-    target: context.target,
-    operation: context.operation,
-    orcaData: { effectsApplied: false, requestSent: false },
-    serverNeverStarted: true,
-  });
+  return outcome === "not_started"
+    ? neverStartedError(context, "timeout", NOT_STARTED_MESSAGE)
+    : neverStartedError(context, "cancelled", WITHDRAWN_MESSAGE);
 }
 
 /** The configuration a production {@link CliInvoker} is built from. */
