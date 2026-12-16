@@ -674,6 +674,7 @@ function withoutSecretsInError(
     ...(orcaMessage === undefined ? {} : { orcaMessage }),
     ...(orcaData === undefined ? {} : { orcaData }),
     retryable: error.retryable,
+    ...(error.serverNeverStarted === true ? { serverNeverStarted: true } : {}),
   });
 }
 

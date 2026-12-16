@@ -337,6 +337,31 @@ describe("AuditedPolicyGate: a call's secret parameters", () => {
     expect(error?.orcaData).toBeUndefined();
   });
 
+  it.each([
+    ["keep", true],
+    ["do not add", undefined],
+  ] as const)(
+    "%s the backend's own flag of a call it never started, recorded nowhere",
+    async (_label, flag) => {
+      const { gate, audit } = buildGate(() => {
+        throw new OrcaBackendError({
+          code: "timeout",
+          message: `not sent ${SENTINEL}`,
+          orcaData: { effectsApplied: false, requestSent: false },
+          ...(flag === undefined ? {} : { serverNeverStarted: flag }),
+        });
+      });
+
+      const execution = await gate.execute(secretCall);
+
+      const error = execution.status === "failed" ? execution.error : undefined;
+      expect(error).toMatchObject({ code: "timeout", message: "not sent [redacted]" });
+      expect(error?.serverNeverStarted).toBe(flag);
+      expect(JSON.stringify(error?.toClientError())).not.toMatch(/serverNeverStarted/);
+      expect(JSON.stringify(audit.events)).not.toMatch(/serverNeverStarted|sentinel/);
+    },
+  );
+
   it("keep an error without secrets as it was", async () => {
     const original = new OrcaBackendError({ code: "timeout" });
     const { gate } = buildGate(() => {

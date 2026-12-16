@@ -18,6 +18,7 @@ import {
   runProcess,
 } from "../../backend/cli/process-runner.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
+import { OrcaBackendError } from "../../backend/errors.js";
 import { NativeBackend } from "../../backend/native/backend/native-backend.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { createPairedTarget } from "../../fleet/target.js";
@@ -139,6 +140,51 @@ function holdingProcesses(): (request: ProcessRunRequest) => Promise<ProcessRunR
   const host = hostOver(new ProcessSlots(MIN_PROCESS_SLOTS));
   return (request) => runProcess({ ...request, args: standIn.argsFor("hold", "call") }, host);
 }
+
+/** A secret value a call sends, which the gate removes from what it says about the call. */
+const CALL_SECRET = "sentinel-secret-7c2d";
+const SECRET_RPC_WRITE = {
+  target: "harness",
+  operation: "rpc:browser.setCredentials",
+  params: { user: "u", pass: CALL_SECRET },
+};
+
+/** A backend that fails every call with this server's own error for a request it never sent. */
+function notSendingBackend(isFlagged: boolean): FakeBackend {
+  return new FakeBackend(() => {
+    throw new OrcaBackendError({
+      code: "timeout",
+      message:
+        "No slot to reach the runtime came in time: the call was not sent, so it can be retried.",
+      orcaData: { effectsApplied: false, requestSent: false },
+      ...(isFlagged ? { serverNeverStarted: true } : {}),
+    });
+  });
+}
+
+describe("orca_run_write when a call that sends a secret was never sent", () => {
+  it("says only that it was not sent and may be retried", async () => {
+    const result = await runWrite({ rpc: notSendingBackend(true) }, SECRET_RPC_WRITE);
+
+    expect(errorOf(result)).toMatchObject({
+      code: "timeout",
+      retryable: true,
+      message:
+        "No slot to reach the runtime came in time: the call was not sent, so it can be retried.",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted|sentinel/);
+  });
+
+  it("without this server's own flag, says as before that it may have taken effect", async () => {
+    const result = await runWrite({ rpc: notSendingBackend(false) }, SECRET_RPC_WRITE);
+
+    expect(errorOf(result)).toMatchObject({
+      code: "timeout",
+      retryable: false,
+      message: expect.stringContaining(OUTCOME_UNKNOWN_SENTENCE),
+    });
+  });
+});
 
 describe("orca_run_write when a call runs out of time", () => {
   it("says a write this server never started did not run and may be retried", async () => {
