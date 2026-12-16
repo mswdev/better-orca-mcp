@@ -11,7 +11,10 @@ import {
 import { MAX_ANSWER_BYTES } from "./answer-limits.js";
 
 const MIB = 1024 * 1024;
-/** The image's heap at 1 GB and at 2 GB: V8 gives old space half the memory, plus 48 MiB young. */
+/**
+ * The image's heap at 1 GB (measured in the container) and at 2 GB (derived the same way, not
+ * measured): V8 gives old space half the memory, plus 48 MiB young.
+ */
 const HEAP_AT_1_GB = 560 * MIB;
 const HEAP_AT_2_GB = 1072 * MIB;
 /** A budget small enough to fill in a test: room for four of {@link LARGE} in all. */
@@ -42,9 +45,9 @@ function accountOn(budget: AnswerBudget, target: string) {
 
 describe("budgetForHeap", () => {
   it.each([
-    ["1 GB", HEAP_AT_1_GB, 70 * MIB],
-    ["2 GB", HEAP_AT_2_GB, 134 * MIB],
-  ])("is an eighth of the heap the image has at %s", (_name, heap, expected) => {
+    ["1 GB", HEAP_AT_1_GB, 35 * MIB],
+    ["2 GB", HEAP_AT_2_GB, 67 * MIB],
+  ])("is a sixteenth of the heap the image has at %s", (_name, heap, expected) => {
     expect(budgetForHeap(heap)).toBe(expected);
   });
 

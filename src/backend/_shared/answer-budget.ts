@@ -18,8 +18,13 @@ import { getHeapStatistics } from "node:v8";
 import { MAX_ANSWER_BYTES } from "./answer-limits.js";
 import type { AnswerRun } from "./answer-turns.js";
 
-/** The heap's share for answer text: the budget is the heap limit divided by this. */
-export const HEAP_TO_BUDGET_RATIO = 8;
+/**
+ * The heap's share for answer text: the budget is the heap limit divided by this. Parsed, an
+ * answer takes about three and a half times its text in heap (the largest honest one-frame answer,
+ * 3.7 MB, took about 13 MB), and in a 1 GB container the CLI pool's processes share the memory, so
+ * at 1 GB the budget admits about nine such answers: the runs held eight beside a full CLI pool.
+ */
+export const HEAP_TO_BUDGET_RATIO = 16;
 
 /**
  * Text of at most this many characters, in one frame, one line or one staged answer, is counted
@@ -38,7 +43,7 @@ export const MIN_BUDGET_CHARACTERS = 2 * MAX_ANSWER_BYTES;
  *
  * @param heapSizeLimit - The heap's limit in bytes (`v8.getHeapStatistics().heap_size_limit`).
  * @returns The budget, in characters.
- * @example budgetForHeap(560 * 1024 * 1024) // 73_400_320: 70 MiB, for the image at 1 GB
+ * @example budgetForHeap(560 * 1024 * 1024) // 36_700_160: 35 MiB, for the image at 1 GB
  */
 export function budgetForHeap(heapSizeLimit: number): number {
   return Math.max(MIN_BUDGET_CHARACTERS, Math.floor(heapSizeLimit / HEAP_TO_BUDGET_RATIO));
