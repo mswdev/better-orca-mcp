@@ -28,9 +28,13 @@ export const HEAP_TO_BUDGET_RATIO = 16;
 
 /**
  * Text of at most this many characters, in one frame, one line or one staged answer, is counted
- * and never refused.
+ * and never refused. Chosen from answers measured on the pinned runtime with twelve agents whose
+ * last messages were at Orca's cap of 8,000 characters: status about 16,000 to 20,000, a terminal
+ * read of Orca's default 120 lines about 33,000, `agent list` about 103,000 and `worktree ps`,
+ * the largest, 127,000 over RPC and 146,000 from the CLI (about 12,000 more for each such agent).
+ * This size holds those reads for about twenty such agents a target.
  */
-export const NEVER_REFUSED_CHARACTERS = 128 * 1024;
+export const NEVER_REFUSED_CHARACTERS = 256 * 1024;
 
 /**
  * The smallest budget: twice the largest answer, so one target's half always holds one. An
