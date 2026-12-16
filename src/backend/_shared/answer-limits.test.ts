@@ -4,9 +4,11 @@ import { parseTargetName } from "../../fleet/target.js";
 import { OrcaBackendError } from "../errors.js";
 import {
   ANSWER_CANCELLED_MESSAGE,
+  ANSWER_MEMORY_FULL_MESSAGE,
   ANSWER_TEXT_LIMITS,
   ANSWER_TOO_LARGE_MESSAGE,
   answerCancelledError,
+  answerMemoryFullError,
   answerTooLargeError,
   isAnswerCancelledError,
   MAX_ANSWER_BYTES,
@@ -33,6 +35,25 @@ describe("answerTooLargeError", () => {
     });
     expect(error.message).toContain("Orca ran the call");
     expect(error.message).toContain("it has taken effect");
+  });
+});
+
+describe("answerMemoryFullError", () => {
+  it("is internal and not retryable, says the call ran, and never says it was not started", () => {
+    const error = answerMemoryFullError(CALL);
+
+    expect(error).toMatchObject({
+      code: "internal",
+      orcaCode: REPLY_TOO_LARGE_CODE,
+      message: ANSWER_MEMORY_FULL_MESSAGE,
+      retryable: false,
+      target: CALL.target,
+      operation: CALL.operation,
+    });
+    expect(error.serverNeverStarted).not.toBe(true);
+    expect(error.message).toContain("Orca ran the call");
+    expect(error.message).toContain("memory for answers was full");
+    expect(error.message).toContain("check before you retry it");
   });
 });
 

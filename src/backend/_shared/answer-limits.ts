@@ -92,6 +92,34 @@ export interface AnsweredCall {
 }
 
 /**
+ * This server's words for an answer it dropped because its budget for answer text was full
+ * (`AnswerBudget`). Orca has finished the call by the time it answers, so a call that changes
+ * something has taken effect; nothing says the answer was too large to read at another time.
+ */
+export const ANSWER_MEMORY_FULL_MESSAGE =
+  "Orca ran the call, but this server dropped its answer: its memory for answers was full. If " +
+  "the call changes something, it has taken effect: check before you retry it.";
+
+/**
+ * The error for an answer dropped because the server's budget for answer text was full:
+ * `internal` (the call may have taken effect, never retryable), Orca's `reply_too_large` code, and
+ * {@link ANSWER_MEMORY_FULL_MESSAGE}. It never says the call was not started. Nothing of the
+ * answer is in it.
+ *
+ * @param call - The call whose answer was dropped.
+ * @returns The error.
+ */
+export function answerMemoryFullError(call: AnsweredCall): OrcaBackendError {
+  return new OrcaBackendError({
+    code: "internal",
+    message: ANSWER_MEMORY_FULL_MESSAGE,
+    target: call.target,
+    operation: call.operation,
+    orcaCode: REPLY_TOO_LARGE_CODE,
+  });
+}
+
+/**
  * The error for an answer refused for its size: `internal` (the call may have taken effect),
  * Orca's `reply_too_large` code, and {@link ANSWER_TOO_LARGE_MESSAGE}. Nothing of the answer is in
  * it.
