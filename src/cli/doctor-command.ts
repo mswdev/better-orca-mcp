@@ -26,7 +26,8 @@ const STATUS_OPERATION = { surface: "cli", name: "status" } as const;
  * @param args - Arguments after `doctor`.
  * @param dependencies - Standard output, the registry, the backend, the CLI version reader and
  *   the pinned version.
- * @returns Failure when any target is unhealthy, else success (also when there are no targets).
+ * @returns Failure when any target is unhealthy or was not asked, else success (also when there
+ *   are no targets).
  * @throws OperatorUsageError for a bad command line; OrcaBackendError when listing targets fails.
  */
 export async function doctor(

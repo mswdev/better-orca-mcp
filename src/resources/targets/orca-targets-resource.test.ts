@@ -163,6 +163,25 @@ describe("orca://targets", () => {
     ]);
   });
 
+  it("says a target this server never asked was not checked, in the tool's words", async () => {
+    const gate = new FakePolicyGate(() => failed("timeout", { serverNeverStarted: true }));
+
+    const body = await readTargets(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(body.targets).toEqual([
+      {
+        name: "alpha",
+        kind: "paired",
+        healthNotChecked: {
+          reason: "not_asked",
+          message:
+            "This server had no free slot for an Orca CLI process, so the target was not asked.",
+        },
+      },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/serverNeverStarted/);
+  });
+
   it("says in the body why the targets could not be listed, as orca_targets does", async () => {
     const failure = new OrcaBackendError({ code: "backend_unavailable" });
     const gate = new FakePolicyGate(() => denied("tier"));

@@ -287,6 +287,42 @@ describe("a health check through the real gate, invoker and runner when every pr
   });
 });
 
+describe("a health check through the real gate and CLI backend when Orca says it sent nothing", () => {
+  /** Orca's own answer for a paired runtime it could not reach: it says the request was not sent. */
+  const UNREACHABLE_ENVELOPE = JSON.stringify({
+    ok: false,
+    error: {
+      code: "remote_runtime_unavailable",
+      message: "The paired runtime is not reachable.",
+      data: { requestSent: false },
+    },
+  });
+
+  it("reports the target as unreachable, never as not asked", async () => {
+    const run = async (): Promise<ProcessRunResult> => ({
+      outcome: "exited",
+      exitCode: 1,
+      stdout: UNREACHABLE_ENVELOPE,
+      stderr: "",
+    });
+    const gate = realGateOver(run, 100);
+    const caller = { gate, auth: stdioAuth("observe"), mode: "stdio", tool: "t" } as const;
+
+    const [check] = await checkTargetHealth(caller, {
+      targets: [pairedTarget("asleep")],
+      timeoutMs: 100,
+      pinnedVersion: "1.4.302",
+      concurrency: 1,
+    });
+
+    expect(check).toMatchObject({
+      target: "asleep",
+      checked: true,
+      health: { reachable: false, error: { code: "target_unreachable" } },
+    });
+  });
+});
+
 describe("fanOutGated over the real CLI backend: six targets, four hanging, concurrency four", () => {
   const TARGET_TIMEOUT_MS = 100;
   /** Room for timers and promise settling on a busy machine. */

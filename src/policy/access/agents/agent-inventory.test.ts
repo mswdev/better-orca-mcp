@@ -25,7 +25,7 @@ import {
 } from "../../../test-support/gate/gate-fakes.js";
 import { createPolicyConfig } from "../../engine/policy-config.js";
 import { AuditedPolicyGate } from "../../engine/policy-gate.js";
-import type { PolicyGate } from "../../gate.js";
+import type { PolicyCall, PolicyGate } from "../../gate.js";
 import type { GatedCaller } from "../gated-call.js";
 import { readAgentInventory } from "./agent-inventory.js";
 
@@ -243,6 +243,46 @@ describe("readAgentInventory through the real gate", () => {
       audit: { record: async () => undefined },
     });
   }
+
+  it.each([
+    [
+      "the details call never started either",
+      () => failed("timeout", { serverNeverStarted: true }),
+      true,
+    ],
+    ["the policy refused the details call", () => denied("tier"), true],
+    [
+      "the details call reached the target",
+      (call: PolicyCall) => succeeded(call, worktreePsAnswer([])),
+      undefined,
+    ],
+    [
+      "the details call reached the target and failed",
+      () => failed("target_unreachable"),
+      undefined,
+    ],
+  ] as const)(
+    "says the target was not asked only when no call reached it: %s",
+    async (_label, psAnswer, flag) => {
+      const gate = inventoryGate(() => failed("timeout", { serverNeverStarted: true }), psAnswer);
+
+      const outcome = await readAgentInventory(callerFor(gate), { target: ALPHA });
+
+      expect(outcome.status).toBe("failed");
+      expect(outcome.status === "failed" && outcome.failure.serverNeverStarted).toBe(flag);
+    },
+  );
+
+  it("keeps a refused listing as it is when the details call reached the target", async () => {
+    const gate = inventoryGate(
+      () => denied("tier"),
+      (call) => succeeded(call, worktreePsAnswer([])),
+    );
+
+    const outcome = await readAgentInventory(callerFor(gate), { target: ALPHA });
+
+    expect(outcome).toMatchObject({ status: "denied", reason: "tier" });
+  });
 
   it("is allowed at the lowest tier: both commands are classed read", async () => {
     const runner = new FakeCommandRunner()

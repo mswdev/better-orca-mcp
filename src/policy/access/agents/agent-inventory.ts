@@ -123,10 +123,30 @@ export async function readInventoryEntries(
     }),
   ]);
   if (listed.status !== "succeeded") {
-    return listed;
+    return reachedTarget(details) ? withoutNeverStarted(listed) : listed;
   }
   const answer = joinListing(listed.target, listed.answer, details);
   return { status: "succeeded", target: listed.target, answer };
+}
+
+/** Whether a call reached the target: it was allowed, and this server started it. */
+function reachedTarget(outcome: GatedOutcome<unknown>): boolean {
+  if (outcome.status === "denied") {
+    return false;
+  }
+  return outcome.status === "succeeded" || outcome.failure.serverNeverStarted !== true;
+}
+
+/**
+ * The listing's refusal without the never-started flag: the other call reached the target, so
+ * the target was asked, and a reader must not say it was not.
+ */
+function withoutNeverStarted<Answer>(refusal: GatedRefusal): GatedOutcome<Answer> {
+  if (refusal.status === "denied") {
+    return refusal;
+  }
+  const { serverNeverStarted: _flag, ...failure } = refusal.failure;
+  return { ...refusal, failure };
 }
 
 /** The listing: each readable `agent list` row with its matching details. */

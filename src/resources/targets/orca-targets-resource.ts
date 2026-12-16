@@ -3,7 +3,8 @@
  * the answer `orca_targets` gives with its defaults, item for item and message for message, in
  * one body: a resource takes no arguments, so it does not page. Health checks pass the policy
  * gate as this resource, so a client whose tier may not run `status` sees `healthNotChecked`
- * with the gate's words, as the tool shows them.
+ * with the gate's words, as the tool shows them; a target this server never asked, for want of a
+ * free Orca CLI process slot, sees it with the reason `not_asked`.
  */
 import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
