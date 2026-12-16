@@ -158,6 +158,23 @@ describe("orca_agent_list", () => {
     });
   });
 
+  it("reports a target whose listing never started as not listed, with no word on whether it answered", async () => {
+    const gate = agentGate({
+      beta: {
+        overrides: { "agent list": () => failed("timeout", { serverNeverStarted: true }) },
+      },
+    });
+
+    const result = await callList(gate);
+
+    expect(outputOf(result).targets[1]).toEqual({
+      name: "beta",
+      listed: false,
+      error: expect.objectContaining({ code: "timeout" }),
+    });
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted|targetAnswered|reachable/);
+  });
+
   it("fails the call when the one target named cannot be listed", async () => {
     const gate = agentGate({ alpha: { overrides: { "agent list": () => denied("tier", "No.") } } });
 

@@ -123,30 +123,34 @@ export async function readInventoryEntries(
     }),
   ]);
   if (listed.status !== "succeeded") {
-    return reachedTarget(details) ? withoutNeverStarted(listed) : listed;
+    return listingRefusal(listed, details);
   }
   const answer = joinListing(listed.target, listed.answer, details);
   return { status: "succeeded", target: listed.target, answer };
 }
 
-/** Whether a call reached the target: it was allowed, and this server started it. */
-function reachedTarget(outcome: GatedOutcome<unknown>): boolean {
-  if (outcome.status === "denied") {
-    return false;
-  }
-  return outcome.status === "succeeded" || outcome.failure.serverNeverStarted !== true;
-}
-
 /**
- * The listing's refusal without the never-started flag: the other call reached the target, so
- * the target was asked, and a reader must not say it was not.
+ * The inventory's refusal when the listing failed. A listing this server never started says
+ * nothing about the target, so the details call says what is known of it:
+ * - it never started either, or was refused: the listing's refusal as it is (nothing was asked);
+ * - it succeeded: the listing's refusal, marked `targetAnswered` (the target was reached and
+ *   accepted this server's pairing; the listing did not run);
+ * - it started and failed: its own failure, the truth about the target.
  */
-function withoutNeverStarted<Answer>(refusal: GatedRefusal): GatedOutcome<Answer> {
-  if (refusal.status === "denied") {
-    return refusal;
+function listingRefusal<Answer>(
+  listed: GatedRefusal,
+  details: GatedOutcome<unknown>,
+): GatedOutcome<Answer> {
+  if (listed.status === "denied" || listed.failure.serverNeverStarted !== true) {
+    return listed;
   }
-  const { serverNeverStarted: _flag, ...failure } = refusal.failure;
-  return { ...refusal, failure };
+  if (details.status === "succeeded") {
+    return { ...listed, failure: { ...listed.failure, targetAnswered: true } };
+  }
+  if (details.status === "denied" || details.failure.serverNeverStarted === true) {
+    return listed;
+  }
+  return { status: "failed", target: details.target, failure: details.failure };
 }
 
 /** The listing: each readable `agent list` row with its matching details. */

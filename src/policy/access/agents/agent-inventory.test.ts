@@ -246,32 +246,53 @@ describe("readAgentInventory through the real gate", () => {
 
   it.each([
     [
-      "the details call never started either",
+      "the details call never started either: the listing's refusal, nothing asked",
       () => failed("timeout", { serverNeverStarted: true }),
-      true,
+      { code: "timeout", serverNeverStarted: true, targetAnswered: undefined },
     ],
-    ["the policy refused the details call", () => denied("tier"), true],
     [
-      "the details call reached the target",
+      "the policy refused the details call: the listing's refusal, nothing asked",
+      () => denied("tier"),
+      { code: "timeout", serverNeverStarted: true, targetAnswered: undefined },
+    ],
+    [
+      "the details call succeeded: the listing did not run, the target answered",
       (call: PolicyCall) => succeeded(call, worktreePsAnswer([])),
-      undefined,
+      { code: "timeout", serverNeverStarted: true, targetAnswered: true },
     ],
     [
-      "the details call reached the target and failed",
+      "the details call started and failed: its failure",
       () => failed("target_unreachable"),
-      undefined,
+      { code: "target_unreachable", serverNeverStarted: undefined, targetAnswered: undefined },
     ],
   ] as const)(
-    "says the target was not asked only when no call reached it: %s",
-    async (_label, psAnswer, flag) => {
+    "tells what is known of the target when the listing never started: %s",
+    async (_label, psAnswer, expected) => {
       const gate = inventoryGate(() => failed("timeout", { serverNeverStarted: true }), psAnswer);
 
       const outcome = await readAgentInventory(callerFor(gate), { target: ALPHA });
 
       expect(outcome.status).toBe("failed");
-      expect(outcome.status === "failed" && outcome.failure.serverNeverStarted).toBe(flag);
+      const failure = outcome.status === "failed" ? outcome.failure : undefined;
+      expect({
+        code: failure?.code,
+        serverNeverStarted: failure?.serverNeverStarted,
+        targetAnswered: failure?.targetAnswered,
+      }).toEqual(expected);
     },
   );
+
+  it("keeps a listing that started and failed as it is, whatever the details call did", async () => {
+    const gate = inventoryGate(
+      () => failed("orca_error"),
+      (call) => succeeded(call, worktreePsAnswer([])),
+    );
+
+    const outcome = await readAgentInventory(callerFor(gate), { target: ALPHA });
+
+    expect(outcome).toMatchObject({ status: "failed", failure: { code: "orca_error" } });
+    expect(outcome.status === "failed" && outcome.failure.targetAnswered).toBeUndefined();
+  });
 
   it("keeps a refused listing as it is when the details call reached the target", async () => {
     const gate = inventoryGate(

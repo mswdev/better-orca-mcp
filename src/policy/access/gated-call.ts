@@ -103,6 +103,12 @@ export interface GatedFailure {
    * error's own flag (`OrcaBackendError.serverNeverStarted`), never from Orca's data.
    */
   readonly serverNeverStarted?: true;
+  /**
+   * The target answered another call of the same read, so it was reached and accepted this
+   * server's pairing, though this call never started: set only by a read made of two calls (the
+   * agent inventory), from the other call's success; never from Orca's data.
+   */
+  readonly targetAnswered?: true;
 }
 
 /** What happened to one gated call. */

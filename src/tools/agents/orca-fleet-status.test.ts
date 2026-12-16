@@ -202,9 +202,28 @@ describe("orca_fleet_status", () => {
     expect(machines[2]).toMatchObject({ target: "gamma", reachable: true, authenticated: false });
   });
 
-  it("shows a machine this server never asked with its error only, never as unreachable", async () => {
+  it("shows a machine whose listing never started, but that answered the details call, as reachable", async () => {
     const gate = agentGate({
       alpha: { overrides: { "agent list": () => failed("timeout", { serverNeverStarted: true }) } },
+    });
+
+    const result = await callStatus(gate, { target: "alpha" });
+
+    expect(outputOf(result).machines).toEqual([
+      {
+        target: "alpha",
+        reachable: true,
+        authenticated: true,
+        error: expect.objectContaining({ code: "timeout" }),
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted|targetAnswered/);
+  });
+
+  it("shows a machine this server never asked with its error only, never as unreachable", async () => {
+    const neverStarted = () => failed("timeout", { serverNeverStarted: true });
+    const gate = agentGate({
+      alpha: { overrides: { "agent list": neverStarted, "worktree ps": neverStarted } },
     });
 
     const result = await callStatus(gate, { target: "alpha" });
