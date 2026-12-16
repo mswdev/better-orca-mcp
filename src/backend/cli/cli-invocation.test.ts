@@ -3,7 +3,9 @@ import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
 import { loadCliFixture, replayingProcessRunner } from "../../test-support/cli-fakes.js";
 import { holdingScript } from "../../test-support/processes/process-scripts.js";
+import { AnswerBudget, NEVER_REFUSED_CHARACTERS } from "../_shared/answer-budget.js";
 import {
+  ANSWER_MEMORY_FULL_MESSAGE,
   ANSWER_TEXT_LIMITS,
   ANSWER_TOO_LARGE_MESSAGE,
   REPLY_TOO_LARGE_CODE,
@@ -730,5 +732,90 @@ describe("CliInvoker: a call read in a given run", () => {
     });
 
     expect(steps).toEqual(["count-and-parse"]);
+  });
+});
+
+describe("CliInvoker: the server's budget for answer text", () => {
+  /** A budget whose half for one target is the never-refused size: longer output is refused. */
+  const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
+  const ENVELOPE = '{"ok":true,"result":{}}';
+
+  /** An invoker over a fake process runner, charging answers to this budget. */
+  function invokerCharging(runProcess: ProcessRunner, answerBudget: AnswerBudget): CliInvoker {
+    return new CliInvoker({
+      executable: "/path/to/orca-ide",
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      limiter: new ConcurrencyLimiter(1),
+      longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(1)),
+      runProcess,
+      answerBudget,
+    });
+  }
+
+  /** Closes a run and waits the hop after which it has freed what it kept. */
+  async function closed(run: { close(): void }): Promise<void> {
+    run.close();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  it("charges a finished run's output to its target, and gives it back when the run closes", async () => {
+    const budget = new AnswerBudget();
+    const run = new AnswerTurns().open();
+
+    await invokerCharging(printing(ENVELOPE), budget).invoke({ ...INVOCATION, run });
+    const heldInRun = budget.heldBy(INVOCATION.queueKey);
+    await closed(run);
+
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+      heldInRun: ENVELOPE.length,
+      after: 0,
+    });
+  });
+
+  it("drops output the budget refuses, before its turn, saying the call ran", async () => {
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const run = turns.open();
+    const stdout = JSON.stringify({ ok: true, result: "x".repeat(NEVER_REFUSED_CHARACTERS) });
+    const invoker = invokerCharging(printing(stdout), new AnswerBudget(SMALL_BUDGET));
+
+    const error = await failureOf(invoker, { ...INVOCATION, run });
+    await closed(run);
+
+    expect(error).toMatchObject({
+      code: "internal",
+      orcaCode: REPLY_TOO_LARGE_CODE,
+      message: ANSWER_MEMORY_FULL_MESSAGE,
+      retryable: false,
+    });
+    expect(error.serverNeverStarted).not.toBe(true);
+    expect(steps).toEqual([]);
+  });
+
+  it("takes nothing for a run that ended without an envelope to read", async () => {
+    const budget = new AnswerBudget();
+    const run = new AnswerTurns().open();
+
+    await failureOf(invokerCharging(endingWith("timed_out"), budget), { ...INVOCATION, run });
+
+    expect(budget.heldCharacters).toBe(0);
+    await closed(run);
+  });
+
+  it("charges the budget it is built with", async () => {
+    const answerBudget = new AnswerBudget();
+    const run = new AnswerTurns().open();
+    const invoker = createCliInvoker({ concurrency: 1, cliPath: process.execPath, answerBudget });
+
+    await invoker.invoke({
+      ...INVOCATION,
+      run,
+      argv: ["-e", `process.stdout.write(${JSON.stringify(ENVELOPE)})`],
+    });
+
+    expect(answerBudget.heldCharacters).toBe(ENVELOPE.length);
+    await closed(run);
   });
 });

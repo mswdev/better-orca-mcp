@@ -1,6 +1,7 @@
 import { isSelfOperation } from "../catalog/classification-lookup.js";
 import type { Env, OperatorEnv } from "../config/env.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
+import { AnswerBudget } from "./_shared/answer-budget.js";
 import { AnswerSlots } from "./_shared/answer-slots.js";
 import { AnswerTurns } from "./_shared/answer-turns.js";
 import { OutputPageStore } from "./_shared/output-pages.js";
@@ -65,22 +66,16 @@ export interface OrcaAccess {
  * const targets = await access.registry.list();
  */
 export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
-  // One set of slots for large answers, one page store and one queue of answer steps, shared by
-  // both backends, so the limits on what answers hold in memory, and on how long reading them holds
-  // the event loop, are the server's, not each backend's.
+  // One budget for answer text, one set of slots for large answers, one page store and one queue
+  // of answer steps, shared by both backends, so the limits on what answers hold in memory, and on
+  // how long reading them holds the event loop, are the server's, not each backend's.
   const shared: SharedAnswerLimits = {
+    answerBudget: new AnswerBudget(),
     answerSlots: new AnswerSlots(),
     pages: new OutputPageStore(),
     turns: new AnswerTurns(),
   };
-  const runner = createCliInvoker({
-    answerSlots: shared.answerSlots,
-    turns: shared.turns,
-    concurrency: env.ORCA_MCP_CLI_CONCURRENCY,
-    processes: env.ORCA_MCP_CLI_PROCESSES,
-    ...(env.ORCA_CLI_PATH === undefined ? {} : { cliPath: env.ORCA_CLI_PATH }),
-    ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
-  });
+  const runner = createRunner(env, shared);
   const pairings = new MachineCli(runner, env.ORCA_MCP_CALL_TIMEOUT_MS);
   // Over HTTP the server's machine is a container, never one of the operator's Orcas.
   const includeLocal = env.MCP_TRANSPORT === "stdio";
@@ -93,8 +88,22 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
   return { pairings, registry, backend, native, turns: shared.turns };
 }
 
+/** The CLI invoker both the machine CLI and the CLI backend run through. */
+function createRunner(env: OrcaAccessEnv, shared: SharedAnswerLimits): CliInvoker {
+  return createCliInvoker({
+    answerBudget: shared.answerBudget,
+    answerSlots: shared.answerSlots,
+    turns: shared.turns,
+    concurrency: env.ORCA_MCP_CLI_CONCURRENCY,
+    processes: env.ORCA_MCP_CLI_PROCESSES,
+    ...(env.ORCA_CLI_PATH === undefined ? {} : { cliPath: env.ORCA_CLI_PATH }),
+    ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
+  });
+}
+
 /** What both backends share. */
 interface SharedAnswerLimits {
+  readonly answerBudget: AnswerBudget;
   readonly answerSlots: AnswerSlots;
   readonly pages: OutputPageStore;
   readonly turns: AnswerTurns;
