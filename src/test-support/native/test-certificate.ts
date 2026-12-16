@@ -27,29 +27,34 @@ export async function createTestCertificate(): Promise<StandInCertificate> {
   const keyPath = join(directory, "key.pem");
   const certPath = join(directory, "cert.pem");
   try {
-    await run("openssl", [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:secp384r1",
-      "-nodes",
-      "-keyout",
-      keyPath,
-      "-out",
-      certPath,
-      "-days",
-      VALID_DAYS,
-      "-subj",
-      "/CN=127.0.0.1",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1",
-    ]);
+    await run("openssl", opensslArguments(keyPath, certPath));
     return { key: await readFile(keyPath, "utf8"), cert: await readFile(certPath, "utf8") };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/** `openssl req`'s arguments for a self-signed P-384 certificate for `127.0.0.1`. */
+function opensslArguments(keyPath: string, certPath: string): string[] {
+  return [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:secp384r1",
+    "-nodes",
+    "-keyout",
+    keyPath,
+    "-out",
+    certPath,
+    "-days",
+    VALID_DAYS,
+    "-subj",
+    "/CN=127.0.0.1",
+    "-addext",
+    "subjectAltName=IP:127.0.0.1",
+  ];
 }
 
 /**
