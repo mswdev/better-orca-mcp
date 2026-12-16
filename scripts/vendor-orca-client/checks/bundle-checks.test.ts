@@ -201,6 +201,7 @@ const BAD_BUNDLE_PROBLEMS = [
   'JSON.parse site "local transport": found 0, pinned 1',
   'JSON.parse site "runtime metadata": found 0, pinned 1',
   "JSON.parse occurs 0 times, pinned 7",
+  "JSON, other than its parse and stringify, occurs 0 times, pinned 10",
   "local or absolute path in the output: /etc/x",
   "environment read outside the allow-list: HOME",
 ];

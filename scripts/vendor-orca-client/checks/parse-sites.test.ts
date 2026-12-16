@@ -64,6 +64,19 @@ describe("parseSites", () => {
     ]);
   });
 
+  it.each([
+    ["destructured", "const { parse } = JSON;"],
+    ["read by a computed key", 'const parse = JSON["parse"];'],
+  ])("fails on JSON.parse %s, a parse by another name", (_how, line) => {
+    const code = `${BUNDLE}\n${line}\n`;
+
+    expect(parseSites(code)).toEqual([
+      expect.stringMatching(
+        /^JSON, other than its parse and stringify, occurs 11 times, pinned 10\./,
+      ),
+    ]);
+  });
+
   it("fails when a pinned site is gone", () => {
     const code = replacedOnce("parseJson: parseRemoteRuntimeJsonText,", "parseJson: JSON.parse,");
 

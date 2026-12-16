@@ -4,10 +4,11 @@
  * to its call before Orca's request router parses it (`FRAMES_SUBSTITUTE` in `client-bundle.ts`):
  * a new parse of a frame's text could read an answer the budget never counted.
  *
- * Two counts, each pinned with what a person checks before changing it:
+ * Three counts, each pinned with what a person checks before changing it:
  * - the references to Orca's frame parse, `parseRemoteRuntimeJsonText`, by site; the request
  *   router's must be the counted one, and any other reference fails;
- * - the bundle's `JSON.parse` calls, by site, so a parse written around Orca's function is seen.
+ * - the bundle's `JSON.parse` calls, by site, so a parse written around Orca's function is seen;
+ * - every other reference to `JSON`, so `JSON.parse` read by another name is seen too.
  *
  * What it cannot see: a parse by another name (a schema's own, a hand-written reader) of text a
  * socket carries. The modules holding the request router and its frames are watched by hash
@@ -31,6 +32,15 @@ const FRAME_PARSE = "parseRemoteRuntimeJsonText";
 const FRAME_PARSE_REFERENCE = new RegExp(`\\b${FRAME_PARSE}\\d*\\b`, "g");
 /** Every `JSON.parse` call or reference. */
 const JSON_PARSE = /\bJSON\.parse\b/g;
+
+/**
+ * Every reference to `JSON` but `JSON.parse` and `JSON.stringify`. At the pinned commit: the word
+ * in seven error messages (two in one) and one comment, and `JSON.isRawJSON` in Orca's serializer.
+ * Reading `parse` by destructuring or by a computed key would add one.
+ */
+const OTHER_JSON_REFERENCE = /\bJSON\b(?!\.(?:parse|stringify)\b)/g;
+/** The other references to `JSON` at the pinned commit. */
+const OTHER_JSON_REFERENCES = 10;
 
 /** What to check before changing a pinned site. */
 const PARSE_CHECK =
@@ -132,6 +142,12 @@ export function parseSites(code: string): string[] {
     ...totalProblems(code, FRAME_PARSE_REFERENCE, frameParseReferences(), FRAME_PARSE),
     ...pinnedSiteProblems(code, JSON_PARSE_SITES, "JSON.parse site"),
     ...totalProblems(code, JSON_PARSE, siteTotal(JSON_PARSE_SITES), "JSON.parse"),
+    ...totalProblems(
+      code,
+      OTHER_JSON_REFERENCE,
+      OTHER_JSON_REFERENCES,
+      "JSON, other than its parse and stringify,",
+    ),
   ];
 }
 
