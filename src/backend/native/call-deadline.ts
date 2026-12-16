@@ -24,6 +24,8 @@ export class CallDeadline {
   private readonly endsAt: number;
   private readonly timer: ReturnType<typeof setTimeout>;
   private hasTimedOut = false;
+  /** Errors that reading an answer Orca had already given ended with. */
+  private readonly answerErrors = new Set<unknown>();
   private readonly abortFromCaller = () => this.controller.abort();
 
   /**
@@ -72,6 +74,30 @@ export class CallDeadline {
     return this.hasTimedOut
       ? neverStartedError(context, "timeout", NOT_SENT_TIMEOUT_MESSAGE)
       : neverStartedError(context, "cancelled", NOT_SENT_CANCELLED_MESSAGE);
+  }
+
+  /**
+   * Notes an error that reading an answer Orca had already given ended with: the answer refused
+   * for its size, or found invalid. Such an error keeps its own code and words whatever the clock
+   * says, because Orca ran the call; the deadline's error is only for a call still waiting on Orca.
+   *
+   * @param error - What reading the answer threw.
+   * @returns The same error, to throw.
+   */
+  answerFailed(error: unknown): unknown {
+    this.answerErrors.add(error);
+    return error;
+  }
+
+  /**
+   * Whether the deadline, not Orca's answer, ended the call: it fired, and the error is not one
+   * noted with {@link answerFailed}.
+   *
+   * @param error - What the call threw.
+   * @returns True when the deadline's own error ({@link abortError}) is the call's.
+   */
+  hasEnded(error: unknown): boolean {
+    return this.signal.aborted && !this.answerErrors.has(error);
   }
 
   /** Stops the clock and forgets the caller's signal. Call once the call has settled. */

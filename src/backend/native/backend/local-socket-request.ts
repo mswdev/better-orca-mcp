@@ -82,6 +82,11 @@ export interface LocalDeadline {
   remainingMs(): number;
   /** Aborts when the call is cancelled or its time runs out. */
   readonly signal: AbortSignal;
+  /**
+   * Notes an error that reading the answer Orca gave ended with, so the call reports it whatever
+   * the clock says, and returns it.
+   */
+  answerFailed(error: unknown): unknown;
 }
 
 /** What one exchange reads with. */
@@ -338,8 +343,22 @@ class LocalSocketExchange {
     if (bytes > INLINE_LINE_BYTES) {
       this.stopClock();
       await this.inputs.options.run.turn("count-and-parse");
+      this.readAnswer(text);
+      return;
     }
     this.readFrame(parseCounted(text, this.limits.text));
+  }
+
+  /**
+   * Reads a long line in its turn. Orca has answered, so a refusal or an invalid frame is the
+   * answer's, whatever the clock says by now: the deadline notes it as such.
+   */
+  private readAnswer(text: string): void {
+    try {
+      this.readFrame(parseCounted(text, this.limits.text));
+    } catch (error) {
+      throw this.inputs.deadline.answerFailed(error);
+    }
   }
 
   /** A keepalive restarts the timeout; a reply ends the exchange once its id and runtime match. */

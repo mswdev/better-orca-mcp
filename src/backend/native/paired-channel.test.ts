@@ -479,6 +479,25 @@ describe("LastPartTurn", () => {
     await tracker.read(async () => okReply({ other: true }));
 
     expect(turns).toEqual([]);
+    expect(tracker.isParseTurnGranted).toBe(false);
+  });
+
+  it("says the parse turn has come only once it is granted for the whole answer", async () => {
+    let grant = () => {};
+    const turn = () =>
+      new Promise<void>((resolve) => {
+        grant = resolve;
+      });
+    const tracker = new LastPartTurn(3, { turn } as unknown as AnswerRun);
+
+    const reading = tracker.read(async () => okReply({ text: "abc" }));
+    await flushMicrotasks();
+    const wasGrantedBefore = tracker.isParseTurnGranted;
+    grant();
+    await reading;
+
+    expect(wasGrantedBefore).toBe(false);
+    expect(tracker.isParseTurnGranted).toBe(true);
   });
 });
 

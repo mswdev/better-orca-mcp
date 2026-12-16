@@ -148,7 +148,8 @@ export class PairedRuntimeChannel implements RuntimeChannel {
    * Reads a staged answer in parts with Orca's reader. It gets the read limit too, though the
    * handle's length was checked already, so it never reads past it. The reader turns anything its
    * parse step throws into an invalid reply, so the count's refusal is noted on the side and
-   * thrown here as what it is.
+   * thrown here as what it is. What fails once the whole answer is here and its parse turn has
+   * come is the answer's, whatever the clock says by now: the deadline notes it as such.
    */
   private async readStaged(
     reply: RuntimeRpcResponse<unknown>,
@@ -165,7 +166,8 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
     } catch (error) {
-      throw counted.isRefused ? new ReplyTooLargeError() : error;
+      const thrown = counted.isRefused ? new ReplyTooLargeError() : error;
+      throw parts.isParseTurnGranted ? deadline.answerFailed(thrown) : thrown;
     }
   }
 
@@ -257,6 +259,7 @@ function handleLength(handle: unknown): number {
 export class LastPartTurn {
   private inFlight = 0;
   private received = 0;
+  private hasParseTurn = false;
 
   /**
    * @param length - The answer's length, as the handle names it.
@@ -285,8 +288,14 @@ export class LastPartTurn {
       this.inFlight -= 1;
       if (this.inFlight === 0 && this.received >= this.length) {
         await this.run.turn("count-and-parse");
+        this.hasParseTurn = true;
       }
     }
+  }
+
+  /** True once the whole answer is here and its parse turn has come: what fails next is its. */
+  get isParseTurnGranted(): boolean {
+    return this.hasParseTurn;
   }
 }
 

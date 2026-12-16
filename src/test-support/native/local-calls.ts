@@ -50,7 +50,7 @@ export type Ending = { readonly reply: unknown } | { readonly error: EndingError
  * @returns The deadline.
  */
 export function deadlineOf(ms: number, signal = new AbortController().signal): LocalDeadline {
-  return { remainingMs: () => ms, signal };
+  return { remainingMs: () => ms, signal, answerFailed: (error) => error };
 }
 
 /**

@@ -357,7 +357,8 @@ export class NativeBackend implements OrcaBackend {
       if (error instanceof RequestNotSentError) {
         throw deadline.notSentError(context);
       }
-      throw deadline.signal.aborted ? deadline.abortError(context) : mapThrown(error, context);
+      // An answer Orca gave and that failed to read keeps its own error, whatever the clock says.
+      throw deadline.hasEnded(error) ? deadline.abortError(context) : mapThrown(error, context);
     } finally {
       deadline.dispose();
     }

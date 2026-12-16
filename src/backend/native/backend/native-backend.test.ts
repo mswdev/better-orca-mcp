@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type LocalTarget,
@@ -23,7 +24,13 @@ import {
   ScriptedLocalRuntime,
   type ScriptedRequest,
 } from "../../../test-support/native/scripted-local-runtime.js";
-import { ANSWER_CANCELLED_MESSAGE, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import {
+  ANSWER_CANCELLED_MESSAGE,
+  ANSWER_TEXT_LIMITS,
+  ANSWER_TOO_LARGE_MESSAGE,
+  MAX_ANSWER_BYTES,
+  PAIRED_ANSWER_TEXT_LIMITS,
+} from "../../_shared/answer-limits.js";
 import { FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
@@ -31,6 +38,7 @@ import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { DEFAULT_FRAME_LIMITS } from "../frame-pacer.js";
 import { RemoteRuntimeClientError } from "../orca-client.js";
 import { MAX_STAGED_REPLY_LENGTH } from "../paired-channel.js";
+import { INLINE_LINE_BYTES } from "./local-socket-request.js";
 import { NativeBackend, type NativeBackendOptions } from "./native-backend.js";
 import { DEFAULT_SUBSCRIPTION_LIMITS } from "./subscription-limits.js";
 
@@ -698,6 +706,116 @@ describe("NativeBackend: answers read in turns", () => {
     expect(steps).toEqual(["error-shaping"]);
   });
 });
+
+describe("NativeBackend: an answer whose parse turn comes after the deadline", () => {
+  /** The call's time limit: long enough for the answer to arrive, short beside the held turn. */
+  const SHORT_TIMEOUT_MS = 250;
+  /** The refusal of an answer Orca gave: Orca ran the call, so it is not a timeout. */
+  const REFUSED_AFTER_ANSWER = {
+    code: "internal",
+    orcaCode: "reply_too_large",
+    retryable: false,
+    message: ANSWER_TOO_LARGE_MESSAGE,
+  };
+  let runtime: ScriptedLocalRuntime | undefined;
+  afterEach(async () => {
+    await runtime?.close();
+    runtime = undefined;
+  });
+
+  /**
+   * Calls `files.list` on the target with the queue's hops held: once the answer is here and asks
+   * for its parse turn, waits past the deadline, then lets the steps run.
+   */
+  async function callPastDeadline(client: FakeOrcaClient, target: Target): Promise<unknown> {
+    const hops: (() => void)[] = [];
+    const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+    const sendLocal = target.kind === "local" ? undefined : client.sendLocal;
+    const options = { timeoutMs: SHORT_TIMEOUT_MS };
+    const calling = backendWith(client, { turns, sendLocal })
+      .call(on(target, rpc("files.list", undefined, options)))
+      .catch((error: unknown) => error);
+    let isSettled = false;
+    void calling.then(() => {
+      isSettled = true;
+    });
+    while (hops.length === 0) {
+      await delay(1);
+    }
+    await delay(SHORT_TIMEOUT_MS * 2);
+    while (!isSettled) {
+      hops.shift()?.();
+      await delay(1);
+    }
+    return calling;
+  }
+
+  /** A client whose local runtime answers `files.list` on one long line holding `result`. */
+  async function localAnswering(result: unknown): Promise<FakeOrcaClient> {
+    runtime = await ScriptedLocalRuntime.start((request) => [
+      { write: okLine(request, request.method === "status.get" ? compatibleStatus() : result) },
+    ]);
+    const client = new FakeOrcaClient();
+    client.metadata = runtime.metadata() as typeof client.metadata;
+    return client;
+  }
+
+  /** A client whose paired runtime stages its answer to `files.list` in two parts. */
+  function pairedStaging(result: unknown): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(okReply(result), 2);
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : (staged.answerPart(request.method, request.params) ?? staged.stagedAnswer());
+    return client;
+  }
+
+  /** Padding that makes a local answer's line longer than the lines parsed where they arrive. */
+  const LONG_PAD = "a".repeat(INLINE_LINE_BYTES * 2);
+
+  it("returns a local answer that waits past its deadline for its turn", async () => {
+    const client = await localAnswering({ pad: LONG_PAD });
+
+    const outcome = await callPastDeadline(client, LOCAL);
+
+    expect(outcome).toMatchObject({ meta: { target: "local" } });
+  });
+
+  it("says a local answer refused after its deadline was run by Orca, not timed out", async () => {
+    const client = await localAnswering({
+      pad: LONG_PAD,
+      deep: nestedArrays(ANSWER_TEXT_LIMITS.maxDepth),
+    });
+
+    const outcome = await callPastDeadline(client, LOCAL);
+
+    expect(outcome).toMatchObject(REFUSED_AFTER_ANSWER);
+  });
+
+  it("returns a staged answer that waits past its deadline for its turn", async () => {
+    const outcome = await callPastDeadline(pairedStaging({ text: "x".repeat(3_000) }), PAIRED);
+
+    expect(outcome).toMatchObject({ meta: { target: "harness" } });
+  });
+
+  it("says a staged answer refused after its deadline was run by Orca, not timed out", async () => {
+    const result = nestedArrays(PAIRED_ANSWER_TEXT_LIMITS.maxDepth);
+
+    const outcome = await callPastDeadline(pairedStaging(result), PAIRED);
+
+    expect(outcome).toMatchObject(REFUSED_AFTER_ANSWER);
+  });
+});
+
+/** Arrays nested `depth` deep. */
+function nestedArrays(depth: number): unknown {
+  let value: unknown = [];
+  for (let level = 1; level < depth; level += 1) {
+    value = [value];
+  }
+  return value;
+}
 
 describe("NativeBackend: the protocol check read in a run of its own", () => {
   /** A client staging both its `status.get` answer and the call's, each read in parts. */
