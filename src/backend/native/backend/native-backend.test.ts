@@ -24,6 +24,7 @@ import {
   type ScriptedRequest,
 } from "../../../test-support/native/scripted-local-runtime.js";
 import { ANSWER_CANCELLED_MESSAGE, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import { FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
@@ -621,6 +622,38 @@ describe("NativeBackend: answers read in turns", () => {
     await backendWith(stagingClient(), { turns }).call(rpc("files.list"));
 
     expect(steps).toEqual(["count-and-parse", "result-count", "backend-redaction", "result"]);
+  });
+
+  it.each([
+    [
+      "a small one-frame answer runs its steps in one grant",
+      10,
+      ["grant:result-count", "step:backend-redaction", "step:result"],
+    ],
+    [
+      "a one-frame answer past 1 MiB gives each step after its count a grant of its own",
+      FREE_ANSWER_BYTES + 1,
+      ["grant:result-count", "grant:backend-redaction", "grant:result"],
+    ],
+  ])("%s", async (_label, length, expected) => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : okReply({ text: "x".repeat(length) });
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch(
+      (record) => record.kind !== "release" && steps.push(`${record.kind}:${record.step}`),
+    );
+    const backend = backendWith(client, {
+      turns,
+      defaults: { ...DEFAULTS, outputLimitBytes: 2 * FREE_ANSWER_BYTES },
+    });
+
+    await backend.call(rpc("files.list"));
+
+    expect(steps).toEqual(expected);
   });
 
   it("gives the answer-cancelled error, not a deadline's, when cancelled while the answer waits", async () => {
