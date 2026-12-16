@@ -67,10 +67,10 @@ async function readOnce(): Promise<boolean> {
   return result?.isError !== true;
 }
 
-/** The record as `kind:step`, and each grant's hops since the one before. */
+/** The grants and the steps run without one, as `kind:step`. */
 function stepsOf(records: readonly TurnRecord[]): string[] {
   return records.flatMap((record) =>
-    record.kind === "release" ? [] : [`${record.kind}:${record.step}`],
+    record.kind === "grant" || record.kind === "step" ? [`${record.kind}:${record.step}`] : [],
   );
 }
 
@@ -87,8 +87,12 @@ describe("the server's composition reads every answer in turns", () => {
       "grant:gate-redaction",
       "grant:tool-output",
     ]);
+    // Two hops after each step; one more after a step that held the loop long enough to wait out
+    // a gap on a timer (a slow machine can make one of these steps take 100 ms).
     const grants = records.filter((record) => record.kind === "grant");
-    expect(grants.slice(1).map((record) => record.hopsSincePrevious)).toEqual([2, 2, 2, 2]);
+    for (const grant of grants.slice(1)) {
+      expect([2, 3]).toContain(grant.hopsSincePrevious);
+    }
     // The run frees the answer's slot in the check phase after the output's step.
     await new Promise((resolve) => setImmediate(resolve));
     expect(records.at(-1)).toMatchObject({ kind: "release" });

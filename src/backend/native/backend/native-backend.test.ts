@@ -644,7 +644,9 @@ describe("NativeBackend: answers read in turns", () => {
     const turns = new AnswerTurns();
     const steps: string[] = [];
     turns.watch(
-      (record) => record.kind !== "release" && steps.push(`${record.kind}:${record.step}`),
+      (record) =>
+        (record.kind === "grant" || record.kind === "step") &&
+        steps.push(`${record.kind}:${record.step}`),
     );
     const backend = backendWith(client, {
       turns,
@@ -724,7 +726,11 @@ describe("NativeBackend: the protocol check read in a run of its own", () => {
     const { client } = stagingBoth();
     const turns = new AnswerTurns();
     const steps: string[] = [];
-    turns.watch((record) => record.kind !== "step" && steps.push(`${record.kind}:${record.run}`));
+    turns.watch(
+      (record) =>
+        (record.kind === "grant" || record.kind === "release") &&
+        steps.push(`${record.kind}:${record.run}`),
+    );
 
     const result = await backendWith(client, { turns }).call(rpc("files.list"));
 

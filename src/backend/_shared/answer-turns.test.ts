@@ -8,16 +8,37 @@ import {
   AnswerTurnDroppedError,
   AnswerTurns,
   LIGHT_TIME_BUDGET_MS,
+  MIN_STEP_GAP_MS,
   POLL_PHASES_BETWEEN_STEPS,
+  STEP_GAP_SHARE,
   type TurnRecord,
 } from "./answer-turns.js";
 
-/** A hop scheduler the test drives one hop at a time. */
+/** A clock the test moves. */
+class ManualClock {
+  ms = 0;
+  readonly now = () => this.ms;
+}
+
+/** A timer the test fires. */
+interface ManualTimer {
+  readonly due: number;
+  readonly callback: () => void;
+}
+
+/** A hop scheduler and a timer the test drives one callback at a time. */
 class ManualHops {
   readonly queue: (() => void)[] = [];
+  readonly timers: ManualTimer[] = [];
   readonly schedule = (callback: () => void) => {
     this.queue.push(callback);
   };
+  readonly delay = (ms: number, callback: () => void) => {
+    this.timers.push({ due: this.clock.ms + ms, callback });
+  };
+
+  /** @param clock - The clock a timer moves to its due time when it fires. */
+  constructor(private readonly clock: ManualClock) {}
 
   /** Runs the oldest scheduled hop, then lets the microtasks it started finish. */
   async runOne(): Promise<void> {
@@ -29,11 +50,22 @@ class ManualHops {
     await flushMicrotasks();
   }
 
-  /** Runs hops until none is scheduled. */
+  /** Fires the oldest timer, moving the clock to its due time. */
+  async fireTimer(): Promise<void> {
+    const timer = this.timers.shift();
+    if (timer === undefined) {
+      throw new Error("no timer is set");
+    }
+    this.clock.ms = Math.max(this.clock.ms, timer.due);
+    timer.callback();
+    await flushMicrotasks();
+  }
+
+  /** Runs hops, and fires timers once no hop is scheduled, until neither is left. */
   async runAll(): Promise<void> {
     await flushMicrotasks();
-    while (this.queue.length > 0) {
-      await this.runOne();
+    while (this.queue.length > 0 || this.timers.length > 0) {
+      await (this.queue.length > 0 ? this.runOne() : this.fireTimer());
     }
   }
 }
@@ -45,17 +77,11 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
-/** A clock the test moves. */
-class ManualClock {
-  ms = 0;
-  readonly now = () => this.ms;
-}
-
-/** Sequencer, hops, clock and the record. */
+/** Sequencer, hops, timers, clock and the record. */
 function harness() {
-  const hops = new ManualHops();
   const clock = new ManualClock();
-  const turns = new AnswerTurns({ hop: hops.schedule, now: clock.now });
+  const hops = new ManualHops(clock);
+  const turns = new AnswerTurns({ hop: hops.schedule, now: clock.now, delay: hops.delay });
   const records: TurnRecord[] = [];
   turns.watch((record) => records.push(record));
   return { turns, hops, clock, records };
@@ -105,8 +131,98 @@ describe("AnswerTurns", () => {
 
     expect(grants(records)).toEqual(["1:count-and-parse"]);
     await hops.runOne();
-    const hopsBefore = records.map((record) => record.kind === "grant" && record.hopsSincePrevious);
+    const hopsBefore = records.flatMap((record) =>
+      record.kind === "grant" ? [record.hopsSincePrevious] : [],
+    );
     expect(hopsBefore).toEqual([undefined, POLL_PHASES_BETWEEN_STEPS]);
+  });
+
+  it("waits 5% of a step's hold after a step of 100 ms or more, besides the hops", async () => {
+    const { turns, hops, clock, records } = harness();
+    const first = turns.open();
+    const second = turns.open();
+    first.markHeavy();
+    second.markHeavy();
+    void first.turn("backend-redaction").then(() => {
+      clock.ms += 1000;
+    });
+    void second.turn("backend-redaction");
+
+    await hops.runOne();
+    await hops.runOne();
+    await hops.runOne();
+
+    expect(records.filter((record) => record.kind === "step-end")).toEqual([
+      { kind: "step-end", run: 1, heldMs: 1000, gapMs: 1000 * STEP_GAP_SHARE },
+    ]);
+    expect(grants(records)).toEqual(["1:backend-redaction"]);
+    expect(hops.queue).toHaveLength(0);
+    expect(hops.timers.map((timer) => timer.due)).toEqual([1000 + 1000 * STEP_GAP_SHARE]);
+    await hops.fireTimer();
+    expect(grants(records)).toEqual(["1:backend-redaction"]);
+    await hops.runOne();
+    expect(grants(records)).toEqual(["1:backend-redaction", "2:backend-redaction"]);
+    expect(records.at(-1)).toMatchObject({ kind: "grant", hopsSincePrevious: 3 });
+  });
+
+  it("keeps the hops alone after a step that held the loop for less than 100 ms", async () => {
+    const { turns, hops, clock, records } = harness();
+    const first = turns.open();
+    const second = turns.open();
+    const shortestGappedHoldMs = MIN_STEP_GAP_MS / STEP_GAP_SHARE;
+    void first.turn("count-and-parse").then(() => {
+      clock.ms += shortestGappedHoldMs - 1;
+    });
+    void second.turn("count-and-parse");
+
+    await hops.runOne();
+    await hops.runOne();
+    await hops.runOne();
+
+    expect(records.filter((record) => record.kind === "step-end")).toEqual([
+      { kind: "step-end", run: 1, heldMs: shortestGappedHoldMs - 1, gapMs: 0 },
+    ]);
+    expect(grants(records)).toEqual(["1:count-and-parse", "2:count-and-parse"]);
+    expect(hops.timers).toEqual([]);
+  });
+
+  it("keys the gap on the hold, not the run's class: a light step that held 200 ms waits 10 ms", async () => {
+    const { turns, hops, clock, records } = harness();
+    const light = turns.open();
+    const next = turns.open();
+    void light.turn("count-and-parse").then(() => {
+      clock.ms += 200;
+    });
+    void next.turn("count-and-parse");
+
+    await hops.runAll();
+
+    expect(records.filter((record) => record.kind === "step-end").at(0)).toEqual({
+      kind: "step-end",
+      run: 1,
+      heldMs: 200,
+      gapMs: 10,
+    });
+    expect(grants(records)).toEqual(["1:count-and-parse", "2:count-and-parse"]);
+    expect(clock.ms).toBe(210);
+  });
+
+  it("grants from the second hop when the gap has passed during the hops", async () => {
+    const { turns, hops, clock, records } = harness();
+    const first = turns.open();
+    const second = turns.open();
+    void first.turn("result").then(() => {
+      clock.ms += 1000;
+    });
+    void second.turn("result");
+
+    await hops.runOne();
+    await hops.runOne();
+    clock.ms += 1000 * STEP_GAP_SHARE;
+    await hops.runOne();
+
+    expect(grants(records)).toEqual(["1:result", "2:result"]);
+    expect(hops.timers).toEqual([]);
   });
 
   it("gives every step of a heavy run a grant of its own, in the order asked", async () => {
@@ -198,10 +314,10 @@ describe("AnswerTurns", () => {
     void run.turn("gate-redaction");
     await hops.runAll();
 
-    expect(records.map((record) => record.kind === "grant" && record.hopsSincePrevious)).toEqual([
-      undefined,
-      undefined,
-    ]);
+    const hopsBefore = records.flatMap((record) =>
+      record.kind === "grant" ? [record.hopsSincePrevious] : [],
+    );
+    expect(hopsBefore).toEqual([undefined, undefined]);
   });
 
   it("keeps granting when an observer throws", async () => {
@@ -322,7 +438,7 @@ describe("AnswerRun", () => {
       });
     await hops.runAll();
 
-    expect(records.map((record) => record.kind)).toEqual(["grant", "step", "release"]);
+    expect(records.map((record) => record.kind)).toEqual(["grant", "step", "step-end", "release"]);
   });
 
   it("gives the turn back when its step throws", async () => {

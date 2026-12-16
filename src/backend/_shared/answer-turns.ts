@@ -9,7 +9,9 @@ import { type AnsweredCall, answerCancelledError } from "./answer-limits.js";
  * at the limits. A new connection needs the loop to reach its poll phase twice: once to accept it,
  * once to read its request. So {@link AnswerTurns} grants one step at a time, server-wide, and lets
  * the loop pass its poll phase {@link POLL_PHASES_BETWEEN_STEPS} times between the end of one step
- * and the start of the next, of the same answer or of any other.
+ * and the start of the next, of the same answer or of any other. After a step that held the loop
+ * for 100 ms or more it also waits a share of that hold ({@link STEP_GAP_SHARE}), because the loop
+ * accepts one connection per poll phase and a request can wait on the thread pool.
  *
  * Each pass is a hop through `setImmediate` queued from inside a `setImmediate` callback: Node runs
  * an immediate queued by an executing immediate callback in the next loop iteration
@@ -26,8 +28,32 @@ import { type AnsweredCall, answerCancelledError } from "./answer-limits.js";
 /** Runs a callback in the loop's check phase; `setImmediate` outside tests. */
 export type HopScheduler = (callback: () => void) => void;
 
+/** Runs a callback after a number of milliseconds; `setTimeout` outside tests. */
+export type TimerScheduler = (ms: number, callback: () => void) => void;
+
 /** Poll phases the loop passes between two steps: one to accept a connection, one to read it. */
 export const POLL_PHASES_BETWEEN_STEPS = 2;
+
+/**
+ * The share of a step's hold on the loop that the queue waits after it, besides the hops, when
+ * that is at least {@link MIN_STEP_GAP_MS}: from a hold of 100 ms up. Keyed on the hold, not on
+ * the run's class, so a flood of answers just under 1 MiB, each step about a tenth of a second,
+ * gets its gap too, while a small call's steps pay nothing.
+ *
+ * Hops alone are not enough. Node 24.24.0, which the image ships, bundles libuv 1.52.1, whose
+ * `uv__server_io` (deps/uv/src/unix/stream.c:507-532) accepts one connection per poll phase: two
+ * hops admit two new connections a step, and the rest wait in the kernel's queue across steps.
+ * A request that waits on the thread pool (the audit file, a log line) or on another socket needs
+ * real time, which no count of hops gives. During the gap the loop waits in its poll phase and
+ * accepts and answers what arrived during the step. On this server, with steps of 1 and 2 seconds
+ * back to back and a fresh connection every 160 ms, a 2% gap answered every new connection in the
+ * gap after its step, and 5% also every authenticated small read of a paired target: about 50 loop
+ * callbacks, a CLI process, the audit file and the target's socket.
+ */
+export const STEP_GAP_SHARE = 0.05;
+
+/** The shortest gap worth waiting; a shorter share means the hops alone. */
+export const MIN_STEP_GAP_MS = 5;
 
 /**
  * Light work, in milliseconds of loop time, granted in a row while a heavy step waits. Light steps
@@ -86,6 +112,15 @@ export type TurnRecord =
       readonly step: AnswerStep;
     }
   | {
+      readonly kind: "step-end";
+      /** A granted step has ended: recorded at the first hop after its grant. */
+      readonly run: number;
+      /** How long it held the loop: from its grant to that hop. */
+      readonly heldMs: number;
+      /** What the queue waits after it besides the hops: 0 below a hold of 100 ms. */
+      readonly gapMs: number;
+    }
+  | {
       readonly kind: "release";
       /** A run freed what it kept (its large-answer slot). */
       readonly run: number;
@@ -102,6 +137,8 @@ export interface AnswerTurnsOptions {
   readonly pollPhases?: number;
   /** Milliseconds of loop time; `performance.now` by default. */
   readonly now?: () => number;
+  /** Waits out the gap after a step; `setTimeout` by default. */
+  readonly delay?: TimerScheduler;
 }
 
 /** Thrown for a dropped step when no backend named the call it belongs to. */
@@ -142,6 +179,7 @@ export class AnswerTurns {
   private readonly hopScheduler: HopScheduler;
   private readonly pollPhases: number;
   private readonly now: () => number;
+  private readonly delay: TimerScheduler;
   private nextRunId = 1;
   private isHopping = false;
   private isEntering = false;
@@ -153,13 +191,18 @@ export class AnswerTurns {
   private lightSpentMs = 0;
 
   /**
-   * @param options - The hop scheduler, the poll phases between steps and the clock; tests change
-   *   them, the server takes the defaults.
+   * @param options - The hop scheduler, the poll phases between steps, the clock and the timer;
+   *   tests change them, the server takes the defaults.
    */
   constructor(options: AnswerTurnsOptions = {}) {
     this.hopScheduler = options.hop ?? ((callback) => setImmediate(callback));
     this.pollPhases = options.pollPhases ?? POLL_PHASES_BETWEEN_STEPS;
     this.now = options.now ?? (() => performance.now());
+    this.delay =
+      options.delay ??
+      ((ms, callback) => {
+        setTimeout(callback, ms);
+      });
   }
 
   /**
@@ -245,7 +288,7 @@ export class AnswerTurns {
     this.isHopping = true;
     this.hopCountAtGrant = this.hopCount;
     this.lastGrant = { at: this.now(), isLight: !run.isHeavy };
-    this.hopThenGrant(this.pollPhases);
+    this.hopAfterStep(run.id, this.lastGrant.at);
   }
 
   /** Adds the loop time since the last grant, when that grant was light. */
@@ -255,16 +298,49 @@ export class AnswerTurns {
     }
   }
 
-  /** Hops `remaining` times, each from the check phase, then grants. */
-  private hopThenGrant(remaining: number): void {
+  /**
+   * The first hop after a grant: the step's work ran in the grant's microtasks, so it has ended and
+   * its hold is known. Records it, then hops the rest of the poll phases and waits out its gap.
+   */
+  private hopAfterStep(run: number, grantedAt: number): void {
     this.hopScheduler(() => {
       this.hopCount += 1;
-      if (remaining > 1) {
-        this.hopThenGrant(remaining - 1);
-        return;
-      }
-      this.grantNext();
+      const endedAt = this.now();
+      const heldMs = endedAt - grantedAt;
+      const gapMs = stepGapMs(heldMs);
+      this.record({ kind: "step-end", run, heldMs, gapMs });
+      this.hopThenGrant(this.pollPhases - 1, endedAt + gapMs);
     });
+  }
+
+  /** Hops `remaining` more times, each from the check phase, then grants once `notBefore` has passed. */
+  private hopThenGrant(remaining: number, notBefore: number): void {
+    if (remaining <= 0) {
+      this.grantAfter(notBefore);
+      return;
+    }
+    this.hopScheduler(() => {
+      this.hopCount += 1;
+      this.hopThenGrant(remaining - 1, notBefore);
+    });
+  }
+
+  /**
+   * Grants from this check phase if `notBefore` has passed. Otherwise waits for it on a timer, the
+   * loop waiting in its poll phase meanwhile, and grants from the hop after the timer.
+   */
+  private grantAfter(notBefore: number): void {
+    const leftMs = notBefore - this.now();
+    if (leftMs <= 0) {
+      this.grantNext();
+      return;
+    }
+    this.delay(leftMs, () =>
+      this.hopScheduler(() => {
+        this.hopCount += 1;
+        this.grantNext();
+      }),
+    );
   }
 
   /** The light run to grant, or the heavy one once light work has had its time in a row. */
@@ -292,6 +368,12 @@ export class AnswerTurns {
     }
     return found;
   }
+}
+
+/** What the queue waits after a step that held the loop for `heldMs`, besides the hops. */
+function stepGapMs(heldMs: number): number {
+  const gapMs = heldMs * STEP_GAP_SHARE;
+  return gapMs >= MIN_STEP_GAP_MS ? gapMs : 0;
 }
 
 /**
