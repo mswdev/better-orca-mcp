@@ -139,7 +139,7 @@ export class CliInvoker implements CliCommandRunner {
     const ticket = new AnswerTicket(this.answerSlots, invocation.queueKey);
     run.keep(() => ticket.finish());
     try {
-      const output = await this.runQueued(invocation, ticket);
+      const output = await this.runQueued(invocation, ticket, run);
       if (ticket.holdsSlot) {
         run.markHeavy();
       }
@@ -151,13 +151,14 @@ export class CliInvoker implements CliCommandRunner {
     }
   }
 
-  /** Waits for a slot, then runs the process. */
+  /** Waits for a slot, then runs the process; the run keeps the slots it took. */
   private async runQueued(
     invocation: CliInvocation,
     ticket: AnswerTicket,
+    run: AnswerRun,
   ): Promise<ProcessRunResult> {
     try {
-      return await this.runInSlot(invocation, ticket);
+      return await this.runInSlot(invocation, ticket, run);
     } catch (error) {
       if (error instanceof QueueWaitAbortedError) {
         return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
@@ -169,15 +170,24 @@ export class CliInvoker implements CliCommandRunner {
   /**
    * Runs the process in one of the target's slots. A long wait first takes a long-wait slot and
    * only then queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once.
+   *
+   * The call's run keeps both slots until it closes, not only until the process exits: the next
+   * process on the target starts only once an answer already read has run its steps, so answers
+   * read and waiting for their turns are at most the target's slots, whatever their size (an
+   * answer past 1 MiB also keeps its large-answer ticket). The run frees each slot once, on every
+   * way out; a call still waiting for a slot has started no process.
    */
-  private runInSlot(invocation: CliInvocation, ticket: AnswerTicket): Promise<ProcessRunResult> {
+  private async runInSlot(
+    invocation: CliInvocation,
+    ticket: AnswerTicket,
+    run: AnswerRun,
+  ): Promise<ProcessRunResult> {
     const { queueKey, signal } = invocation;
-    const spawn = () => this.spawn(invocation, ticket);
-    const inSlot = () => this.options.limiter.run(queueKey, spawn, signal);
-    if (invocation.isLongWait !== true) {
-      return inSlot();
+    if (invocation.isLongWait === true) {
+      run.keep(await this.options.longWaitLimiter.hold(queueKey, signal));
     }
-    return this.options.longWaitLimiter.run(queueKey, inSlot, signal);
+    run.keep(await this.options.limiter.hold(queueKey, signal));
+    return await this.spawn(invocation, ticket);
   }
 
   /**
