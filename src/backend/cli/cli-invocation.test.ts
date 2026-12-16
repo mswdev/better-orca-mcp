@@ -43,6 +43,17 @@ const INVOCATION: CliInvocation = {
   timeoutMs: 5000,
 };
 
+/** A target's slots whose every wait fails with an error of their own. */
+class BrokenLimiter extends ConcurrencyLimiter {
+  constructor(private readonly error: Error) {
+    super(1);
+  }
+
+  override async hold(): Promise<() => void> {
+    throw this.error;
+  }
+}
+
 /** An invoker over a fake process runner. */
 function invokerWith(runProcess: ProcessRunner, limit = 1, answerSlots?: AnswerSlots): CliInvoker {
   return new CliInvoker({
@@ -392,6 +403,27 @@ describe("CliInvoker", () => {
       await expect(ending).rejects.toBe(thrown);
     },
   );
+
+  it("throws on an error of a target's slot wait that is not the wait ending, and runs nothing", async () => {
+    const broken = new Error("The slots broke.");
+    const spawned: ProcessRunRequest[] = [];
+    const invoker = new CliInvoker({
+      executable: "/path/to/orca-ide",
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      limiter: new BrokenLimiter(broken),
+      longWaitLimiter: new ConcurrencyLimiter(1),
+      runProcess: async (request) => {
+        spawned.push(request);
+        return { outcome: "exited", exitCode: 0, stdout: "", stderr: "" };
+      },
+    });
+
+    const ending = invoker.invoke(INVOCATION);
+
+    await expect(ending).rejects.toBe(broken);
+    expect(spawned).toEqual([]);
+  });
 
   it("counts the time a call waited for its target's slot against the time its process gets", async () => {
     const { runner, releaseAll } = holdingRunner();
