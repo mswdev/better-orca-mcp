@@ -115,13 +115,18 @@ export class AnswerBudget {
 
   /**
    * @internal Moves one account's holding, when the rules allow it. Giving back is always
-   *   allowed, and so is growing to at most {@link NEVER_REFUSED_CHARACTERS}.
+   *   allowed, and so is growing to at most {@link NEVER_REFUSED_CHARACTERS}. A new holding that
+   *   is not a whole, non-negative number of characters is refused, so no amount a runtime names
+   *   can lower what the server counts as held.
    *
    * @param target - The account's target.
    * @param holding - What the account holds now, and what it would hold.
    * @returns True when the holding moved.
    */
   move(target: string, holding: Holding): boolean {
+    if (!Number.isSafeInteger(holding.to) || holding.to < 0) {
+      return false;
+    }
     const growth = holding.to - holding.from;
     const isAlwaysAllowed = growth <= 0 || holding.to <= NEVER_REFUSED_CHARACTERS;
     if (!isAlwaysAllowed && !this.fits(target, growth)) {
@@ -203,9 +208,12 @@ export class AnswerAccount {
   }
 
   /**
-   * Reserves a staged answer's whole length before any part is read, in place of the frame that
-   * named it, which is read and dropped by then. Once reserved, the parts and the joined text take
-   * nothing more and are never refused. A refused reservation leaves the frame's charge as it was.
+   * Reserves a staged answer's whole length before any part is read, in place of everything the
+   * account holds: the frame that named it is read and dropped by then. Once reserved, the parts
+   * and the joined text take nothing more and are never refused: Orca's reader keeps no part that
+   * would take the parts past the length (`readRuntimeRpcStagedReply` in Orca's
+   * `src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts`). A refused reservation
+   * leaves the account as it was.
    *
    * @param characters - The length the staged answer's handle names.
    * @returns True to read it; false when it is refused, or the run has closed.
@@ -214,7 +222,7 @@ export class AnswerAccount {
     if (this.closed) {
       return false;
     }
-    if (!this.budget.move(this.target, { from: this.frame, to: characters })) {
+    if (!this.budget.move(this.target, { from: this.frame + this.reserved, to: characters })) {
       this.refused = true;
       return false;
     }

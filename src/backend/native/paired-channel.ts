@@ -267,13 +267,17 @@ function isStagedHandle(
   return !reply.ok && reply.error.code === REPLY_STAGED_CODE;
 }
 
-/** The length a `reply_staged` handle names, or 0 when it names none. */
+/**
+ * The length a `reply_staged` handle names, or 0 when it names no whole, positive length. Orca's
+ * reader refuses such a handle before it reads any part (its handle schema's `length` is a
+ * positive integer), so reserving nothing for it holds nothing back.
+ */
 function handleLength(handle: unknown): number {
   if (typeof handle !== "object" || handle === null) {
     return 0;
   }
   const { length } = handle as { readonly length?: unknown };
-  return typeof length === "number" ? length : 0;
+  return Number.isSafeInteger(length) && (length as number) > 0 ? (length as number) : 0;
 }
 
 /**

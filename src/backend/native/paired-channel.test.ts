@@ -637,6 +637,34 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     });
   });
 
+  it.each([
+    ["a negative length", -MEBI],
+    ["a length of zero", 0],
+    ["a fractional length", 1.5],
+  ])(
+    "reserves nothing for a staged handle with %s, and keeps Orca's refusal of it",
+    async (_name, length) => {
+      const budget = new AnswerBudget();
+      const client = new FakeOrcaClient();
+      client.responder = () =>
+        failedReply("reply_staged", "staged", { replyId: "staged-1", length, partOffsets: [0] });
+      const run = new AnswerTurns().open();
+      const deadline = new CallDeadline(TIMEOUT_MS);
+
+      const error = await channelWith(client, { budget, run })
+        .send("files.list", {}, deadline)
+        .catch((thrown: unknown) => thrown);
+      const heldInRun = budget.heldCharacters;
+      run.close();
+      deadline.dispose();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(error).toMatchObject({ code: "invalid_runtime_response" });
+      expect(error).not.toBeInstanceOf(AnswerMemoryFullError);
+      expect({ heldInRun, after: budget.heldCharacters }).toEqual({ heldInRun: 0, after: 0 });
+    },
+  );
+
   it("refuses a staged answer its target's half cannot hold before it reads any part", async () => {
     const client = stagingClient(answerOfLength(NEVER_REFUSED_CHARACTERS));
 

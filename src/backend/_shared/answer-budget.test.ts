@@ -190,6 +190,38 @@ describe("AnswerAccount", () => {
     });
   });
 
+  it("replaces an earlier reservation, so closing gives back exactly what it holds", () => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    const { run, account } = accountOn(budget, ALPHA);
+    account.reserve(LARGE);
+
+    account.reserve(LARGE / 2);
+    const heldInRun = budget.heldCharacters;
+    run.close();
+
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({ heldInRun: LARGE / 2, after: 0 });
+  });
+
+  it.each([
+    ["a negative length", -LARGE],
+    ["a fractional length", 1.5],
+    ["a length that is not a number", Number.NaN],
+    ["an infinite length", Number.POSITIVE_INFINITY],
+  ])("refuses %s, so a runtime's figure never lowers what is held", (_name, characters) => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    const { account } = accountOn(budget, ALPHA);
+    const handle = 200;
+    account.charge(handle);
+
+    const reserved = account.reserve(characters);
+
+    expect({ reserved, held: budget.heldCharacters, heldBy: budget.heldBy(ALPHA) }).toEqual({
+      reserved: false,
+      held: handle,
+      heldBy: handle,
+    });
+  });
+
   it("keeps the handle's charge when the reservation is refused", () => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { account } = accountOn(budget, ALPHA);
