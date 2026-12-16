@@ -13,6 +13,9 @@
  * carries the same id.
  */
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -58,6 +61,12 @@ const SECOND = "second-call";
 const ELSEWHERE = "another-call";
 /** A budget whose half for one target is the never-refused size: a larger answer is refused. */
 const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
+/**
+ * The file Orca's client reads the hosts latched to E2EE v2 from, in its user data directory
+ * (`REMOTE_RUNTIME_E2EE_V2_HOSTS_FILENAME` in Orca's
+ * `src/shared/remote-runtime/e2ee/node/remote-runtime-e2ee-v2-host-latch.ts`).
+ */
+const LATCHED_HOSTS_FILE = "remote-runtime-e2ee-v2-hosts.json";
 
 let standIn: PairedRuntimeStandIn;
 let recording: ReturnType<typeof recordParses> | undefined;
@@ -150,6 +159,29 @@ function chargedTo(isMine: (value: unknown) => boolean): {
 }
 
 /** {@link chargedTo} for one held request's frames. */
+/** Whether a parsed value is the stand-in's answer to `status.get`, which alone has capabilities. */
+function isStatusAnswer(value: unknown): boolean {
+  const frame = asFrame(value) as { readonly result?: { readonly capabilities?: unknown } };
+  return Array.isArray(frame?.result?.capabilities);
+}
+
+/**
+ * Runs work with Orca's client reading its latched hosts from a directory that latches the
+ * stand-in's key, then points it back at no file.
+ */
+async function withStandInLatched(work: () => Promise<void>): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "latched-hosts-"));
+  const hosts = { hosts: [standIn.connection().hostPublicKeyB64] };
+  await writeFile(join(directory, LATCHED_HOSTS_FILE), JSON.stringify(hosts));
+  VENDORED_ORCA_CLIENT.configureRemoteRuntimeE2EEV2HostLatch(directory);
+  try {
+    await work();
+  } finally {
+    VENDORED_ORCA_CLIENT.configureRemoteRuntimeE2EEV2HostLatch(null);
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 function chargedToRequest(request: HeldRequest): ReturnType<typeof chargedTo> {
   return chargedTo((value) => isFrameOf(value, request.id));
 }
@@ -223,6 +255,33 @@ describe.each(["ws", "wss"] as const)(
         connections: 2,
       });
       expect(chargedToRequest(held)).toEqual({
+        frames: FRAMES_PER_CALL,
+        inherited: [FIRST],
+        explicit: [FIRST],
+      });
+    });
+
+    it("charges the status read of a host latched to E2EE v2 to the call that dials it", async () => {
+      recording = recordParses();
+      let held: HeldRequest | undefined;
+
+      await withStandInLatched(async () => {
+        const answer = call(FIRST_METHOD, FIRST);
+        [held] = await heldRequests([FIRST_METHOD]);
+        answerTurnAbout([held]);
+        await answer;
+      });
+
+      expect({ refused: standIn.v2HellosRefused, connections: standIn.connectionsOpened }).toEqual({
+        refused: 1,
+        connections: 3,
+      });
+      expect(chargedTo(isStatusAnswer)).toEqual({
+        frames: 1,
+        inherited: [FIRST],
+        explicit: [FIRST],
+      });
+      expect(held && chargedToRequest(held)).toEqual({
         frames: FRAMES_PER_CALL,
         inherited: [FIRST],
         explicit: [FIRST],
