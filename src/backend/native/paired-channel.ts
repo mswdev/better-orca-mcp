@@ -140,7 +140,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const reply = await this.dial(method, params, deadline);
-    if (reply.ok || reply.error.code !== REPLY_STAGED_CODE) {
+    if (!isStagedHandle(reply)) {
       return reply;
     }
     const { stagedReplies, target } = this.options;
@@ -181,15 +181,20 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     }
   }
 
-  /** One request on its own socket, once the target has a free slot. */
-  private dial(
+  /**
+   * One request on its own socket, once the target has a free slot. A final answer keeps the slot
+   * until the call's run closes ({@link keepOrRelease}); otherwise it is freed when the socket's
+   * request ends.
+   */
+  private async dial(
     method: string,
     params: unknown,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { client, connection, limiter, target } = this.options;
-    const sendOnSocket = () =>
-      client.sendRemoteRuntimeRequestOnSocket<unknown>(
+    const release = await limiter.hold(target, deadline.signal);
+    try {
+      const reply = await client.sendRemoteRuntimeRequestOnSocket<unknown>(
         connection,
         method,
         params,
@@ -199,8 +204,45 @@ export class PairedRuntimeChannel implements RuntimeChannel {
         deadline.signal,
         clientCapabilitiesFor(method),
       );
-    return limiter.run(target, sendOnSocket, deadline.signal);
+      this.keepOrRelease(method, reply, release);
+      return reply;
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
+
+  /**
+   * Keeps the target's slot for a final answer until the call's run closes, so a target is not
+   * dialled again until an answer already here has run its steps, and the answers this server has
+   * not asked for yet stay with the runtime: Orca's client parses a one-frame answer as it
+   * arrives, so without this, answers parsed and waiting for their turns would be bounded only by
+   * the calls in flight. A staged answer's handle and each part read free their slot at once: the
+   * staged answer keeps a large-answer slot of its own, and its parts dial again.
+   */
+  private keepOrRelease(
+    method: string,
+    reply: RuntimeRpcResponse<unknown>,
+    release: () => void,
+  ): void {
+    const { run } = this.options;
+    if (
+      run === undefined ||
+      method === RUNTIME_RPC_READ_STAGED_REPLY_METHOD ||
+      isStagedHandle(reply)
+    ) {
+      release();
+      return;
+    }
+    run.keep(release);
+  }
+}
+
+/** Whether a reply is Orca's handle for an answer staged to be read in parts. */
+function isStagedHandle(
+  reply: RuntimeRpcResponse<unknown>,
+): reply is Extract<RuntimeRpcResponse<unknown>, { ok: false }> {
+  return !reply.ok && reply.error.code === REPLY_STAGED_CODE;
 }
 
 /** The length a `reply_staged` handle names, or 0 when it names none. */

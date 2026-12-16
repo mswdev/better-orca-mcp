@@ -120,4 +120,29 @@ describe("ConcurrencyLimiter", () => {
 
     expect(secondResult).toBe("second");
   });
+  it("holds a slot past the task that took it, and frees it once however often its release is called", async () => {
+    const limiter = new ConcurrencyLimiter(1);
+    const release = await limiter.hold("alpha");
+    let isSecondStarted = false;
+    const second = limiter.hold("alpha").then((releaseSecond) => {
+      isSecondStarted = true;
+      return releaseSecond;
+    });
+
+    await Promise.resolve();
+    const isStartedWhileHeld = isSecondStarted;
+    release();
+    release();
+    const releaseSecond = await second;
+    let isThirdStarted = false;
+    void limiter.hold("alpha").then(() => {
+      isThirdStarted = true;
+    });
+    await Promise.resolve();
+
+    expect(isStartedWhileHeld).toBe(false);
+    expect(isSecondStarted).toBe(true);
+    expect(isThirdStarted).toBe(false);
+    releaseSecond();
+  });
 });

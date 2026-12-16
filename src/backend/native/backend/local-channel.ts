@@ -59,21 +59,37 @@ export class LocalRuntimeChannel implements RuntimeChannel {
    */
   constructor(private readonly options: LocalChannelOptions) {}
 
-  /** {@inheritDoc RuntimeChannel.send} */
-  send(
+  /**
+   * {@inheritDoc RuntimeChannel.send}
+   *
+   * With the call's run, the target's slot is kept until the run closes, as a paired call's is:
+   * the next call is not sent until an answer already here has run its steps, so the answers
+   * parsed and waiting for their turns are at most the slots.
+   */
+  async send(
     method: string,
     params: Readonly<Record<string, unknown>> | undefined,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { slots, limits, run, send = sendLocalRequest } = this.options;
-    const sendNow = () =>
-      send({ metadata: this.readMetadata(), method, params }, deadline, {
+    const release = await this.options.limiter.hold(this.options.target, deadline.signal);
+    try {
+      const reply = await send({ metadata: this.readMetadata(), method, params }, deadline, {
         slots,
         limits,
         target: this.options.target,
         ...(run === undefined ? {} : { run }),
       });
-    return this.options.limiter.run(this.options.target, sendNow, deadline.signal);
+      if (run === undefined) {
+        release();
+      } else {
+        run.keep(release);
+      }
+      return reply;
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   /** The runtime's metadata, with its auth token registered as a secret. */
