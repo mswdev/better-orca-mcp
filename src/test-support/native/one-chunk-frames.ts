@@ -2,11 +2,17 @@
  * TEST SUPPORT ONLY: a loopback WebSocket server that sends its frames in the same TCP write as
  * its handshake answer, so the client's socket reads them in one chunk, and a recorder of the
  * loop turn in which `ws` emits each frame. Together they show whether a socket handles one frame
- * per turn. The recorder wraps `ws`'s `Receiver.prototype.emit` for the length of one recording
+ * per turn. The server also keeps each handshake request's headers, and can answer with an
+ * extension the client did not offer. The recorder wraps `ws`'s `Receiver.prototype.emit` for the length of one recording
  * and restores it; product code never does this.
  */
 import { createHash } from "node:crypto";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { Receiver } from "ws";
@@ -30,10 +36,17 @@ export interface FrameTurn {
   readonly turn: number;
 }
 
-/** A running server: the address to dial and how to stop it. */
+/** A running server: the address to dial, the handshake requests it saw, and how to stop it. */
 export interface OneChunkServer {
   readonly url: string;
+  readonly handshakes: readonly IncomingHttpHeaders[];
   close(): Promise<void>;
+}
+
+/** How the server answers a handshake. */
+export interface OneChunkServerOptions {
+  /** A `Sec-WebSocket-Extensions` value to answer with, whatever the client offered. */
+  readonly extensions?: string;
 }
 
 /** A server-to-client text frame (unmasked). */
@@ -57,22 +70,28 @@ function frame(firstByte: number, payload: Buffer): Buffer {
  * Starts a server that answers each WebSocket handshake and sends every frame in the same write.
  *
  * @param frames - The frames to send after each handshake answer, in order.
- * @returns The server's `ws://` address and its close function.
+ * @param options - How to answer the handshake.
+ * @returns The server's `ws://` address, the handshake requests' headers and its close function.
  */
-export async function startOneChunkServer(frames: readonly Buffer[]): Promise<OneChunkServer> {
+export async function startOneChunkServer(
+  frames: readonly Buffer[],
+  options: OneChunkServerOptions = {},
+): Promise<OneChunkServer> {
   const sockets = new Set<Duplex>();
+  const handshakes: IncomingHttpHeaders[] = [];
   const server = createServer();
   server.on("upgrade", (request: IncomingMessage, socket: Duplex) => {
     sockets.add(socket);
+    handshakes.push(request.headers);
     socket.on("error", () => undefined);
-    socket.write(Buffer.concat([handshakeAnswer(request), ...frames]));
+    socket.write(Buffer.concat([handshakeAnswer(request, options), ...frames]));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
-  return { url: `ws://127.0.0.1:${port}`, close: () => closeServer(server, sockets) };
+  return { url: `ws://127.0.0.1:${port}`, handshakes, close: () => closeServer(server, sockets) };
 }
 
-function handshakeAnswer(request: IncomingMessage): Buffer {
+function handshakeAnswer(request: IncomingMessage, options: OneChunkServerOptions): Buffer {
   const key = request.headers["sec-websocket-key"] ?? "";
   const accept = createHash("sha1").update(`${key}${WEBSOCKET_GUID}`).digest("base64");
   const lines = [
@@ -80,6 +99,9 @@ function handshakeAnswer(request: IncomingMessage): Buffer {
     "Upgrade: websocket",
     "Connection: Upgrade",
     `Sec-WebSocket-Accept: ${accept}`,
+    ...(options.extensions === undefined
+      ? []
+      : [`Sec-WebSocket-Extensions: ${options.extensions}`]),
   ];
   return Buffer.from(`${lines.join("\r\n")}\r\n\r\n`);
 }

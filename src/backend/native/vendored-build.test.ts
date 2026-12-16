@@ -42,19 +42,32 @@ console.log(JSON.stringify({ protocolVersion: RUNTIME_PROTOCOL_VERSION, capabili
 /**
  * Runs in the same way: through the built client, opens a call socket and a stream socket to a
  * loopback server that sends two pings and two data frames in one write, and reports the frame
- * events of each and whether two of them were handled in one loop turn.
+ * events of each, whether two of them were handled in one loop turn, the permessage-deflate offer
+ * of each handshake, and how a dial ends against a server that answers with the extension anyway.
  */
 const FRAME_TURNS_SCRIPT = `
 import { VENDORED_ORCA_CLIENT } from "./orca-client.js";
 import { hasSharedTurn, pingFrame, recordFrameTurns, startOneChunkServer, textFrame } from "./one-chunk-frames.js";
 
-const server = await startOneChunkServer([pingFrame("1"), pingFrame("2"), textFrame("{}"), textFrame("{}")]);
-const connection = { endpoint: server.url, hostPublicKeyB64: Buffer.alloc(32, 1).toString("base64"), credential: "not-a-real-device-token" };
-const call = await recordFrameTurns(() => VENDORED_ORCA_CLIENT.sendRemoteRuntimeRequestOnSocket(connection, "status.get", {}, 2000, undefined, undefined, undefined, []), 3, 2000);
-const stream = await recordFrameTurns(() => VENDORED_ORCA_CLIENT.subscribeRemoteRuntimeTransport(connection, "agentSession.subscribeStatus", {}, 2000, { onResponse() {}, onError() {} }), 3, 2000);
-await server.close();
+const frames = [pingFrame("1"), pingFrame("2"), textFrame("{}"), textFrame("{}")];
+const connectionTo = (url) => ({ endpoint: url, hostPublicKeyB64: Buffer.alloc(32, 1).toString("base64"), credential: "not-a-real-device-token" });
+const callOn = (url) => VENDORED_ORCA_CLIENT.sendRemoteRuntimeRequestOnSocket(connectionTo(url), "status.get", {}, 2000, undefined, undefined, undefined, []);
+const streamOn = (url) => VENDORED_ORCA_CLIENT.subscribeRemoteRuntimeTransport(connectionTo(url), "agentSession.subscribeStatus", {}, 2000, { onResponse() {}, onError() {} });
 const report = (turns) => ({ events: turns.slice(0, 3).map((entry) => entry.event), sharedTurn: hasSharedTurn(turns) });
-console.log(JSON.stringify({ call: report(call), stream: report(stream) }));
+const refusal = (dial) => dial.then(() => "opened", (error) => error.code);
+
+async function check(open) {
+  const server = await startOneChunkServer(frames);
+  const turns = await recordFrameTurns(() => open(server.url), 3, 2000);
+  const forcing = await startOneChunkServer(frames, { extensions: "permessage-deflate" });
+  const forced = await refusal(open(forcing.url));
+  await server.close();
+  await forcing.close();
+  const offers = server.handshakes.map((headers) => headers["sec-websocket-extensions"] ?? null);
+  return { ...report(turns), offers, forced };
+}
+
+console.log(JSON.stringify({ call: await check(callOn), stream: await check(streamOn) }));
 process.exit(0);
 `;
 
@@ -106,14 +119,19 @@ describe("the native backend, built with the project's tsup config", () => {
   );
 
   it(
-    "handles one frame per loop turn on the built client's call and stream sockets",
+    "handles one frame per loop turn and offers no permessage-deflate on the built client's call and stream sockets",
     async () => {
       const { stdout } = await run(process.execPath, [join(outDir, "frame-turns.mjs")], {
         cwd: elsewhere,
       });
 
-      const oneFramePerTurn = { events: ["ping", "ping", "message"], sharedTurn: false };
-      expect(JSON.parse(stdout.trim())).toEqual({ call: oneFramePerTurn, stream: oneFramePerTurn });
+      const expected = {
+        events: ["ping", "ping", "message"],
+        sharedTurn: false,
+        offers: [null],
+        forced: "remote_runtime_unavailable",
+      };
+      expect(JSON.parse(stdout.trim())).toEqual({ call: expected, stream: expected });
     },
     BUILD_TIMEOUT_MS,
   );
