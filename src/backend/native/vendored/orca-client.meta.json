@@ -411,6 +411,24 @@
       "dependent": "src/backend/native/backend/native-subscription.ts",
       "note": "a stream frame has at most 64 levels and 256 Ki structural tokens before JSON.parse, so handling it cannot throw on its depth",
       "sha256": "0d05ea0ea51d2f41bfa6fe5f20011768e456c51233744b2806c74876709c396a"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-own-socket.ts",
+      "dependent": "src/backend/native/socket/deferred-web-socket.ts",
+      "note": "builds each call socket with new WebSocket(endpoint, options), the form the substitute adds its two options to, and reads WebSocket.CLOSED and OPEN",
+      "sha256": "40d4477633681898afda1e5d90c79466bce843ef429a08f908bb7c1b762f4a5c"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-subscription-dial.ts",
+      "dependent": "src/backend/native/socket/deferred-web-socket.ts",
+      "note": "builds each stream socket with new WebSocket(endpoint, connectOptions), the form the substitute adds its two options to; it sets perMessageDeflate itself only for screencasts",
+      "sha256": "430df541553cffdb22aef6e5c896753864634ff5949ac9ffafc4372ae53e39bd"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-subscription-outbound.ts",
+      "dependent": "src/backend/native/socket/deferred-web-socket.ts",
+      "note": "reads WebSocket.CLOSED and OPEN, static members the substitute keeps by extending ws's WebSocket",
+      "sha256": "e634deccaebeac72ce3d5241824ea697a77db046439000acf396a085349b2356"
     }
   ],
   "externals": [
