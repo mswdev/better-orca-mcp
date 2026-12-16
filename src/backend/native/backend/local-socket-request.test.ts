@@ -311,6 +311,7 @@ describe("sendLocalRequest: what it checks before connecting", () => {
       slots: new AnswerSlots(),
       target: LOCAL,
       connect,
+      run: new AnswerTurns().open(),
     });
 
     await expect(calling).rejects.toMatchObject({ code: "invalid_argument" });
@@ -401,23 +402,20 @@ describe("sendLocalRequest: a reply read in a call's run", () => {
     await expect(calling).rejects.toMatchObject({ code: "cancelled", retryable: false });
   });
 
-  it("ends a call cancelled while only keep-alives have arrived as it ends without a run", async () => {
+  it("ends a call cancelled while only keep-alives have arrived with the cancellation's own reason", async () => {
     const script: Script = () => [
       { write: '{"_keepalive":true}\n' },
       { write: '{"_keepalive":true}\n' },
     ];
     const scripted = await runtimeWith(script);
-    const endings: unknown[] = [];
-    for (const run of [new AnswerTurns().open(), undefined]) {
-      const controller = new AbortController();
-      const options = { limits: SMALL_LIMITS, ...(run === undefined ? {} : { run }) };
-      const calling = endingOf(ourCall(scripted, { options, signal: controller.signal }));
-      await delay(WAIT_MS);
-      controller.abort();
-      endings.push(await calling);
-    }
+    const controller = new AbortController();
+    const reason = new Error("The caller cancelled.");
+    const options = { limits: SMALL_LIMITS, run: new AnswerTurns().open() };
 
-    expect(endings[0]).toEqual(endings[1]);
-    expect(JSON.stringify(endings[0])).not.toContain("Orca ran the call");
+    const calling = ourCall(scripted, { options, signal: controller.signal });
+    await delay(WAIT_MS);
+    controller.abort(reason);
+
+    await expect(calling).rejects.toBe(reason);
   });
 });
