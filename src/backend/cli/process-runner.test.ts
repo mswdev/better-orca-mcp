@@ -434,6 +434,12 @@ function answerLateScript(exitAfterMs: number): string {
 /** A deadline for the floor and the long-wait tests, with the time spent in line before it. */
 const FLOOR_TEST_MS = { whole: 1_500, floor: 1_000, inLine: 700, process: 1_500 } as const;
 
+/**
+ * How much earlier than its delay, on `performance.now()`, a Node timer can fire: it is armed and
+ * checked on libuv's clock, which counts whole milliseconds.
+ */
+const TIMER_EARLY_MS = 1;
+
 describe("runProcess: the floor, a long wait's own time, and the deadline after exit", () => {
   it("starts nothing when its slot comes with less than the floor left, and gives the slot back", async () => {
     const { slots, releases } = await callsFillingSlots();
@@ -464,12 +470,16 @@ describe("runProcess: the floor, a long wait's own time, and the deadline after 
     });
 
     const run = timed(request, ownHost(process.platform, slots));
+    const askedAt = performance.now();
     await new Promise((resolve) => setTimeout(resolve, FLOOR_TEST_MS.inLine));
+    const releasedAt = performance.now();
     releases[0]?.();
     const { result, elapsedMs } = await run;
 
+    // The process started only after `releasedAt`, and a timer of its own time stopped it.
+    const leastMs = releasedAt - askedAt + FLOOR_TEST_MS.process - TIMER_EARLY_MS;
     expect(result.outcome).toBe("timed_out");
-    expect(elapsedMs).toBeGreaterThanOrEqual(FLOOR_TEST_MS.inLine + FLOOR_TEST_MS.process);
+    expect(elapsedMs).toBeGreaterThanOrEqual(leastMs);
     releases[1]?.();
   });
 
