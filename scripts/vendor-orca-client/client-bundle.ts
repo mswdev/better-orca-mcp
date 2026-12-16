@@ -28,6 +28,24 @@ export const WS_SUBSTITUTE = {
   specifier: "../socket/deferred-web-socket.js",
 } as const;
 
+/**
+ * Packages the bundle may import, besides Node's own modules: the externals the build leaves as
+ * imports (`packages: "external"` below), whose versions `locked-versions.ts` checks against
+ * Orca's lockfile and which the bundle checks allow.
+ */
+export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set(["ws", "tweetnacl", "zod"]);
+
+/**
+ * How many imports of {@link WS_SUBSTITUTE}'s module the output holds: one per Orca module that
+ * imports `ws`.
+ *
+ * @param code - The bundle text.
+ * @returns The count.
+ */
+export function substituteImportCount(code: string): number {
+  return code.split(`from "${WS_SUBSTITUTE.specifier}"`).length - 1;
+}
+
 /** Resolves the bundle's bare `ws` imports to {@link WS_SUBSTITUTE}'s module, kept external. */
 const substituteWs: Plugin = {
   name: "substitute-ws",

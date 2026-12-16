@@ -6,8 +6,8 @@
 import { builtinModules } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import type { Metafile } from "esbuild";
-import { WS_SUBSTITUTE } from "./client-bundle.js";
-import { socketSites } from "./socket-sites/socket-sites.js";
+import { ALLOWED_PACKAGES, substituteImportCount, WS_SUBSTITUTE } from "../client-bundle.js";
+import { socketSites } from "./socket-sites.js";
 
 /** Largest bundle accepted, in bytes. The pinned build is about 220 KB. */
 export const BUNDLE_BUDGET_BYTES = 400_000;
@@ -21,9 +21,6 @@ export const ALLOWED_MAIN_INPUTS: ReadonlySet<string> = new Set([
   "src/main/daemon/endpoint/publication/daemon-private-file-modes.ts",
   "src/main/daemon/endpoint/publication/daemon-socket-endpoint-path.ts",
 ]);
-
-/** Packages the bundle may import, besides Node's own modules: the locked externals. */
-export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set(["ws", "tweetnacl", "zod"]);
 
 /**
  * Environment variables the bundled code may read, each for a reason. None chooses a target,
@@ -122,14 +119,6 @@ export function unexpectedExternals(metafile: Metafile): string[] {
     .filter((path) => !isNodeModule(path) && !ALLOWED_PACKAGES.has(packageName(path)))
     .filter((path) => path !== WS_SUBSTITUTE.specifier)
     .map((path) => `unexpected external: ${path}`);
-}
-
-/**
- * How many imports of {@link WS_SUBSTITUTE}'s module the output holds: one per Orca module that
- * imports `ws`.
- */
-export function substituteImportCount(code: string): number {
-  return code.split(`from "${WS_SUBSTITUTE.specifier}"`).length - 1;
 }
 
 /**

@@ -2,9 +2,11 @@
  * Every place the vendored client can open a connection, counted in the bundle, so that a pin
  * bump that adds, removes or disguises one fails vendoring until a person has looked at it.
  *
- * Of the review's two forms this takes the second, counting the sites that build a socket
- * against a pinned list, because the first (refusing a `WebSocket` identifier no import binds)
- * keys on a name, and an alias or a computed property passes it. The count is read the way
+ * Two forms were weighed: refusing a `WebSocket` identifier that no import binds, and counting
+ * the sites that build a socket against a pinned list. The first keys on a name, so an alias or
+ * a computed property passes it; this takes the second. Every count is pinned together with what
+ * a person checks before changing it, and a failure names the count and that check. The count
+ * is read the way
  * esbuild reads the bundle (`transformSync`): comments are gone, and `define` marks only free
  * references to a global, never a local of the same name. Renaming gains nothing, because a
  * socket can come only from:
@@ -17,10 +19,10 @@
  * - a Node built-in: only those the pin imports (`PINNED_BUILTIN_MODULES`), `node:net` only
  *   for `createConnection` at pinned sites and `node:module` only for `createRequire`;
  * - a module loaded by a `require`: a loader is only a `const`, `let` or `var` bound to a
- *   pinned `createRequire` call, and each use of one is a `.resolve` or a load of a computed
- *   name, pinned by count; a load of a literal name is refused (the pin has none);
- * - an HTTP upgrade: the word `upgrade` (an `upgrade` listener, an `Upgrade:` header) appears
- *   nowhere.
+ *   pinned `createRequire` call, and each use of one is a `.resolve`, a load of a computed name
+ *   or a load of a literal name, both pinned by count (the pin has no literal load);
+ * - an HTTP upgrade: the word `upgrade` (an `upgrade` listener, an `Upgrade:` header), pinned by
+ *   count (none at the pin).
  *
  * What it still cannot see:
  * - what the one pinned load of a computed name loads: the Windows security addon's loader
@@ -40,45 +42,111 @@ import { builtinModules } from "node:module";
 import { transformSync } from "esbuild";
 import { WS_SUBSTITUTE } from "../client-bundle.js";
 
+/** One pinned count: how many the bundle holds at the pinned commit, and what to check first. */
+export interface PinnedCount {
+  readonly count: number;
+  /** What a person checks at each occurrence before changing the count. */
+  readonly check: string;
+}
+
 /** The kinds of site the census counts. */
-export type SocketSiteKind =
+export type SiteKind =
   | "substitute socket"
   | "node:net connection"
   | "createRequire"
-  | "computed load";
+  | "computed load"
+  | "literal load";
 
-/** How many sites of each kind the bundle holds at the pinned commit. */
-export const PINNED_SOCKET_SITES: Readonly<Record<SocketSiteKind, number>> = {
+/** What to check before changing a count of a load. */
+const LOAD_CHECK =
+  "Look at each one: if none can load ws or a module that opens a connection, change the pin.";
+
+/**
+ * How many sites of each kind the bundle holds at the pinned commit. Before changing a count,
+ * look at each site the failure names and do what the count's `check` says.
+ */
+export const PINNED_SITES: Readonly<Record<SiteKind, PinnedCount>> = {
   // The request socket and the subscription socket: `new` on the substitute in
   // remote-runtime-request-own-socket.ts and remote-runtime-subscription-dial.ts.
-  "substitute socket": 2,
+  "substitute socket": {
+    count: 2,
+    check:
+      "Look at each `new` on the substitute: if every one is a socket Orca's client opens to a runtime, change the pin.",
+  },
   // The local runtime's Unix socket (src/cli/runtime/connection/transport.ts).
-  "node:net connection": 1,
+  "node:net connection": {
+    count: 1,
+    check:
+      "Look at each createConnection call: if every one connects only to the local runtime's socket, change the pin.",
+  },
   // The bundle's own `require` shim and the Windows security addon's loader.
-  createRequire: 2,
+  createRequire: {
+    count: 2,
+    check:
+      "Look at each createRequire call: if no loader it makes can load ws or a module that opens a connection, change the pin.",
+  },
   // The Windows security addon's native module, by a path computed at run time.
-  "computed load": 1,
+  "computed load": { count: 1, check: LOAD_CHECK },
+  "literal load": { count: 0, check: LOAD_CHECK },
 };
+
+/** What to check before changing a count of a global that builds a socket. */
+const SOCKET_GLOBAL_CHECK =
+  "Look at each reference: if none opens a connection, change the pin; a socket must be built on the substitute.";
+/** What to check before changing a count of a way to reach any global. */
+const REACH_CHECK =
+  "Look at each reference: if none reads a global by a computed name or one that opens a connection, change the pin.";
+/** What to check before changing a count of a way to run code from a string. */
+const CODE_CHECK =
+  "Look at each reference: if none runs code that opens a connection, change the pin.";
 
 /**
  * Free references to each global the bundle may hold at the pinned commit: the globals that
- * build a socket, and the ways to reach any global or module by a computed name.
+ * build a socket, and the ways to reach any global, module or code by a computed name. Before
+ * changing a count, look at each reference and do what its `check` says.
  */
-export const PINNED_GLOBAL_REFERENCES: Readonly<Record<string, number>> = {
-  WebSocket: 0,
-  WebSocketStream: 0,
-  EventSource: 0,
-  fetch: 0,
+export const PINNED_GLOBAL_REFERENCES: Readonly<Record<string, PinnedCount>> = {
+  WebSocket: { count: 0, check: SOCKET_GLOBAL_CHECK },
+  WebSocketStream: { count: 0, check: SOCKET_GLOBAL_CHECK },
+  EventSource: { count: 0, check: SOCKET_GLOBAL_CHECK },
+  fetch: { count: 0, check: SOCKET_GLOBAL_CHECK },
   // The Bun lookup in src/shared/runtime/bun-compiled-executable.ts.
-  globalThis: 1,
-  global: 0,
-  self: 0,
-  window: 0,
-  eval: 0,
-  Function: 0,
-  "process.getBuiltinModule": 0,
-  "process.binding": 0,
+  globalThis: { count: 1, check: REACH_CHECK },
+  global: { count: 0, check: REACH_CHECK },
+  self: { count: 0, check: REACH_CHECK },
+  window: { count: 0, check: REACH_CHECK },
+  eval: { count: 0, check: CODE_CHECK },
+  Function: { count: 0, check: CODE_CHECK },
+  "process.getBuiltinModule": { count: 0, check: LOAD_CHECK },
+  "process.binding": { count: 0, check: LOAD_CHECK },
 };
+
+/** The kinds of text the census counts. */
+export type TextKind = "the word upgrade" | "a read of constructor" | "a dynamic import()";
+
+/**
+ * How many times each text appears at the pinned commit. Before changing a count, look at each
+ * occurrence and do what its `check` says: Orca may one day print "please upgrade", which is no
+ * HTTP upgrade.
+ */
+export const PINNED_TEXT: Readonly<Record<TextKind, PinnedCount>> = {
+  "the word upgrade": {
+    count: 0,
+    check:
+      "Look at each occurrence: if none is an HTTP upgrade (an `upgrade` listener or an `Upgrade:` header), change the pin.",
+  },
+  "a read of constructor": {
+    count: 0,
+    check: "Look at each read: if none reaches Function to run code from a string, change the pin.",
+  },
+  "a dynamic import()": { count: 0, check: LOAD_CHECK },
+};
+
+/** What to do about an import of a built-in outside the pin. */
+const BUILTIN_CHECK = "Look at what it is used for: if it opens no connection, add it to the pin.";
+/** What to do about a use of a tracked binding that no count sees. */
+const STRAY_CHECK =
+  "Write it as a counted site (a `new` on the substitute, a createConnection call, a declared loader), or teach the census its form.";
 
 /** The Node built-ins the bundle imports at the pinned commit; any other is refused. */
 export const PINNED_BUILTIN_MODULES: ReadonlySet<string> = new Set([
@@ -114,16 +182,18 @@ interface LocalBinding {
 const STATIC_IMPORT = /\bimport\s*([^;"'()]*?)\s*from\s*"([^"]+)"\s*;?/g;
 /** A string literal argument and the call's close, read just after a loader's `(`. */
 const LITERAL_ARGUMENT = /^\s*(["'])([^"']*)\1\s*\)/;
-/** A read of `constructor`, dotted or by a literal name: the way to `Function` without its name. */
-const CONSTRUCTOR_READ = /\.constructor(?![\w$])|\[\s*["'`]constructor["'`]\s*\]/g;
 /** A `const`, `let` or `var` declaration of one name, up to its `=`, at the end of a text. */
 const DECLARED_NAME = /(?<![\w$.])(?:const|let|var)\s+([\w$]+)\s*=\s*$/;
 /** What may follow a declared call: the end of its statement or of its declarator. */
 const CALL_ENDS: ReadonlySet<string> = new Set(["", ";", ","]);
-/** A dynamic `import(`. */
-const DYNAMIC_IMPORT = /(?<![\w$.])import\s*\(/g;
-/** The word that marks an HTTP upgrade, in any case. */
-const UPGRADE_WORD = /upgrade/gi;
+/** What each counted text looks like in the census text. */
+const TEXT_PATTERNS: Readonly<Record<TextKind, RegExp>> = {
+  // The word that marks an HTTP upgrade, in any case.
+  "the word upgrade": /upgrade/gi,
+  // A read of `constructor`, dotted or by a literal name: the way to `Function` without its name.
+  "a read of constructor": /\.constructor(?![\w$])|\[\s*["'`]constructor["'`]\s*\]/g,
+  "a dynamic import()": /(?<![\w$.])import\s*\(/g,
+};
 /** What comes just before a construction. */
 const CONSTRUCTION_PREFIX = "new ";
 /** The prefix of the marker each pinned global is replaced with. */
@@ -140,17 +210,22 @@ export function socketSites(code: string): string[] {
   const imports = staticImports(text);
   const body = text.replace(STATIC_IMPORT, "");
   const uses = siteUses(imports, body);
+  const usesOfKind = (kind: SiteKind) => uses.filter((use) => use.kind === kind).length;
+  const references = (name: string) => body.split(globalMarker(name)).length - 1;
+  const occurrences = (kind: TextKind) => body.match(TEXT_PATTERNS[kind])?.length ?? 0;
   return [
-    ...compareSiteCounts(uses),
+    ...compareCounts(PINNED_SITES, usesOfKind, (kind) => `${kind} sites`),
     ...uses
       .filter((use) => use.kind === "stray")
-      .map((use) => `a use that is no counted site: ${use.text}`),
+      .map((use) => `a use that is no counted site: ${use.text}. ${STRAY_CHECK}`),
     ...literalLoads(uses),
-    ...globalReferences(body),
+    ...compareCounts(
+      PINNED_GLOBAL_REFERENCES,
+      references,
+      (name) => `references to the global ${name}`,
+    ),
     ...builtinImports(imports),
-    ...[...body.matchAll(CONSTRUCTOR_READ)].map((match) => `a read of constructor: ${match[0]}`),
-    ...[...body.matchAll(DYNAMIC_IMPORT)].map(() => "a dynamic import()"),
-    ...upgrades(body),
+    ...compareCounts(PINNED_TEXT, occurrences, (kind) => kind),
   ];
 }
 
@@ -169,7 +244,7 @@ export function censusText(code: string): string {
 }
 
 /** What one use of a tracked binding is. */
-type UseKind = SocketSiteKind | "constant" | "resolve" | "literal load" | "declaration" | "stray";
+type UseKind = SiteKind | "constant" | "resolve" | "declaration" | "stray";
 
 /** One use of a tracked binding, with the module it loads when it is a literal load. */
 interface BindingUse {
@@ -252,30 +327,29 @@ function loadersMadeBy(creators: readonly string[], body: string): string[] {
   );
 }
 
-/** Each kind's count against {@link PINNED_SOCKET_SITES}. */
-function compareSiteCounts(uses: readonly BindingUse[]): string[] {
-  return (Object.keys(PINNED_SOCKET_SITES) as SocketSiteKind[])
-    .map((kind) => ({ kind, found: uses.filter((use) => use.kind === kind).length }))
-    .filter(({ kind, found }) => found !== PINNED_SOCKET_SITES[kind])
-    .map(({ kind, found }) => `${kind} sites: found ${found}, pinned ${PINNED_SOCKET_SITES[kind]}`);
+/**
+ * Each pinned count against what the census found, as one message per count that differs: the
+ * count, what was found, and what to check before changing the pin.
+ */
+function compareCounts<Name extends string>(
+  pins: Readonly<Record<Name, PinnedCount>>,
+  found: (name: Name) => number,
+  label: (name: Name) => string,
+): string[] {
+  return (Object.keys(pins) as Name[])
+    .map((name) => ({ name, pin: pins[name], found: found(name) }))
+    .filter(({ pin, found: count }) => count !== pin.count)
+    .map(
+      ({ name, pin, found: count }) =>
+        `${label(name)}: found ${count}, pinned ${pin.count}. ${pin.check}`,
+    );
 }
 
-/** Every load of a literal name: none at the pinned commit, so each is refused by name. */
+/** Every load of a literal name, by the module it loads, for the person checking the count. */
 function literalLoads(uses: readonly BindingUse[]): string[] {
   return uses
     .filter((use) => use.kind === "literal load")
     .map((use) => `module loaded by a require: ${use.module ?? ""}`);
-}
-
-/** Free references to each pinned global against {@link PINNED_GLOBAL_REFERENCES}. */
-function globalReferences(body: string): string[] {
-  return Object.entries(PINNED_GLOBAL_REFERENCES)
-    .map(([name, pinned]) => ({ name, pinned, found: body.split(globalMarker(name)).length - 1 }))
-    .filter(({ pinned, found }) => found !== pinned)
-    .map(
-      ({ name, pinned, found }) =>
-        `references to the global ${name}: found ${found}, pinned ${pinned}`,
-    );
 }
 
 /**
@@ -286,19 +360,16 @@ function builtinImports(imports: readonly BundleImport[]): string[] {
   return imports
     .filter((item) => isBuiltin(item.module))
     .filter((item) => !PINNED_BUILTIN_MODULES.has(item.module) || !hasPinnedNames(item))
-    .map((item) => `built-in module imported outside the pin: ${item.clause} from ${item.module}`);
+    .map(
+      (item) =>
+        `built-in module imported outside the pin: ${item.clause} from ${item.module}. ${BUILTIN_CHECK}`,
+    );
 }
 
 /** True unless the built-in's names are pinned and the import binds another, or binds it whole. */
 function hasPinnedNames(item: BundleImport): boolean {
   const names = PINNED_BUILTIN_NAMES[item.module];
   return names === undefined || item.locals.every((binding) => names.includes(binding.imported));
-}
-
-/** The word `upgrade`, when it appears at all. */
-function upgrades(body: string): string[] {
-  const count = body.match(UPGRADE_WORD)?.length ?? 0;
-  return count === 0 ? [] : [`the word "upgrade" appears ${count} times`];
 }
 
 /** The bundle's static imports. */

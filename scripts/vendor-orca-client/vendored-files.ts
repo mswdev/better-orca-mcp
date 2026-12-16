@@ -5,8 +5,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OrcaPin } from "../../src/config/orca-pin.js";
-import { substituteImportCount } from "./bundle-checks.js";
-import { BUNDLE_FILE_NAME, type ClientBundle, WS_SUBSTITUTE } from "./client-bundle.js";
+import {
+  BUNDLE_FILE_NAME,
+  type ClientBundle,
+  substituteImportCount,
+  WS_SUBSTITUTE,
+} from "./client-bundle.js";
 import type { Entries, EntryGroup } from "./entries.js";
 import type { LockedExternal } from "./locked-versions.js";
 import { declarationFingerprint } from "./signature-fingerprints.js";
