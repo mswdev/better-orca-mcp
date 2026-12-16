@@ -204,19 +204,10 @@ export async function runProcess(
   request: ProcessRunRequest,
   host: ProcessHost = THIS_PROCESS,
 ): Promise<ProcessRunResult> {
-  if (request.signal?.aborted) {
-    return withoutProcess("withdrawn");
-  }
   const waitStartedAt = performance.now();
-  let release: () => void;
-  try {
-    const claim = {
-      kind: request.kind ?? "call",
-      ...(request.slotKey === undefined ? {} : { key: request.slotKey }),
-    };
-    release = await host.slots.hold(claim, request.signal, request.timeoutMs);
-  } catch (error) {
-    return withoutProcess(error instanceof QueueWaitAbortedError ? "withdrawn" : "not_started");
+  const release = await holdProcessSlot(request, host);
+  if (typeof release === "string") {
+    return withoutProcess(release);
   }
   const timeoutMs = processTimeFor(request, performance.now() - waitStartedAt);
   if (timeoutMs === undefined) {
@@ -224,6 +215,37 @@ export async function runProcess(
     return withoutProcess("not_started");
   }
   return startProcess({ ...request, timeoutMs }, host, release);
+}
+
+/**
+ * Takes one of the server's process slots for the run.
+ *
+ * @returns The slot's release, or why the run starts no process: `withdrawn` when its caller
+ *   cancelled it before the spawn (once its slot was granted too, which gives the slot back), or
+ *   `not_started` when no slot came within its time.
+ */
+async function holdProcessSlot(
+  request: ProcessRunRequest,
+  host: ProcessHost,
+): Promise<(() => void) | "withdrawn" | "not_started"> {
+  if (request.signal?.aborted) {
+    return "withdrawn";
+  }
+  const claim = {
+    kind: request.kind ?? "call",
+    ...(request.slotKey === undefined ? {} : { key: request.slotKey }),
+  };
+  let release: () => void;
+  try {
+    release = await host.slots.hold(claim, request.signal, request.timeoutMs);
+  } catch (error) {
+    return error instanceof QueueWaitAbortedError ? "withdrawn" : "not_started";
+  }
+  if (request.signal?.aborted) {
+    release();
+    return "withdrawn";
+  }
+  return release;
 }
 
 /**
@@ -388,6 +410,10 @@ class ProcessRun {
     // not start, and result() tells that case apart by the pid.
     this.child.on("exit", (exitCode: number | null) => this.onExit(exitCode));
     this.child.on("close", (exitCode: number | null) => this.settle(exitCode));
+    // A signal aborted before this listener was added never fires 'abort' again.
+    if (this.request.signal?.aborted === true) {
+      this.stop("cancelled");
+    }
   }
 
   /** Keeps a chunk of stdout; past the free size, pauses until the run has a slot. */

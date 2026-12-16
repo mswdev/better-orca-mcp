@@ -356,6 +356,39 @@ describe("runProcess and the server's process slots", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it("starts nothing when cancelled once its slot was granted, before the spawn, and gives the slot back", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const directory = await mkdtemp(join(tmpdir(), "slots-"));
+    const marker = join(directory, "marker");
+    const controller = new AbortController();
+    const request = nodeScript(markingScript(marker), { signal: controller.signal });
+
+    const run = runProcess(request, ownHost(process.platform, slots));
+    releases[0]?.();
+    controller.abort();
+    const result = await run;
+
+    expect(result.outcome).toBe("withdrawn");
+    expect(await exists(marker)).toBe(false);
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 0 });
+    releases[1]?.();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("stops at once a process whose call was cancelled while it was being spawned", async () => {
+    const controller = new AbortController();
+    const spawnChild: ChildSpawner = (executable, args, options) => {
+      controller.abort();
+      return spawn(executable, args, options);
+    };
+    const request = nodeScript("setInterval(() => {}, 1000)", { signal: controller.signal });
+
+    const { result, elapsedMs } = await timed(request, { ...ownHost(), spawnChild });
+
+    expect(result.outcome).toBe("cancelled");
+    expect(elapsedMs).toBeLessThan(STOPPED_RUN_BOUND_MS);
+  });
+
   it("starts a machine command in the slot kept for it while calls hold every other", async () => {
     const { slots, releases } = await callsFillingSlots();
     const request = nodeScript("process.stdout.write('listed')", { kind: "machine" });
