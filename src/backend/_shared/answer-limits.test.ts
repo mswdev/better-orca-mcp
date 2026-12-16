@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
+import { OrcaBackendError } from "../errors.js";
 import {
+  ANSWER_CANCELLED_MESSAGE,
   ANSWER_TEXT_LIMITS,
   ANSWER_TOO_LARGE_MESSAGE,
+  answerCancelledError,
   answerTooLargeError,
+  isAnswerCancelledError,
   MAX_ANSWER_BYTES,
   measureAnswer,
   PAIRED_ANSWER_TEXT_LIMITS,
@@ -51,5 +55,29 @@ describe("the answer limits", () => {
       maxDepth: 64,
       maxTokensWithLineBreaks: ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks,
     });
+  });
+});
+
+describe("answerCancelledError", () => {
+  it("is cancelled, not retryable, and says the call ran", () => {
+    const error = answerCancelledError(CALL);
+
+    expect(error).toMatchObject({
+      code: "cancelled",
+      retryable: false,
+      message: ANSWER_CANCELLED_MESSAGE,
+      target: CALL.target,
+      operation: CALL.operation,
+    });
+    expect(error.message).toContain("Orca ran the call");
+  });
+
+  it("is told apart from any other error", () => {
+    const other = new OrcaBackendError({ code: "cancelled", operation: CALL.operation });
+
+    expect(isAnswerCancelledError(answerCancelledError(CALL))).toBe(true);
+    expect(isAnswerCancelledError(other)).toBe(false);
+    expect(isAnswerCancelledError(answerTooLargeError(CALL))).toBe(false);
+    expect(isAnswerCancelledError(new Error(ANSWER_CANCELLED_MESSAGE))).toBe(false);
   });
 });

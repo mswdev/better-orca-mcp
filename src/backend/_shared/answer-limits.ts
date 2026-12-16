@@ -77,6 +77,14 @@ export const ANSWER_TOO_LARGE_MESSAGE =
   "narrower path, a limit or a page. If the call changes something, it has taken effect: " +
   "check before you retry it.";
 
+/**
+ * This server's words for a call cancelled after Orca answered it, before its answer was read: by
+ * then Orca has finished the call, so a call that changes something has taken effect.
+ */
+export const ANSWER_CANCELLED_MESSAGE =
+  "Orca ran the call, but the call was cancelled before its answer was read. If the call " +
+  "changes something, it has taken effect: check before you retry it.";
+
 /** The call an answer belongs to. */
 export interface AnsweredCall {
   readonly target?: TargetName;
@@ -99,6 +107,37 @@ export function answerTooLargeError(call: AnsweredCall): OrcaBackendError {
     operation: call.operation,
     orcaCode: REPLY_TOO_LARGE_CODE,
   });
+}
+
+/**
+ * The error for a call cancelled after Orca answered it, while its answer waited for a turn:
+ * `cancelled`, which is not retryable, with {@link ANSWER_CANCELLED_MESSAGE}. Nothing of the answer
+ * is in it.
+ *
+ * @param call - The call whose answer was dropped.
+ * @returns The error.
+ */
+export function answerCancelledError(call: AnsweredCall): OrcaBackendError {
+  return new OrcaBackendError({
+    code: "cancelled",
+    message: ANSWER_CANCELLED_MESSAGE,
+    target: call.target,
+    operation: call.operation,
+  });
+}
+
+/**
+ * Whether an error is {@link answerCancelledError}'s: a call cancelled after Orca answered it.
+ *
+ * @param error - Anything thrown.
+ * @returns True for that error, which a backend passes on as it is.
+ */
+export function isAnswerCancelledError(error: unknown): boolean {
+  return (
+    error instanceof OrcaBackendError &&
+    error.code === "cancelled" &&
+    error.message === ANSWER_CANCELLED_MESSAGE
+  );
 }
 
 /**
