@@ -383,14 +383,20 @@ describe("CliInvoker", () => {
 
     const first = invoker.invoke(ordinary("first"));
     const second = invoker.invoke(ordinary("second"));
+    const secondAskedAt = performance.now();
     await new Promise((resolve) => setTimeout(resolve, QUEUED_MS));
+    const firstReleasedAt = performance.now();
     releaseAll();
     await first;
     await new Promise((resolve) => setImmediate(resolve));
     releaseAll();
     await second;
 
-    expect(requests[1]?.timeoutMs).toBeLessThanOrEqual(INVOCATION.timeoutMs - QUEUED_MS);
+    // The second call's clock started inside `invoke`, before `secondAskedAt`, on the clock read
+    // here, and its process was asked for only after `firstReleasedAt`. The invoker rounds the
+    // time left up to a whole millisecond, so this is the most it can give.
+    const mostLeftMs = Math.ceil(INVOCATION.timeoutMs - (firstReleasedAt - secondAskedAt));
+    expect(requests[1]?.timeoutMs).toBeLessThanOrEqual(mostLeftMs);
     expect(requests[1]).toMatchObject({ kind: "call", startFloorMs: START_FLOOR_MS });
   });
 
