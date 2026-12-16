@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadOrcaPin } from "../../src/config/orca-pin.js";
 import { ensureOrcaCheckout, REPOSITORY_ROOT } from "../fetch-orca-source/orca-checkout.js";
-import { checkBundle } from "./bundle-checks.js";
+import { checkBundle } from "./checks/bundle-checks.js";
 import { buildClientBundle } from "./client-bundle.js";
 import { loadEntries } from "./entries.js";
 import { readLockedExternals } from "./locked-versions.js";

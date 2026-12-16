@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ALLOWED_PACKAGES } from "./bundle-checks.js";
+import { ALLOWED_PACKAGES } from "./client-bundle.js";
 
 /**
  * Orca's patches to external packages that have been reviewed, with the decision taken. A patch

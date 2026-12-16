@@ -6,7 +6,8 @@
 import { builtinModules } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import type { Metafile } from "esbuild";
-import { WS_SUBSTITUTE } from "./client-bundle.js";
+import { ALLOWED_PACKAGES, substituteImportCount, WS_SUBSTITUTE } from "../client-bundle.js";
+import { socketSites } from "./socket-sites.js";
 
 /** Largest bundle accepted, in bytes. The pinned build is about 220 KB. */
 export const BUNDLE_BUDGET_BYTES = 400_000;
@@ -20,9 +21,6 @@ export const ALLOWED_MAIN_INPUTS: ReadonlySet<string> = new Set([
   "src/main/daemon/endpoint/publication/daemon-private-file-modes.ts",
   "src/main/daemon/endpoint/publication/daemon-socket-endpoint-path.ts",
 ]);
-
-/** Packages the bundle may import, besides Node's own modules: the locked externals. */
-export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set(["ws", "tweetnacl", "zod"]);
 
 /**
  * Environment variables the bundled code may read, each for a reason. None chooses a target,
@@ -82,6 +80,7 @@ export function checkBundle(bundle: BuiltBundle, location: BuildLocation): strin
     ...electronImports(bundle),
     ...unexpectedExternals(bundle.metafile),
     ...unsubstitutedWs(bundle.code),
+    ...socketSites(bundle.code),
     ...localPaths(bundle.code, location),
     ...environmentReads(bundle.code),
     ...oversize(bundle.code),
@@ -123,16 +122,10 @@ export function unexpectedExternals(metafile: Metafile): string[] {
 }
 
 /**
- * How many imports of {@link WS_SUBSTITUTE}'s module the output holds: one per Orca module that
- * imports `ws`.
- */
-export function substituteImportCount(code: string): number {
-  return code.split(`from "${WS_SUBSTITUTE.specifier}"`).length - 1;
-}
-
-/**
  * Any import of `ws` itself left in the output, and an output that imports the substitute
- * nowhere: either would let a socket handle more than one frame per loop turn.
+ * nowhere: either would let a socket handle more than one frame per loop turn. A socket built
+ * any other way (a global, a network module, a load of a computed name) is the socket census's
+ * to find ({@link socketSites}).
  */
 export function unsubstitutedWs(code: string): string[] {
   const problems = [...code.matchAll(BARE_WS_IMPORT)].map(

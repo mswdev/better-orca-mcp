@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import type { Metafile } from "esbuild";
 import { describe, expect, it } from "vitest";
+import { substituteImportCount, WS_SUBSTITUTE } from "../client-bundle.js";
 import {
   BUNDLE_BUDGET_BYTES,
   checkBundle,
@@ -8,16 +10,17 @@ import {
   localPaths,
   mainProcessInputs,
   oversize,
-  substituteImportCount,
   unexpectedExternals,
   unsubstitutedWs,
 } from "./bundle-checks.js";
-import { WS_SUBSTITUTE } from "./client-bundle.js";
 
 /** One import of the declared `ws` substitute, as the generator writes it. */
 const SUBSTITUTE_IMPORT = `import WebSocket from "${WS_SUBSTITUTE.specifier}";`;
 
 const LOCATION = { checkout: "/path/to/orca-checkout", repositoryRoot: "/path/to/repository" };
+
+/** The committed bundle, generated at the pinned commit: the one clean bundle with every pinned site. */
+const REAL_BUNDLE = new URL("../../../src/backend/native/vendored/orca-client.js", import.meta.url);
 
 /** A metafile with the given inputs (each with its imports) and output imports. */
 function metafile(
@@ -175,14 +178,30 @@ describe("oversize", () => {
 });
 
 describe("checkBundle", () => {
-  it("passes a clean bundle and collects every problem of a bad one", () => {
+  it("passes the committed bundle and collects every problem of a bad one", () => {
     const clean = {
-      code: SUBSTITUTE_IMPORT,
+      code: readFileSync(REAL_BUNDLE, "utf8"),
       metafile: metafile({ "src/shared/a.ts": ["ws"] }),
     };
-    const bad = { code: 'process.env.HOME; "/etc/x"', metafile: metafile({ "src/main/x.ts": [] }) };
+    const bad = {
+      code: 'process.env.HOME; "/etc/x"; new WebSocket("ws://192.0.2.10");',
+      metafile: metafile({ "src/main/x.ts": [] }),
+    };
+
+    const problems = checkBundle(bad, LOCATION).map((problem) => problem.split(". ")[0]);
 
     expect(checkBundle(clean, LOCATION)).toEqual([]);
-    expect(checkBundle(bad, LOCATION)).toHaveLength(4);
+    expect(problems).toEqual([
+      "input from Orca's main process: src/main/x.ts",
+      `no import of the ws substitute ${WS_SUBSTITUTE.specifier}`,
+      "substitute socket sites: found 0, pinned 2",
+      "node:net connection sites: found 0, pinned 1",
+      "createRequire sites: found 0, pinned 2",
+      "computed load sites: found 0, pinned 1",
+      "references to the global WebSocket: found 1, pinned 0",
+      "references to the global globalThis: found 0, pinned 1",
+      "local or absolute path in the output: /etc/x",
+      "environment read outside the allow-list: HOME",
+    ]);
   });
 });
