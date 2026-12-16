@@ -23,6 +23,7 @@ export type OrcaAccessEnv = Pick<
   | "ORCA_USER_DATA_PATH"
   | "ORCA_MCP_CALL_TIMEOUT_MS"
   | "ORCA_MCP_CLI_CONCURRENCY"
+  | "ORCA_MCP_CLI_PROCESSES"
   | "ORCA_MCP_OUTPUT_LIMIT_BYTES"
 > &
   Partial<Pick<Env, "ORCA_MCP_TARGETS">>;
@@ -76,6 +77,7 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
     answerSlots: shared.answerSlots,
     turns: shared.turns,
     concurrency: env.ORCA_MCP_CLI_CONCURRENCY,
+    processes: env.ORCA_MCP_CLI_PROCESSES,
     ...(env.ORCA_CLI_PATH === undefined ? {} : { cliPath: env.ORCA_CLI_PATH }),
     ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
   });

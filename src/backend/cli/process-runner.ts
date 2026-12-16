@@ -1,6 +1,12 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
 import {
+  MIN_PROCESS_SLOTS,
+  type ProcessKind,
+  ProcessSlots,
+  QueueWaitAbortedError,
+} from "../_shared/concurrency-limiter.js";
+import {
   DirectChild,
   ProcessGroup,
   type ProcessTree,
@@ -20,13 +26,17 @@ export const PIPE_DRAIN_MS = 500;
 /** The most stderr kept from one run; the rest is ignored. Only error codes are read from it. */
 export const MAX_STDERR_BYTES = 64 * 1024;
 
-/** How a run ended. */
+/**
+ * How a run ended. `not_started`: no process slot was free before its time ran out, so no process
+ * started; `cancelled` is also what a run aborted while it waited for one ends as.
+ */
 export type ProcessOutcome =
   | "exited"
   | "timed_out"
   | "cancelled"
   | "output_overflow"
-  | "spawn_failed";
+  | "spawn_failed"
+  | "not_started";
 
 /** One process to run. */
 export interface ProcessRunRequest {
@@ -38,8 +48,13 @@ export interface ProcessRunRequest {
   readonly environment: Readonly<Record<string, string>>;
   /** The directory the process starts in. */
   readonly workingDirectory: string;
-  /** Stop the process (SIGTERM, then SIGKILL) after this long. */
+  /**
+   * The run's whole time: waiting for one of the server's process slots, then the process, which
+   * is stopped (SIGTERM, then SIGKILL) once it is spent.
+   */
   readonly timeoutMs: number;
+  /** What the process is for, which decides the slots it may take; `call` when unset. */
+  readonly kind?: ProcessKind;
   /** Stop the process when aborted. */
   readonly signal?: AbortSignal;
   /** Stop the process when stdout grows past this many bytes. */
@@ -80,14 +95,30 @@ type CliChild = ChildProcessByStdio<null, Readable, Readable>;
 export interface ProcessHost {
   /** `process.platform` outside tests. */
   readonly platform: NodeJS.Platform;
+  /** The slots every run takes before its process starts: {@link SERVER_PROCESS_SLOTS} outside tests. */
+  readonly slots: ProcessSlots;
   /** Lists every run's processes until they need no stopping; stops them at exit. */
   readonly running: RunningProcesses;
   /** Signals a process group; `process.kill` by default. */
   readonly send?: SignalSender;
 }
 
+/**
+ * The slots for every process this server's process starts, one set for the whole process as
+ * {@link RUNNING_PROCESSES} is: every run of {@link runProcess} takes one before its process starts,
+ * whoever asked for it (a target's call, a long wait, the listing, or the CLI's version), so no
+ * path starts an Orca CLI process outside them. The server sizes them from `ORCA_MCP_CLI_PROCESSES`
+ * when it builds its invoker (`createCliInvoker`); until then they are the fewest the setting
+ * allows. An operator's `pair` command is a process of its own, with slots of its own.
+ */
+export const SERVER_PROCESS_SLOTS = new ProcessSlots(MIN_PROCESS_SLOTS);
+
 /** The real host. */
-const THIS_PROCESS: ProcessHost = { platform: process.platform, running: RUNNING_PROCESSES };
+const THIS_PROCESS: ProcessHost = {
+  platform: process.platform,
+  running: RUNNING_PROCESSES,
+  slots: SERVER_PROCESS_SLOTS,
+};
 
 /**
  * Runs a process with stdin closed, collecting its output, and stops it on timeout, abort or
@@ -116,8 +147,39 @@ export async function runProcess(
   host: ProcessHost = THIS_PROCESS,
 ): Promise<ProcessRunResult> {
   if (request.signal?.aborted) {
-    return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
+    return withoutProcess("cancelled");
   }
+  const waitStartedAt = performance.now();
+  let release: () => void;
+  try {
+    release = await host.slots.hold(request.kind ?? "call", request.signal, request.timeoutMs);
+  } catch (error) {
+    return withoutProcess(error instanceof QueueWaitAbortedError ? "cancelled" : "not_started");
+  }
+  const waitedMs = performance.now() - waitStartedAt;
+  const timeoutMs = Math.max(MIN_PROCESS_TIMEOUT_MS, Math.ceil(request.timeoutMs - waitedMs));
+  return startProcess({ ...request, timeoutMs }, host, release);
+}
+
+/** The shortest time a process is given, so a run whose slot came at its deadline still starts. */
+const MIN_PROCESS_TIMEOUT_MS = 1;
+
+/** The result of a run that started no process. */
+function withoutProcess(outcome: "cancelled" | "not_started"): ProcessRunResult {
+  return { outcome, exitCode: null, stdout: "", stderr: "" };
+}
+
+/**
+ * Starts the process in the slot the run holds. The slot is given back once Node reports that the
+ * process has exited, not when the run settles: a stopped run settles at the latest
+ * {@link KILL_GRACE_PERIOD_MS} plus {@link PIPE_DRAIN_MS} after the stop, whatever happened, and
+ * its process may outlive that. So the processes alive never outnumber the slots held.
+ */
+function startProcess(
+  request: ProcessRunRequest,
+  host: ProcessHost,
+  release: () => void,
+): Promise<ProcessRunResult> {
   const usesGroups = host.platform !== "win32";
   let child: CliChild;
   try {
@@ -130,8 +192,13 @@ export async function runProcess(
     });
   } catch {
     // Synchronous refusals (such as a NUL byte) also carry the argument list; drop the error.
-    return { outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" };
+    release();
+    return Promise.resolve({ outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" });
   }
+  // 'close' follows 'exit' for a process that ran, and is the only one of the two that is sure to
+  // come for one that could not start.
+  child.once("exit", release);
+  child.once("close", release);
   const tree = usesGroups ? groupOf(child, host.send) : new DirectChild(child);
   return new ProcessRun(child, request, { tree, host }).finished;
 }

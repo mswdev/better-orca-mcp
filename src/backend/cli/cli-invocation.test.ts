@@ -54,6 +54,9 @@ function printing(stdout: string): ProcessRunner {
   return async () => ({ outcome: "exited", exitCode: 0, stdout, stderr: "" });
 }
 
+/** Room for a loaded machine between invoking a call and starting its process. */
+const SCHEDULING_SLACK_MS = 1_000;
+
 /** Slots per target in the long-wait tests: two for waits, one kept for ordinary calls. */
 const SLOTS = 3;
 
@@ -111,10 +114,12 @@ describe("CliInvoker", () => {
       args: INVOCATION.argv,
       environment: { PATH: "/usr/bin" },
       workingDirectory: "/",
-      timeoutMs: 5000,
+      kind: "call",
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
       signal: expect.any(AbortSignal),
     });
+    expect(requests[0]?.timeoutMs).toBeLessThanOrEqual(INVOCATION.timeoutMs);
+    expect(requests[0]?.timeoutMs).toBeGreaterThan(INVOCATION.timeoutMs - SCHEDULING_SLACK_MS);
   });
 
   it("returns the result and runtime id of a success", async () => {

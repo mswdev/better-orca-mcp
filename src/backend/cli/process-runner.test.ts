@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "../../test-support/_shared/wait-for.js";
 import {
@@ -11,6 +13,7 @@ import {
   pidsFrom,
   waitUntilGone,
 } from "../../test-support/processes/process-scripts.js";
+import { MIN_PROCESS_SLOTS, ProcessSlots } from "../_shared/concurrency-limiter.js";
 import { RunningProcesses } from "./process-groups.js";
 import {
   KILL_GRACE_PERIOD_MS,
@@ -46,9 +49,17 @@ function trackedPids(stdout: string): ReturnType<typeof pidsFrom> {
   return pids;
 }
 
-/** A host on this platform with a registry of its own, whose exit hook is never called. */
-function ownHost(platform: NodeJS.Platform = process.platform): ProcessHost {
-  return { platform, running: new RunningProcesses({ on: () => undefined }) };
+/** Process slots enough that no test of a single run waits for one. */
+const OWN_SLOTS = 8;
+
+/**
+ * A host on this platform with a registry and slots of its own, whose exit hook is never called.
+ */
+function ownHost(
+  platform: NodeJS.Platform = process.platform,
+  slots = new ProcessSlots(OWN_SLOTS),
+): ProcessHost {
+  return { platform, running: new RunningProcesses({ on: () => undefined }), slots };
 }
 
 /** Runs a request and measures how long it took to settle. */
@@ -188,8 +199,14 @@ describe("runProcess", () => {
   it("lists the run's group while it runs, and forgets it once it exits by itself", async () => {
     const host = ownHost();
 
-    const running = runProcess(nodeScript("setTimeout(() => {}, 100)"), host);
-    const sizeWhileRunning = host.running.size;
+    const running = runProcess(nodeScript("setTimeout(() => {}, 500)"), host);
+    const sizeWhileRunning = await waitFor(
+      async () => (host.running.size > 0 ? host.running.size : undefined),
+      {
+        waitingFor: "the run's group to be listed",
+        intervalMs: 10,
+      },
+    );
     await running;
 
     expect(sizeWhileRunning).toBe(1);
@@ -233,6 +250,137 @@ class HeldAdmission {
     this.grant();
   }
 }
+
+/** Two of three slots, held by calls: the most calls may hold, the last kept for the listing. */
+async function callsFillingSlots(): Promise<{ slots: ProcessSlots; releases: (() => void)[] }> {
+  const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
+  const releases = [await slots.hold("call"), await slots.hold("call")];
+  return { slots, releases };
+}
+
+/** A script that leaves a file behind, so a test can tell whether it ever ran. */
+function markingScript(marker: string): string {
+  return `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`;
+}
+
+/** Whether a file exists. */
+async function exists(path: string): Promise<boolean> {
+  return await readFile(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** How long a run waits for its slot in the slot tests, then how long it may take in all. */
+const SLOT_WAIT_MS = 1_000;
+const RUN_TIME_MS = 1_500;
+
+describe("runProcess and the server's process slots", () => {
+  it("starts nothing until a slot is free, then gives the process what is left of its time", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const host = ownHost(process.platform, slots);
+    const request = nodeScript("setTimeout(() => {}, 10_000)", { timeoutMs: RUN_TIME_MS });
+
+    const run = timed(request, host);
+    await new Promise((resolve) => setTimeout(resolve, SLOT_WAIT_MS));
+    const groupsWhileWaiting = host.running.size;
+    releases[0]?.();
+    const { result, elapsedMs } = await run;
+
+    expect(groupsWhileWaiting).toBe(0);
+    expect(result.outcome).toBe("timed_out");
+    expect(elapsedMs).toBeGreaterThanOrEqual(RUN_TIME_MS - SCHEDULING_SLACK_MS / 10);
+    expect(elapsedMs).toBeLessThan(RUN_TIME_MS + SLOT_WAIT_MS - SCHEDULING_SLACK_MS / 10);
+    releases[1]?.();
+  });
+
+  it("ends as not_started when no slot comes within its time, and starts nothing", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const directory = await mkdtemp(join(tmpdir(), "slots-"));
+    const marker = join(directory, "marker");
+    const request = nodeScript(markingScript(marker), { timeoutMs: SHORT_TIMEOUT_MS });
+
+    const result = await runProcess(request, ownHost(process.platform, slots));
+
+    expect(result).toEqual({ outcome: "not_started", exitCode: null, stdout: "", stderr: "" });
+    expect(await exists(marker)).toBe(false);
+    expect(slots.inUse).toEqual({ machine: 0, call: 2, "long-wait": 0 });
+    for (const release of releases) {
+      release();
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("ends as cancelled when aborted while it waits for a slot, and starts nothing", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const controller = new AbortController();
+    const directory = await mkdtemp(join(tmpdir(), "slots-"));
+    const marker = join(directory, "marker");
+    const request = nodeScript(markingScript(marker), { signal: controller.signal });
+
+    const run = runProcess(request, ownHost(process.platform, slots));
+    controller.abort();
+    const result = await run;
+
+    expect(result).toEqual({ outcome: "cancelled", exitCode: null, stdout: "", stderr: "" });
+    expect(await exists(marker)).toBe(false);
+    for (const release of releases) {
+      release();
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("starts a machine command in the slot kept for it while calls hold every other", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const request = nodeScript("process.stdout.write('listed')", { kind: "machine" });
+
+    const result = await runProcess(request, ownHost(process.platform, slots));
+
+    expect(result).toMatchObject({ outcome: "exited", stdout: "listed" });
+    expect(slots.inUse).toEqual({ machine: 0, call: 2, "long-wait": 0 });
+    for (const release of releases) {
+      release();
+    }
+  });
+
+  it("gives the slot back once the process exits, before a run whose output its child holds settles", async () => {
+    const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
+    const host = ownHost(process.platform, slots);
+    let isSettled = false;
+
+    const run = runProcess(nodeScript(holdingScript({ childExits: true })), host).then((result) => {
+      isSettled = true;
+      return result;
+    });
+    await waitFor(async () => (slots.inUse.call === 1 ? true : undefined), {
+      waitingFor: "the run to take its slot",
+      intervalMs: 5,
+    });
+    await waitFor(async () => (slots.inUse.call === 0 ? true : undefined), {
+      waitingFor: "the slot to come back at the child's exit",
+      intervalMs: 5,
+    });
+    const isSettledAtRelease = isSettled;
+    const result = await run;
+
+    const pids = trackedPids(result.stdout);
+    expect(isSettledAtRelease).toBe(false);
+    expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
+    await waitUntilGone([pids.grandchild]);
+  });
+
+  it("gives back the slot of a process that could not start", async () => {
+    const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
+    const host = ownHost(process.platform, slots);
+    const missing = nodeScript("", { executable: "/path/to/no-such-orca" });
+    const refused = nodeScript("", { args: ["with\u0000nul"] });
+
+    const results = [await runProcess(missing, host), await runProcess(refused, host)];
+
+    expect(results.map((result) => result.outcome)).toEqual(["spawn_failed", "spawn_failed"]);
+    expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
+  });
+});
 
 describe("runProcess with a slot for large output", () => {
   it("reads output past the free size only once admitted, and keeps all of it", async () => {
@@ -445,4 +593,29 @@ describe("runProcess when the server stops", () => {
     },
     LONG_TEST_MS * 2,
   );
+});
+
+/** The product source tree: `src/`, two levels above this file. */
+const SOURCE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Product files: every `.ts` and `.js` under `src/` but tests and the test-only helpers. */
+function productFiles(): string[] {
+  return readdirSync(SOURCE_ROOT, { recursive: true, encoding: "utf8" })
+    .filter((path) => /\.(ts|js)$/.test(path) && !/\.test\.ts$/.test(path))
+    .filter((path) => !path.startsWith("test-support"));
+}
+
+describe("the only way to start a process", () => {
+  it("is runProcess: no other product file reaches node:child_process but for its types", () => {
+    const reaching = productFiles().filter((path) =>
+      readFileSync(join(SOURCE_ROOT, path), "utf8").includes("child_process"),
+    );
+    const groupsImport = readFileSync(join(SOURCE_ROOT, "backend/cli/process-groups.ts"), "utf8");
+
+    expect(reaching.sort()).toEqual([
+      "backend/cli/process-groups.ts",
+      "backend/cli/process-runner.ts",
+    ]);
+    expect(groupsImport).toMatch(/^import type \{ ChildProcess \} from "node:child_process";$/m);
+  });
 });
