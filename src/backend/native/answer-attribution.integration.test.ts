@@ -4,8 +4,9 @@
  * half (`answer-attribution.test.ts`) drives a stand-in runtime; this half drives the product's
  * own `NativeBackend`, its dial limit and the runtime's own framing, which accepts E2EE v2.
  *
- * Each call runs inside an account, and the dial limit holds fewer slots than a round has calls,
- * so some sockets are dialled when another call's release grants the slot. A socket's frames are
+ * Each call runs inside a label, which the backend's budget gives the account it makes for the
+ * call (`LabelledBudget`), and the dial limit holds fewer slots than a round has calls, so some
+ * sockets are dialled when another call's release grants the slot. A socket's frames are
  * matched to a call by its answer: each method in a round answers a result of its own shape. The
  * test asserts counts only, so a failure never prints the runtime's content.
  */
@@ -14,8 +15,9 @@ import { loadEnv } from "../../config/env.js";
 import { createPairedTarget } from "../../fleet/target.js";
 import {
   builtSockets,
-  callAccounts,
+  callLabels,
   forgetBuiltSockets,
+  LabelledBudget,
   type ParseRecord,
   recordParses,
 } from "../../test-support/native/answer-accounts.js";
@@ -54,6 +56,7 @@ function createNativeBackend(): NativeBackend {
       outputLimitBytes: env.ORCA_MCP_OUTPUT_LIMIT_BYTES,
     },
     dialConcurrency: DIAL_SLOTS,
+    answerBudget: new LabelledBudget(),
   });
 }
 
@@ -123,10 +126,10 @@ function interleavedFrames(frames: readonly ParseRecord[]): number {
   return interleaved;
 }
 
-/** One round: every method at once, each in an account named after it. */
+/** One round: every method at once, each labelled with its name, which labels its account. */
 async function round(): Promise<void> {
   await Promise.all(
-    METHODS.map((method) => callAccounts.run(method, () => native.call(rpc(method)))),
+    METHODS.map((method) => callLabels.run(method, () => native.call(rpc(method)))),
   );
 }
 

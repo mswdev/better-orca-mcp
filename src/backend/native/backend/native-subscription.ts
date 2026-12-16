@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { countValue } from "../../../redaction/call-budget.js";
 import { type RedactionBudget, redactValue, STRICT_CHARACTER_BUDGET } from "../../../redaction.js";
+import { callAccounts } from "../../_shared/answer-budget.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { BackendSubscription, BackendSubscriptionEvent } from "../../backend.js";
 import { OrcaBackendError } from "../../errors.js";
@@ -193,27 +194,38 @@ export class NativeSubscription implements BackendSubscription {
     await Promise.race([closed, waitUnlessAborted(waitMs, settled.signal)]);
   }
 
-  /** Passes the protocol check, then opens one socket within the target's dial limit. */
+  /**
+   * Passes the protocol check, then opens one socket within the target's dial limit. The socket is
+   * opened outside any answer account, so it carries none however the stream was started: a
+   * long-lived socket never holds a call's account past that call, and its frames are not answers.
+   */
   private async dial(): Promise<void> {
     const prepared = await this.dependencies.prepare(this.stop.signal);
     this.observeRuntime(prepared.runtimeId);
     this.generation += 1;
     const socket = closeSignal();
     const callbacks = this.callbacksFor(this.generation, socket.markClosed);
-    const openSocket = () =>
-      this.dependencies.client.subscribeRemoteRuntimeTransport<unknown>(
-        prepared.connection,
-        this.request.method,
-        this.params,
-        this.request.startTimeoutMs,
-        callbacks,
-        {
-          signal: this.stop.signal,
-          clientCapabilities: clientCapabilitiesFor(this.request.method),
-        },
-      );
+    const openSocket = () => callAccounts.exit(() => this.subscribe(prepared, callbacks));
     const transport = await this.dependencies.withDialSlot(openSocket, this.stop.signal);
     this.adopt(transport, socket.closed);
+  }
+
+  /** Asks Orca's client for the stream's socket on the prepared connection. */
+  private subscribe(
+    prepared: PreparedDial,
+    callbacks: RemoteRuntimeTransportSubscriptionCallbacks<unknown>,
+  ): Promise<RemoteRuntimeTransportSubscription> {
+    return this.dependencies.client.subscribeRemoteRuntimeTransport<unknown>(
+      prepared.connection,
+      this.request.method,
+      this.params,
+      this.request.startTimeoutMs,
+      callbacks,
+      {
+        signal: this.stop.signal,
+        clientCapabilities: clientCapabilitiesFor(this.request.method),
+      },
+    );
   }
 
   /** Keeps a newly opened socket, or closes it when the subscription stopped meanwhile. */

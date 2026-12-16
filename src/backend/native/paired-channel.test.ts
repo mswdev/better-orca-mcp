@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { parseTargetName, type TargetName } from "../../fleet/target.js";
 import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake-orca-client.js";
 import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
+import {
+  AnswerBudget,
+  MIN_BUDGET_CHARACTERS,
+  NEVER_REFUSED_CHARACTERS,
+} from "../_shared/answer-budget.js";
 import { MAX_ANSWER_BYTES, PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { LARGE_ANSWER_SLOTS, LARGE_ANSWERS_PER_TARGET } from "../_shared/answer-slots.js";
 import { type AnswerRun, AnswerTurns } from "../_shared/answer-turns.js";
@@ -11,8 +16,9 @@ import {
   NATIVE_CLIENT_CAPABILITIES,
   STRUCTURED_SESSION_CAPABILITY,
 } from "./client-capabilities.js";
-import { ReplyTooLargeError } from "./native-errors.js";
+import { AnswerMemoryFullError, ReplyTooLargeError } from "./native-errors.js";
 import {
+  RemoteRuntimeClientError,
   RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
   type RuntimeRpcResponse,
   type RuntimeRpcSuccess,
@@ -42,17 +48,21 @@ interface ChannelSetup {
   readonly limiter?: ConcurrencyLimiter;
   /** The call's run; a run of a queue of its own by default. */
   readonly run?: AnswerRun;
+  /** The budget the run's account is in; a roomy one of its own by default. */
+  readonly budget?: AnswerBudget;
 }
 
 /** A channel over a fake client, with a dial limit of one and a roomy read limit by default. */
 function channelWith(client: FakeOrcaClient, setup: ChannelSetup = {}): PairedRuntimeChannel {
+  const run = setup.run ?? new AnswerTurns().open();
   return new PairedRuntimeChannel({
     client,
     limiter: setup.limiter ?? new ConcurrencyLimiter(1),
     target: setup.target ?? TARGET,
     connection: CONNECTION,
     stagedReplies: setup.stagedReplies ?? new StagedReplyLimits(ROOMY_LENGTH),
-    run: setup.run ?? new AnswerTurns().open(),
+    run,
+    account: (setup.budget ?? new AnswerBudget()).accountFor(run, setup.target ?? TARGET),
   });
 }
 
@@ -513,14 +523,7 @@ describe("PairedRuntimeChannel: a staged answer read in a call's run", () => {
     turns.watch((record) => record.kind === "grant" && steps.push(record.step));
     const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
     const run = turns.open();
-    const channel = new PairedRuntimeChannel({
-      client,
-      limiter: new ConcurrencyLimiter(1),
-      target: TARGET,
-      connection: CONNECTION,
-      stagedReplies,
-      run,
-    });
+    const channel = channelWith(client, { stagedReplies, run });
 
     const reply = await channel.send("files.list", {}, new CallDeadline(TIMEOUT_MS));
     const held = stagedReplies.hold(TARGET, new AbortController().signal);
@@ -537,5 +540,128 @@ describe("PairedRuntimeChannel: a staged answer read in a call's run", () => {
     run.close();
     await (await held)();
     expect(isHeld).toBe(false);
+  });
+});
+
+describe("PairedRuntimeChannel: the server's budget for answer text", () => {
+  /** A budget whose half for one target is the never-refused size: a larger answer is refused. */
+  const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
+  /** Parts a staged answer is cut into. */
+  const PARTS = 3;
+
+  /** A client that stages this answer in parts. */
+  function stagingClient(whole: RuntimeRpcSuccess<unknown>, parts = PARTS): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(whole, parts);
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer();
+    return client;
+  }
+
+  /**
+   * Sends one call in a run the test closes, and what the budget held before the run closed. A
+   * run frees what it kept one hop after it closes.
+   */
+  async function sendHeld(client: FakeOrcaClient, setup: ChannelSetup & { budget: AnswerBudget }) {
+    const run = new AnswerTurns().open();
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    try {
+      const reply = await channelWith(client, { ...setup, run }).send("files.list", {}, deadline);
+      return { reply, heldInRun: setup.budget.heldCharacters };
+    } finally {
+      run.close();
+      deadline.dispose();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  /** Sends one call whose deadline the caller cancels once it failed, and what it failed with. */
+  async function failureAfterCancel(client: FakeOrcaClient, setup: ChannelSetup) {
+    const caller = new AbortController();
+    const deadline = new CallDeadline(TIMEOUT_MS, caller.signal);
+    const error = await channelWith(client, setup)
+      .send("files.list", {}, deadline)
+      .catch((thrown: unknown) => thrown);
+    caller.abort();
+    deadline.dispose();
+    return { error, endedByDeadline: deadline.hasEnded(error) };
+  }
+
+  it("dials each request in its run's account, and gives the charge back when the run closes", async () => {
+    const budget = new AnswerBudget();
+    const client = new FakeOrcaClient();
+    const reply = answerOfLength(100);
+    client.responder = () => reply;
+
+    const { heldInRun } = await sendHeld(client, { budget });
+
+    expect(client.requests[0]?.account).toBeDefined();
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+      heldInRun: JSON.stringify(reply).length,
+      after: 0,
+    });
+  });
+
+  it("fails a call whose answer the budget refused as dropped, an answer's own failure", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => answerOfLength(NEVER_REFUSED_CHARACTERS);
+
+    const outcome = await failureAfterCancel(client, { budget: new AnswerBudget(SMALL_BUDGET) });
+
+    expect(outcome.error).toBeInstanceOf(AnswerMemoryFullError);
+    expect(outcome.endedByDeadline).toBe(false);
+  });
+
+  it("keeps Orca's own invalid answer, unmarked, when the budget refused nothing", async () => {
+    const client = new FakeOrcaClient();
+    const invalid = new RemoteRuntimeClientError("invalid_runtime_response", "invalid");
+    client.responder = () => {
+      throw invalid;
+    };
+
+    const outcome = await failureAfterCancel(client, {});
+
+    expect(outcome).toEqual({ error: invalid, endedByDeadline: true });
+  });
+
+  it("reserves a staged answer's length in place of its handle, and charges its parts nothing", async () => {
+    const budget = new AnswerBudget();
+    const whole = answerOfLength(3_000);
+
+    const { reply, heldInRun } = await sendHeld(stagingClient(whole), { budget });
+
+    expect(reply).toEqual(whole);
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+      heldInRun: JSON.stringify(whole).length,
+      after: 0,
+    });
+  });
+
+  it("refuses a staged answer its target's half cannot hold before it reads any part", async () => {
+    const client = stagingClient(answerOfLength(NEVER_REFUSED_CHARACTERS));
+
+    const outcome = await failureAfterCancel(client, { budget: new AnswerBudget(SMALL_BUDGET) });
+
+    expect(outcome).toMatchObject({ endedByDeadline: false });
+    expect(outcome.error).toBeInstanceOf(AnswerMemoryFullError);
+    expect(client.requests.map((request) => request.method)).toEqual(["files.list"]);
+  });
+
+  it("reads the largest staged answer on an idle server at the smallest budget", async () => {
+    const budget = new AnswerBudget(MIN_BUDGET_CHARACTERS);
+    const overhead = JSON.stringify(answerOfLength(0)).length;
+    const whole = answerOfLength(MAX_STAGED_REPLY_LENGTH - overhead);
+    const stagedReplies = new StagedReplyLimits();
+
+    const { reply, heldInRun } = await sendHeld(
+      stagingClient(whole, MAX_STAGED_REPLY_LENGTH / MEBI),
+      {
+        budget,
+        stagedReplies,
+      },
+    );
+
+    expect(reply).toEqual(whole);
+    expect(heldInRun).toBe(MAX_STAGED_REPLY_LENGTH);
   });
 });

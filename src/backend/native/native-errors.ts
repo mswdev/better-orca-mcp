@@ -1,4 +1,9 @@
-import { ANSWER_TOO_LARGE_MESSAGE, answerTooLargeError } from "../_shared/answer-limits.js";
+import {
+  ANSWER_MEMORY_FULL_MESSAGE,
+  ANSWER_TOO_LARGE_MESSAGE,
+  answerMemoryFullError,
+  answerTooLargeError,
+} from "../_shared/answer-limits.js";
 import {
   boundedOrcaCode,
   boundedOrcaData,
@@ -36,6 +41,18 @@ export class ReplyTooLargeError extends Error {
   constructor() {
     super(ANSWER_TOO_LARGE_MESSAGE);
     this.name = "ReplyTooLargeError";
+  }
+}
+
+/**
+ * Thrown when the server's budget for answer text refused a call's answer (`AnswerBudget`), read
+ * from the call's account after Orca's client or the local reader stopped. Orca has finished the
+ * call by the time it answers, so a call that changes something has taken effect.
+ */
+export class AnswerMemoryFullError extends Error {
+  constructor() {
+    super(ANSWER_MEMORY_FULL_MESSAGE);
+    this.name = "AnswerMemoryFullError";
   }
 }
 
@@ -133,8 +150,9 @@ export function mapOrcaFailure(failure: OrcaFailure, context: CallContext): Orca
 /**
  * Turns anything thrown while talking to Orca into the backend's error. Orca's client errors go
  * through {@link mapOrcaFailure}; a backend error passes through; a staged answer too long to read
- * is `internal`, as the CLI's excess output is, with its own message; anything else is
- * `internal`, with no detail, because its text was never checked.
+ * is `internal`, as the CLI's excess output is, with its own message, and so is an answer the
+ * budget for answer text refused; anything else is `internal`, with no detail, because its text
+ * was never checked.
  *
  * @param error - What was thrown.
  * @param context - The call it belongs to.
@@ -146,6 +164,9 @@ export function mapThrown(error: unknown, context: CallContext): OrcaBackendErro
   }
   if (error instanceof ReplyTooLargeError) {
     return answerTooLargeError(context);
+  }
+  if (error instanceof AnswerMemoryFullError) {
+    return answerMemoryFullError(context);
   }
   if (error instanceof RemoteRuntimeClientError || error instanceof RuntimeClientError) {
     return mapOrcaFailure(orcaFailureOf(error), context);

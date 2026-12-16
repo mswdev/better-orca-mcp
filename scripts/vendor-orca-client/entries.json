@@ -417,6 +417,18 @@
       "dependent": "src/backend/native/socket/deferred-web-socket.ts",
       "note": "reads WebSocket.CLOSED and OPEN, static members the substitute keeps by extending ws's WebSocket",
       "sha256": "e634deccaebeac72ce3d5241824ea697a77db046439000acf396a085349b2356"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-response-router.ts",
+      "dependent": "src/backend/native/socket/counted-request-frames.ts",
+      "note": "the router's one parse of a frame is the one the counted parse wraps, and its catch ends the request as an invalid answer when a charge is refused",
+      "sha256": "a84f6b0ac92135d112d1e24179a4f13c356021a21f33d3917c88d9a4067edfc4"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-frames.ts",
+      "dependent": "src/backend/native/socket/counted-request-frames.ts",
+      "note": "parseRemoteRuntimeJsonText, which the counted parse wraps and hands each frame's text unchanged",
+      "sha256": "0d05ea0ea51d2f41bfa6fe5f20011768e456c51233744b2806c74876709c396a"
     }
   ]
 }

@@ -1,4 +1,5 @@
 import type { PairedTarget, Target } from "../../../fleet/target.js";
+import { AnswerBudget } from "../../_shared/answer-budget.js";
 import { isAnswerCancelledError } from "../../_shared/answer-limits.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
@@ -70,6 +71,8 @@ export interface NativeBackendOptions {
   readonly subscriptionLimits?: SubscriptionLimits;
   /** The server's slots for large answers, shared with the CLI backend; its own by default. */
   readonly answerSlots?: AnswerSlots;
+  /** The server's budget for answer text, shared with the CLI backend; its own by default. */
+  readonly answerBudget?: AnswerBudget;
   /** The server's queue of answer steps, shared with the CLI backend; its own by default. */
   readonly turns?: AnswerTurns;
   /** Sends one request to the local runtime; this server's bounded reader by default. */
@@ -101,6 +104,7 @@ export class NativeBackend implements OrcaBackend {
   private readonly client: OrcaClient;
   private readonly limiter: ConcurrencyLimiter;
   private readonly answerSlots: AnswerSlots;
+  private readonly answerBudget: AnswerBudget;
   private readonly turns: AnswerTurns;
   private readonly stagedReplies: StagedReplyLimits;
   private readonly connections: PairedConnections;
@@ -118,6 +122,7 @@ export class NativeBackend implements OrcaBackend {
     this.client = options.client ?? VENDORED_ORCA_CLIENT;
     this.limiter = new ConcurrencyLimiter(options.dialConcurrency);
     this.answerSlots = options.answerSlots ?? new AnswerSlots();
+    this.answerBudget = options.answerBudget ?? new AnswerBudget();
     this.turns = options.turns ?? new AnswerTurns();
     this.stagedReplies = new StagedReplyLimits(undefined, this.answerSlots);
     const warn = options.warn ?? ignore;
@@ -257,6 +262,7 @@ export class NativeBackend implements OrcaBackend {
         slots: this.answerSlots,
         send: this.options.sendLocal,
         run,
+        account: this.answerBudget.accountFor(run, target.name),
       });
     }
     return this.pairedChannel(target, this.connections.resolve(target, context), run);
@@ -275,6 +281,7 @@ export class NativeBackend implements OrcaBackend {
       connection,
       stagedReplies: this.stagedReplies,
       run,
+      account: this.answerBudget.accountFor(run, target.name),
     });
   }
 

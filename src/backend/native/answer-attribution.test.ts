@@ -1,13 +1,13 @@
 /**
- * Which call a native frame belongs to at the moment Orca's client parses it. Before this server
- * charges native answers to the call that asked for them, these tests prove the charge reaches the
- * right call.
+ * Which call a native frame is charged to at the moment Orca's client parses it, and what the
+ * counted parse does with a frame it cannot charge.
  *
- * They run on the real vendored client and `ws`, against a stand-in runtime over `ws:` and `wss:`,
- * and read two ways of charging (`test-support/native/answer-accounts.ts`):
+ * They run on the real vendored client, this server's socket and counted parse, and `ws`, against
+ * a stand-in runtime over `ws:` and `wss:`, and read two ways of charging
+ * (`test-support/native/answer-accounts.ts`):
  * - **inherited:** the call's async context, as Node carries it to the parse;
- * - **explicit:** the account the socket took when the call built it, set around each of its
- *   messages.
+ * - **explicit:** the account the product's socket took when the call built it, set around each of
+ *   its messages: the one the counted parse charges.
  *
  * A frame is matched to its call by the request id the stand-in received. The call's answer
  * carries the same id.
@@ -16,10 +16,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  callAccounts,
   connectionContext,
+  labelledAccount,
   type ParseRecord,
   recordParses,
+  runAs,
 } from "../../test-support/native/answer-accounts.js";
 import {
   type HeldRequest,
@@ -31,6 +32,7 @@ import {
   createTestCertificate,
   trustTestCertificate,
 } from "../../test-support/native/test-certificate.js";
+import { AnswerBudget, NEVER_REFUSED_CHARACTERS } from "../_shared/answer-budget.js";
 import { VENDORED_ORCA_CLIENT } from "./orca-client.js";
 import type { RuntimeRpcResponse } from "./vendored/orca-client.js";
 
@@ -54,6 +56,8 @@ const NOT_FOUND = 404;
 const FIRST = "first-call";
 const SECOND = "second-call";
 const ELSEWHERE = "another-call";
+/** A budget whose half for one target is the never-refused size: a larger answer is refused. */
+const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
 
 let standIn: PairedRuntimeStandIn;
 let recording: ReturnType<typeof recordParses> | undefined;
@@ -72,9 +76,9 @@ function send(method: string): Promise<RuntimeRpcResponse<unknown>> {
   );
 }
 
-/** One call on its own socket, inside an account. */
+/** One call on its own socket, inside a fresh account labelled with its name. */
 function call(method: string, account: string): Promise<RuntimeRpcResponse<unknown>> {
-  return callAccounts.run(account, () => send(method));
+  return runAs(account, labelledAccount(account), () => send(method));
 }
 
 /** The stand-in's held requests for these methods, in the order of the methods given. */
@@ -227,7 +231,7 @@ describe.each(["ws", "wss"] as const)(
 
     it("keeps a call's frames on it when it dials after awaiting an earlier call", async () => {
       recording = recordParses();
-      const answer = callAccounts.run(FIRST, async () => {
+      const answer = runAs(FIRST, labelledAccount(FIRST), async () => {
         await send("status.get");
         return await send(FIRST_METHOD);
       });
@@ -243,30 +247,8 @@ describe.each(["ws", "wss"] as const)(
       });
     });
 
-    it("sees no account, never another call's, on the frames of a call made outside any", async () => {
+    it("refuses every frame of a call made outside any account, and ends only that call", async () => {
       recording = recordParses();
-      const answers = Promise.all([call(FIRST_METHOD, FIRST), send(SECOND_METHOD)]);
-      const [charged, unaccounted] = await heldRequests([FIRST_METHOD, SECOND_METHOD]);
-
-      answerTurnAbout([charged, unaccounted]);
-      await answers;
-
-      expect(chargedToRequest(unaccounted)).toEqual({
-        frames: FRAMES_PER_CALL,
-        inherited: [undefined],
-        explicit: [undefined],
-      });
-      expect(chargedToRequest(charged)).toEqual({
-        frames: FRAMES_PER_CALL,
-        inherited: [FIRST],
-        explicit: [FIRST],
-      });
-    });
-
-    it("ends only its own call, as an invalid answer, when a parse with no account refuses", async () => {
-      recording = recordParses(
-        (record) => record.explicit === undefined && isRuntimeFrame(record.value),
-      );
       const outcomes = Promise.allSettled([call(FIRST_METHOD, FIRST), send(SECOND_METHOD)]);
       const [charged, unaccounted] = await heldRequests([FIRST_METHOD, SECOND_METHOD]);
 
@@ -278,15 +260,60 @@ describe.each(["ws", "wss"] as const)(
         status: "rejected",
         reason: { code: "invalid_runtime_response" },
       });
-      expect(chargedToRequest(unaccounted)).toEqual({
-        frames: 1,
-        inherited: [undefined],
-        explicit: [undefined],
-      });
+      expect(chargedToRequest(unaccounted)).toEqual({ frames: 0, inherited: [], explicit: [] });
       expect(chargedToRequest(charged)).toEqual({
         frames: FRAMES_PER_CALL,
         inherited: [FIRST],
         explicit: [FIRST],
+      });
+    });
+
+    it("ends only its own call, and marks its account, when the budget refuses its answer", async () => {
+      const small = new AnswerBudget(SMALL_BUDGET);
+      const refusedAccount = labelledAccount(SECOND, small);
+      recording = recordParses();
+      const outcomes = Promise.allSettled([
+        call(FIRST_METHOD, FIRST),
+        runAs(SECOND, refusedAccount, () => send(SECOND_METHOD)),
+      ]);
+      const [charged, refused] = await heldRequests([FIRST_METHOD, SECOND_METHOD]);
+
+      for (let round = 0; round < KEEPALIVES_PER_CALL; round += 1) refused.keepalive();
+      refused.answer({ answered: refused.id, text: "x".repeat(NEVER_REFUSED_CHARACTERS) });
+      answerTurnAbout([charged]);
+      const [answer, refusal] = await outcomes;
+
+      expect(answer).toMatchObject({ status: "fulfilled", value: { id: charged.id, ok: true } });
+      expect(refusal).toMatchObject({
+        status: "rejected",
+        reason: { code: "invalid_runtime_response" },
+      });
+      expect(refusedAccount.isRefused).toBe(true);
+      expect(chargedToRequest(refused)).toEqual({
+        frames: KEEPALIVES_PER_CALL,
+        inherited: [SECOND],
+        explicit: [SECOND],
+      });
+      expect(small.heldCharacters).toBeLessThan(NEVER_REFUSED_CHARACTERS);
+    });
+
+    it("parses no frame that arrives after its call's account closed, and takes nothing for it", async () => {
+      const budget = new AnswerBudget();
+      const account = labelledAccount(FIRST, budget);
+      recording = recordParses();
+      const outcome = runAs(FIRST, account, () => send(FIRST_METHOD)).catch(
+        (error: unknown) => error,
+      );
+      const [held] = await heldRequests([FIRST_METHOD]);
+
+      account.close();
+      answerTurnAbout([held]);
+
+      expect(await outcome).toMatchObject({ code: "invalid_runtime_response" });
+      expect(chargedToRequest(held)).toEqual({ frames: 0, inherited: [], explicit: [] });
+      expect({ held: budget.heldCharacters, refused: account.isRefused }).toEqual({
+        held: 0,
+        refused: false,
       });
     });
 

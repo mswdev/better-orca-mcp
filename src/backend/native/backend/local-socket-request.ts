@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import type { AnswerAccount } from "../../_shared/answer-budget.js";
 import { ANSWER_TEXT_LIMITS, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import { type AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import type { AnswerRun } from "../../_shared/answer-turns.js";
 import { findJsonTextExcess, type JsonTextLimits } from "../../_shared/json-text-count.js";
-import { ReplyTooLargeError } from "../native-errors.js";
+import { AnswerMemoryFullError, ReplyTooLargeError } from "../native-errors.js";
 import {
   daemonSocketDirIsTrusted,
   findTransport,
@@ -105,6 +106,11 @@ export interface LocalSocketOptions {
    * run closes.
    */
   readonly run: AnswerRun;
+  /**
+   * The run's account in the server's budget for answer text: each whole line is charged to it
+   * before it is parsed, and before a long line waits for its turn.
+   */
+  readonly account: AnswerAccount;
 }
 
 /**
@@ -123,8 +129,9 @@ export interface LocalSocketOptions {
  * @param options - The server's slots, and the limits and connector for tests.
  * @returns Orca's reply, `ok` or not.
  * @throws RuntimeClientError with Orca's own code and words when the runtime cannot be reached or
- *   answers badly; ReplyTooLargeError when the reply is over a limit; the deadline's abort reason
- *   when the call is cancelled.
+ *   answers badly; ReplyTooLargeError when the reply is over a limit; AnswerMemoryFullError when
+ *   the server's budget for answer text refuses a whole line, which is charged to the call before
+ *   it is parsed; the deadline's abort reason when the call is cancelled.
  */
 export function sendLocalRequest(
   request: LocalRequest,
@@ -339,6 +346,10 @@ class LocalSocketExchange {
     this.pendingBytes = 0;
     if (text.trim().length === 0) {
       return;
+    }
+    if (!this.inputs.options.account.charge(text.length)) {
+      this.stopClock();
+      throw this.inputs.deadline.answerFailed(new AnswerMemoryFullError());
     }
     if (bytes > INLINE_LINE_BYTES) {
       this.stopClock();

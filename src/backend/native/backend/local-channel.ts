@@ -1,4 +1,5 @@
 import type { TargetName } from "../../../fleet/target.js";
+import type { AnswerAccount } from "../../_shared/answer-budget.js";
 import type { AnswerSlots } from "../../_shared/answer-slots.js";
 import type { AnswerRun } from "../../_shared/answer-turns.js";
 import type { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
@@ -41,6 +42,8 @@ export interface LocalChannelOptions {
    * until the run closes. Every channel has one; a protocol check has a run of its own.
    */
   readonly run: AnswerRun;
+  /** The run's account in the server's budget for answer text: each whole line is charged to it. */
+  readonly account: AnswerAccount;
 }
 
 /**
@@ -74,7 +77,7 @@ export class LocalRuntimeChannel implements RuntimeChannel {
     params: Readonly<Record<string, unknown>> | undefined,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const { slots, limits, run, send = sendLocalRequest } = this.options;
+    const { slots, limits, run, account, send = sendLocalRequest } = this.options;
     const release = await holdToSend(this.options.limiter, this.options.target, deadline);
     try {
       const reply = await send({ metadata: this.readMetadata(), method, params }, deadline, {
@@ -82,6 +85,7 @@ export class LocalRuntimeChannel implements RuntimeChannel {
         limits,
         target: this.options.target,
         run,
+        account,
       });
       run.keep(release);
       return reply;

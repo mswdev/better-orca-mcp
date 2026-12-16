@@ -6,7 +6,13 @@
 import { builtinModules } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import type { Metafile } from "esbuild";
-import { ALLOWED_PACKAGES, substituteImportCount, WS_SUBSTITUTE } from "../client-bundle.js";
+import {
+  ALLOWED_PACKAGES,
+  FRAMES_SUBSTITUTE,
+  substituteImportCount,
+  WS_SUBSTITUTE,
+} from "../client-bundle.js";
+import { parseSites } from "./parse-sites.js";
 import { socketSites } from "./socket-sites.js";
 
 /** Largest bundle accepted, in bytes. The pinned build is about 220 KB. */
@@ -34,6 +40,12 @@ export const ALLOWED_MAIN_INPUTS: ReadonlySet<string> = new Set([
 export const ALLOWED_ENVIRONMENT_READS: ReadonlySet<string> = new Set([
   "ORCA_DISABLE_MOBILE_COMPRESSED_FRAMES",
   "CODEX_SANDBOX",
+]);
+
+/** The modules of this server's that the bundle imports in place of Orca's or `ws`'s. */
+const SUBSTITUTE_SPECIFIERS: ReadonlySet<string> = new Set([
+  WS_SUBSTITUTE.specifier,
+  FRAMES_SUBSTITUTE.specifier,
 ]);
 
 /** An import, require or dynamic import of `ws` itself (or a file inside it) in the output text. */
@@ -81,6 +93,7 @@ export function checkBundle(bundle: BuiltBundle, location: BuildLocation): strin
     ...unexpectedExternals(bundle.metafile),
     ...unsubstitutedWs(bundle.code),
     ...socketSites(bundle.code),
+    ...parseSites(bundle.code),
     ...localPaths(bundle.code, location),
     ...environmentReads(bundle.code),
     ...oversize(bundle.code),
@@ -107,8 +120,9 @@ export function electronImports(bundle: BuiltBundle): string[] {
 }
 
 /**
- * External imports that are neither Node modules, {@link ALLOWED_PACKAGES} nor the declared
- * `ws` substitute ({@link WS_SUBSTITUTE}).
+ * External imports that are neither Node modules, {@link ALLOWED_PACKAGES} nor the modules of
+ * this server's that the two substitutions import ({@link WS_SUBSTITUTE},
+ * {@link FRAMES_SUBSTITUTE}).
  */
 export function unexpectedExternals(metafile: Metafile): string[] {
   const externals = Object.values(metafile.outputs)
@@ -117,7 +131,7 @@ export function unexpectedExternals(metafile: Metafile): string[] {
     .map((imported) => imported.path);
   return [...new Set(externals)]
     .filter((path) => !isNodeModule(path) && !ALLOWED_PACKAGES.has(packageName(path)))
-    .filter((path) => path !== WS_SUBSTITUTE.specifier)
+    .filter((path) => !SUBSTITUTE_SPECIFIERS.has(path))
     .map((path) => `unexpected external: ${path}`);
 }
 

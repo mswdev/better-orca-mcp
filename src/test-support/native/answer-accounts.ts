@@ -1,38 +1,86 @@
 /**
- * TEST SUPPORT ONLY: a prototype of charging each native frame to the call that asked for it, and
- * a recorder of what Orca's client sees at the moment it parses a frame. Nothing here is product
- * code: the tests use it to decide how the product should charge native answers before anything
- * is built on it.
+ * TEST SUPPORT ONLY: a recorder of what Orca's client sees at the moment it parses a frame, for the
+ * tests that prove each native frame is charged to the call that asked for it.
  *
  * - **Two readings** at each parse:
- *   - `inherited`: the {@link callAccounts} store at the parse. It is the call's account only if
- *     Node carries the call's async context through the socket's connection and `ws`'s deferred
- *     emit.
- *   - `explicit`: the {@link frameAccounts} store. The accounted socket reads {@link callAccounts}
- *     once, when Orca's client builds it inside the call, and sets that account around the emit of
- *     each of its messages. Orca's client opens, decrypts and parses a frame synchronously inside
- *     its `message` listener (bundle lines 4240-4244 and 3830-3920).
- * - **The control.** With {@link connectionContext} set, the accounted socket opens its TCP or
- *   TLS connection inside that other account, as `ws`'s own `netConnect` and `tlsConnect` would
- *   (ws 8.23.1, `lib/websocket.js` 1115-1140). A reading carried by the connection then follows
- *   it.
+ *   - `inherited`: the {@link callLabels} store at the parse. It is the call's label only if Node
+ *     carries the call's async context through the socket's connection and `ws`'s deferred emit.
+ *   - `explicit`: the label of the product's frame account (`frameAccounts` in
+ *     `backend/_shared/answer-budget.ts`): the account the product's socket took when the call
+ *     built it, set around each of its messages, which the counted parse charges.
+ * - **The control.** With {@link connectionContext} set, the socket opens its TCP or TLS connection
+ *   inside that other label and another account, as `ws`'s own `netConnect` and `tlsConnect` would
+ *   (ws 8.23.1, `lib/websocket.js` 1115-1140). A reading carried by the connection then follows it.
  *
- * The test file mocks `deferred-web-socket.js` with {@link accountedSocketModule}, since `vi.mock`
- * must be called in the test file itself.
+ * The test files mock `deferred-web-socket.js` with {@link accountedSocketModule}, since `vi.mock`
+ * must be called in the test file itself. It numbers the product's sockets and adds the control;
+ * the account each carries is the product's own.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { connect as connectNet, isIP, type NetConnectOpts, type Socket } from "node:net";
 import { type ConnectionOptions, connect as connectTls } from "node:tls";
 import type { ClientOptions, WebSocketProtocols } from "ws";
+import {
+  type AccountedRun,
+  type AnswerAccount,
+  AnswerBudget,
+  callAccounts,
+  frameAccounts,
+} from "../../backend/_shared/answer-budget.js";
 import type * as SocketModule from "../../backend/native/socket/deferred-web-socket.js";
 
-/** The account of the call whose run is current: set around a call, read when its socket is built. */
-export const callAccounts = new AsyncLocalStorage<string>();
+/** The label of the call whose work is current: set around a call, read at each parse. */
+export const callLabels = new AsyncLocalStorage<string>();
 
-/** The socket whose message is being emitted: set around each `message` event. */
-export const frameAccounts = new AsyncLocalStorage<BuiltSocket>();
+/** The label each account was made for. */
+const accountLabels = new WeakMap<AnswerAccount, string | undefined>();
 
-/** One socket the accounted socket class built: its serial and the account it took then. */
+/** A run that never closes: an account made on it holds what it is charged until the test ends. */
+const OPEN_RUN: AccountedRun = { keep: () => undefined };
+
+/**
+ * A fresh account, labelled, on a budget whose target is the label.
+ *
+ * @param label - The call's label.
+ * @param budget - The budget; a roomy one of its own by default.
+ * @returns The account.
+ */
+export function labelledAccount(label: string, budget = new AnswerBudget()): AnswerAccount {
+  const account = budget.accountFor({ ...OPEN_RUN }, label);
+  accountLabels.set(account, label);
+  return account;
+}
+
+/**
+ * Runs work as a call: inside its label and, when given, its account, as the paired channel dials.
+ *
+ * @param label - The call's label.
+ * @param account - The account; none when undefined.
+ * @param work - The call.
+ * @returns What the work returns.
+ */
+export function runAs<Result>(
+  label: string,
+  account: AnswerAccount | undefined,
+  work: () => Result,
+): Result {
+  return callLabels.run(label, () =>
+    account === undefined ? callAccounts.exit(work) : callAccounts.run(account, work),
+  );
+}
+
+/** A budget that labels each account it makes with the {@link callLabels} store of its call. */
+export class LabelledBudget extends AnswerBudget {
+  override accountFor(run: AccountedRun, target: string): AnswerAccount {
+    const account = super.accountFor(run, target);
+    if (!accountLabels.has(account)) {
+      accountLabels.set(account, callLabels.getStore());
+    }
+    return account;
+  }
+}
+
+/** One socket the product built: its serial, and the label of the account it took then. */
 export interface BuiltSocket {
   readonly serial: number;
   readonly account: string | undefined;
@@ -49,7 +97,10 @@ export function forgetBuiltSockets(): void {
 /** The next socket's serial. */
 let nextSerial = 0;
 
-/** When `account` is set, sockets built from then on open their connection inside that account. */
+/** The socket whose message is being emitted: set around each `message`, outside the product's. */
+const emittingSockets = new AsyncLocalStorage<BuiltSocket>();
+
+/** When `account` is set, sockets built from then on open their connection inside that label. */
 export const connectionContext: { account: string | undefined } = { account: undefined };
 
 /** What a test sees at one call of `JSON.parse`. */
@@ -75,7 +126,7 @@ type ConnectOptions = NetConnectOpts & ConnectionOptions & { socketPath?: string
  */
 function connectInside(isSecure: boolean, account: string): (options: ConnectOptions) => Socket {
   return (options) =>
-    callAccounts.run(account, () => {
+    runAs(account, labelledAccount(account), () => {
       if (!isSecure) {
         return connectNet({ ...options, path: options.socketPath } as NetConnectOpts);
       }
@@ -115,7 +166,10 @@ function connectionArguments(
  */
 export function accountedSocketModule(original: typeof SocketModule): typeof SocketModule {
   class AccountedWebSocket extends original.default {
-    readonly #built: BuiltSocket = { serial: nextSerial++, account: callAccounts.getStore() };
+    readonly #built: BuiltSocket = {
+      serial: nextSerial++,
+      account: labelOf(callAccounts.getStore()),
+    };
 
     constructor(
       address: string | URL | null,
@@ -130,20 +184,24 @@ export function accountedSocketModule(original: typeof SocketModule): typeof Soc
       if (event !== "message") {
         return super.emit(event, ...args);
       }
-      return frameAccounts.run(this.#built, () => super.emit(event, ...args));
+      return emittingSockets.run(this.#built, () => super.emit(event, ...args));
     }
   }
   return { ...original, default: AccountedWebSocket };
 }
 
+/** The label an account was made for; undefined for no account. */
+function labelOf(account: AnswerAccount | undefined): string | undefined {
+  return account === undefined ? undefined : accountLabels.get(account);
+}
+
 /**
  * Records every `JSON.parse` from now on, with both readings, until the returned function runs.
+ * A frame the counted parse refuses is never handed to `JSON.parse`, so it has no record.
  *
- * @param refuse - Throws instead of returning, for a parse this returns true for: the prototype of
- *   a counted parse that refuses.
  * @returns The records, and a function that puts `JSON.parse` back.
  */
-export function recordParses(refuse: (record: ParseRecord) => boolean = () => false): {
+export function recordParses(): {
   readonly parses: ParseRecord[];
   readonly restore: () => void;
 } {
@@ -152,17 +210,13 @@ export function recordParses(refuse: (record: ParseRecord) => boolean = () => fa
   JSON.parse = (text: string, reviver?: (key: string, value: unknown) => unknown): unknown => {
     const value: unknown = original(text, reviver);
     const frame = frameAccounts.getStore();
-    const record = {
+    parses.push({
       value,
-      inherited: callAccounts.getStore(),
-      explicit: frame?.account,
+      inherited: callLabels.getStore(),
+      explicit: labelOf(frame?.account),
       isFrame: frame !== undefined,
-      socket: frame?.serial,
-    };
-    parses.push(record);
-    if (refuse(record)) {
-      throw new Error("Refused: no account to charge this frame to.");
-    }
+      socket: emittingSockets.getStore()?.serial,
+    });
     return value;
   };
   return { parses, restore: () => (JSON.parse = original) };

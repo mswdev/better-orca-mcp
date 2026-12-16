@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
 import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
 import { FakeOrcaClient } from "../../../test-support/native/fake-orca-client.js";
+import { AnswerBudget } from "../../_shared/answer-budget.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
@@ -88,13 +89,15 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
 
   /** A channel over the real vendored client and the fake runtime's data directory. */
   function channel(): LocalRuntimeChannel {
+    const run = new AnswerTurns().open();
     return new LocalRuntimeChannel({
       client: VENDORED_ORCA_CLIENT,
       limiter: new ConcurrencyLimiter(1),
       target: TARGET,
       orcaUserDataPath: dataDirectory,
       slots: new AnswerSlots(),
-      run: new AnswerTurns().open(),
+      run,
+      account: new AnswerBudget().accountFor(run, TARGET),
     });
   }
 
@@ -179,13 +182,15 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
 
   it("rejects at once when the call is already cancelled", async () => {
     const client = new FakeOrcaClient();
+    const run = new AnswerTurns().open();
     const local = new LocalRuntimeChannel({
       client,
       limiter: new ConcurrencyLimiter(1),
       target: TARGET,
       orcaUserDataPath: dataDirectory,
       slots: new AnswerSlots(),
-      run: new AnswerTurns().open(),
+      run,
+      account: new AnswerBudget().accountFor(run, TARGET),
     });
     const deadline = new CallDeadline(TIMEOUT_MS, AbortSignal.abort());
 

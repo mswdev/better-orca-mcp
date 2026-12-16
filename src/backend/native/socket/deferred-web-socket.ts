@@ -11,12 +11,20 @@
  * holds the rest. A client socket built here also offers no permessage-deflate (see
  * {@link CLIENT_SOCKET_OPTIONS}), because `ws` emits a compressed text message outside that turn.
  *
+ * Each socket also carries the account of the call that built it (`callAccounts` in
+ * `backend/_shared/answer-budget.ts`): it reads the dial's account once, at construction, and sets
+ * it around the emit of each `message`, where Orca's request router charges the frame before
+ * parsing it (`counted-request-frames.ts`). A socket built outside any dial (a stream's) carries
+ * none. It reads nothing of a frame, and the emit of every other event, and every emit's return
+ * value, are `ws`'s own.
+ *
  * The generator (`scripts/vendor-orca-client/client-bundle.ts`, `WS_SUBSTITUTE`) points the
  * bundle's `ws` imports here; nothing else in the process imports this module. Everything but the
- * two options is `ws` unchanged: the constructor's other arguments, the static members, events and
- * methods are inherited.
+ * two options and the account is `ws` unchanged: the constructor's other arguments, the static
+ * members, events and methods are inherited.
  */
 import WebSocket, { type ClientOptions, type WebSocketProtocols } from "ws";
+import { callAccounts, frameAccounts, type SocketAccount } from "../../_shared/answer-budget.js";
 
 /**
  * The options set on every client socket built here, each overriding a caller's own value.
@@ -74,11 +82,14 @@ function isOptions(value: WebSocketProtocols | ClientOptions | undefined): value
 
 /**
  * `ws`'s WebSocket, handling one frame per loop turn and offering no permessage-deflate on every
- * client socket.
+ * client socket, and carrying the account of the call that built it.
  *
  * @example new DeferredWebSocket("wss://orca.example.com", { maxPayload: 1024 })
  */
 export default class DeferredWebSocket extends WebSocket {
+  /** The dial's account, read once here, inside the call that builds the socket. */
+  readonly #account: SocketAccount = { account: callAccounts.getStore() };
+
   /**
    * @param address - The address to connect to, or null for the server's end of a socket.
    * @param protocols - Subprotocols, or the options in their place.
@@ -90,5 +101,20 @@ export default class DeferredWebSocket extends WebSocket {
     options?: ClientOptions,
   ) {
     super(address, ...clientSocketArguments(address, protocols, options));
+  }
+
+  /**
+   * `ws`'s emit, with the socket's account set around a `message`'s listeners; every other event
+   * as it is. The store's `run` adds no way to throw: a listener's throw is `ws`'s as before.
+   *
+   * @param event - The event.
+   * @param args - Its arguments, passed on unchanged.
+   * @returns What `ws`'s emit returns.
+   */
+  override emit(event: string | symbol, ...args: unknown[]): boolean {
+    if (event !== "message") {
+      return super.emit(event, ...args);
+    }
+    return frameAccounts.run(this.#account, () => super.emit(event, ...args));
   }
 }
