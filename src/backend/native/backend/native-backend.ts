@@ -262,11 +262,11 @@ export class NativeBackend implements OrcaBackend {
     return this.pairedChannel(target, this.connections.resolve(target, context), run);
   }
 
-  /** The channel for a paired target's connection; reading in the run's turns if given. */
+  /** The channel for a paired target's connection, reading in the run's turns. */
   private pairedChannel(
     target: PairedTarget,
     connection: PairedRuntimeConnection,
-    run?: AnswerRun,
+    run: AnswerRun,
   ): RuntimeChannel {
     return new PairedRuntimeChannel({
       client: this.client,
@@ -274,7 +274,7 @@ export class NativeBackend implements OrcaBackend {
       target: target.name,
       connection,
       stagedReplies: this.stagedReplies,
-      ...(run === undefined ? {} : { run }),
+      run,
     });
   }
 
@@ -316,7 +316,11 @@ export class NativeBackend implements OrcaBackend {
     return pacer;
   }
 
-  /** Reads the target's connection and passes the protocol check, before a subscription dials. */
+  /**
+   * Reads the target's connection and passes the protocol check, before a subscription dials, as
+   * often as the stream reconnects. The check reads its answer in a run of its own, like a call's
+   * check (see {@link checkProtocol}), closed before the stream dials.
+   */
   private prepareDial(
     target: PairedTarget,
     context: TargetContext,
@@ -324,9 +328,14 @@ export class NativeBackend implements OrcaBackend {
   ): Promise<PreparedDial> {
     return this.withDeadline(options, context, async (deadline) => {
       const connection = this.connections.resolve(target, context);
-      const channel = this.pairedChannel(target, connection);
-      const runtimeId = await this.compatCheck.ensureCompatible(channel, deadline, context);
-      return { connection, runtimeId };
+      const checkRun = this.turns.open(deadline.signal);
+      try {
+        const channel = this.pairedChannel(target, connection, checkRun);
+        const runtimeId = await this.compatCheck.ensureCompatible(channel, deadline, context);
+        return { connection, runtimeId };
+      } finally {
+        checkRun.close();
+      }
     });
   }
 

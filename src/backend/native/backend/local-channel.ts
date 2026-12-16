@@ -36,8 +36,11 @@ export interface LocalChannelOptions {
   readonly limits?: LocalReplyLimits;
   /** Sends one request; {@link sendLocalRequest} outside tests. */
   readonly send?: LocalSender;
-  /** The call's answer turns: the reply is parsed in the call's turn, and keeps its slot until the run closes. */
-  readonly run?: AnswerRun;
+  /**
+   * The call's answer turns: the reply is parsed in the call's turn, and the target's slot is kept
+   * until the run closes. Every channel has one; a protocol check has a run of its own.
+   */
+  readonly run: AnswerRun;
 }
 
 /**
@@ -50,7 +53,7 @@ export interface LocalChannelOptions {
  */
 export class LocalRuntimeChannel implements RuntimeChannel {
   /** {@inheritDoc RuntimeChannel.run} */
-  get run(): AnswerRun | undefined {
+  get run(): AnswerRun {
     return this.options.run;
   }
 
@@ -62,9 +65,9 @@ export class LocalRuntimeChannel implements RuntimeChannel {
   /**
    * {@inheritDoc RuntimeChannel.send}
    *
-   * With the call's run, the target's slot is kept until the run closes, as a paired call's is:
-   * the next call is not sent until an answer already here has run its steps, so the answers
-   * parsed and waiting for their turns are at most the slots.
+   * The target's slot is kept until the call's run closes, as a paired call's is: the next call is
+   * not sent until an answer already here has run its steps, so the answers parsed and waiting
+   * for their turns are at most the slots.
    */
   async send(
     method: string,
@@ -78,13 +81,9 @@ export class LocalRuntimeChannel implements RuntimeChannel {
         slots,
         limits,
         target: this.options.target,
-        ...(run === undefined ? {} : { run }),
+        run,
       });
-      if (run === undefined) {
-        release();
-      } else {
-        run.keep(release);
-      }
+      run.keep(release);
       return reply;
     } catch (error) {
       release();

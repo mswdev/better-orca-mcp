@@ -722,6 +722,41 @@ describe("NativeBackend: the protocol check read in a run of its own", () => {
     return { client, order };
   }
 
+  it("reads a stream's staged check answer in a turn of the queue, then opens the stream", async () => {
+    const client = new FakeOrcaClient();
+    const status = new StagedReplyServer(
+      okReply({ ...compatibleStatus(), padding: "x".repeat(200_000) }),
+      3,
+    );
+    client.responder = (request) =>
+      status.answerPart(request.method, request.params) ?? status.stagedAnswer();
+    const turns = new AnswerTurns();
+    const order: string[] = [];
+    turns.watch((record) => {
+      if (record.kind === "grant" || record.kind === "release") {
+        order.push(`${record.kind}:${record.kind === "grant" ? record.step : record.run}`);
+      }
+    });
+    const subscribe = client.subscribeRemoteRuntimeTransport;
+    Object.assign(client, {
+      subscribeRemoteRuntimeTransport: (...args: Parameters<typeof subscribe>) => {
+        order.push("stream dialled");
+        return subscribe(...args);
+      },
+    });
+
+    const subscription = await backendWith(client, { turns }).subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+
+    expect(order).toEqual(["grant:count-and-parse", "stream dialled"]);
+    // The check's run frees its staged answer's slot in the check phase after it closed.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(order.at(-1)).toBe("release:1");
+    await subscription.close();
+  });
+
   it("parses a staged check answer in a turn, then reads the call's staged answer with the slot", async () => {
     const { client } = stagingBoth();
     const turns = new AnswerTurns();

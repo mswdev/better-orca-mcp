@@ -58,22 +58,10 @@ export class StagedReplyLimits {
   ) {}
 
   /**
-   * Runs one staged read once its target's turn for a large answer has come and the server has a
-   * slot (`AnswerSlots.run`): one at a time per target, shared with the target's CLI calls.
-   *
-   * @param target - The target the answer comes from.
-   * @param read - The read.
-   * @param signal - Gives up waiting when it aborts.
-   * @returns The read's result.
-   * @throws QueueWaitAbortedError when the signal aborts before the read starts.
-   */
-  run<Value>(target: TargetName, read: () => Promise<Value>, signal: AbortSignal): Promise<Value> {
-    return this.serverSlots.run(target, read, signal);
-  }
-
-  /**
-   * Takes a slot as {@link StagedReplyLimits.run} does and keeps it until the returned function is
-   * called: for a read whose answer is then read in a call's turns, which frees it when it closes.
+   * Takes a slot for one staged read once its target's turn for a large answer has come and the
+   * server has a slot (`AnswerSlots.hold`): one at a time per target, shared with the target's CLI
+   * calls. The slot is kept until the returned function is called; the call's run calls it when it
+   * closes, after the answer's last step.
    *
    * @param target - The target the answer comes from.
    * @param signal - Gives up waiting when it aborts.
@@ -97,10 +85,11 @@ export interface PairedChannelOptions {
   /** How long a staged answer may be, and how many are read at once. */
   readonly stagedReplies: StagedReplyLimits;
   /**
-   * The call's answer turns. With one, a staged answer keeps its slot until the run closes, and
-   * Orca's reader joins and parses the parts in the call's turn.
+   * The call's answer turns: a staged answer keeps its slot until the run closes, Orca's reader
+   * joins and parses the parts in the call's turn, and a final answer keeps the target's slot
+   * until the run closes. Every channel has one; a protocol check has a run of its own.
    */
-  readonly run?: AnswerRun;
+  readonly run: AnswerRun;
 }
 
 /**
@@ -119,7 +108,7 @@ export interface PairedChannelOptions {
  */
 export class PairedRuntimeChannel implements RuntimeChannel {
   /** {@inheritDoc RuntimeChannel.run} */
-  get run(): AnswerRun | undefined {
+  get run(): AnswerRun {
     return this.options.run;
   }
 
@@ -150,9 +139,6 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     const length = handleLength(reply.error.data);
     const read = () => this.readStaged(reply, deadline, length);
     const { run } = this.options;
-    if (run === undefined) {
-      return stagedReplies.run(target, read, deadline.signal);
-    }
     run.keep(await stagedReplies.hold(target, deadline.signal));
     run.markHeavy();
     return read();
@@ -226,11 +212,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     release: () => void,
   ): void {
     const { run } = this.options;
-    if (
-      run === undefined ||
-      method === RUNTIME_RPC_READ_STAGED_REPLY_METHOD ||
-      isStagedHandle(reply)
-    ) {
+    if (method === RUNTIME_RPC_READ_STAGED_REPLY_METHOD || isStagedHandle(reply)) {
       release();
       return;
     }
@@ -268,11 +250,11 @@ export class LastPartTurn {
 
   /**
    * @param length - The answer's length, as the handle names it.
-   * @param run - The call's run; without one, parts are returned as they arrive.
+   * @param run - The call's run.
    */
   constructor(
     private readonly length: number,
-    private readonly run: AnswerRun | undefined,
+    private readonly run: AnswerRun,
   ) {}
 
   /**
@@ -292,7 +274,7 @@ export class LastPartTurn {
     } finally {
       this.inFlight -= 1;
       if (this.inFlight === 0 && this.received >= this.length) {
-        await this.run?.turn("count-and-parse");
+        await this.run.turn("count-and-parse");
       }
     }
   }

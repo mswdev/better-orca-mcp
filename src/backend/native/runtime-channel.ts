@@ -8,8 +8,8 @@ import type { RuntimeRpcResponse } from "./orca-client.js";
  * request can change where a channel sends.
  */
 export interface RuntimeChannel {
-  /** The run the channel reads answers in, if it was given one. */
-  readonly run?: AnswerRun;
+  /** The run the channel reads answers in: the call's, or a protocol check's own. */
+  readonly run: AnswerRun;
 
   /**
    * Sends one request and returns Orca's whole reply.

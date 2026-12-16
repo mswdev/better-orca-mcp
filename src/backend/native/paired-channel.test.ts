@@ -40,6 +40,8 @@ interface ChannelSetup {
   readonly target?: TargetName;
   readonly stagedReplies?: StagedReplyLimits;
   readonly limiter?: ConcurrencyLimiter;
+  /** The call's run; a run of a queue of its own by default. */
+  readonly run?: AnswerRun;
 }
 
 /** A channel over a fake client, with a dial limit of one and a roomy read limit by default. */
@@ -50,7 +52,33 @@ function channelWith(client: FakeOrcaClient, setup: ChannelSetup = {}): PairedRu
     target: setup.target ?? TARGET,
     connection: CONNECTION,
     stagedReplies: setup.stagedReplies ?? new StagedReplyLimits(ROOMY_LENGTH),
+    run: setup.run ?? new AnswerTurns().open(),
   });
+}
+
+/**
+ * Sends one request on a channel with a run of its own, closing the run once the send settles, as
+ * the gate does: the run frees the slots its answer kept.
+ */
+async function sendInOwnRun(
+  client: FakeOrcaClient,
+  setup: ChannelSetup,
+  request: {
+    readonly method: string;
+    readonly params: Record<string, unknown> | undefined;
+    readonly deadline: CallDeadline;
+  },
+): Promise<RuntimeRpcResponse<unknown>> {
+  const run = new AnswerTurns().open();
+  try {
+    return await channelWith(client, { ...setup, run }).send(
+      request.method,
+      request.params,
+      request.deadline,
+    );
+  } finally {
+    run.close();
+  }
 }
 
 /** A whole answer of about `length` characters of JSON. */
@@ -124,10 +152,12 @@ describe("PairedRuntimeChannel", () => {
   it("declares the structured-session capability on a chat method's socket only", async () => {
     const client = new FakeOrcaClient();
     const deadline = new CallDeadline(TIMEOUT_MS);
-    const channel = channelWith(client);
-
-    await channel.send("agentSession.history", { sessionId: "s" }, deadline);
-    await channel.send("status.get", undefined, deadline);
+    await sendInOwnRun(
+      client,
+      {},
+      { method: "agentSession.history", params: { sessionId: "s" }, deadline },
+    );
+    await sendInOwnRun(client, {}, { method: "status.get", params: undefined, deadline });
 
     deadline.dispose();
     expect(client.requests.map((request) => request.clientCapabilities)).toEqual([
@@ -196,10 +226,9 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
         length: MAX_STAGED_REPLY_LENGTH + 1,
       });
     const stagedReplies = new StagedReplyLimits();
-    const never = () => new Promise<never>(() => undefined);
     const holder = new AbortController();
-    void stagedReplies.run(TARGET, never, holder.signal);
-    void stagedReplies.run(parseTargetName("other"), never, holder.signal);
+    void stagedReplies.hold(TARGET, holder.signal);
+    void stagedReplies.hold(parseTargetName("other"), holder.signal);
     const deadline = new CallDeadline(TIMEOUT_MS);
 
     const sending = channelWith(client, { stagedReplies }).send("git.diff", {}, deadline);
@@ -262,11 +291,7 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
     const refusal = failedReply("reply_too_large", "The result is too large to carry.");
     client.responder = () => refusal;
     const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
-    const held = stagedReplies.run(
-      TARGET,
-      () => new Promise(() => undefined),
-      new AbortController().signal,
-    );
+    const held = stagedReplies.hold(TARGET, new AbortController().signal);
     const deadline = new CallDeadline(TIMEOUT_MS);
 
     const reply = await channelWith(client, { stagedReplies }).send("files.list", {}, deadline);
@@ -285,9 +310,9 @@ describe("PairedRuntimeChannel: staged answers read at once", () => {
       limiter: new ConcurrencyLimiter(8),
     };
     const deadline = new CallDeadline(TIMEOUT_MS);
-    const channel = channelWith(held.client, setup);
-
-    const sends = [1, 2, 3].map(() => channel.send("files.list", undefined, deadline));
+    const sends = [1, 2, 3].map(() =>
+      sendInOwnRun(held.client, setup, { method: "files.list", params: undefined, deadline }),
+    );
     await held.releaseUntilSettled(sends);
 
     deadline.dispose();
@@ -303,7 +328,11 @@ describe("PairedRuntimeChannel: staged answers read at once", () => {
     const targets = ["one", "two", "three", "four"].map((name) => parseTargetName(name));
 
     const sends = targets.map((target) =>
-      channelWith(held.client, { target, stagedReplies, limiter }).send("files.list", {}, deadline),
+      sendInOwnRun(
+        held.client,
+        { target, stagedReplies, limiter },
+        { method: "files.list", params: {}, deadline },
+      ),
     );
     await held.releaseUntilSettled(sends);
 
@@ -374,10 +403,10 @@ describe("StagedReplyLimits", () => {
   it("gives up waiting for a slot when the signal aborts", async () => {
     const limits = new StagedReplyLimits(ROOMY_LENGTH);
     const signal = new AbortController().signal;
-    void limits.run(TARGET, () => new Promise(() => undefined), signal);
+    void limits.hold(TARGET, signal);
     const caller = new AbortController();
 
-    const waiting = limits.run(TARGET, async () => "read", caller.signal);
+    const waiting = limits.hold(TARGET, caller.signal);
     caller.abort();
 
     await expect(waiting).rejects.toBeInstanceOf(QueueWaitAbortedError);
