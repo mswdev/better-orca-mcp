@@ -733,6 +733,21 @@ describe("NativeBackend: the protocol check read in a run of its own", () => {
     expect(steps).toContain("grant:1");
   });
 
+  it("shapes a failing check's error in a turn on the local target too", async () => {
+    const client = new FakeOrcaClient();
+    client.localResponder = () => failedReply("runtime_unavailable", "Not ready.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(on(LOCAL, rpc("files.list")))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ orcaCode: "runtime_unavailable" });
+    expect(steps).toEqual(["error-shaping"]);
+  });
+
   it("shapes a failing check's error in a turn", async () => {
     const client = new FakeOrcaClient();
     client.responder = () => failedReply("runtime_unavailable", "Not ready.");

@@ -246,8 +246,8 @@ export class NativeBackend implements OrcaBackend {
     }
   }
 
-  /** The channel for a target, chosen from the target alone; reading in the run's turns if given. */
-  private channelFor(target: Target, context: CallContext, run?: AnswerRun): RuntimeChannel {
+  /** The channel for a target, chosen from the target alone, reading in the run's turns. */
+  private channelFor(target: Target, context: CallContext, run: AnswerRun): RuntimeChannel {
     if (target.kind === "local") {
       return new LocalRuntimeChannel({
         client: this.client,
@@ -256,7 +256,7 @@ export class NativeBackend implements OrcaBackend {
         orcaUserDataPath: this.options.orcaUserDataPath,
         slots: this.answerSlots,
         send: this.options.sendLocal,
-        ...(run === undefined ? {} : { run }),
+        run,
       });
     }
     return this.pairedChannel(target, this.connections.resolve(target, context), run);
