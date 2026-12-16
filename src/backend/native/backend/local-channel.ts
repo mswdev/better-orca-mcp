@@ -1,5 +1,6 @@
 import type { TargetName } from "../../../fleet/target.js";
 import type { AnswerSlots } from "../../_shared/answer-slots.js";
+import type { AnswerRun } from "../../_shared/answer-turns.js";
 import type { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import type { CallDeadline } from "../call-deadline.js";
 import type { OrcaClient } from "../orca-client.js";
@@ -35,6 +36,8 @@ export interface LocalChannelOptions {
   readonly limits?: LocalReplyLimits;
   /** Sends one request; {@link sendLocalRequest} outside tests. */
   readonly send?: LocalSender;
+  /** The call's answer turns: the reply is parsed in the call's turn, and keeps its slot until the run closes. */
+  readonly run?: AnswerRun;
 }
 
 /**
@@ -57,12 +60,13 @@ export class LocalRuntimeChannel implements RuntimeChannel {
     params: Readonly<Record<string, unknown>> | undefined,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const { slots, limits, send = sendLocalRequest } = this.options;
+    const { slots, limits, run, send = sendLocalRequest } = this.options;
     const sendNow = () =>
       send({ metadata: this.readMetadata(), method, params }, deadline, {
         slots,
         limits,
         target: this.options.target,
+        ...(run === undefined ? {} : { run }),
       });
     return this.options.limiter.run(this.options.target, sendNow, deadline.signal);
   }

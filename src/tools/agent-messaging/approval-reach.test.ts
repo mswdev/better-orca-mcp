@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
@@ -60,6 +61,7 @@ function buildWorld() {
   const events: AuditEvent[] = [];
   const backend = new FakeBackend(() => ({ ok: true }));
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",

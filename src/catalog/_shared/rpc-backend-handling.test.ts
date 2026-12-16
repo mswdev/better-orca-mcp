@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { ORCHESTRATION_SENDER_LABEL } from "../../backend/cli/routed/command-pinning.js";
 import { loadEnv } from "../../config/env.js";
 import { declaredParameterNames } from "../../policy/engine/rpc-check.js";
@@ -370,6 +371,7 @@ describe("RPC_CLI_RULE_TWINS", () => {
 
 /** A gate that fails if anything reaches it: registering a tool calls no Orca. */
 const UNUSED_GATE: PolicyGate = {
+  turns: new AnswerTurns(),
   authorize: async () => {
     throw new Error("registration must not authorize");
   },

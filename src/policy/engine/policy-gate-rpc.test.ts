@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../../backend/errors.js";
+import { createOrcaAccess } from "../../backend/orca-access.js";
 import type { RpcArgs } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
+import { loadEnv } from "../../config/env.js";
 import { createLocalTarget } from "../../fleet/target.js";
 import { FakeBackend } from "../../test-support/gate/gate-fakes.js";
 import type { AuditEvent, AuditSink } from "../audit-event.js";
 import type { PolicyCall, PolicyDenialReason } from "../gate.js";
 import { TIERS, type Tier, type TransportMode } from "../tier.js";
 import { createPolicyConfig } from "./policy-config.js";
-import { AuditedPolicyGate, RPC_VALUE_NOT_RECORDED } from "./policy-gate.js";
+import { AuditedPolicyGate, createServerGate, RPC_VALUE_NOT_RECORDED } from "./policy-gate.js";
 
 /** A secret value the gate must remove from this call's output, and only this call's. */
 const SENTINEL = "sentinel-secret-5b1e";
@@ -28,6 +31,7 @@ function buildGate(answer: () => unknown = () => ({ ok: true }), deny?: readonly
   const backend = new FakeBackend(answer);
   const audit = new RecordingAuditSink();
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",
@@ -168,6 +172,7 @@ describe("AuditedPolicyGate: rpc: a method's class, as the gate's lookup gives i
     const backend = new FakeBackend(() => ({ ok: true }));
     const gateClassing = (operationClass: "read" | undefined) =>
       new AuditedPolicyGate({
+        turns: new AnswerTurns(),
         ...gateDependencies(backend),
         lookup: {
           lookup: (address) =>
@@ -364,5 +369,67 @@ describe("AuditedPolicyGate: a call's secret parameters in another shape (a name
     const execution = await gate.execute(secretCall);
 
     expect(execution).toMatchObject({ status: "succeeded", result: { data: answer } });
+  });
+});
+
+describe("AuditedPolicyGate: the walk for a call's secret parameters", () => {
+  const secretCall = rpcCall("browser.setCredentials", { user: "u", pass: SENTINEL });
+
+  it("is a step of its own in the call's run", async () => {
+    const { gate } = buildGate(() => ({ echoed: SENTINEL }));
+    const steps: string[] = [];
+    gate.turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const answerRun = gate.turns.open();
+
+    const execution = await gate.execute({ ...secretCall, options: { answerRun } });
+
+    expect(execution.status).toBe("succeeded");
+    expect(steps).toEqual(["call-secrets"]);
+  });
+
+  it("takes no turn for a call that sends no secret", async () => {
+    const { gate } = buildGate();
+    const steps: string[] = [];
+    gate.turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const answerRun = gate.turns.open();
+
+    await gate.execute({
+      ...rpcCall("browser.setCredentials", { user: "u" }),
+      options: { answerRun },
+    });
+
+    expect(steps).toEqual([]);
+  });
+
+  it("fails, audited, with the call's cancellation when cancelled before its turn", async () => {
+    const controller = new AbortController();
+    const { gate, audit } = buildGate(() => {
+      controller.abort();
+      return { echoed: SENTINEL };
+    });
+    const answerRun = gate.turns.open(controller.signal);
+    answerRun.bind({ operation: secretCall.operation });
+
+    const execution = await gate.execute({ ...secretCall, options: { answerRun } });
+
+    expect(execution).toMatchObject({ status: "failed", error: { code: "cancelled" } });
+    expect(audit.events.at(-1)).toMatchObject({ kind: "outcome", outcome: "failed" });
+    expect(JSON.stringify(execution)).not.toContain(SENTINEL);
+  });
+});
+
+describe("createServerGate", () => {
+  it("routes both surfaces and hands its callers the queue the backends were built with", () => {
+    const access = createOrcaAccess(
+      loadEnv({ variables: { ORCA_USER_DATA_PATH: "/path/to/data" } }),
+    );
+
+    const gate = createServerGate({
+      config: createPolicyConfig(loadEnv({ variables: {} })),
+      access,
+      audit: new RecordingAuditSink(),
+    });
+
+    expect(gate.turns).toBe(access.turns);
   });
 });

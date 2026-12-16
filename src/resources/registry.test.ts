@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import { loadEnv } from "../config/env.js";
 import { ORCA_CATALOG_RESOURCE } from "./catalog/orca-catalog-resource.js";
 import { ORCA_RPC_CATALOG_RESOURCE } from "./catalog/orca-rpc-catalog-resource.js";
@@ -22,6 +23,7 @@ function createFakeResourceDependencies(): ResourceDependencies {
   };
   return {
     gate: {
+      turns: new AnswerTurns(),
       authorize: unused,
       execute: unused,
       openServerSubscription: unused,

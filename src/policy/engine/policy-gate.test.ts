@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { BackendResult, BackendRouter, OrcaBackend } from "../../backend/backend.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
@@ -106,6 +107,7 @@ function buildHarness(
     (overrides.router as FakeRouter | undefined) ?? new FakeRouter(async () => backend);
   const audit = (overrides.audit as RecordingAuditSink | undefined) ?? new RecordingAuditSink();
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: lookupAnswering("read"),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",
@@ -240,6 +242,7 @@ describe("AuditedPolicyGate.execute: an allowed call", () => {
   it("uses the system clock and fresh call ids by default", async () => {
     const audit = new RecordingAuditSink();
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: lookupAnswering("read"),
       config: createPolicyConfig({
         ORCA_MCP_TIER: "full",
@@ -477,6 +480,7 @@ describe("AuditedPolicyGate.execute: order of steps", () => {
       return RESULT;
     });
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: {
         lookup: () => {
           steps.push("classify");

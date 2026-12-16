@@ -4,6 +4,7 @@
  * declares none. Only a client that can show a form is ever asked; every other gets
  * `confirmation_unavailable`, never the SDK's protocol error.
  */
+
 import {
   Client,
   type ClientOptions,
@@ -13,6 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import { BearerAuthenticator } from "../../auth/bearer.js";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { loadEnv } from "../../config/env.js";
 import { createLocalTarget } from "../../fleet/target.js";
@@ -59,6 +61,7 @@ function compose() {
     logger,
     changes: events.publisher,
     gate: new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: getClassificationLookup(),
       config: createPolicyConfig({
         ORCA_MCP_TIER: "full-confirm",

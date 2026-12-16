@@ -3,10 +3,13 @@
  * gate. See the developer note at the top of `curated-operation.ts` for how tools use it.
  */
 import type { z } from "zod";
+import { answerCancelledError } from "../../backend/_shared/answer-limits.js";
+import type { AnswerRun, AnswerStep } from "../../backend/_shared/answer-turns.js";
 import type { BackendResult } from "../../backend/backend.js";
 import { MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
 import {
   DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
+  isOrcaBackendError,
   type OrcaBackendError,
   type OrcaBackendErrorCode,
 } from "../../backend/errors.js";
@@ -15,7 +18,13 @@ import { formatOperationAddress, type OperationAddress } from "../../catalog/ope
 import type { Target, TargetName } from "../../fleet/target.js";
 import { isWithheldValue, ROW_BUDGET } from "../../redaction.js";
 import type { AuthContext } from "../auth-context.js";
-import type { PolicyDenialReason, PolicyExecution, PolicyGate, RequestOrigin } from "../gate.js";
+import type {
+  PolicyCall,
+  PolicyDenialReason,
+  PolicyExecution,
+  PolicyGate,
+  RequestOrigin,
+} from "../gate.js";
 import type { TransportMode } from "../tier.js";
 import {
   buildCliArgs,
@@ -130,7 +139,7 @@ export async function callGated<Answer>(
   if (!("kind" in args)) {
     return { status: "failed", target, failure: args };
   }
-  const execution = await caller.gate.execute({
+  const call: PolicyCall = {
     auth: caller.auth,
     mode: caller.mode,
     tool: caller.tool,
@@ -139,8 +148,61 @@ export async function callGated<Answer>(
     operation: request.operation.address,
     args,
     options: callOptions(caller, request),
-  });
-  return toGatedOutcome(execution, { target, operation: request.operation });
+  };
+  const scope = { target, operation: request.operation };
+  return executeInRun(caller, call, (execution, run) => toGatedOutcome(execution, scope, run));
+}
+
+/**
+ * Runs one call through the gate in an answer run of its own and reads its answer in that run:
+ * opens the run in the gate's queue of answer steps, passes it to the backend, reads the
+ * execution with it, and closes the run whatever happens. The run frees what it keeps (the
+ * answer's large-answer slot) at the next check phase after it closes, so after the work of the
+ * last step `read` was granted, including the caller's output built in that step's microtasks.
+ * Every caller of `gate.execute` goes through here, so no answer is read outside the turns.
+ *
+ * @param caller - Who is calling, with the gate and an optional abort signal.
+ * @param call - The gate call; its `options.answerRun` is set here.
+ * @param read - Reads the execution, taking the turns of the gate's own steps in the run.
+ * @returns What `read` returns.
+ */
+export async function executeInRun<Outcome>(
+  caller: GatedCaller,
+  call: PolicyCall,
+  read: (execution: PolicyExecution, run: AnswerRun) => Promise<Outcome>,
+): Promise<Outcome> {
+  const run = caller.gate.turns.open(caller.signal);
+  try {
+    const options = { ...call.options, answerRun: run };
+    const execution = await caller.gate.execute({ ...call, options });
+    return await read(execution, run);
+  } finally {
+    run.close();
+  }
+}
+
+/**
+ * Waits for the turn of one of the gate's own steps. The backend has finished by then, so a call
+ * cancelled meanwhile has run in Orca: its failure is `cancelled`, not retryable, and says so.
+ *
+ * @param run - The call's run.
+ * @param step - The step.
+ * @param operation - The call's operation, for the failure.
+ * @returns Nothing when the step may run; the failure to return when the call was cancelled.
+ */
+export async function waitForGateStep(
+  run: AnswerRun,
+  step: AnswerStep,
+  operation: OperationAddress,
+): Promise<GatedFailure | undefined> {
+  try {
+    await run.turn(step);
+    return undefined;
+  } catch (error) {
+    return fromBackendError(
+      isOrcaBackendError(error) ? error : answerCancelledError({ operation }),
+    );
+  }
 }
 
 /** The arguments, or the `invalid_arguments` failure that refuses them. */
@@ -191,10 +253,11 @@ export interface ExecutionScope<Answer> {
  * @returns The outcome; an answer the schema does not read, one cut short, or one withheld for its
  *   rows, is `unexpected_answer`.
  */
-export function toGatedOutcome<Answer>(
+export async function toGatedOutcome<Answer>(
   execution: PolicyExecution,
   scope: ExecutionScope<Answer>,
-): GatedOutcome<Answer> {
+  run: AnswerRun,
+): Promise<GatedOutcome<Answer>> {
   const { target, operation } = scope;
   if (execution.status === "denied") {
     const { reason, message } = execution.decision;
@@ -203,20 +266,42 @@ export function toGatedOutcome<Answer>(
   if (execution.status === "failed") {
     return { status: "failed", target, failure: fromBackendError(execution.error) };
   }
-  return readAnswer(execution.result, scope);
+  return readAnswer(execution.result, scope, run);
 }
 
-/** Validates a successful result against the operation's answer schema. */
-function readAnswer<Answer>(
+/**
+ * Validates a successful result against the operation's answer schema, in the call's turn, then
+ * waits for the turn of the caller's output.
+ */
+async function readAnswer<Answer>(
   result: BackendResult,
   scope: ExecutionScope<Answer>,
-): GatedOutcome<Answer> {
+  run: AnswerRun,
+): Promise<GatedOutcome<Answer>> {
   const { target } = scope;
   const operation = scope.operation.address;
   if (result.meta.truncated) {
     const message = `Orca's answer to ${formatOperationAddress(operation)} is larger than this server reads at once.`;
     return { status: "failed", target, failure: unexpectedAnswer(operation, message) };
   }
+  const dropped = await waitForGateStep(run, "gate-redaction", operation);
+  if (dropped !== undefined) {
+    return { status: "failed", target, failure: dropped };
+  }
+  const outcome = checkedAnswer(result, scope);
+  const droppedAtOutput = await waitForGateStep(run, "tool-output", operation);
+  return droppedAtOutput === undefined
+    ? outcome
+    : { status: "failed", target, failure: droppedAtOutput };
+}
+
+/** A result read with the operation's schema, or the failure for one withheld or not read. */
+function checkedAnswer<Answer>(
+  result: BackendResult,
+  scope: ExecutionScope<Answer>,
+): GatedOutcome<Answer> {
+  const { target } = scope;
+  const operation = scope.operation.address;
   if (isWithheldValue(result.data)) {
     return { status: "failed", target, failure: withheldAnswer(operation) };
   }

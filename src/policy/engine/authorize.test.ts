@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { CliFlags } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
@@ -637,6 +638,7 @@ describe("authorize: the class of a call comes from its operation and its argume
   it("records the class it applied in the audit log", async () => {
     const events: AuditEvent[] = [];
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       ...CHECKED_IN,
       router: new FakeBackend(() => ({ ok: true })),
       audit: { record: async (event) => void events.push(event) },

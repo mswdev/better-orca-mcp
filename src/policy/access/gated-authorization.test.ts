@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import {
   FakeBackend,
@@ -28,6 +29,7 @@ function callerFor(gate: PolicyGate, tier: Tier): GatedCaller {
 /** The real gate at a tier, over a backend that records every request. */
 function realGate(tier: Tier, backend: FakeBackend): AuditedPolicyGate {
   return new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: tier,

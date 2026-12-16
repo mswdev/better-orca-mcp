@@ -1,6 +1,7 @@
 import type { TargetName } from "../../fleet/target.js";
 import { PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { AnswerSlots } from "../_shared/answer-slots.js";
+import type { AnswerRun } from "../_shared/answer-turns.js";
 import type { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { findJsonTextExcess } from "../_shared/json-text-count.js";
 import type { CallDeadline } from "./call-deadline.js";
@@ -69,6 +70,19 @@ export class StagedReplyLimits {
   run<Value>(target: TargetName, read: () => Promise<Value>, signal: AbortSignal): Promise<Value> {
     return this.serverSlots.run(target, read, signal);
   }
+
+  /**
+   * Takes a slot as {@link StagedReplyLimits.run} does and keeps it until the returned function is
+   * called: for a read whose answer is then read in a call's turns, which frees it when it closes.
+   *
+   * @param target - The target the answer comes from.
+   * @param signal - Gives up waiting when it aborts.
+   * @returns Frees the slot.
+   * @throws QueueWaitAbortedError when the signal aborts before a slot is free.
+   */
+  hold(target: TargetName, signal: AbortSignal): Promise<() => void> {
+    return this.serverSlots.hold(target, signal);
+  }
 }
 
 /** What a {@link PairedRuntimeChannel} sends with. */
@@ -82,6 +96,11 @@ export interface PairedChannelOptions {
   readonly connection: PairedRuntimeConnection;
   /** How long a staged answer may be, and how many are read at once. */
   readonly stagedReplies: StagedReplyLimits;
+  /**
+   * The call's answer turns. With one, a staged answer keeps its slot until the run closes, and
+   * Orca's reader joins and parses the parts in the call's turn.
+   */
+  readonly run?: AnswerRun;
 }
 
 /**
@@ -123,8 +142,15 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     if (isLongerThan(reply.error.data, stagedReplies.maxLength)) {
       throw new ReplyTooLargeError();
     }
-    const read = () => this.readStaged(reply, deadline);
-    return stagedReplies.run(target, read, deadline.signal);
+    const length = handleLength(reply.error.data);
+    const read = () => this.readStaged(reply, deadline, length);
+    const { run } = this.options;
+    if (run === undefined) {
+      return stagedReplies.run(target, read, deadline.signal);
+    }
+    run.keep(await stagedReplies.hold(target, deadline.signal));
+    run.markHeavy();
+    return read();
   }
 
   /**
@@ -136,10 +162,12 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   private async readStaged(
     reply: RuntimeRpcResponse<unknown>,
     deadline: CallDeadline,
+    length: number,
   ): Promise<RuntimeRpcResponse<unknown>> {
     const { maxLength } = this.options.stagedReplies;
+    const parts = new LastPartTurn(length, this.options.run);
     const readPart = (partParams: unknown) =>
-      this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline);
+      parts.read(() => this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline));
     const counted = new CountedParse();
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
@@ -168,6 +196,68 @@ export class PairedRuntimeChannel implements RuntimeChannel {
       );
     return limiter.run(target, sendOnSocket, deadline.signal);
   }
+}
+
+/** The length a `reply_staged` handle names, or 0 when it names none. */
+function handleLength(handle: unknown): number {
+  if (typeof handle !== "object" || handle === null) {
+    return 0;
+  }
+  const { length } = handle as { readonly length?: unknown };
+  return typeof length === "number" ? length : 0;
+}
+
+/**
+ * Holds the turn for parsing a staged answer on the part read that ends the answer. Orca's reader
+ * reads parts in batches, at most two at once, then the last part alone
+ * (`runtime-rpc-staged-reply-read.ts:54-99` at the pinned commit), and joins and parses them in
+ * the microtasks after the read that resolves last. So the turn is taken by whichever read
+ * resolves when no other is in flight and the parts hold the whole length: the join and the parse
+ * then run in the turn's grant, never from a socket callback.
+ */
+export class LastPartTurn {
+  private inFlight = 0;
+  private received = 0;
+
+  /**
+   * @param length - The answer's length, as the handle names it.
+   * @param run - The call's run; without one, parts are returned as they arrive.
+   */
+  constructor(
+    private readonly length: number,
+    private readonly run: AnswerRun | undefined,
+  ) {}
+
+  /**
+   * Reads one part; when it completes the answer and none is in flight, waits for the turn.
+   *
+   * @param readPart - Reads the part.
+   * @returns The part, once the turn has come when it was the last.
+   */
+  async read(
+    readPart: () => Promise<RuntimeRpcResponse<unknown>>,
+  ): Promise<RuntimeRpcResponse<unknown>> {
+    this.inFlight += 1;
+    try {
+      const part = await readPart();
+      this.received += partLength(part);
+      return part;
+    } finally {
+      this.inFlight -= 1;
+      if (this.inFlight === 0 && this.received >= this.length) {
+        await this.run?.turn("count-and-parse");
+      }
+    }
+  }
+}
+
+/** The characters one staged part holds; 0 for a failed or malformed part. */
+function partLength(part: RuntimeRpcResponse<unknown>): number {
+  if (!part.ok) {
+    return 0;
+  }
+  const text = (part.result as { readonly text?: unknown } | undefined)?.text;
+  return typeof text === "string" ? text.length : 0;
 }
 
 /**

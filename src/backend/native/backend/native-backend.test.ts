@@ -23,7 +23,8 @@ import {
   ScriptedLocalRuntime,
   type ScriptedRequest,
 } from "../../../test-support/native/scripted-local-runtime.js";
-import { MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import { ANSWER_CANCELLED_MESSAGE, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import { AnswerTurns } from "../../_shared/answer-turns.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { DEFAULT_FRAME_LIMITS } from "../frame-pacer.js";
@@ -597,5 +598,68 @@ describe("NativeBackend.subscribe", () => {
     expect(client.lastSocket().closeCalls).toBe(0);
     expect(events).toHaveLength(1);
     await subscription.close();
+  });
+});
+
+describe("NativeBackend: answers read in turns", () => {
+  /** A client staging every answer of `files.list` in three parts. */
+  function stagingClient(): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(okReply({ text: "x".repeat(3_000) }), 3);
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : (staged.answerPart(request.method, request.params) ?? staged.stagedAnswer());
+    return client;
+  }
+
+  it("reads a staged answer's steps in the run's turns, each its own grant", async () => {
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    await backendWith(stagingClient(), { turns }).call(rpc("files.list"));
+
+    expect(steps).toEqual(["count-and-parse", "result-count", "backend-redaction", "result"]);
+  });
+
+  it("gives the answer-cancelled error, not a deadline's, when cancelled while the answer waits", async () => {
+    const hops: (() => void)[] = [];
+    const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+    const controller = new AbortController();
+    const answerRun = turns.open(controller.signal);
+    const backend = backendWith(stagingClient(), { turns });
+
+    const calling = backend.call(
+      rpc("files.list", undefined, { signal: controller.signal, answerRun }),
+    );
+    while (hops.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    controller.abort();
+
+    await expect(calling).rejects.toMatchObject({
+      code: "cancelled",
+      retryable: false,
+      message: ANSWER_CANCELLED_MESSAGE,
+    });
+  });
+
+  it("shapes Orca's error in a turn, after the deadline", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : failedReply("worktree_not_found", "No such worktree.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(rpc("files.list"))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ code: "orca_error", orcaCode: "worktree_not_found" });
+    expect(steps).toEqual(["error-shaping"]);
   });
 });

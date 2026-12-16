@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type { BackendRouter } from "../backend/backend.js";
 import { createLocalTarget } from "../fleet/target.js";
 import { buildCliArgs, type CuratedOperation } from "../policy/access/curated-operation.js";
@@ -69,6 +70,7 @@ const UNUSED_ROUTER: BackendRouter = {
  */
 function gateAt(tier: Tier): AuditedPolicyGate {
   return new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: tier,

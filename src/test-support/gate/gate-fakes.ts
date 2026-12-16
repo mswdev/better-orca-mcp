@@ -5,7 +5,9 @@
  * the integration harness and scrubbed: ids are placeholders, paths and hostnames use example
  * values, and no pairing code or token appears.
  */
+
 import { readFileSync } from "node:fs";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { BackendResult, BackendRouter, OrcaBackend } from "../../backend/backend.js";
 import { OrcaBackendError, type OrcaBackendErrorCode } from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
@@ -97,6 +99,8 @@ export type GateDecision = (request: PolicyQuery) => PolicyDecision;
  * says otherwise.
  */
 export class FakePolicyGate implements PolicyGate {
+  /** A queue of answer steps of its own; this fake runs no backend. */
+  readonly turns = new AnswerTurns();
   /** Every call executed, in order. */
   readonly calls: PolicyCall[] = [];
   /** Every authorization asked for, in order, with the arguments given. */

@@ -1,3 +1,4 @@
+import type { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
   BackendSubscription,
@@ -301,6 +302,14 @@ export type PolicyExecution =
  * only through `execute`; nothing else above `policy/` may import a backend's values.
  */
 export interface PolicyGate {
+  /**
+   * The server's one queue of answer steps, the one its backends take turns in. A caller of
+   * `execute` opens a run in it, passes the run as `options.answerRun`, takes the turns of its own
+   * steps after the gate returns (its redaction pass, the tool's output) in that run, and closes
+   * the run once the last of them has run.
+   */
+  readonly turns: AnswerTurns;
+
   /**
    * Decides whether a request may run, asking the human through `request.confirm` when the
    * tier requires it. Does not call any backend. A denial is recorded in the audit log with the

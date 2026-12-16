@@ -1,6 +1,7 @@
 import type { OperationAddress } from "../catalog/operation.js";
 import type { ExecutionHost } from "../fleet/execution-host.js";
 import type { Target } from "../fleet/target.js";
+import type { AnswerRun } from "./_shared/answer-turns.js";
 import { OrcaBackendError } from "./errors.js";
 
 /**
@@ -82,6 +83,12 @@ export interface BackendCallOptions {
   readonly outputLimitBytes?: number;
   /** Continue a truncated result from the cursor a previous call returned. */
   readonly cursor?: string;
+  /**
+   * The call's turns for the heavy steps of reading its answer, opened by the caller from the
+   * server's `AnswerTurns` and closed by it once the answer's last step has run. A backend called
+   * without one opens and closes its own, so the steps take turns either way.
+   */
+  readonly answerRun?: AnswerRun;
 }
 
 /**

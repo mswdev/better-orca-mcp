@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { CliArgs, CliFlags } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
@@ -242,6 +243,7 @@ describe("the gate validates every CLI call's arguments", () => {
     const events: AuditEvent[] = [];
     const backend = new FakeBackend(() => ({ ok: true }));
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       ...DEPENDENCIES,
       router: backend,
       audit: { record: async (event) => void events.push(event) },
@@ -431,6 +433,7 @@ describe("a flag that opens a path on this server's machine", () => {
   it("records the raised class in the audit log", async () => {
     const events: AuditEvent[] = [];
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       ...DEPENDENCIES,
       router: new FakeBackend(() => ({ ok: true })),
       audit: { record: async (event) => void events.push(event) },

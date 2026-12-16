@@ -8,6 +8,7 @@
  * surface, asks for the whole answer, removes secrets from it at the content level, and returns
  * the class the gate applied and the backend that answered.
  */
+import type { AnswerRun } from "../../backend/_shared/answer-turns.js";
 import type { BackendKind, BackendResult } from "../../backend/backend.js";
 import type { BackendArgs, BackendCallOptions, CliFlags, RpcArgs } from "../../backend/request.js";
 import {
@@ -18,12 +19,14 @@ import {
 import type { Target, TargetName } from "../../fleet/target.js";
 import { isWithheldValue, redactValue } from "../../redaction.js";
 import type { ConfirmFn } from "../confirmation.js";
-import type { PolicyAllowed, PolicyCall, PolicyDenialReason } from "../gate.js";
+import type { PolicyAllowed, PolicyCall, PolicyDenialReason, PolicyExecution } from "../gate.js";
 import {
   CURATED_ANSWER_LIMIT_BYTES,
+  executeInRun,
   fromBackendError,
   type GatedCaller,
   type GatedFailure,
+  waitForGateStep,
   withheldAnswer,
 } from "./gated-call.js";
 
@@ -111,7 +114,17 @@ export async function callCatalogOperation(
   if (mixed !== undefined) {
     return { status: "failed", ...where, failure: mixed };
   }
-  const execution = await caller.gate.execute(buildPolicyCall(caller, request));
+  const call = buildPolicyCall(caller, request);
+  return executeInRun(caller, call, (execution, run) => catalogOutcome(execution, request, run));
+}
+
+/** The outcome of one execution: the gate's denial, the backend's failure, or the read answer. */
+async function catalogOutcome(
+  execution: PolicyExecution,
+  request: CatalogCallRequest,
+  run: AnswerRun,
+): Promise<CatalogCallOutcome> {
+  const where = { target: request.target.name, operation: request.operation };
   if (execution.status === "denied") {
     const { reason, message, operationClass } = execution.decision;
     return { status: "denied", ...where, reason, message, ...withClass(operationClass) };
@@ -125,7 +138,7 @@ export async function callCatalogOperation(
       ...withClass(execution.decision?.operationClass),
     };
   }
-  return readAnswer(execution.decision, execution.result, request);
+  return readAnswer({ decision: execution.decision, result: execution.result }, request, run);
 }
 
 /** The gate call: the caller's identity, the command and its arguments, and the call's limits. */
@@ -172,36 +185,51 @@ function callOptions(caller: GatedCaller, request: CatalogCallRequest): BackendC
   };
 }
 
+/** A call the gate allowed and the backend answered. */
+interface AnsweredExecution {
+  readonly decision: PolicyAllowed;
+  readonly result: BackendResult;
+}
+
 /**
- * A successful call's answer, redacted, or a failure when it was cut at the limit or withheld
- * whole for its rows: the stand-in is never handed on as Orca's value.
+ * A successful call's answer, redacted in the call's turn (the gate's redaction pass), or a
+ * failure when it was cut at the limit or withheld whole for its rows: the stand-in is never
+ * handed on as Orca's value. The caller's output is built in the turn of the last step.
  */
-function readAnswer(
-  decision: PolicyAllowed,
-  result: BackendResult,
+async function readAnswer(
+  answered: AnsweredExecution,
   request: CatalogCallRequest,
-): CatalogCallOutcome {
+  run: AnswerRun,
+): Promise<CatalogCallOutcome> {
+  const { decision, result } = answered;
   const where = { target: request.target.name, operation: request.operation };
-  const { operationClass, confirmedByHuman } = decision;
+  const failed = (failure: GatedFailure): CatalogCallOutcome => ({
+    status: "failed",
+    ...where,
+    failure,
+    ...withClass(decision.operationClass),
+  });
   if (result.meta.truncated) {
-    return {
-      status: "failed",
-      ...where,
-      failure: tooLarge(where.operation),
-      ...withClass(operationClass),
-    };
+    return failed(tooLarge(where.operation));
+  }
+  const dropped = await waitForGateStep(run, "gate-redaction", where.operation);
+  if (dropped !== undefined) {
+    return failed(dropped);
   }
   const data = redactValue(result.data, "content");
-  if (isWithheldValue(data)) {
-    return {
-      status: "failed",
-      ...where,
-      failure: withheldAnswer(where.operation),
-      ...withClass(operationClass),
-    };
+  const droppedAtOutput = await waitForGateStep(run, "tool-output", where.operation);
+  if (droppedAtOutput !== undefined || isWithheldValue(data)) {
+    return failed(droppedAtOutput ?? withheldAnswer(where.operation));
   }
-  const backend = result.meta.backend;
-  return { status: "succeeded", ...where, operationClass, confirmedByHuman, backend, data };
+  const { operationClass, confirmedByHuman } = decision;
+  return {
+    status: "succeeded",
+    ...where,
+    operationClass,
+    confirmedByHuman,
+    backend: result.meta.backend,
+    data,
+  };
 }
 
 /** The class field, only when there is a class. */

@@ -1,5 +1,7 @@
 import type { PairedTarget, Target } from "../../../fleet/target.js";
+import { isAnswerCancelledError } from "../../_shared/answer-limits.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
+import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
@@ -23,7 +25,7 @@ import { mapOrcaFailure, mapThrown } from "../native-errors.js";
 import {
   type OrcaClient,
   type PairedRuntimeConnection,
-  type RuntimeRpcSuccess,
+  type RuntimeRpcResponse,
   VENDORED_ORCA_CLIENT,
 } from "../orca-client.js";
 import { PairedRuntimeChannel, StagedReplyLimits } from "../paired-channel.js";
@@ -68,6 +70,8 @@ export interface NativeBackendOptions {
   readonly subscriptionLimits?: SubscriptionLimits;
   /** The server's slots for large answers, shared with the CLI backend; its own by default. */
   readonly answerSlots?: AnswerSlots;
+  /** The server's queue of answer steps, shared with the CLI backend; its own by default. */
+  readonly turns?: AnswerTurns;
   /** Sends one request to the local runtime; this server's bounded reader by default. */
   readonly sendLocal?: LocalSender;
   /** What one stream frame may hold and cost; {@link DEFAULT_FRAME_LIMITS} by default. */
@@ -97,6 +101,7 @@ export class NativeBackend implements OrcaBackend {
   private readonly client: OrcaClient;
   private readonly limiter: ConcurrencyLimiter;
   private readonly answerSlots: AnswerSlots;
+  private readonly turns: AnswerTurns;
   private readonly stagedReplies: StagedReplyLimits;
   private readonly connections: PairedConnections;
   private readonly compatCheck = new RuntimeCompatCheck();
@@ -113,6 +118,7 @@ export class NativeBackend implements OrcaBackend {
     this.client = options.client ?? VENDORED_ORCA_CLIENT;
     this.limiter = new ConcurrencyLimiter(options.dialConcurrency);
     this.answerSlots = options.answerSlots ?? new AnswerSlots();
+    this.turns = options.turns ?? new AnswerTurns();
     this.stagedReplies = new StagedReplyLimits(undefined, this.answerSlots);
     const warn = options.warn ?? ignore;
     this.connections = new PairedConnections(this.client, options.orcaUserDataPath, warn);
@@ -140,10 +146,39 @@ export class NativeBackend implements OrcaBackend {
         `${checked.method} streams; subscribe to it.`,
       );
     }
-    const deadline = this.deadlineOptions(request);
-    const reply = await this.withDeadline(deadline, checked.context, (running) =>
-      this.sendChecked(checked, running),
+    const given = request.options?.answerRun;
+    const run = given ?? this.turns.open(request.options?.signal);
+    try {
+      return await this.answered(request, checked, { ...call, run });
+    } finally {
+      if (given === undefined) {
+        run.close();
+      }
+    }
+  }
+
+  /**
+   * Sends the call under its deadline, then reads Orca's answer in turns: its failure, or its
+   * result. The deadline ends once Orca has answered: waiting for a turn never fails the call for
+   * time, and only a cancellation drops its remaining steps.
+   */
+  private async answered(
+    request: BackendRequest,
+    checked: CheckedCall,
+    call: CallInProgress & { readonly run: AnswerRun },
+  ): Promise<BackendResult> {
+    const { run } = call;
+    run.bind(checked.context);
+    const reply = await this.withDeadline(
+      this.deadlineOptions(request),
+      checked.context,
+      (running) => this.sendChecked(checked, running, run),
     );
+    if (!reply.ok) {
+      await run.turn("error-shaping");
+      throw mapOrcaFailure(reply.error, checked.context);
+    }
+    this.compatCheck.noteRuntimeId(checked.target.name, reply._meta.runtimeId);
     return this.results.result(reply.result, call, reply._meta.runtimeId);
   }
 
@@ -181,23 +216,23 @@ export class NativeBackend implements OrcaBackend {
     return this.subscriptions.closeAll();
   }
 
-  /** Passes the protocol check, sends, and returns Orca's successful reply. */
+  /**
+   * Passes the protocol check, sends, and returns Orca's reply, `ok` or not. The protocol check
+   * reads its small answer without the call's run; the call's answer is read in the run's turns.
+   */
   private async sendChecked(
     checked: CheckedCall,
     deadline: CallDeadline,
-  ): Promise<RuntimeRpcSuccess<unknown>> {
-    const channel = this.channelFor(checked.target, checked.context);
-    await this.compatCheck.ensureCompatible(channel, deadline, checked.context);
-    const reply = await channel.send(checked.method, checked.params, deadline);
-    if (!reply.ok) {
-      throw mapOrcaFailure(reply.error, checked.context);
-    }
-    this.compatCheck.noteRuntimeId(checked.target.name, reply._meta.runtimeId);
-    return reply;
+    run: AnswerRun,
+  ): Promise<RuntimeRpcResponse<unknown>> {
+    const check = this.channelFor(checked.target, checked.context);
+    await this.compatCheck.ensureCompatible(check, deadline, checked.context);
+    const channel = this.channelFor(checked.target, checked.context, run);
+    return channel.send(checked.method, checked.params, deadline);
   }
 
-  /** The channel for a target, chosen from the target alone. */
-  private channelFor(target: Target, context: CallContext): RuntimeChannel {
+  /** The channel for a target, chosen from the target alone; reading in the run's turns if given. */
+  private channelFor(target: Target, context: CallContext, run?: AnswerRun): RuntimeChannel {
     if (target.kind === "local") {
       return new LocalRuntimeChannel({
         client: this.client,
@@ -206,19 +241,25 @@ export class NativeBackend implements OrcaBackend {
         orcaUserDataPath: this.options.orcaUserDataPath,
         slots: this.answerSlots,
         send: this.options.sendLocal,
+        ...(run === undefined ? {} : { run }),
       });
     }
-    return this.pairedChannel(target, this.connections.resolve(target, context));
+    return this.pairedChannel(target, this.connections.resolve(target, context), run);
   }
 
-  /** The channel for a paired target's connection. */
-  private pairedChannel(target: PairedTarget, connection: PairedRuntimeConnection): RuntimeChannel {
+  /** The channel for a paired target's connection; reading in the run's turns if given. */
+  private pairedChannel(
+    target: PairedTarget,
+    connection: PairedRuntimeConnection,
+    run?: AnswerRun,
+  ): RuntimeChannel {
     return new PairedRuntimeChannel({
       client: this.client,
       limiter: this.limiter,
       target: target.name,
       connection,
       stagedReplies: this.stagedReplies,
+      ...(run === undefined ? {} : { run }),
     });
   }
 
@@ -284,6 +325,10 @@ export class NativeBackend implements OrcaBackend {
     try {
       return await work(deadline);
     } catch (error) {
+      // Cancelled after Orca answered, while its answer waited for a turn: the call took effect.
+      if (isAnswerCancelledError(error)) {
+        throw error;
+      }
       throw deadline.signal.aborted ? deadline.abortError(context) : mapThrown(error, context);
     } finally {
       deadline.dispose();

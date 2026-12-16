@@ -2,6 +2,7 @@ import { isSelfOperation } from "../catalog/classification-lookup.js";
 import type { Env, OperatorEnv } from "../config/env.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import { AnswerSlots } from "./_shared/answer-slots.js";
+import { AnswerTurns } from "./_shared/answer-turns.js";
 import { OutputPageStore } from "./_shared/output-pages.js";
 import { type CliInvoker, createCliInvoker } from "./cli/cli-invocation.js";
 import { MachineCli } from "./cli/machine/machine-cli.js";
@@ -39,6 +40,11 @@ export interface OrcaAccess {
    * CLI saved and never writes them. Above `policy/`, only the policy gate may call it.
    */
   readonly native: NativeBackend;
+  /**
+   * The server's one queue of answer steps, shared by both backends and handed to the policy gate,
+   * whose callers take turns for the gate's own steps with it.
+   */
+  readonly turns: AnswerTurns;
 }
 
 /**
@@ -58,14 +64,17 @@ export interface OrcaAccess {
  * const targets = await access.registry.list();
  */
 export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
-  // One set of slots for large answers and one page store, shared by both backends, so the limits
-  // on what answers hold in memory are the server's, not each backend's.
+  // One set of slots for large answers, one page store and one queue of answer steps, shared by
+  // both backends, so the limits on what answers hold in memory, and on how long reading them holds
+  // the event loop, are the server's, not each backend's.
   const shared: SharedAnswerLimits = {
     answerSlots: new AnswerSlots(),
     pages: new OutputPageStore(),
+    turns: new AnswerTurns(),
   };
   const runner = createCliInvoker({
     answerSlots: shared.answerSlots,
+    turns: shared.turns,
     concurrency: env.ORCA_MCP_CLI_CONCURRENCY,
     ...(env.ORCA_CLI_PATH === undefined ? {} : { cliPath: env.ORCA_CLI_PATH }),
     ...(env.ORCA_USER_DATA_PATH === undefined ? {} : { orcaUserDataPath: env.ORCA_USER_DATA_PATH }),
@@ -77,14 +86,16 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
     includeLocal,
     listEnvironments: () => pairings.listEnvironments(),
   });
-  const backend = createCliBackend(env, { runner, registry, includeLocal, pages: shared.pages });
-  return { pairings, registry, backend, native: createNativeBackend(env, shared) };
+  const backend = createCliBackend(env, { runner, registry, includeLocal, shared });
+  const native = createNativeBackend(env, shared);
+  return { pairings, registry, backend, native, turns: shared.turns };
 }
 
 /** What both backends share. */
 interface SharedAnswerLimits {
   readonly answerSlots: AnswerSlots;
   readonly pages: OutputPageStore;
+  readonly turns: AnswerTurns;
 }
 
 /** What the CLI backend is built from, besides the environment. */
@@ -92,14 +103,15 @@ interface CliBackendParts {
   readonly runner: CliInvoker;
   readonly registry: SavedTargetRegistry;
   readonly includeLocal: boolean;
-  readonly pages: OutputPageStore;
+  readonly shared: SharedAnswerLimits;
 }
 
 /** The CLI backend, serving the targets the registry lists and the environment allows. */
 function createCliBackend(env: OrcaAccessEnv, parts: CliBackendParts): CliBackend {
   return new CliBackend({
     runner: parts.runner,
-    pages: parts.pages,
+    pages: parts.shared.pages,
+    turns: parts.shared.turns,
     actsOnThisMachine: isSelfOperation,
     defaults: {
       timeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,

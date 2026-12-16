@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type { BackendRequest } from "../backend/request.js";
 import { getClassificationLookup } from "../catalog/classification-lookup.js";
 import { AllowedTargetRegistry } from "../policy/access/allowed-target-registry.js";
@@ -75,6 +76,7 @@ async function connectAt(tier: Tier): Promise<{ connection: ToolClient; backend:
     ORCA_MCP_DENY: undefined,
   });
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config,
     router: backend,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../../backend/_shared/answer-turns.js";
 import { SurfaceBackendRouter } from "../../../backend/backend-router.js";
 import { CliBackend } from "../../../backend/cli/routed/cli-backend.js";
 import { getClassificationLookup } from "../../../catalog/classification-lookup.js";
@@ -231,6 +232,7 @@ describe("readAgentInventory through the real gate", () => {
       served: EVERY_RUNTIME_SERVED,
     });
     return new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: getClassificationLookup(),
       config: createPolicyConfig({
         ORCA_MCP_TIER: "observe",

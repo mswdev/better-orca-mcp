@@ -2,6 +2,7 @@
  * End-to-end protocol tests: a real MCP client talks to each transport in each protocol era.
  * Both transports share the test-only server below, so the same assertions run against each.
  */
+
 import {
   Client,
   type ClientOptions,
@@ -13,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as z from "zod";
 import { BearerAuthenticator } from "../auth/bearer.js";
 import { UnauthenticatedAuthenticator } from "../auth/unauthenticated.js";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import { loadEnv } from "../config/env.js";
 import type { Tier } from "../policy/tier.js";
 import type { ResourceRegistration } from "../resources/registry.js";
@@ -99,6 +101,7 @@ function compose(logger: Logger = pino({ level: "silent" })) {
     logger,
     changes: events.publisher,
     gate: {
+      turns: new AnswerTurns(),
       authorize: unused,
       execute: unused,
       openServerSubscription: unused,

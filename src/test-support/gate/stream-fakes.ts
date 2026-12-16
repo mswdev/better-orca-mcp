@@ -4,6 +4,7 @@
  */
 
 import { pino } from "pino";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
   BackendRouter,
@@ -150,6 +151,7 @@ export function buildStreamGate(options: StreamGateOptions = {}) {
   const backend = options.backend ?? new FakeStreamBackend();
   const audit = options.audit ?? new RecordingAuditSink();
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: options.lookup ?? getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: options.tier ?? "full",

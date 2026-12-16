@@ -3,6 +3,7 @@
  * act on agents, built from the answers recorded in the integration harness, and the real policy
  * gate at a tier over a recording fake backend, for the tier matrix.
  */
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
@@ -160,6 +161,7 @@ export function realGateAt(
   events: AuditEvent[] = [],
 ): AuditedPolicyGate {
   return new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: tier,

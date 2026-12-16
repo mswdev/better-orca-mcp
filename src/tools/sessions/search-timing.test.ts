@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { MIN_PAGE_BYTES } from "../../backend/_shared/call-limits.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import type { BackendResult, BackendRouter, OrcaBackend } from "../../backend/backend.js";
@@ -94,6 +95,7 @@ afterAll(async () => {
 async function connect(tier: Tier, answer: unknown) {
   const router = new RecordingRouter(cliBackend(answer));
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",

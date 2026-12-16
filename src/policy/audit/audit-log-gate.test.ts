@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget } from "../../fleet/target.js";
@@ -80,6 +81,7 @@ function gateOver(
   tier: Tier = "full",
 ): AuditedPolicyGate {
   return new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: tier,

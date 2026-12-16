@@ -4,6 +4,7 @@ import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake
 import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
 import { MAX_ANSWER_BYTES, PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { LARGE_ANSWER_SLOTS, LARGE_ANSWERS_PER_TARGET } from "../_shared/answer-slots.js";
+import { type AnswerRun, AnswerTurns } from "../_shared/answer-turns.js";
 import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { CallDeadline } from "./call-deadline.js";
 import {
@@ -17,6 +18,7 @@ import {
   type RuntimeRpcSuccess,
 } from "./orca-client.js";
 import {
+  LastPartTurn,
   MAX_STAGED_REPLY_LENGTH,
   PairedRuntimeChannel,
   StagedReplyLimits,
@@ -387,5 +389,105 @@ describe("MAX_STAGED_REPLY_LENGTH", () => {
     expect(MAX_STAGED_REPLY_LENGTH).toBe(16 * MEBI);
     expect(MAX_STAGED_REPLY_LENGTH).toBe(MAX_ANSWER_BYTES);
     expect(new StagedReplyLimits().maxLength).toBe(MAX_STAGED_REPLY_LENGTH);
+  });
+});
+
+/** A part read the test settles. */
+class HeldPart {
+  readonly reading: Promise<RuntimeRpcResponse<unknown>>;
+  private settle: (part: RuntimeRpcResponse<unknown>) => void = () => undefined;
+
+  /** @param text - The part's text. */
+  constructor(private readonly text: string) {
+    this.reading = new Promise((resolve) => {
+      this.settle = resolve;
+    });
+  }
+
+  /** Hands the part back. */
+  resolve(): void {
+    this.settle(okReply({ text: this.text }));
+  }
+}
+
+/** Lets every queued microtask run. */
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 20; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("LastPartTurn", () => {
+  it.each([
+    ["the part that completes the answer resolves first", [0, 1]],
+    ["the part that completes the answer resolves last", [1, 0]],
+  ])("takes the turn on the read that resolves last: %s", async (_label, order) => {
+    const turns: string[] = [];
+    const run = { turn: async (step: string) => void turns.push(step) } as unknown as AnswerRun;
+    const parts = [new HeldPart("abc"), new HeldPart("de")];
+    const tracker = new LastPartTurn(5, run);
+    const reads = parts.map((part) => tracker.read(() => part.reading));
+    const seen: number[] = [];
+    reads.forEach((read, index) => void read.then(() => seen.push(index)));
+
+    parts[order[0] as number]?.resolve();
+    await flushMicrotasks();
+    expect(turns).toEqual([]);
+    parts[order[1] as number]?.resolve();
+    await flushMicrotasks();
+
+    expect(turns).toEqual(["count-and-parse"]);
+    expect(seen).toEqual(order);
+  });
+
+  it("takes no turn while the parts read so far fall short of the answer", async () => {
+    const turns: string[] = [];
+    const run = { turn: async (step: string) => void turns.push(step) } as unknown as AnswerRun;
+    const tracker = new LastPartTurn(10, run);
+
+    await tracker.read(async () => okReply({ text: "abc" }));
+    await tracker.read(async () => failedReply("bad_part", "no"));
+    await tracker.read(async () => okReply({ other: true }));
+
+    expect(turns).toEqual([]);
+  });
+});
+
+describe("PairedRuntimeChannel: a staged answer read in a call's run", () => {
+  it("keeps its slot until the run closes, and parses in the run's turn", async () => {
+    const whole = answerOfLength(3_000);
+    const staged = new StagedReplyServer(whole, 3);
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer();
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const stagedReplies = new StagedReplyLimits(ROOMY_LENGTH);
+    const run = turns.open();
+    const channel = new PairedRuntimeChannel({
+      client,
+      limiter: new ConcurrencyLimiter(1),
+      target: TARGET,
+      connection: CONNECTION,
+      stagedReplies,
+      run,
+    });
+
+    const reply = await channel.send("files.list", {}, new CallDeadline(TIMEOUT_MS));
+    const held = stagedReplies.hold(TARGET, new AbortController().signal);
+    let isHeld = true;
+    void held.then(() => {
+      isHeld = false;
+    });
+    await flushMicrotasks();
+
+    expect(reply).toEqual(whole);
+    expect(steps).toEqual(["count-and-parse"]);
+    expect(run.isHeavy).toBe(true);
+    expect(isHeld).toBe(true);
+    run.close();
+    await (await held)();
+    expect(isHeld).toBe(false);
   });
 });

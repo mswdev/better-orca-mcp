@@ -6,6 +6,7 @@ import {
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import { loadEnv } from "../config/env.js";
 import type { TargetRegistry } from "../fleet/target-registry.js";
 import type { PolicyGate } from "../policy/gate.js";
@@ -40,6 +41,7 @@ interface RecordedTool {
 
 /** A gate that fails if anything reaches it: registering a tool must not call Orca. */
 const UNUSED_GATE: PolicyGate = {
+  turns: new AnswerTurns(),
   authorize: async () => {
     throw new Error("registration must not authorize");
   },

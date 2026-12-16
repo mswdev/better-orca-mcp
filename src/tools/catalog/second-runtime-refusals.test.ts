@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { mapCliFailure } from "../../backend/cli/error-mapping.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
@@ -66,6 +67,7 @@ function buildWorld(configuration: Configuration) {
   const events: AuditEvent[] = [];
   const { backend, runner } = buildBackend(configuration);
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",

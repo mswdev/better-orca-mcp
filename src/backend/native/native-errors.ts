@@ -29,7 +29,7 @@ export interface OrcaFailure {
  * `MAX_STAGED_REPLY_LENGTH` (refused before any part is read), or holds more values or a deeper
  * nesting than Orca's own clients parse (refused before it is parsed). A local runtime's answer is
  * a line longer than `MAX_ANSWER_BYTES` (refused before the rest is read), or holds more values,
- * line feeds or nesting than `ANSWER_TEXT_LIMITS` allow (refused before it is parsed). Orca has
+ * row breaks or nesting than `ANSWER_TEXT_LIMITS` allow (refused before it is parsed). Orca has
  * finished the call by the time it answers, so a call that changes something has taken effect.
  */
 export class ReplyTooLargeError extends Error {
