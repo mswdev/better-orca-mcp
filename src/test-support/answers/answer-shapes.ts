@@ -41,6 +41,10 @@ const BUDGET_ROOM = ANSWER_TEXT_LIMITS.maxTokensWithLineBreaks - ENVELOPE_TOKEN_
 const ROW_WIDTH = 16;
 /** One row of the row shapes. */
 const ROW = "abcdefghijklmnop".slice(0, ROW_WIDTH);
+/** A row of the carriage return shapes: 14 characters, as wide as the costliest such row read. */
+const CARRIAGE_RETURN_ROW = ROW.slice(0, 14);
+/** A line separator, which JSON lets a string hold unescaped. */
+const LINE_SEPARATOR = "\u2028";
 /** A short JSON document base64-encoded into one string by the base64 shape. */
 const BASE64_UNIT = Buffer.from("[{},{},{},{},{},{},{},{},{},{},{},{}]").toString("base64");
 
@@ -84,10 +88,14 @@ function distinctKeyObjectsUpToBudget(bytes: number): string {
   return `[${members.join(",")}]`;
 }
 
-/** One string of rows ending in an escaped line feed, filling the bytes or the budget. */
-function rowsUpToBudget(row: string, bytes: number): string {
-  const unit = `${row}\\n`;
-  return `"${unit.repeat(Math.min(Math.floor((bytes - QUOTES_BYTES) / unit.length), BUDGET_ROOM))}"`;
+/**
+ * One string of rows each ending in a row break as JSON writes it (an escaped line feed unless
+ * told otherwise), filling the bytes or the budget.
+ */
+function rowsUpToBudget(row: string, bytes: number, rowBreak = "\\n"): string {
+  const unit = `${row}${rowBreak}`;
+  const byBytes = Math.floor((bytes - QUOTES_BYTES) / Buffer.byteLength(unit));
+  return `"${unit.repeat(Math.min(byBytes, BUDGET_ROOM))}"`;
 }
 
 /** Joins members made by `member(index)` inside `open` and `close` while they fit the bytes. */
@@ -176,6 +184,11 @@ export const ANSWER_SHAPES: readonly AnswerShape[] = [
   { name: "arrays of a million zeros, each ending in the next", build: arraysEndingInArrays },
   { name: "one string of \\u0000 escapes", build: (bytes) => stringOf("\\u0000", bytes) },
   { name: "one string of line breaks", build: (bytes) => stringOf("\\n", bytes) },
+  { name: "one string of carriage returns", build: (bytes) => stringOf("\\r", bytes) },
+  {
+    name: "one string of unescaped line separators",
+    build: (bytes) => stringOf(LINE_SEPARATOR, bytes),
+  },
   { name: "one string of prose", build: (bytes) => stringOf("prose ", bytes) },
   {
     name: "one string of two-byte characters",
@@ -213,6 +226,14 @@ export const ANSWER_SHAPES: readonly AnswerShape[] = [
   {
     name: "one string of 16-character rows up to the budget",
     build: (bytes) => rowsUpToBudget(ROW, bytes),
+  },
+  {
+    name: "one string of 14-character rows ending in a carriage return, up to the budget",
+    build: (bytes) => rowsUpToBudget(CARRIAGE_RETURN_ROW, bytes, "\\r"),
+  },
+  {
+    name: "one string of 1-character rows ending in an unescaped line separator, up to the budget",
+    build: (bytes) => rowsUpToBudget("a", bytes, LINE_SEPARATOR),
   },
   {
     name: "one string of web addresses with a token",

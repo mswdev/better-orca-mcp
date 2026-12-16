@@ -17,23 +17,59 @@ import { REDACTED } from "./marker.js";
  */
 
 /**
- * The row breaks other than a line feed, as the inside of a pattern's character class (see
- * {@link ROW_BREAK_SOURCE}): carriage return, vertical tab, form feed, next line, line separator
- * and paragraph separator. A pattern that must tell them from a line feed builds its class from
- * this, so the list stays in one place.
- */
-export const BREAKS_BESIDE_LINE_FEED = String.raw`\r\v\f\u0085\u2028\u2029`;
-
-/**
- * Every row break, as a pattern's source: Unicode's mandatory line breaks (UAX #14 classes BK, CR,
- * LF and NL), with `\r\n` one break. Line feed ends a row everywhere. A screen read's rows come
- * from the terminal, where vertical tab, form feed and next line already start a new row, but a
- * transcript or a tool's raw output can hold any of them, and a viewer shows each as a line end.
- * Orca's stream read keeps a lone carriage return (`normalizeTerminalChunk` in
+ * Every character that ends a row, one list for this whole server: Unicode's mandatory line
+ * breaks (UAX #14 classes BK, CR, LF and NL), line feed, carriage return, vertical tab, form feed,
+ * next line, line separator and paragraph separator. A carriage return just before a line feed is
+ * one break with it (see {@link ROW_BREAK_SOURCE}). The redactor's patterns are built from this
+ * list, and the answer count (`backend/_shared/json-text-count.ts`) counts each of these
+ * characters inside a JSON string, so an answer cannot hold rows the count does not see.
+ *
+ * Line feed ends a row everywhere. A screen read's rows come from the terminal, where vertical tab,
+ * form feed and next line already start a new row, but a transcript or a tool's raw output can
+ * hold any of them, and a viewer shows each as a line end. Orca's stream read keeps a lone carriage
+ * return (`normalizeTerminalChunk` in
  * `src/main/runtime/terminal/output/terminal-ansi-normalization.ts` at the pinned commit), and the
  * line and paragraph separators pass every source unchanged.
  */
-const ROW_BREAK_SOURCE = `\\r\\n|[\\n${BREAKS_BESIDE_LINE_FEED}]`;
+export const ROW_BREAK_CHARACTERS: readonly string[] = [
+  "\n",
+  "\r",
+  "\v",
+  "\f",
+  "\u0085",
+  "\u2028",
+  "\u2029",
+];
+
+/** The line feed, which ends a row everywhere. */
+export const LINE_FEED = "\n";
+
+/** The carriage return, which is one break with a line feed just after it. */
+export const CARRIAGE_RETURN = "\r";
+
+/** The width of a code unit's hex digits in a `\u` escape. */
+const ESCAPE_HEX_DIGITS = 4;
+/** Hex digits are base 16. */
+const HEX_RADIX = 16;
+
+/** A character as a pattern's `\u` escape, which reads the same inside a class and outside one. */
+function asPatternEscape(character: string): string {
+  return `\\u${character.charCodeAt(0).toString(HEX_RADIX).padStart(ESCAPE_HEX_DIGITS, "0")}`;
+}
+
+/**
+ * The row breaks other than a line feed, as the inside of a pattern's character class (see
+ * {@link ROW_BREAK_CHARACTERS}). A pattern that must tell them from a line feed builds its class
+ * from this, so the list stays in one place.
+ */
+export const BREAKS_BESIDE_LINE_FEED = ROW_BREAK_CHARACTERS.filter(
+  (character) => character !== LINE_FEED,
+)
+  .map(asPatternEscape)
+  .join("");
+
+/** Every row break, as a pattern's source: each of the list's characters, and `\r\n` as one. */
+const ROW_BREAK_SOURCE = `${asPatternEscape(CARRIAGE_RETURN)}${asPatternEscape(LINE_FEED)}|[${ROW_BREAK_CHARACTERS.map(asPatternEscape).join("")}]`;
 
 /** One row break, captured: splitting a text at it gives its rows and the breaks between them. */
 const CAPTURED_ROW_BREAK = new RegExp(`(${ROW_BREAK_SOURCE})`);
