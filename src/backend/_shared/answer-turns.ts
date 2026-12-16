@@ -159,7 +159,13 @@ interface PendingTurn {
 }
 
 /** A waiting run and the step it waits to run. */
-type WaitingEntry = readonly [QueuedRun, AnswerStep];
+/** A waiting run's step, and its place in the line of its class. */
+interface WaitingStep {
+  readonly step: AnswerStep;
+  readonly place: number;
+}
+
+type WaitingEntry = readonly [QueuedRun, WaitingStep];
 
 /** What the queue needs of a run. */
 interface QueuedRun {
@@ -173,8 +179,11 @@ interface QueuedRun {
  * by both backends and the policy gate.
  */
 export class AnswerTurns {
-  /** Each waiting run, with the step it waits to run. */
-  private readonly waiting = new Map<QueuedRun, AnswerStep>();
+  /** Each waiting run, with the step it waits to run and its place in line. */
+  private readonly waiting = new Map<QueuedRun, WaitingStep>();
+  /** Each heavy run's place, taken the first time it asked for a turn as heavy. */
+  private readonly heavyPlaces = new WeakMap<QueuedRun, number>();
+  private nextHeavyPlace = 1;
   private readonly observers: TurnObserver[] = [];
   private readonly hopScheduler: HopScheduler;
   private readonly pollPhases: number;
@@ -236,7 +245,7 @@ export class AnswerTurns {
 
   /** @internal A run asks for the turn of its next step. */
   enqueue(run: QueuedRun, step: AnswerStep): void {
-    this.waiting.set(run, step);
+    this.waiting.set(run, { step, place: this.placeOf(run) });
     if (this.isHopping || this.isEntering) {
       return;
     }
@@ -279,7 +288,7 @@ export class AnswerTurns {
       this.lastGrant = undefined;
       return;
     }
-    const [run, step] = next;
+    const [run, { step }] = next;
     this.waiting.delete(run);
     const since = this.hopCountAtGrant;
     const hopsSincePrevious = since === undefined ? undefined : this.hopCount - since;
@@ -358,11 +367,33 @@ export class AnswerTurns {
     return heavy;
   }
 
-  /** The earliest-opened waiting run of one class, with its step. */
+  /**
+   * A run's place in the line of its class. A light run keeps the place it opened in. A heavy run
+   * takes a place the first time it asks for a turn as heavy and keeps it for its later steps, so
+   * a run opened early that turns heavy late never passes heavy runs that asked before it.
+   */
+  private placeOf(run: QueuedRun): number {
+    if (!run.isHeavy) {
+      return run.id;
+    }
+    const known = this.heavyPlaces.get(run);
+    if (known !== undefined) {
+      return known;
+    }
+    const place = this.nextHeavyPlace;
+    this.nextHeavyPlace += 1;
+    this.heavyPlaces.set(run, place);
+    return place;
+  }
+
+  /** The waiting run of one class with the first place in line, with its step. */
   private oldest(isHeavy: boolean): WaitingEntry | undefined {
     let found: WaitingEntry | undefined;
     for (const entry of this.waiting) {
-      if (entry[0].isHeavy === isHeavy && (found === undefined || entry[0].id < found[0].id)) {
+      if (
+        entry[0].isHeavy === isHeavy &&
+        (found === undefined || entry[1].place < found[1].place)
+      ) {
         found = entry;
       }
     }
