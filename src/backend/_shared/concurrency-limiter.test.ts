@@ -194,10 +194,10 @@ describe("ProcessSlots", () => {
     expect(() => new ProcessSlots(3).resize(2)).toThrow(/at least 3/);
   });
 
-  it("lets long waits hold half the slots outside the machine command's, rounded down, and at least one", () => {
-    const limits = [3, 4, 5, 8, 9, 16].map(longWaitProcessSlotsFor);
+  it("lets long waits hold every slot but the machine command's and the ordinary calls' own", () => {
+    const limits = [3, 4, 5, 8, 16].map(longWaitProcessSlotsFor);
 
-    expect(limits).toEqual([1, 1, 2, 3, 4, 7]);
+    expect(limits).toEqual([1, 2, 3, 6, 14]);
   });
 
   it("keeps the last slot for a machine command, which takes it while calls hold the rest", async () => {
@@ -225,19 +225,19 @@ describe("ProcessSlots", () => {
     expect(slots.inUse).toEqual({ machine: 2, call: 1, "long-wait": 0 });
   });
 
-  it("holds long waits to their limit and keeps the rest for calls", async () => {
+  it("holds long waits to their limit without holding up the calls queued behind them", async () => {
     const slots = new ProcessSlots(5);
-    await holding(slots, ["long-wait", "long-wait"]);
+    await holding(slots, ["long-wait", "long-wait", "long-wait"]);
     let isWaitGranted = false;
 
     void slots.hold("long-wait").then(() => {
       isWaitGranted = true;
     });
-    await holding(slots, ["call", "call"]);
+    await holding(slots, ["call"]);
     await settle();
 
     expect(isWaitGranted).toBe(false);
-    expect(slots.inUse).toEqual({ machine: 0, call: 2, "long-wait": 2 });
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 3 });
   });
 
   it("grants the earliest waiter that may take a free slot, across kinds", async () => {

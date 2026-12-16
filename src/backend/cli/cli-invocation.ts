@@ -19,9 +19,11 @@ import { longWaitSlotsFor } from "./long-waits.js";
 import {
   type ProcessOutcome,
   type ProcessRunner,
+  type ProcessRunRequest,
   type ProcessRunResult,
   runProcess,
   SERVER_PROCESS_SLOTS,
+  startFloorFor,
 } from "./process-runner.js";
 
 /**
@@ -40,12 +42,21 @@ export interface CliInvocation {
   readonly queueKey: string;
   /**
    * The call's whole time, from the moment it is invoked: waiting for its target's slot and for
-   * one of the server's process slots, then the process, which gets what is left.
+   * one of the server's process slots, then the process, which gets what is left, and starts only
+   * with at least the floor left (`startFloorFor`). A long wait's waiting is bounded by it too, but
+   * its process then gets all of it, since Orca ends the wait by its own timeout.
    */
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   /** Whether the call waits on purpose (see `isLongWait`); it then also takes a long-wait slot. */
   readonly isLongWait?: boolean;
+  /**
+   * For a long wait, the most it may spend in line for its slots (the ordinary call timeout), when
+   * that is shorter than its whole time: past it the call ends as `timeout` and did not run. Once
+   * started its process gets its whole time, so it ends at most this much later than it would
+   * have without waiting.
+   */
+  readonly lineTimeoutMs?: number;
   /**
    * Whether this is a machine-scoped command (in the server, only the listing of the targets): it
    * may take the process slot kept for these, so it never waits behind calls.
@@ -158,7 +169,7 @@ export class CliInvoker implements CliCommandRunner {
    * by whoever opened it.
    */
   async invoke(invocation: CliInvocation): Promise<CliInvocationResult> {
-    const timeLeft = startClock(invocation.timeoutMs);
+    const timeLeft = startClock(lineTimeOf(invocation));
     const run = invocation.run ?? this.turns.open(invocation.signal);
     run.bind(invocation.context);
     const ticket = new AnswerTicket(this.answerSlots, invocation.queueKey);
@@ -223,6 +234,7 @@ export class CliInvoker implements CliCommandRunner {
       environment: this.options.environment,
       workingDirectory: this.options.workingDirectory,
       timeoutMs: call.timeLeft(),
+      ...processTimeOf(invocation),
       kind: processKindOf(invocation),
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
       largeOutput: { freeBytes: FREE_ANSWER_BYTES, admit: () => call.ticket.admit() },
@@ -251,6 +263,28 @@ const MIN_TIME_LEFT_MS = 1;
 function startClock(timeoutMs: number): () => number {
   const startedAt = performance.now();
   return () => Math.max(MIN_TIME_LEFT_MS, Math.ceil(timeoutMs - (performance.now() - startedAt)));
+}
+
+/** How long a call may spend in line: its whole time, but a long wait no more than its line time. */
+function lineTimeOf(invocation: CliInvocation): number {
+  if (invocation.isLongWait !== true || invocation.lineTimeoutMs === undefined) {
+    return invocation.timeoutMs;
+  }
+  return Math.min(invocation.timeoutMs, invocation.lineTimeoutMs);
+}
+
+/**
+ * How long a call's process may run once it starts. A long wait's gets the call's whole time
+ * however long it waited, so its time in line never cuts short the wait Orca ends by its own
+ * timeout; any other call's gets what is left, and starts only with the floor for its whole time.
+ */
+function processTimeOf(
+  invocation: CliInvocation,
+): Pick<ProcessRunRequest, "processTimeoutMs" | "startFloorMs"> {
+  if (invocation.isLongWait === true) {
+    return { processTimeoutMs: invocation.timeoutMs };
+  }
+  return { startFloorMs: startFloorFor(invocation.timeoutMs) };
 }
 
 /** The kind of process slot a call takes. */

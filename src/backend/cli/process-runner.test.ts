@@ -273,7 +273,7 @@ async function exists(path: string): Promise<boolean> {
 
 /** How long a run waits for its slot in the slot tests, then how long it may take in all. */
 const SLOT_WAIT_MS = 1_000;
-const RUN_TIME_MS = 1_500;
+const RUN_TIME_MS = 3_000;
 
 describe("runProcess and the server's process slots", () => {
   it("starts nothing until a slot is free, then gives the process what is left of its time", async () => {
@@ -380,6 +380,129 @@ describe("runProcess and the server's process slots", () => {
     expect(results.map((result) => result.outcome)).toEqual(["spawn_failed", "spawn_failed"]);
     expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
   });
+});
+
+/** A process that ignores SIGTERM, writes its pid to a file and never exits by itself. */
+function stubbornScript(pidFile: string): string {
+  return [
+    "process.on('SIGTERM', () => {});",
+    `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+}
+
+/**
+ * A child that starts a grandchild holding its output, prints its pids, then answers and exits
+ * after `exitAfterMs`.
+ */
+function answerLateScript(exitAfterMs: number): string {
+  return [
+    "const { spawn } = require('node:child_process');",
+    "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'inherit'] });",
+    "g.on('spawn', () => {",
+    "  process.stdout.write(JSON.stringify({ child: process.pid, grandchild: g.pid }) + '\\n');",
+    `  setTimeout(() => { process.stdout.write('done'); process.exit(0); }, ${exitAfterMs});`,
+    "});",
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+}
+
+/** A deadline for the floor and the long-wait tests, with the time spent in line before it. */
+const FLOOR_TEST_MS = { whole: 1_500, floor: 1_000, inLine: 700, process: 1_500 } as const;
+
+describe("runProcess: the floor, a long wait's own time, and the deadline after exit", () => {
+  it("starts nothing when its slot comes with less than the floor left, and gives the slot back", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const directory = await mkdtemp(join(tmpdir(), "slots-"));
+    const marker = join(directory, "marker");
+    const request = nodeScript(markingScript(marker), {
+      timeoutMs: FLOOR_TEST_MS.whole,
+      startFloorMs: FLOOR_TEST_MS.floor,
+    });
+
+    const run = runProcess(request, ownHost(process.platform, slots));
+    await new Promise((resolve) => setTimeout(resolve, FLOOR_TEST_MS.inLine));
+    releases[0]?.();
+    const result = await run;
+
+    expect(result.outcome).toBe("not_started");
+    expect(await exists(marker)).toBe(false);
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 0 });
+    releases[1]?.();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("gives a process its own time however long it waited for its slot", async () => {
+    const { slots, releases } = await callsFillingSlots();
+    const request = nodeScript("setInterval(() => {}, 1000)", {
+      timeoutMs: FLOOR_TEST_MS.whole,
+      processTimeoutMs: FLOOR_TEST_MS.process,
+    });
+
+    const run = timed(request, ownHost(process.platform, slots));
+    await new Promise((resolve) => setTimeout(resolve, FLOOR_TEST_MS.inLine));
+    releases[0]?.();
+    const { result, elapsedMs } = await run;
+
+    expect(result.outcome).toBe("timed_out");
+    expect(elapsedMs).toBeGreaterThanOrEqual(FLOOR_TEST_MS.inLine + FLOOR_TEST_MS.process);
+    releases[1]?.();
+  });
+
+  it("never stops a process that exited with its answer, though the deadline passes while a process it started holds the pipe", async () => {
+    const timeoutMs = 2_000;
+    const request = nodeScript(answerLateScript(timeoutMs - PIPE_DRAIN_MS + 50), { timeoutMs });
+
+    const { result, elapsedMs } = await timed(request);
+
+    const pids = trackedPids(result.stdout);
+    expect(result).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(result.stdout.endsWith("done")).toBe(true);
+    expect(elapsedMs).toBeGreaterThanOrEqual(timeoutMs);
+    await waitUntilGone([pids.grandchild]);
+  });
+
+  it(
+    "starts the next listing only once a stopped listing's process is gone, keeping to the cap",
+    async () => {
+      const { slots, releases } = await callsFillingSlots();
+      const host = ownHost(process.platform, slots);
+      const directory = await mkdtemp(join(tmpdir(), "slots-"));
+      const [pidFile, marker] = [join(directory, "pid"), join(directory, "marker")];
+      const stopped = runProcess(
+        nodeScript(stubbornScript(pidFile), { kind: "machine", timeoutMs: SHORT_TIMEOUT_MS }),
+        host,
+      );
+      const stoppedPid = Number(
+        await waitFor(
+          async () => (await readFile(pidFile, "utf8").catch(() => undefined)) || undefined,
+          {
+            waitingFor: "the stopped listing's pid",
+            intervalMs: 10,
+          },
+        ),
+      );
+      leftovers.push(stoppedPid);
+
+      const next = runProcess(nodeScript(markingScript(marker), { kind: "machine" }), host);
+      let hasOverlapped = false;
+      while (!(await exists(marker))) {
+        hasOverlapped ||= slots.inUse.machine > 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      hasOverlapped ||= isAlive(stoppedPid);
+      const results = [await stopped, await next];
+
+      expect(results.map((result) => result.outcome)).toEqual(["timed_out", "exited"]);
+      expect(hasOverlapped).toBe(false);
+      expect(slots.inUse).toEqual({ machine: 0, call: 2, "long-wait": 0 });
+      for (const release of releases) {
+        release();
+      }
+      await rm(directory, { recursive: true, force: true });
+    },
+    LONG_TEST_MS,
+  );
 });
 
 describe("runProcess with a slot for large output", () => {

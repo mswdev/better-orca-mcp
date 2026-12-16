@@ -50,9 +50,22 @@ export interface ProcessRunRequest {
   readonly workingDirectory: string;
   /**
    * The run's whole time: waiting for one of the server's process slots, then the process, which
-   * is stopped (SIGTERM, then SIGKILL) once it is spent.
+   * is stopped (SIGTERM, then SIGKILL) once it is spent. With {@link processTimeoutMs} set, it
+   * bounds the wait alone.
    */
   readonly timeoutMs: number;
+  /**
+   * The process's own time, from its start, however long the run waited for its slot: for a call
+   * that Orca itself ends by a timeout of its own (a long wait), whose time in line must not cut
+   * that wait short. No floor applies then.
+   */
+  readonly processTimeoutMs?: number;
+  /**
+   * The least time left at which the process still starts, once the slot has come: below it the
+   * run ends as `not_started`, rather than start a process only to stop it at once. When unset,
+   * {@link startFloorFor} of {@link timeoutMs}.
+   */
+  readonly startFloorMs?: number;
   /** What the process is for, which decides the slots it may take; `call` when unset. */
   readonly kind?: ProcessKind;
   /** Stop the process when aborted. */
@@ -109,9 +122,30 @@ export interface ProcessHost {
  * whoever asked for it (a target's call, a long wait, the listing, or the CLI's version), so no
  * path starts an Orca CLI process outside them. The server sizes them from `ORCA_MCP_CLI_PROCESSES`
  * when it builds its invoker (`createCliInvoker`); until then they are the fewest the setting
- * allows. An operator's `pair` command is a process of its own, with slots of its own.
+ * allows ({@link MIN_PROCESS_SLOTS}, 3). Sized again (a test, or a second server in one process),
+ * the last size wins: a larger one grants waiting runs at once, a smaller one grants nothing new
+ * until enough slots come back, and no running process is stopped. Every server in one process
+ * shares them, as it shares the process's memory. An operator's `pair` command is a process of its
+ * own, with slots of its own.
  */
 export const SERVER_PROCESS_SLOTS = new ProcessSlots(MIN_PROCESS_SLOTS);
+
+/**
+ * The least time left at which a process is started: what the Orca CLI needs to start and answer a
+ * small call, with room to spare. Provisional: to be set from a small call's measured latency.
+ */
+export const START_FLOOR_MS = 1_000;
+
+/**
+ * The floor for a run of a given whole time: {@link START_FLOOR_MS}, or half the time when that is
+ * shorter, so a call whose whole time is under the floor still starts when it did not wait.
+ *
+ * @param wholeTimeoutMs - The run's (or the call's) whole time.
+ * @returns The least time left at which its process still starts.
+ */
+export function startFloorFor(wholeTimeoutMs: number): number {
+  return Math.min(START_FLOOR_MS, Math.floor(wholeTimeoutMs / 2));
+}
 
 /** The real host. */
 const THIS_PROCESS: ProcessHost = {
@@ -156,13 +190,26 @@ export async function runProcess(
   } catch (error) {
     return withoutProcess(error instanceof QueueWaitAbortedError ? "cancelled" : "not_started");
   }
-  const waitedMs = performance.now() - waitStartedAt;
-  const timeoutMs = Math.max(MIN_PROCESS_TIMEOUT_MS, Math.ceil(request.timeoutMs - waitedMs));
+  const timeoutMs = processTimeFor(request, performance.now() - waitStartedAt);
+  if (timeoutMs === undefined) {
+    release();
+    return withoutProcess("not_started");
+  }
   return startProcess({ ...request, timeoutMs }, host, release);
 }
 
-/** The shortest time a process is given, so a run whose slot came at its deadline still starts. */
-const MIN_PROCESS_TIMEOUT_MS = 1;
+/**
+ * The process's time once its slot has come: its own time when the request sets one, else what
+ * is left of the run's, or `undefined` when that is under the floor and the process must not start.
+ */
+function processTimeFor(request: ProcessRunRequest, waitedMs: number): number | undefined {
+  if (request.processTimeoutMs !== undefined) {
+    return request.processTimeoutMs;
+  }
+  const timeLeftMs = Math.ceil(request.timeoutMs - waitedMs);
+  const floorMs = request.startFloorMs ?? startFloorFor(request.timeoutMs);
+  return timeLeftMs < floorMs ? undefined : timeLeftMs;
+}
 
 /** The result of a run that started no process. */
 function withoutProcess(outcome: "cancelled" | "not_started"): ProcessRunResult {

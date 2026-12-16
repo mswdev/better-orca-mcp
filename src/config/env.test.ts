@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MIN_PROCESS_SLOTS } from "../backend/_shared/concurrency-limiter.js";
 import { type EnvSources, loadEnv, loadOperatorEnv } from "./env.js";
 import { NEVER_EMPTY_SETTINGS } from "./env-schema.js";
 
@@ -164,6 +165,15 @@ describe("loadEnv field parsing", () => {
     expect(env.ORCA_MCP_TARGETS).toEqual(["build-server", "laptop"]);
     expect(env.ORCA_MCP_DENY).toEqual(["cli:computer *", "rpc:accounts.*"]);
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["orca.example.com"]);
+  });
+
+  it("allows as few CLI processes as the backend's process slots need, and no fewer", () => {
+    const fewest = String(MIN_PROCESS_SLOTS);
+
+    expect(load({ ORCA_MCP_CLI_PROCESSES: fewest }).ORCA_MCP_CLI_PROCESSES).toBe(MIN_PROCESS_SLOTS);
+    expect(() => load({ ORCA_MCP_CLI_PROCESSES: String(MIN_PROCESS_SLOTS - 1) })).toThrow(
+      /ORCA_MCP_CLI_PROCESSES must be at least/,
+    );
   });
 
   it.each([

@@ -72,6 +72,21 @@ describe("CliBackend", () => {
     expect(result.meta).not.toHaveProperty("nextCursor");
   });
 
+  it("lets a long wait spend at most the default call time in line, and gives it its whole time", async () => {
+    const runner = new FakeCommandRunner();
+    const wait = request({ operation: { surface: "cli", name: "terminal wait" } });
+
+    await backendWith(runner).call({ ...wait, options: { timeoutMs: DEFAULTS.timeoutMs * 4 } });
+    await backendWith(runner).call(request());
+
+    expect(runner.invocations[0]).toMatchObject({
+      isLongWait: true,
+      timeoutMs: DEFAULTS.timeoutMs * 4,
+      lineTimeoutMs: DEFAULTS.timeoutMs,
+    });
+    expect(runner.invocations[1]).not.toHaveProperty("lineTimeoutMs");
+  });
+
   it("passes the request's timeout and signal", async () => {
     const runner = new FakeCommandRunner();
     const signal = new AbortController().signal;

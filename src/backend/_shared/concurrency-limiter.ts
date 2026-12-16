@@ -130,21 +130,29 @@ export type ProcessKind = "machine" | "call" | "long-wait";
 export const MACHINE_PROCESS_RESERVE = 1;
 
 /**
- * The fewest process slots that leave every kind one it can take: the machine command's, one that
- * no long wait may hold, and one a long wait may.
+ * Slots no long wait may hold, besides the machine command's: an ordinary call always finds one,
+ * however many waits are held. Provisional: to be set from measured rows (one, or two if ordinary
+ * calls starve with one).
  */
-export const MIN_PROCESS_SLOTS = 3;
+export const ORDINARY_PROCESS_RESERVE = 1;
 
 /**
- * How many of the server's process slots long waits may hold at once: half of those outside the
- * machine reserve, rounded down. Ordinary calls therefore always keep at least as many slots as
- * long waits can hold, so waits on several targets never hold every process for minutes.
+ * The fewest process slots that leave every kind one it can take: the machine command's, the
+ * ordinary calls' own, and one a long wait may hold.
+ */
+export const MIN_PROCESS_SLOTS = MACHINE_PROCESS_RESERVE + ORDINARY_PROCESS_RESERVE + 1;
+
+/**
+ * How many of the server's process slots long waits may hold at once: every slot but the machine
+ * command's and the ordinary calls' own ({@link ORDINARY_PROCESS_RESERVE}), so a listing and an
+ * ordinary call always find one, however many waits are held. Each target's own rule (all of its
+ * slots but one) applies before this one.
  *
  * @param capacity - The server's process slots, at least {@link MIN_PROCESS_SLOTS}.
  * @returns The slots long waits may hold, at least 1.
  */
 export function longWaitProcessSlotsFor(capacity: number): number {
-  return Math.max(1, Math.floor((capacity - MACHINE_PROCESS_RESERVE) / 2));
+  return Math.max(1, capacity - MACHINE_PROCESS_RESERVE - ORDINARY_PROCESS_RESERVE);
 }
 
 /** One caller waiting for a process slot of a kind. */
@@ -206,6 +214,11 @@ export class ProcessSlots {
       await waitInLine(this.waiting, (grant) => ({ kind, grant }), { signal, timeoutMs });
     }
     return releaseOnce(() => this.release(kind));
+  }
+
+  /** How many processes may run at once. */
+  get size(): number {
+    return this.capacity;
   }
 
   /** How many slots processes of each kind hold now. */

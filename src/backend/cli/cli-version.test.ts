@@ -35,6 +35,14 @@ function exited(stdout: string, exitCode = 0): ProcessRunResult {
   return { outcome: "exited", exitCode, stdout, stderr: "" };
 }
 
+/** A run that no process slot came for in time: nothing ran. */
+const NOT_STARTED: ProcessRunResult = {
+  outcome: "not_started",
+  exitCode: null,
+  stdout: "",
+  stderr: "",
+};
+
 /** A probe over a fake runner and clock. */
 function probeWith(answer: ProcessRunResult | Error) {
   const runner = new FakeRunner(answer);
@@ -123,6 +131,39 @@ describe("CliVersionProbe", () => {
     await probe.read();
 
     expect(runner.requests).toHaveLength(1);
+  });
+
+  it("does not keep a reading whose process never started, so the next read asks again", async () => {
+    const { probe, runner } = probeWith(NOT_STARTED);
+
+    const first = await probe.read();
+    await probe.read();
+
+    expect(first).toEqual({ status: "unreadable" });
+    expect(runner.requests).toHaveLength(2);
+  });
+
+  it("keeps a newer reading when an older one that never started ends after it", async () => {
+    const results: ((result: ProcessRunResult) => void)[] = [];
+    const clock = new FakeClock();
+    const probe = new CliVersionProbe({
+      executable: "/path/to/orca",
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      runProcess: () => new Promise((resolve) => results.push(resolve)),
+      now: clock.now,
+    });
+
+    const older = probe.read();
+    clock.time += CLI_VERSION_CACHE_MS;
+    const newer = probe.read();
+    results[1]?.(exited("1.4.302"));
+    await newer;
+    results[0]?.(NOT_STARTED);
+    await older;
+
+    expect(await probe.read()).toEqual({ status: "found", version: "1.4.302" });
+    expect(results).toHaveLength(2);
   });
 
   it("asks again once the reading is as old as the cache time", async () => {
