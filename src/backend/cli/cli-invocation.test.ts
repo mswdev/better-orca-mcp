@@ -10,7 +10,11 @@ import {
 } from "../_shared/answer-limits.js";
 import { AnswerSlots, FREE_ANSWER_BYTES, LARGE_ANSWER_SLOTS } from "../_shared/answer-slots.js";
 import { AnswerTurns } from "../_shared/answer-turns.js";
-import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
+import {
+  ConcurrencyLimiter,
+  QueueWaitAbortedError,
+  QueueWaitTimedOutError,
+} from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
 import {
@@ -372,6 +376,22 @@ describe("CliInvoker", () => {
     expect(error).toMatchObject({ code: "timeout", orcaData: { requestSent: false } });
     expect(spawned).toEqual(["first"]);
   });
+
+  it.each([
+    ["a cancelled wait's", new QueueWaitAbortedError()],
+    ["a timed-out wait's", new QueueWaitTimedOutError()],
+  ])(
+    "throws on %s error that the runner raised once asked for a process, never as not started",
+    async (_label, thrown) => {
+      const invoker = invokerWith(async () => {
+        throw thrown;
+      });
+
+      const ending = invoker.invoke(INVOCATION);
+
+      await expect(ending).rejects.toBe(thrown);
+    },
+  );
 
   it("counts the time a call waited for its target's slot against the time its process gets", async () => {
     const { runner, releaseAll } = holdingRunner();

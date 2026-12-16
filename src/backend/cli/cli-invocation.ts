@@ -195,37 +195,43 @@ export class CliInvoker implements CliCommandRunner {
 
   /** Waits for the target's slots, then runs the process; a wait that ends started nothing. */
   private async runQueued(invocation: CliInvocation, call: QueuedCall): Promise<ProcessRunResult> {
-    try {
-      return await this.runInSlot(invocation, call);
-    } catch (error) {
-      if (error instanceof QueueWaitAbortedError) {
-        return { outcome: "withdrawn", exitCode: null, stdout: "", stderr: "" };
-      }
-      if (error instanceof QueueWaitTimedOutError) {
-        return { outcome: "not_started", exitCode: null, stdout: "", stderr: "" };
-      }
-      throw error;
+    const endedWait = await this.holdTargetSlots(invocation, call);
+    if (endedWait !== undefined) {
+      return endedWait;
     }
+    return await this.spawn(invocation, call);
   }
 
   /**
-   * Runs the process in one of the target's slots. A long wait first takes a long-wait slot and
-   * only then queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once.
-   * Every wait counts against the call's time.
+   * Takes the target's slots for the call. A long wait first takes a long-wait slot and only then
+   * queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once. Every
+   * wait counts against the call's time.
    *
    * The call's run keeps both slots until it closes, not only until the process exits: the next
    * process on the target starts only once an answer already read has run its steps, so answers
    * read and waiting for their turns are at most the target's slots, whatever their size (an
    * answer past 1 MiB also keeps its large-answer ticket). The run frees each slot once, on every
-   * way out; a call still waiting for a slot has started no process.
+   * way out.
+   *
+   * Only these two waits can end a call as never started: no process has been asked for while
+   * they wait, and an error from the runner, asked for one after them, is never caught here.
+   *
+   * @returns `undefined` once the call holds its slots, or the result of a wait that ended first.
    */
-  private async runInSlot(invocation: CliInvocation, call: QueuedCall): Promise<ProcessRunResult> {
+  private async holdTargetSlots(
+    invocation: CliInvocation,
+    call: QueuedCall,
+  ): Promise<ProcessRunResult | undefined> {
     const { queueKey, signal } = invocation;
-    if (invocation.isLongWait === true) {
-      call.run.keep(await this.options.longWaitLimiter.hold(queueKey, signal, call.timeLeft()));
+    try {
+      if (invocation.isLongWait === true) {
+        call.run.keep(await this.options.longWaitLimiter.hold(queueKey, signal, call.timeLeft()));
+      }
+      call.run.keep(await this.options.limiter.hold(queueKey, signal, call.timeLeft()));
+      return undefined;
+    } catch (error) {
+      return endedWaitOf(error);
     }
-    call.run.keep(await this.options.limiter.hold(queueKey, signal, call.timeLeft()));
-    return await this.spawn(invocation, call);
   }
 
   /**
@@ -248,6 +254,22 @@ export class CliInvoker implements CliCommandRunner {
       ...(invocation.signal === undefined ? {} : { signal: invocation.signal }),
     });
   }
+}
+
+/**
+ * The result of a wait for one of the target's slots that ended before any process was asked
+ * for: `withdrawn` when the caller cancelled it, `not_started` when its time ran out.
+ *
+ * @throws The error itself when it is not one of those two waits' own.
+ */
+function endedWaitOf(error: unknown): ProcessRunResult {
+  if (error instanceof QueueWaitAbortedError) {
+    return { outcome: "withdrawn", exitCode: null, stdout: "", stderr: "" };
+  }
+  if (error instanceof QueueWaitTimedOutError) {
+    return { outcome: "not_started", exitCode: null, stdout: "", stderr: "" };
+  }
+  throw error;
 }
 
 /** One call on its way to a process: its answer's ticket, its run and what is left of its time. */
