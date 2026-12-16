@@ -1,4 +1,8 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process";
+import {
+  type ChildProcessByStdio,
+  type SpawnOptionsWithStdioTuple,
+  spawn,
+} from "node:child_process";
 import type { Readable } from "node:stream";
 import {
   MIN_PROCESS_SLOTS,
@@ -112,6 +116,16 @@ export type ProcessRunner = (request: ProcessRunRequest) => Promise<ProcessRunRe
 
 type CliChild = ChildProcessByStdio<null, Readable, Readable>;
 
+/**
+ * Starts a child process with its stdin ignored and its stdout and stderr piped:
+ * `node:child_process`'s `spawn` outside tests.
+ */
+export type ChildSpawner = (
+  executable: string,
+  args: readonly string[],
+  options: SpawnOptionsWithStdioTuple<"ignore", "pipe", "pipe">,
+) => CliChild;
+
 /** Where processes run; the platform decides how a run's processes are stopped. */
 export interface ProcessHost {
   /** `process.platform` outside tests. */
@@ -122,6 +136,8 @@ export interface ProcessHost {
   readonly running: RunningProcesses;
   /** Signals a process group; `process.kill` by default. */
   readonly send?: SignalSender;
+  /** Starts a process; {@link ChildSpawner} says what it is outside tests. */
+  readonly spawnChild?: ChildSpawner;
 }
 
 /**
@@ -224,7 +240,7 @@ function processTimeFor(request: ProcessRunRequest, waitedMs: number): number | 
 }
 
 /** The result of a run that started no process. */
-function withoutProcess(outcome: "withdrawn" | "not_started"): ProcessRunResult {
+function withoutProcess(outcome: "withdrawn" | "not_started" | "spawn_failed"): ProcessRunResult {
   return { outcome, exitCode: null, stdout: "", stderr: "" };
 }
 
@@ -239,27 +255,50 @@ function startProcess(
   host: ProcessHost,
   release: () => void,
 ): Promise<ProcessRunResult> {
-  const usesGroups = host.platform !== "win32";
-  let child: CliChild;
-  try {
-    child = spawn(request.executable, request.args, {
-      env: request.environment,
-      cwd: request.workingDirectory,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      detached: usesGroups,
-    });
-  } catch {
-    // Synchronous refusals (such as a NUL byte) also carry the argument list; drop the error.
+  const child = spawnFor(request, host);
+  if (child === undefined) {
     release();
-    return Promise.resolve({ outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" });
+    return Promise.resolve(withoutProcess("spawn_failed"));
   }
+  // Node's error carries the whole argument list, so it is dropped. It is listened for before
+  // anything else: an 'error' event that no listener takes would end this server's process.
+  child.on("error", () => {});
   // 'close' follows 'exit' for a process that ran, and is the only one of the two that is sure to
   // come for one that could not start.
   child.once("exit", release);
   child.once("close", release);
-  const tree = usesGroups ? groupOf(child, host.send) : new DirectChild(child);
+  if (!hasPipes(child)) {
+    release();
+    return Promise.resolve(withoutProcess("spawn_failed"));
+  }
+  const tree = host.platform === "win32" ? new DirectChild(child) : groupOf(child, host.send);
   return new ProcessRun(child, request, { tree, host }).finished;
+}
+
+/** Spawns the run's process, or gives `undefined` when Node refuses it at once. */
+function spawnFor(request: ProcessRunRequest, host: ProcessHost): CliChild | undefined {
+  const spawnChild = host.spawnChild ?? spawn;
+  try {
+    return spawnChild(request.executable, request.args, {
+      env: request.environment,
+      cwd: request.workingDirectory,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: host.platform !== "win32",
+    });
+  } catch {
+    // Synchronous refusals (such as a NUL byte) also carry the argument list; drop the error.
+    return undefined;
+  }
+}
+
+/**
+ * Whether Node set up the child's pipes. On `EMFILE` or `ENFILE` it returns from `spawn` before it
+ * sets them up, then emits 'error' and 'close' on the next tick (`ChildProcess.prototype.spawn` in
+ * Node 24's `lib/internal/child_process.js`): no process started.
+ */
+function hasPipes(child: CliChild): boolean {
+  return child.stdout != null && child.stderr != null;
 }
 
 /** The child's process group; the child alone when it could not start, which leaves no group. */
@@ -345,9 +384,8 @@ class ProcessRun {
     this.child.stderr.on("data", (chunk: Buffer) => this.stderr.add(chunk));
     this.timers.push(setTimeout(() => this.stop("timed_out"), this.request.timeoutMs));
     this.request.signal?.addEventListener("abort", this.onAbort, { once: true });
-    // Node's error carries the whole argument list, so it is dropped. 'close' always follows
-    // 'error' when the process could not start, and result() tells that case apart by the pid.
-    this.child.on("error", () => {});
+    // 'error' is already taken by startProcess. 'close' always follows it when the process could
+    // not start, and result() tells that case apart by the pid.
     this.child.on("exit", (exitCode: number | null) => this.onExit(exitCode));
     this.child.on("close", (exitCode: number | null) => this.settle(exitCode));
   }

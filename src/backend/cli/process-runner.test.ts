@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import {
 } from "../_shared/concurrency-limiter.js";
 import { RunningProcesses } from "./process-groups.js";
 import {
+  type ChildSpawner,
   KILL_GRACE_PERIOD_MS,
   type LargeOutputAdmission,
   PIPE_DRAIN_MS,
@@ -393,6 +395,17 @@ describe("runProcess and the server's process slots", () => {
     await waitUntilGone([pids.grandchild]);
   });
 
+  it("ends as spawn_failed, throwing nothing, when Node gives back a child without its pipes", async () => {
+    const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
+    const host = { ...ownHost(process.platform, slots), spawnChild: childWithoutPipes };
+
+    const result = await runProcess(nodeScript(""), host);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(result).toEqual({ outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" });
+    expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
+  });
+
   it("gives back the slot of a process that could not start", async () => {
     const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
     const host = ownHost(process.platform, slots);
@@ -405,6 +418,20 @@ describe("runProcess and the server's process slots", () => {
     expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
   });
 });
+
+/**
+ * A child as Node 24 gives it back from a spawn that failed with `EMFILE`: no pid and no pipes,
+ * then on the next tick an 'error' that carries the arguments, and 'close'.
+ */
+function childWithoutPipes(): ReturnType<ChildSpawner> {
+  const child = new EventEmitter();
+  process.nextTick(() => {
+    const error = Object.assign(new Error("spawn EMFILE"), { code: "EMFILE", spawnargs: ["-e"] });
+    child.emit("error", error);
+    child.emit("close", null, null);
+  });
+  return child as unknown as ReturnType<ChildSpawner>;
+}
 
 /** A process that ignores SIGTERM, writes its pid to a file and never exits by itself. */
 function stubbornScript(pidFile: string): string {
