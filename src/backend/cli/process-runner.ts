@@ -1,5 +1,15 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process";
+import {
+  type ChildProcessByStdio,
+  type SpawnOptionsWithStdioTuple,
+  spawn,
+} from "node:child_process";
 import type { Readable } from "node:stream";
+import {
+  MIN_PROCESS_SLOTS,
+  type ProcessKind,
+  ProcessSlots,
+  QueueWaitAbortedError,
+} from "../_shared/concurrency-limiter.js";
 import {
   DirectChild,
   ProcessGroup,
@@ -20,13 +30,19 @@ export const PIPE_DRAIN_MS = 500;
 /** The most stderr kept from one run; the rest is ignored. Only error codes are read from it. */
 export const MAX_STDERR_BYTES = 64 * 1024;
 
-/** How a run ended. */
+/**
+ * How a run ended. Two outcomes start no process at all: `not_started` (no process slot came, or
+ * it came with less than the floor left, before the run's time ran out) and `withdrawn` (aborted
+ * before its process started). `cancelled` is a process stopped because the run was aborted.
+ */
 export type ProcessOutcome =
   | "exited"
   | "timed_out"
   | "cancelled"
   | "output_overflow"
-  | "spawn_failed";
+  | "spawn_failed"
+  | "not_started"
+  | "withdrawn";
 
 /** One process to run. */
 export interface ProcessRunRequest {
@@ -38,8 +54,32 @@ export interface ProcessRunRequest {
   readonly environment: Readonly<Record<string, string>>;
   /** The directory the process starts in. */
   readonly workingDirectory: string;
-  /** Stop the process (SIGTERM, then SIGKILL) after this long. */
+  /**
+   * The run's whole time: waiting for one of the server's process slots, then the process, which
+   * is stopped (SIGTERM, then SIGKILL) once it is spent. With {@link processTimeoutMs} set, it
+   * bounds the wait alone.
+   */
   readonly timeoutMs: number;
+  /**
+   * The process's own time, from its start, however long the run waited for its slot: for a call
+   * that Orca itself ends by a timeout of its own (a long wait), whose time in line must not cut
+   * that wait short. No floor applies then.
+   */
+  readonly processTimeoutMs?: number;
+  /**
+   * The least time left at which the process still starts, once the slot has come: below it the
+   * run ends as `not_started`, rather than start a process only to stop it at once. When unset,
+   * {@link startFloorFor} of {@link timeoutMs}.
+   */
+  readonly startFloorMs?: number;
+  /** What the process is for, which decides the slots it may take; `call` when unset. */
+  readonly kind?: ProcessKind;
+  /**
+   * The target the process runs for, as its key in the target's own limiter: the server's slots
+   * go first to the target holding the fewest. Unset for a process for no target, such as the
+   * listing.
+   */
+  readonly slotKey?: string;
   /** Stop the process when aborted. */
   readonly signal?: AbortSignal;
   /** Stop the process when stdout grows past this many bytes. */
@@ -76,18 +116,67 @@ export type ProcessRunner = (request: ProcessRunRequest) => Promise<ProcessRunRe
 
 type CliChild = ChildProcessByStdio<null, Readable, Readable>;
 
+/**
+ * Starts a child process with its stdin ignored and its stdout and stderr piped:
+ * `node:child_process`'s `spawn` outside tests.
+ */
+export type ChildSpawner = (
+  executable: string,
+  args: readonly string[],
+  options: SpawnOptionsWithStdioTuple<"ignore", "pipe", "pipe">,
+) => CliChild;
+
 /** Where processes run; the platform decides how a run's processes are stopped. */
 export interface ProcessHost {
   /** `process.platform` outside tests. */
   readonly platform: NodeJS.Platform;
+  /** The slots every run takes before its process starts: {@link SERVER_PROCESS_SLOTS} outside tests. */
+  readonly slots: ProcessSlots;
   /** Lists every run's processes until they need no stopping; stops them at exit. */
   readonly running: RunningProcesses;
   /** Signals a process group; `process.kill` by default. */
   readonly send?: SignalSender;
+  /** Starts a process; {@link ChildSpawner} says what it is outside tests. */
+  readonly spawnChild?: ChildSpawner;
+}
+
+/**
+ * The slots for every process this server's process starts, one set for the whole process as
+ * {@link RUNNING_PROCESSES} is: every run of {@link runProcess} takes one before its process starts,
+ * whoever asked for it (a target's call, a long wait, the listing, or the CLI's version), so no
+ * path starts an Orca CLI process outside them. The server sizes them from `ORCA_MCP_CLI_PROCESSES`
+ * when it builds its invoker (`createCliInvoker`); until then they are the fewest the setting
+ * allows ({@link MIN_PROCESS_SLOTS}, 3). Sized again (a test, or a second server in one process),
+ * the last size wins: a larger one grants waiting runs at once, a smaller one grants nothing new
+ * until enough slots come back, and no running process is stopped. Every server in one process
+ * shares them, as it shares the process's memory. An operator's `pair` command is a process of its
+ * own, with slots of its own.
+ */
+export const SERVER_PROCESS_SLOTS = new ProcessSlots(MIN_PROCESS_SLOTS);
+
+/**
+ * The least time left at which a process is started: what the Orca CLI needs to start and answer a
+ * small call, with room to spare. Provisional: to be set from a small call's measured latency.
+ */
+export const START_FLOOR_MS = 1_000;
+
+/**
+ * The floor for a run of a given whole time: {@link START_FLOOR_MS}, or half the time when that is
+ * shorter, so a call whose whole time is under the floor still starts when it did not wait.
+ *
+ * @param wholeTimeoutMs - The run's (or the call's) whole time.
+ * @returns The least time left at which its process still starts.
+ */
+export function startFloorFor(wholeTimeoutMs: number): number {
+  return Math.min(START_FLOOR_MS, Math.floor(wholeTimeoutMs / 2));
 }
 
 /** The real host. */
-const THIS_PROCESS: ProcessHost = { platform: process.platform, running: RUNNING_PROCESSES };
+const THIS_PROCESS: ProcessHost = {
+  platform: process.platform,
+  running: RUNNING_PROCESSES,
+  slots: SERVER_PROCESS_SLOTS,
+};
 
 /**
  * Runs a process with stdin closed, collecting its output, and stops it on timeout, abort or
@@ -115,25 +204,123 @@ export async function runProcess(
   request: ProcessRunRequest,
   host: ProcessHost = THIS_PROCESS,
 ): Promise<ProcessRunResult> {
-  if (request.signal?.aborted) {
-    return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
+  const waitStartedAt = performance.now();
+  const release = await holdProcessSlot(request, host);
+  if (typeof release === "string") {
+    return withoutProcess(release);
   }
-  const usesGroups = host.platform !== "win32";
-  let child: CliChild;
+  const timeoutMs = processTimeFor(request, performance.now() - waitStartedAt);
+  if (timeoutMs === undefined) {
+    release();
+    return withoutProcess("not_started");
+  }
+  return startProcess({ ...request, timeoutMs }, host, release);
+}
+
+/**
+ * Takes one of the server's process slots for the run.
+ *
+ * @returns The slot's release, or why the run starts no process: `withdrawn` when its caller
+ *   cancelled it before the spawn (once its slot was granted too, which gives the slot back), or
+ *   `not_started` when no slot came within its time.
+ */
+async function holdProcessSlot(
+  request: ProcessRunRequest,
+  host: ProcessHost,
+): Promise<(() => void) | "withdrawn" | "not_started"> {
+  if (request.signal?.aborted) {
+    return "withdrawn";
+  }
+  const claim = {
+    kind: request.kind ?? "call",
+    ...(request.slotKey === undefined ? {} : { key: request.slotKey }),
+  };
+  let release: () => void;
   try {
-    child = spawn(request.executable, request.args, {
+    release = await host.slots.hold(claim, request.signal, request.timeoutMs);
+  } catch (error) {
+    return error instanceof QueueWaitAbortedError ? "withdrawn" : "not_started";
+  }
+  if (request.signal?.aborted) {
+    release();
+    return "withdrawn";
+  }
+  return release;
+}
+
+/**
+ * The process's time once its slot has come: its own time when the request sets one, else what
+ * is left of the run's, or `undefined` when that is under the floor and the process must not start.
+ */
+function processTimeFor(request: ProcessRunRequest, waitedMs: number): number | undefined {
+  if (request.processTimeoutMs !== undefined) {
+    return request.processTimeoutMs;
+  }
+  const timeLeftMs = Math.ceil(request.timeoutMs - waitedMs);
+  const floorMs = request.startFloorMs ?? startFloorFor(request.timeoutMs);
+  return timeLeftMs < floorMs ? undefined : timeLeftMs;
+}
+
+/** The result of a run that started no process. */
+function withoutProcess(outcome: "withdrawn" | "not_started" | "spawn_failed"): ProcessRunResult {
+  return { outcome, exitCode: null, stdout: "", stderr: "" };
+}
+
+/**
+ * Starts the process in the slot the run holds. The slot is given back once Node reports that the
+ * process has exited, not when the run settles: a stopped run settles at the latest
+ * {@link KILL_GRACE_PERIOD_MS} plus {@link PIPE_DRAIN_MS} after the stop, whatever happened, and
+ * its process may outlive that. So the processes alive never outnumber the slots held.
+ */
+function startProcess(
+  request: ProcessRunRequest,
+  host: ProcessHost,
+  release: () => void,
+): Promise<ProcessRunResult> {
+  const child = spawnFor(request, host);
+  if (child === undefined) {
+    release();
+    return Promise.resolve(withoutProcess("spawn_failed"));
+  }
+  // Node's error carries the whole argument list, so it is dropped. It is listened for before
+  // anything else: an 'error' event that no listener takes would end this server's process.
+  child.on("error", () => {});
+  // 'close' follows 'exit' for a process that ran, and is the only one of the two that is sure to
+  // come for one that could not start.
+  child.once("exit", release);
+  child.once("close", release);
+  if (!hasPipes(child)) {
+    release();
+    return Promise.resolve(withoutProcess("spawn_failed"));
+  }
+  const tree = host.platform === "win32" ? new DirectChild(child) : groupOf(child, host.send);
+  return new ProcessRun(child, request, { tree, host }).finished;
+}
+
+/** Spawns the run's process, or gives `undefined` when Node refuses it at once. */
+function spawnFor(request: ProcessRunRequest, host: ProcessHost): CliChild | undefined {
+  const spawnChild = host.spawnChild ?? spawn;
+  try {
+    return spawnChild(request.executable, request.args, {
       env: request.environment,
       cwd: request.workingDirectory,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      detached: usesGroups,
+      detached: host.platform !== "win32",
     });
   } catch {
     // Synchronous refusals (such as a NUL byte) also carry the argument list; drop the error.
-    return { outcome: "spawn_failed", exitCode: null, stdout: "", stderr: "" };
+    return undefined;
   }
-  const tree = usesGroups ? groupOf(child, host.send) : new DirectChild(child);
-  return new ProcessRun(child, request, { tree, host }).finished;
+}
+
+/**
+ * Whether Node set up the child's pipes. On `EMFILE` or `ENFILE` it returns from `spawn` before it
+ * sets them up, then emits 'error' and 'close' on the next tick (`ChildProcess.prototype.spawn` in
+ * Node 24's `lib/internal/child_process.js`): no process started.
+ */
+function hasPipes(child: CliChild): boolean {
+  return child.stdout != null && child.stderr != null;
 }
 
 /** The child's process group; the child alone when it could not start, which leaves no group. */
@@ -219,11 +406,14 @@ class ProcessRun {
     this.child.stderr.on("data", (chunk: Buffer) => this.stderr.add(chunk));
     this.timers.push(setTimeout(() => this.stop("timed_out"), this.request.timeoutMs));
     this.request.signal?.addEventListener("abort", this.onAbort, { once: true });
-    // Node's error carries the whole argument list, so it is dropped. 'close' always follows
-    // 'error' when the process could not start, and result() tells that case apart by the pid.
-    this.child.on("error", () => {});
+    // 'error' is already taken by startProcess. 'close' always follows it when the process could
+    // not start, and result() tells that case apart by the pid.
     this.child.on("exit", (exitCode: number | null) => this.onExit(exitCode));
     this.child.on("close", (exitCode: number | null) => this.settle(exitCode));
+    // A signal aborted before this listener was added never fires 'abort' again.
+    if (this.request.signal?.aborted === true) {
+      this.stop("cancelled");
+    }
   }
 
   /** Keeps a chunk of stdout; past the free size, pauses until the run has a slot. */

@@ -30,7 +30,7 @@ import {
 } from "../orca-client.js";
 import { PairedRuntimeChannel, StagedReplyLimits } from "../paired-channel.js";
 import { PairedConnections } from "../paired-connections.js";
-import type { RuntimeChannel } from "../runtime-channel.js";
+import { RequestNotSentError, type RuntimeChannel } from "../runtime-channel.js";
 import { RuntimeCompatCheck } from "../runtime-compat-check.js";
 import { isStreamingMethod } from "../streaming-methods.js";
 import { type CallInProgress, CallResults } from "./call-results.js";
@@ -353,7 +353,12 @@ export class NativeBackend implements OrcaBackend {
       if (isAnswerCancelledError(error)) {
         throw error;
       }
-      throw deadline.signal.aborted ? deadline.abortError(context) : mapThrown(error, context);
+      // Stopped while the request still waited for a slot: nothing reached the target.
+      if (error instanceof RequestNotSentError) {
+        throw deadline.notSentError(context);
+      }
+      // An answer Orca gave and that failed to read keeps its own error, whatever the clock says.
+      throw deadline.hasEnded(error) ? deadline.abortError(context) : mapThrown(error, context);
     } finally {
       deadline.dispose();
     }

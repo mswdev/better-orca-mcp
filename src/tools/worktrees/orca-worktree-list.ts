@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
 import { fanOutGated } from "../../policy/access/gated-fan-out.js";
@@ -130,7 +131,8 @@ async function listWorktrees(call: ToolCall<Input>): Promise<Output> {
 }
 
 /**
- * Runs `worktree ps` on every target asked, at once. When the client named one target, a refusal
+ * Runs `worktree ps` on every target asked, as many at once as the server's Orca CLI processes can
+ * start (`fanOutTargetsFor`). When the client named one target, a refusal
  * is the tool's error; across all targets, each refusal is reported with its target.
  */
 async function readWorktrees(call: ToolCall<Input>): Promise<GatedOutcome<WorktreePsAnswer>[]> {
@@ -141,6 +143,7 @@ async function readWorktrees(call: ToolCall<Input>): Promise<GatedOutcome<Worktr
     operation: WORKTREE_PS_OPERATION,
     input: { flags: { limit: String(WORKTREE_PS_READ_LIMIT) } },
     timeoutMs: dependencies.env.ORCA_MCP_TARGET_TIMEOUT_MS,
+    concurrency: fanOutTargetsFor(dependencies.env.ORCA_MCP_CLI_PROCESSES, 1),
   });
   const [only] = outcomes;
   if (input.target !== undefined && only !== undefined && only.status !== "succeeded") {

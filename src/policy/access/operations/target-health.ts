@@ -9,7 +9,7 @@ import { parseOperationAddress } from "../../../catalog/operation.js";
 import type { Target, TargetName } from "../../../fleet/target.js";
 import type { TargetHealth, TargetHealthError } from "../../../fleet/target-health.js";
 import { healthFromFailure, healthFromStatus } from "../../../fleet/target-health-check.js";
-import type { PolicyDenialReason } from "../../gate.js";
+import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../gate.js";
 import type { CuratedOperation } from "../curated-operation.js";
 import type { GatedCaller, GatedFailure, GatedOutcome } from "../gated-call.js";
 import { fanOutGated } from "../gated-fan-out.js";
@@ -28,15 +28,29 @@ export const STATUS_OPERATION: CuratedOperation<unknown> = {
   answer: z.unknown(),
 };
 
-/** One target's health, or why the gate did not let the check run. */
+/**
+ * Why a check did not run although the gate allowed it: this server never started it, because no
+ * slot for an Orca CLI process came in time. It sits beside the gate's denial reasons, never among
+ * them: it says nothing about the caller's rights, and nothing about the target.
+ */
+export const NOT_ASKED_REASON = "not_asked" as const;
+
+/** Every reason a target's health was not checked: the gate's denials, then {@link NOT_ASKED_REASON}. */
+export const HEALTH_NOT_CHECKED_REASONS = [...POLICY_DENIAL_REASONS, NOT_ASKED_REASON] as const;
+
+/** The words for a target that was not asked. */
+export const NOT_ASKED_MESSAGE =
+  "This server had no free slot for an Orca CLI process, so the target was not asked.";
+
+/** One target's health, or why it was not checked. */
 export type TargetHealthCheck =
   | { readonly target: TargetName; readonly checked: true; readonly health: TargetHealth }
   | {
       readonly target: TargetName;
       readonly checked: false;
-      /** Why the policy gate refused the status call. */
-      readonly reason: PolicyDenialReason;
-      /** The gate's client-safe explanation. */
+      /** Why: the policy gate refused the status call, or this server never started it. */
+      readonly reason: PolicyDenialReason | typeof NOT_ASKED_REASON;
+      /** This server's client-safe explanation. */
       readonly message: string;
     };
 
@@ -47,11 +61,14 @@ export interface TargetHealthRequest {
   readonly timeoutMs: number;
   /** The Orca release this server was built for (`version` in `orca-pin.json`). */
   readonly pinnedVersion: string;
+  /** How many targets are checked at once (`fanOutTargetsFor`), so the checks fit the process slots. */
+  readonly concurrency: number;
 }
 
 /**
- * Checks every target at once with a gated `status` call. A refused call is reported as not
- * checked, never as an unreachable target: a denial says nothing about the machine.
+ * Checks every target, `concurrency` at once, with a gated `status` call. A refused call is
+ * reported as not checked, never as an unreachable target: a denial says nothing about the
+ * machine. Nor does a call this server never started, which is reported as not asked.
  *
  * @param caller - Who is calling, for which tool.
  * @param request - Targets, per-target timeout and the pinned Orca version.
@@ -65,6 +82,7 @@ export async function checkTargetHealth(
     targets: request.targets,
     operation: STATUS_OPERATION,
     timeoutMs: request.timeoutMs,
+    concurrency: request.concurrency,
   });
   return outcomes.map((outcome) => toHealthCheck(outcome, request.pinnedVersion));
 }
@@ -74,6 +92,9 @@ function toHealthCheck(outcome: GatedOutcome<unknown>, pinnedVersion: string): T
   const { target } = outcome;
   if (outcome.status === "denied") {
     return { target, checked: false, reason: outcome.reason, message: outcome.message };
+  }
+  if (outcome.status === "failed" && outcome.failure.serverNeverStarted === true) {
+    return { target, checked: false, reason: NOT_ASKED_REASON, message: NOT_ASKED_MESSAGE };
   }
   const health =
     outcome.status === "succeeded"

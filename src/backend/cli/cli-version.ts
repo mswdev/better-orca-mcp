@@ -37,7 +37,10 @@ const RELEASE_VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 export type CliVersionReading =
   /** The CLI ran and printed a release version. */
   | { readonly status: "found"; readonly version: string }
-  /** The CLI ran, or may have, but did not print a release version in time. */
+  /**
+   * The CLI ran, or may have, but did not print a release version in time; or no process slot
+   * came in time, and it did not run.
+   */
   | { readonly status: "unreadable" }
   /** The CLI could not be started: it is missing or not executable. */
   | { readonly status: "not_found" };
@@ -73,7 +76,8 @@ export class CliVersionProbe {
 
   /**
    * The CLI's version: the cached reading while it is fresh, else a new one. Concurrent callers
-   * share one process.
+   * share one process. A run that never started (no process slot came in time) is not kept, so
+   * the next read asks again.
    *
    * @returns The reading. Never rejects.
    */
@@ -82,15 +86,24 @@ export class CliVersionProbe {
     if (this.cached !== undefined && now - this.cached.takenAt < CLI_VERSION_CACHE_MS) {
       return this.cached.reading;
     }
-    const reading = this.run();
+    const reading = this.run(now);
     this.cached = { reading, takenAt: now };
     return reading;
   }
 
-  /** Runs `<cli> --version` once and reads its answer. */
-  private async run(): Promise<CliVersionReading> {
+  /** Runs `<cli> --version` once and reads its answer; forgets the reading if nothing ran. */
+  private async run(takenAt: number): Promise<CliVersionReading> {
+    const result = await this.runOnce();
+    if (result?.outcome === "not_started" && this.cached?.takenAt === takenAt) {
+      this.cached = undefined;
+    }
+    return result === undefined ? { status: "unreadable" } : readingFrom(result);
+  }
+
+  /** Runs `<cli> --version` once, in one of the server's process slots like any other run. */
+  private async runOnce(): Promise<ProcessRunResult | undefined> {
     try {
-      const result = await this.options.runProcess({
+      return await this.options.runProcess({
         executable: this.options.executable,
         args: [VERSION_FLAG],
         environment: this.options.environment,
@@ -98,10 +111,9 @@ export class CliVersionProbe {
         timeoutMs: CLI_VERSION_TIMEOUT_MS,
         maxStdoutBytes: MAX_CLI_VERSION_OUTPUT_BYTES,
       });
-      return readingFrom(result);
     } catch {
       // The runner promises not to throw; if one ever does, the version is simply unknown.
-      return { status: "unreadable" };
+      return undefined;
     }
   }
 }

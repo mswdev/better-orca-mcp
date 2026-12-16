@@ -21,7 +21,10 @@ export interface DoctorTargetItem {
   readonly newerThanPinnedRelease?: boolean;
   /** Why the target is not healthy: the failure's code and fixed words for it. */
   readonly problem?: { readonly code: string; readonly words: string };
-  /** The policy gate did not let the check run: its reason and the words a tool would use. */
+  /**
+   * The check did not run: the policy gate refused it, or (`not_asked`) this server had no free
+   * slot for an Orca CLI process in time. Its reason and the words a tool would use.
+   */
   readonly notChecked?: { readonly reason: string; readonly message: string };
 }
 

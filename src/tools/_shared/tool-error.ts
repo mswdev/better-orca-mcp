@@ -60,9 +60,10 @@ export type ToolErrorCode =
 
 /**
  * What a failed action did, for a tool that sends, types or starts something:
- * - `none`: nothing was sent, typed or started (refused before the call, or Orca refused it);
- * - `unknown`: the call may have taken effect (it timed out, the connection was lost, or Orca
- *   could not tell): check before you retry, or it may happen twice;
+ * - `none`: nothing was sent, typed or started (refused before the call, this server never
+ *   started it because no slot came in time, or Orca refused it);
+ * - `unknown`: the call may have taken effect (it timed out or was cancelled once started, the
+ *   connection was lost, or Orca could not tell): check before you retry, or it may happen twice;
  * - `partial`: part of it happened, or may have: for example text typed without its Enter, or a
  *   check before the action that is not a read and reached the target; the message says which
  *   part, and what was not done.

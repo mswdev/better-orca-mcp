@@ -185,6 +185,8 @@ export function failed(
     operation?: OperationAddress;
     orcaCode?: string;
     orcaMessage?: string;
+    orcaData?: { readonly requestSent: false };
+    serverNeverStarted?: true;
   } = {},
 ): PolicyExecution {
   return { status: "failed", decision: ALLOWED, error: new OrcaBackendError({ code, ...details }) };

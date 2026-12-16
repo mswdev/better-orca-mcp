@@ -54,6 +54,21 @@ describe("CallDeadline", () => {
     expect(spent.remainingMs()).toBe(1);
   });
 
+  it("has ended a call once it fires, unless the error is one noted as an answer's", () => {
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    const waiting = new Error("The socket closed while the call waited on Orca.");
+    const answered = new Error("The answer Orca gave was refused.");
+    const hadEndedBefore = deadline.hasEnded(waiting);
+
+    const noted = deadline.answerFailed(answered);
+    vi.advanceTimersByTime(TIMEOUT_MS);
+
+    expect(hadEndedBefore).toBe(false);
+    expect(noted).toBe(answered);
+    expect(deadline.hasEnded(waiting)).toBe(true);
+    expect(deadline.hasEnded(answered)).toBe(false);
+  });
+
   it("stops the clock and ignores the caller once disposed", () => {
     const caller = new AbortController();
     const deadline = new CallDeadline(TIMEOUT_MS, caller.signal);

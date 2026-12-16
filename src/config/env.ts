@@ -29,6 +29,7 @@ const OperatorEnvSchema = RawEnvSchema.pick({
   ORCA_USER_DATA_PATH: true,
   ORCA_MCP_CALL_TIMEOUT_MS: true,
   ORCA_MCP_CLI_CONCURRENCY: true,
+  ORCA_MCP_CLI_PROCESSES: true,
   ORCA_MCP_OUTPUT_LIMIT_BYTES: true,
   ORCA_MCP_TARGET_TIMEOUT_MS: true,
 });

@@ -208,6 +208,28 @@ describe("orca://doctor", () => {
     ]);
   });
 
+  it("says a target this server never asked was not checked, with no reachability and no flag", async () => {
+    const gate = new FakePolicyGate(() => failed("timeout", { serverNeverStarted: true }));
+
+    const { body, text } = await readDoctor({
+      gate,
+      targets: new FakeTargetRegistry([pairedTarget("alpha")]),
+    });
+
+    expect(body.targets).toEqual([
+      {
+        name: "alpha",
+        kind: "paired",
+        notChecked: {
+          reason: "not_asked",
+          message:
+            "This server had no free slot for an Orca CLI process, so the target was not asked.",
+        },
+      },
+    ]);
+    expect(text).not.toMatch(/serverNeverStarted/);
+  });
+
   it("checks targets as this resource, through the gate", async () => {
     const gate = new FakePolicyGate((call) => succeeded(call, STATUS_PAIRED));
 

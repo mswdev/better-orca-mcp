@@ -32,4 +32,9 @@ export interface TargetHealthError {
    * under an `untrusted` key, and to the operator marked as Orca's.
    */
   readonly untrustedMessage?: string;
+  /**
+   * The server never started the check, so the target was not asked (no slot for it came in
+   * time): the failure says nothing about the target. Set only from this server's own flag.
+   */
+  readonly serverNeverStarted?: true;
 }

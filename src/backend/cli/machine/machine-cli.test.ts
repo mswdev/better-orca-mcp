@@ -50,6 +50,7 @@ describe("MachineCli", () => {
       context: { operation: { surface: "cli", name: "environment list" } },
       argv: ["environment", "list", "--json"],
       queueKey: MACHINE_QUEUE_KEY,
+      isMachineCommand: true,
       timeoutMs: TIMEOUT_MS,
     });
   });

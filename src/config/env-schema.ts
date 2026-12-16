@@ -31,6 +31,12 @@ const DEFAULT_CALL_TIMEOUT_MS = 30 * MILLISECONDS_PER_SECOND;
 const MIN_CLI_CONCURRENCY = 1;
 const MAX_CLI_CONCURRENCY = 32;
 const DEFAULT_CLI_CONCURRENCY = 4;
+// The server's Orca CLI processes, across every target. At least 3: one slot kept for the listing of
+// the targets, one no long wait may hold, and one a long wait may (`MIN_PROCESS_SLOTS` in the
+// backend).
+const MIN_CLI_PROCESSES = 3;
+const MAX_CLI_PROCESSES = 256;
+const DEFAULT_CLI_PROCESSES = 8;
 const BYTES_PER_KIBIBYTE = 1024;
 const MIN_OUTPUT_LIMIT_BYTES = 1 * BYTES_PER_KIBIBYTE;
 const MAX_OUTPUT_LIMIT_BYTES = 16 * BYTES_PER_KIBIBYTE * BYTES_PER_KIBIBYTE;
@@ -124,6 +130,11 @@ const limitsShape = {
     min: MIN_CLI_CONCURRENCY,
     max: MAX_CLI_CONCURRENCY,
     defaultValue: DEFAULT_CLI_CONCURRENCY,
+  }),
+  ORCA_MCP_CLI_PROCESSES: integerField({
+    min: MIN_CLI_PROCESSES,
+    max: MAX_CLI_PROCESSES,
+    defaultValue: DEFAULT_CLI_PROCESSES,
   }),
   ORCA_MCP_OUTPUT_LIMIT_BYTES: integerField({
     min: MIN_OUTPUT_LIMIT_BYTES,

@@ -1,10 +1,11 @@
 import type { BackendResult } from "../backend/backend.js";
 import { describeBackendFailure } from "../backend/failure-description.js";
 import { type FanOutResult, fanOut } from "../fleet/fan-out.js";
-import type { Target } from "../fleet/target.js";
+import type { Target, TargetName } from "../fleet/target.js";
 import type { TargetHealth } from "../fleet/target-health.js";
 import { healthFromFailure, healthFromStatus, isHealthy } from "../fleet/target-health-check.js";
 import { checkOrcaCli, type OrcaCliCheck } from "../policy/access/doctor-checks.js";
+import { NOT_ASKED_MESSAGE, NOT_ASKED_REASON } from "../policy/access/operations/target-health.js";
 import { parseOperatorOptions } from "./operator-arguments.js";
 import { EXIT_FAILURE, EXIT_SUCCESS, type OperatorDependencies } from "./operator-context.js";
 import { printable } from "./terminal-text.js";
@@ -16,13 +17,17 @@ const STATUS_OPERATION = { surface: "cli", name: "status" } as const;
 
 /**
  * `doctor [--json]`: reports the Orca CLI's version against the pinned release, then checks every
- * target with `orca status` at once: whether it is reachable, accepts this server's pairing,
- * speaks a compatible protocol, and runs a newer Orca than the catalog. Human-readable by default.
+ * target with `orca status`, as many at once as this process's Orca CLI processes can start:
+ * whether it is reachable, accepts this server's pairing, speaks a compatible protocol, and runs a
+ * newer Orca than the catalog. A target this process never asked (no slot came in time) is
+ * reported as not checked, and the command fails: the check is incomplete, not passed.
+ * Human-readable by default.
  *
  * @param args - Arguments after `doctor`.
  * @param dependencies - Standard output, the registry, the backend, the CLI version reader and
  *   the pinned version.
- * @returns Failure when any target is unhealthy, else success (also when there are no targets).
+ * @returns Failure when any target is unhealthy or was not asked, else success (also when there
+ *   are no targets).
  * @throws OperatorUsageError for a bad command line; OrcaBackendError when listing targets fails.
  */
 export async function doctor(
@@ -35,15 +40,42 @@ export async function doctor(
   const results = await fanOut(
     inventory.targets,
     (target, signal) => checkStatus(target, signal, dependencies),
-    { timeoutMs: dependencies.targetTimeoutMs, describeError: describeBackendFailure },
+    {
+      timeoutMs: dependencies.targetTimeoutMs,
+      concurrency: dependencies.doctorConcurrency,
+      describeError: describeBackendFailure,
+    },
   );
-  const reports = results.map((result) => toHealth(result, dependencies.pinnedOrcaVersion));
+  const reports = results.map((result) => toReport(result, dependencies.pinnedOrcaVersion));
   dependencies.stdout.write(
     json
       ? `${JSON.stringify({ orcaCli, targets: reports }, null, 2)}\n`
       : describe(orcaCli, reports),
   );
-  return reports.every(isHealthy) ? EXIT_SUCCESS : EXIT_FAILURE;
+  return reports.every(isPassed) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/** A target `doctor` did not ask: no slot for an Orca CLI process came within its time. */
+interface NotAskedReport {
+  readonly target: TargetName;
+  readonly notChecked: { readonly reason: typeof NOT_ASKED_REASON; readonly message: string };
+}
+
+/** One target's line of the report: its health, or that it was not asked. */
+type DoctorReport = TargetHealth | NotAskedReport;
+
+/** One target's report from its fan-out result. */
+function toReport(result: FanOutResult<BackendResult>, pinnedVersion: string): DoctorReport {
+  if (!result.ok && result.error.serverNeverStarted === true) {
+    const notChecked = { reason: NOT_ASKED_REASON, message: NOT_ASKED_MESSAGE };
+    return { target: result.target, notChecked };
+  }
+  return toHealth(result, pinnedVersion);
+}
+
+/** Whether a target passed: checked, and healthy. */
+function isPassed(report: DoctorReport): boolean {
+  return !("notChecked" in report) && isHealthy(report);
 }
 
 /** Runs `status` on one target. */
@@ -72,7 +104,7 @@ function toHealth(result: FanOutResult<BackendResult>, pinnedVersion: string): T
 }
 
 /** The human-readable report: the CLI's line, then one line per target. */
-function describe(orcaCli: OrcaCliCheck, reports: readonly TargetHealth[]): string {
+function describe(orcaCli: OrcaCliCheck, reports: readonly DoctorReport[]): string {
   const cliLine = `${orcaCli.words}\n`;
   if (reports.length === 0) {
     return `${cliLine}No targets.\n`;
@@ -80,8 +112,16 @@ function describe(orcaCli: OrcaCliCheck, reports: readonly TargetHealth[]): stri
   return `${cliLine}${reports.map(describeOne).join("\n")}\n`;
 }
 
-/** One target's line, such as `harness: healthy, Orca 1.4.302`; text from the target is escaped. */
-function describeOne(health: TargetHealth): string {
+/** One target's line: its health, or why it was not checked. */
+function describeOne(report: DoctorReport): string {
+  if ("notChecked" in report) {
+    return `${report.target}: not checked, ${report.notChecked.message} The check is incomplete, not passed.`;
+  }
+  return describeHealth(report);
+}
+
+/** A checked target's line, such as `harness: healthy, Orca 1.4.302`; its text is escaped. */
+function describeHealth(health: TargetHealth): string {
   const parts = [isHealthy(health) ? "healthy" : "unhealthy"];
   if (health.orcaVersion !== undefined) {
     parts.push(`Orca ${printable(health.orcaVersion)}`);

@@ -169,9 +169,61 @@ describe("a paired call keeps its target's slot until its run closes", () => {
     await runHops(world.hops);
     await Promise.all(holding);
 
-    expect(waiting).toMatchObject({ status: "failed", failure: { code: "timeout" } });
+    expect(waiting).toMatchObject({
+      status: "failed",
+      failure: { code: "timeout", serverNeverStarted: true, message: /was not sent/ },
+    });
     expect(JSON.stringify(waiting)).not.toContain("Orca ran the call");
     expect(sentWhileWaiting).toBe(SETTING);
+  });
+
+  it("says a call cancelled while it waits for a slot was not sent", async () => {
+    const world = composition();
+    await checkTargets(world);
+    const holding = Array.from({ length: SETTING }, () => read(world.caller, HARNESS));
+    const cancel = new AbortController();
+
+    const waiting = read({ ...world.caller, signal: cancel.signal }, HARNESS);
+    await settle();
+    cancel.abort();
+    const outcome = await waiting;
+    await runHops(world.hops);
+    await Promise.all(holding);
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      failure: { code: "cancelled", serverNeverStarted: true, message: /was not sent/ },
+    });
+  });
+
+  it("says a local call that waits out its time for a slot was not sent", async () => {
+    const world = composition();
+    const local = createLocalTarget();
+    const warmUp = read(world.caller, local);
+    await runHops(world.hops);
+    await warmUp;
+    const holding = Array.from({ length: SETTING }, () => read(world.caller, local));
+
+    const waiting = await read(world.caller, local);
+    await runHops(world.hops);
+    await Promise.all(holding);
+
+    expect(waiting).toMatchObject({
+      status: "failed",
+      failure: { code: "timeout", serverNeverStarted: true },
+    });
+  });
+
+  it("keeps a call whose request was sent and then timed out as it was: it may have taken effect", async () => {
+    const world = composition();
+    await checkTargets(world);
+    world.client.responder = (request) =>
+      request.method === "status.get" ? okReply(compatibleStatus()) : new Promise(() => {});
+
+    const outcome = await read(world.caller, HARNESS);
+
+    expect(outcome).toMatchObject({ status: "failed", failure: { code: "timeout" } });
+    expect(outcome.status === "failed" && outcome.failure.serverNeverStarted).toBeUndefined();
   });
 
   it("frees the slot once on every way out: answered, refused, failed, cancelled while waiting for a turn", async () => {

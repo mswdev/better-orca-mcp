@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ConcurrencyLimiter, QueueWaitAbortedError } from "./concurrency-limiter.js";
+import {
+  ConcurrencyLimiter,
+  longWaitProcessSlotsFor,
+  MIN_PROCESS_SLOTS,
+  type ProcessKind,
+  ProcessSlots,
+  QueueWaitAbortedError,
+  QueueWaitTimedOutError,
+} from "./concurrency-limiter.js";
 
 /** A task that runs until released, recording when it started. */
 function heldTask(
@@ -144,5 +152,240 @@ describe("ConcurrencyLimiter", () => {
     expect(isSecondStarted).toBe(true);
     expect(isThirdStarted).toBe(false);
     releaseSecond();
+  });
+
+  it("gives up a queued place once its time has passed, and the next in line gets the slot", async () => {
+    const limiter = new ConcurrencyLimiter(1);
+    const release = await limiter.hold("alpha");
+
+    const timedOut = limiter.hold("alpha", undefined, SHORT_WAIT_MS);
+    const next = limiter.hold("alpha");
+    await expect(timedOut).rejects.toBeInstanceOf(QueueWaitTimedOutError);
+    release();
+
+    expect(typeof (await next)).toBe("function");
+  });
+});
+
+/** A wait short enough for a test, long enough to be sure it was waiting. */
+const SHORT_WAIT_MS = 50;
+
+/** Holds a slot of each kind given, in order, and returns their releases. */
+async function holding(slots: ProcessSlots, kinds: readonly ProcessKind[]) {
+  const releases: (() => void)[] = [];
+  for (const kind of kinds) {
+    releases.push(await slots.hold({ kind }));
+  }
+  return releases;
+}
+
+/** Takes one call slot for each target named, in order; returns their releases. */
+async function holdingFor(slots: ProcessSlots, keys: readonly string[]) {
+  const releases: (() => void)[] = [];
+  for (const key of keys) {
+    releases.push(await slots.hold({ kind: "call", key }));
+  }
+  return releases;
+}
+
+/** Records the order in which waiters are granted. */
+function granted(order: string[], name: string, waiting: Promise<() => void>) {
+  return waiting.then((release) => {
+    order.push(name);
+    return release;
+  });
+}
+
+describe("ProcessSlots", () => {
+  it(`refuses fewer than ${MIN_PROCESS_SLOTS} slots, or a fraction`, () => {
+    expect(() => new ProcessSlots(MIN_PROCESS_SLOTS - 1)).toThrow(/at least 3/);
+    expect(() => new ProcessSlots(3.5)).toThrow(/integer/);
+    expect(() => new ProcessSlots(3).resize(2)).toThrow(/at least 3/);
+  });
+
+  it("lets long waits hold every slot but the machine command's and the ordinary calls' own", () => {
+    const limits = [3, 4, 5, 8, 16].map(longWaitProcessSlotsFor);
+
+    expect(limits).toEqual([1, 2, 3, 6, 14]);
+  });
+
+  it("keeps the last slot for a machine command, which takes it while calls hold the rest", async () => {
+    const slots = new ProcessSlots(4);
+    await holding(slots, ["call", "call", "call"]);
+    let isCallGranted = false;
+
+    void slots.hold({ kind: "call" }).then(() => {
+      isCallGranted = true;
+    });
+    const machine = await slots.hold({ kind: "machine" });
+    await settle();
+
+    expect(slots.inUse).toEqual({ machine: 1, call: 3, "long-wait": 0 });
+    expect(isCallGranted).toBe(false);
+    machine();
+  });
+
+  it("lets a machine command take any free slot, so it never waits behind calls", async () => {
+    const slots = new ProcessSlots(4);
+    await holding(slots, ["call", "machine"]);
+
+    await slots.hold({ kind: "machine" });
+
+    expect(slots.inUse).toEqual({ machine: 2, call: 1, "long-wait": 0 });
+  });
+
+  it("holds long waits to their limit without holding up the calls queued behind them", async () => {
+    const slots = new ProcessSlots(5);
+    await holding(slots, ["long-wait", "long-wait", "long-wait"]);
+    let isWaitGranted = false;
+
+    void slots.hold({ kind: "long-wait" }).then(() => {
+      isWaitGranted = true;
+    });
+    await holding(slots, ["call"]);
+    await settle();
+
+    expect(isWaitGranted).toBe(false);
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 3 });
+  });
+
+  it("grants the earliest waiter that may take a free slot, across kinds", async () => {
+    const slots = new ProcessSlots(3);
+    const [firstWait, firstCall] = await holding(slots, ["long-wait", "call"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "second wait", slots.hold({ kind: "long-wait" })),
+      granted(order, "second call", slots.hold({ kind: "call" })),
+      granted(order, "third call", slots.hold({ kind: "call" })),
+    ];
+    firstCall?.();
+    await settle();
+    const afterCall = [...order];
+    firstWait?.();
+    await settle();
+
+    expect(afterCall).toEqual(["second call"]);
+    expect(order).toEqual(["second call", "second wait"]);
+    expect(waits).toHaveLength(3);
+  });
+
+  it("gives back a waiting place on abort or timeout without taking a slot", async () => {
+    const slots = new ProcessSlots(3);
+    const [first] = await holding(slots, ["call", "call"]);
+    const controller = new AbortController();
+
+    const aborted = slots.hold({ kind: "call" }, controller.signal);
+    const timedOut = slots.hold({ kind: "call" }, undefined, SHORT_WAIT_MS);
+    controller.abort();
+    await expect(aborted).rejects.toBeInstanceOf(QueueWaitAbortedError);
+    await expect(timedOut).rejects.toBeInstanceOf(QueueWaitTimedOutError);
+    first?.();
+
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 0 });
+    await expect(slots.hold({ kind: "call" }, AbortSignal.abort())).rejects.toBeInstanceOf(
+      QueueWaitAbortedError,
+    );
+  });
+
+  it("grants a free slot to a target holding none before earlier calls of a target holding more", async () => {
+    const slots = new ProcessSlots(4);
+    const [busy] = await holdingFor(slots, ["busy", "busy", "other"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "busy's third", slots.hold({ kind: "call", key: "busy" })),
+      granted(order, "idle's first", slots.hold({ kind: "call", key: "idle" })),
+    ];
+    busy?.();
+    await settle();
+
+    expect(order).toEqual(["idle's first"]);
+    expect(waits).toHaveLength(2);
+  });
+
+  it("grants targets holding as many in the order their calls arrived", async () => {
+    const slots = new ProcessSlots(4);
+    const [first] = await holdingFor(slots, ["busy", "busy", "busy"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "second", slots.hold({ kind: "call", key: "second" })),
+      granted(order, "third", slots.hold({ kind: "call", key: "third" })),
+    ];
+    first?.();
+    await settle();
+
+    expect(order).toEqual(["second"]);
+    expect(waits).toHaveLength(2);
+  });
+
+  it("serves a target with many calls waiting after the others while it holds more, then in turn", async () => {
+    const slots = new ProcessSlots(5);
+    const [many, one, two] = await holdingFor(slots, ["many", "one", "two", "many"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "many 1", slots.hold({ kind: "call", key: "many" })),
+      granted(order, "many 2", slots.hold({ kind: "call", key: "many" })),
+      granted(order, "one", slots.hold({ kind: "call", key: "one" })),
+      granted(order, "two", slots.hold({ kind: "call", key: "two" })),
+    ];
+    for (const release of [one, two, many]) {
+      release?.();
+      await settle();
+    }
+
+    // The third slot frees when every target holds one: the earliest waiter, many's, goes first.
+    expect(order).toEqual(["one", "two", "many 1"]);
+    expect(waits).toHaveLength(4);
+  });
+
+  it("passes over a wait the wait limit forbids, whatever its target holds", async () => {
+    const slots = new ProcessSlots(5);
+    await holding(slots, ["long-wait", "long-wait", "long-wait"]);
+    const [call] = await holdingFor(slots, ["caller"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "idle's wait", slots.hold({ kind: "long-wait", key: "idle" })),
+      granted(order, "caller's call", slots.hold({ kind: "call", key: "caller" })),
+    ];
+    call?.();
+    await settle();
+
+    expect(order).toEqual(["caller's call"]);
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 3 });
+    expect(waits).toHaveLength(2);
+  });
+
+  it("frees a slot once however often its release is called", async () => {
+    const slots = new ProcessSlots(3);
+    const [release] = await holding(slots, ["call"]);
+
+    release?.();
+    release?.();
+
+    expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
+  });
+
+  it("grants the waiters a larger size makes room for, and nothing more while a smaller one is full", async () => {
+    const slots = new ProcessSlots(3);
+    const [first, second] = await holding(slots, ["call", "call"]);
+    const order: string[] = [];
+
+    const waiting = granted(order, "third call", slots.hold({ kind: "call" }));
+    slots.resize(4);
+    await waiting;
+    slots.resize(3);
+    first?.();
+    const fourth = granted(order, "fourth call", slots.hold({ kind: "call" }));
+    await settle();
+    const whileOver = [...order];
+    second?.();
+    await fourth;
+
+    expect(whileOver).toEqual(["third call"]);
+    expect(order).toEqual(["third call", "fourth call"]);
   });
 });

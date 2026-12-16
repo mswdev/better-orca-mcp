@@ -9,10 +9,16 @@ import {
   stdioAuth,
   succeeded,
 } from "../../../test-support/gate/gate-fakes.js";
-import { checkTargetHealth, STATUS_OPERATION } from "./target-health.js";
+import {
+  checkTargetHealth,
+  HEALTH_NOT_CHECKED_REASONS,
+  NOT_ASKED_MESSAGE,
+  STATUS_OPERATION,
+} from "./target-health.js";
 
 const PINNED_VERSION = "1.4.302";
 const TIMEOUT_MS = 1000;
+const CONCURRENCY = 7;
 
 /** The `result` of a recorded `status` answer. */
 function statusResult(name: string): unknown {
@@ -37,6 +43,7 @@ describe("checkTargetHealth", () => {
       targets: [pairedTarget("up"), pairedTarget("down")],
       timeoutMs: TIMEOUT_MS,
       pinnedVersion: PINNED_VERSION,
+      concurrency: CONCURRENCY,
     });
 
     expect(gate.calls.map((call) => [call.operation, call.tool])).toEqual([
@@ -74,6 +81,7 @@ describe("checkTargetHealth", () => {
       targets: [pairedTarget("revoked")],
       timeoutMs: TIMEOUT_MS,
       pinnedVersion: PINNED_VERSION,
+      concurrency: CONCURRENCY,
     });
 
     expect(check).toEqual({
@@ -99,6 +107,7 @@ describe("checkTargetHealth", () => {
       targets: [pairedTarget("guarded")],
       timeoutMs: TIMEOUT_MS,
       pinnedVersion: PINNED_VERSION,
+      concurrency: CONCURRENCY,
     });
 
     expect(checks).toEqual([
@@ -109,5 +118,37 @@ describe("checkTargetHealth", () => {
         message: "Denied by the operator.",
       },
     ]);
+  });
+
+  it("reports a check this server never started as not asked, and Orca's own not-sent as unreachable", async () => {
+    const gate = new FakePolicyGate((call) =>
+      call.target.name === "queued"
+        ? failed("timeout", { serverNeverStarted: true })
+        : failed("target_unreachable", { orcaData: { requestSent: false } }),
+    );
+    const caller = { gate, auth: stdioAuth(), mode: "stdio", tool: "orca_targets" } as const;
+
+    const checks = await checkTargetHealth(caller, {
+      targets: [pairedTarget("queued"), pairedTarget("asleep")],
+      timeoutMs: TIMEOUT_MS,
+      pinnedVersion: PINNED_VERSION,
+      concurrency: CONCURRENCY,
+    });
+
+    expect(checks[0]).toEqual({
+      target: "queued",
+      checked: false,
+      reason: "not_asked",
+      message: NOT_ASKED_MESSAGE,
+    });
+    expect(checks[1]).toMatchObject({
+      checked: true,
+      health: { reachable: false, error: { code: "target_unreachable" } },
+    });
+    expect(JSON.stringify(checks)).not.toMatch(/serverNeverStarted|requestSent/);
+  });
+
+  it("keeps the not-asked reason beside the gate's denial reasons, after them", () => {
+    expect(HEALTH_NOT_CHECKED_REASONS.at(-1)).toBe("not_asked");
   });
 });

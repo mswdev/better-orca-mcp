@@ -41,7 +41,7 @@ const CallSchema = z.object({
   status: z
     .enum(CALL_STATUSES)
     .describe(
-      "succeeded; failed; refused (nothing ran: the gate, the server or the sandbox turned it down); running (still running when the script ended: it may have taken effect).",
+      "succeeded; failed (its error says whether it may have taken effect: one this server never started, for want of a slot in time, did not run); refused (nothing ran: the gate, the server or the sandbox turned it down); running (still running when the script ended: it may have taken effect).",
     ),
   target: z.string().optional().describe("The target the call ran on, for orca.run."),
   operation: z.string().optional().describe("The operation, such as cli:worktree list."),
@@ -79,7 +79,11 @@ const CallCountsSchema = z
 
 /** The tool's output. */
 export const ExecuteOutputSchema = z.object({
-  status: z.enum(["completed", "failed"]).describe("completed: the script returned."),
+  status: z
+    .enum(["completed", "failed"])
+    .describe(
+      "completed: the script returned, even if it caught a failed call; a write in it that may have taken effect says so in its own error in `calls`. failed: the script threw or was stopped.",
+    ),
   error: ErrorSchema.optional().describe("Why the script did not complete."),
   untrusted: z.object({
     result: z.unknown().optional().describe("What the script returned; absent for nothing."),

@@ -108,6 +108,8 @@ export class CliBackend implements OrcaBackend {
     return this.options.runner.invoke({
       ...plan,
       timeoutMs: request.options?.timeoutMs ?? this.options.defaults.timeoutMs,
+      // A long wait spends at most one ordinary call's time in line, then gets its whole time.
+      ...(plan.isLongWait === true ? { lineTimeoutMs: this.options.defaults.timeoutMs } : {}),
       run,
       ...(request.options?.signal === undefined ? {} : { signal: request.options.signal }),
     });

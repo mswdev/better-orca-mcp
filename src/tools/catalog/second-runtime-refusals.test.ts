@@ -18,6 +18,7 @@ import {
   type ExecuteWorld,
   executeScript,
 } from "../../test-support/sandbox/execute-world.js";
+import { OUTCOME_UNKNOWN_SENTENCE } from "../_shared/action-errors.js";
 import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
 
 /**
@@ -263,10 +264,12 @@ describe("a failed recipe-VM wake", () => {
 
     const result = await runWrite(world, "http", ACTIVATE);
 
+    // A write that may have reached the target says so, as every write whose outcome is unknown.
     expect(errorOf(result)).toMatchObject({
       code: "target_unreachable",
-      message: "The Orca app on this server's machine could not wake the target's VM.",
+      message: `The Orca app on this server's machine could not wake the target's VM. ${OUTCOME_UNKNOWN_SENTENCE}`,
       orcaCode: "runtime_environment_wake_failed",
+      retryable: false,
     });
     expect(errorOf(result)).not.toHaveProperty("untrusted");
     expect(JSON.stringify(result)).not.toContain("/path/to/data");
@@ -292,8 +295,7 @@ describe("a failed recipe-VM wake", () => {
 
       const error = {
         code: "target_unreachable",
-        message:
-          "The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect. Orca's code: runtime_environment_wake_failed.",
+        message: `The target's Orca could not be reached; if the connection was lost during the call, it may have taken effect. Orca's code: runtime_environment_wake_failed. ${OUTCOME_UNKNOWN_SENTENCE}`,
       };
       expect(output?.untrusted.result).toEqual(error);
       expect(output?.calls[0]?.error).toEqual(error);

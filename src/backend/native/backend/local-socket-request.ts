@@ -82,6 +82,11 @@ export interface LocalDeadline {
   remainingMs(): number;
   /** Aborts when the call is cancelled or its time runs out. */
   readonly signal: AbortSignal;
+  /**
+   * Notes an error that reading the answer Orca gave ended with, so the call reports it whatever
+   * the clock says, and returns it.
+   */
+  answerFailed(error: unknown): unknown;
 }
 
 /** What one exchange reads with. */
@@ -95,11 +100,11 @@ export interface LocalSocketOptions {
   /** Opens the socket; `net.createConnection` outside tests. */
   readonly connect?: (endpoint: string) => Socket;
   /**
-   * The call's answer turns. With one, a whole reply line is parsed in the call's turn, once the
-   * exchange's own clock is stopped (Orca has answered), and a slot taken for a long line is kept
-   * until the run closes.
+   * The call's answer turns: a whole reply line is parsed in the call's turn, once the exchange's
+   * own clock is stopped (Orca has answered), and a slot taken for a long line is kept until the
+   * run closes.
    */
-  readonly run?: AnswerRun;
+  readonly run: AnswerRun;
 }
 
 /**
@@ -314,8 +319,8 @@ class LocalSocketExchange {
       const { slots, target, run } = this.inputs.options;
       const ticket = new AnswerTicket(slots, target);
       this.ticket = ticket;
-      run?.keep(() => ticket.finish());
-      run?.markHeavy();
+      run.keep(() => ticket.finish());
+      run.markHeavy();
       await ticket.admit();
     }
   }
@@ -324,8 +329,8 @@ class LocalSocketExchange {
    * Reads the pending line as one frame; a blank line is skipped, as Orca's client skips it. A
    * line of at most {@link INLINE_LINE_BYTES} is parsed where it arrives, its clock running: a
    * keep-alive is such a line, and Orca is still working when it comes. A longer line is the
-   * answer: with the call's run, the exchange's clock stops (Orca has answered) and the line is
-   * counted and parsed in the run's turn.
+   * answer: the exchange's clock stops (Orca has answered) and the line is counted and parsed in
+   * the call's turn.
    */
   private async readLine(): Promise<void> {
     const bytes = this.pendingBytes;
@@ -335,12 +340,25 @@ class LocalSocketExchange {
     if (text.trim().length === 0) {
       return;
     }
-    const { run } = this.inputs.options;
-    if (run !== undefined && bytes > INLINE_LINE_BYTES) {
+    if (bytes > INLINE_LINE_BYTES) {
       this.stopClock();
-      await run.turn("count-and-parse");
+      await this.inputs.options.run.turn("count-and-parse");
+      this.readAnswer(text);
+      return;
     }
     this.readFrame(parseCounted(text, this.limits.text));
+  }
+
+  /**
+   * Reads a long line in its turn. Orca has answered, so a refusal or an invalid frame is the
+   * answer's, whatever the clock says by now: the deadline notes it as such.
+   */
+  private readAnswer(text: string): void {
+    try {
+      this.readFrame(parseCounted(text, this.limits.text));
+    } catch (error) {
+      throw this.inputs.deadline.answerFailed(error);
+    }
   }
 
   /** A keepalive restarts the timeout; a reply ends the exchange once its id and runtime match. */
@@ -377,7 +395,10 @@ class LocalSocketExchange {
     return new RuntimeClientError("runtime_timeout", TIMEOUT_MESSAGE, data);
   }
 
-  /** Settles once: stops the timer, destroys the socket and gives up any slot, whatever happened. */
+  /**
+   * Settles once: stops the timer and destroys the socket, whatever happened. A slot taken for a
+   * long line stays with the call's run until the answer's last step has run.
+   */
   private finish(outcome: ExchangeOutcome): void {
     if (this.isSettled) {
       return;
@@ -386,10 +407,6 @@ class LocalSocketExchange {
     clearTimeout(this.timer);
     this.inputs.deadline.signal.removeEventListener("abort", this.onAbort);
     this.socket?.destroy();
-    // With a run, the run keeps the slot until the answer's last step has run.
-    if (this.inputs.options.run === undefined) {
-      this.ticket?.finish();
-    }
     this.pending = [];
     if ("response" in outcome) {
       this.inputs.resolve(outcome.response);

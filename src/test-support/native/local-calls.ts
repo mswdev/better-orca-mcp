@@ -3,6 +3,7 @@
  * reader or through Orca's vendored `sendRequest`, and how it ended in terms both share.
  */
 import { AnswerSlots } from "../../backend/_shared/answer-slots.js";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import {
   type LocalDeadline,
   type LocalSocketOptions,
@@ -49,16 +50,30 @@ export type Ending = { readonly reply: unknown } | { readonly error: EndingError
  * @returns The deadline.
  */
 export function deadlineOf(ms: number, signal = new AbortController().signal): LocalDeadline {
-  return { remainingMs: () => ms, signal };
+  return { remainingMs: () => ms, signal, answerFailed: (error) => error };
 }
 
-/** Runs one call with this server's reader. */
-export function ourCall(runtime: ScriptedLocalRuntime, call: LocalCall = {}): Promise<unknown> {
+/**
+ * Runs one call with this server's reader. A call given no run gets one of a queue of its own,
+ * closed once the call ends, so the call's slots are free again when it returns.
+ */
+export async function ourCall(
+  runtime: ScriptedLocalRuntime,
+  call: LocalCall = {},
+): Promise<unknown> {
   const metadata = call.metadata?.(runtime) ?? runtime.metadata();
   const deadline = deadlineOf(call.timeoutMs ?? SCRIPTED_TIMEOUT_MS, call.signal);
-  const options = { slots: new AnswerSlots(), target: "local", ...call.options };
+  const run = call.options?.run ?? new AnswerTurns().open();
+  const isOwnRun = run !== call.options?.run;
+  const options = { slots: new AnswerSlots(), target: "local", ...call.options, run };
   const request = { metadata, method: SCRIPTED_METHOD, params: call.params };
-  return sendLocalRequest(request, deadline, options);
+  try {
+    return await sendLocalRequest(request, deadline, options);
+  } finally {
+    if (isOwnRun) {
+      run.close();
+    }
+  }
 }
 
 /** Runs one call with Orca's vendored `sendRequest`, the reference. */

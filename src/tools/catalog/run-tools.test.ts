@@ -527,6 +527,20 @@ describe("the run tools' failures", () => {
     });
   });
 
+  it("never show the backend's own never-started flag", async () => {
+    const world = buildWorld(() => {
+      throw new OrcaBackendError({ code: "timeout", serverNeverStarted: true });
+    });
+
+    const result = await callToolOnce(setupFor(world, "full", "stdio"), "orca_run_read", {
+      target: "local",
+      operation: "cli:agent list",
+    });
+
+    expect(errorOf(result)).toMatchObject({ code: "timeout" });
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted/);
+  });
+
   it("add nothing to a read's failure", async () => {
     const setup = setupFor(refusingWorld("orca_error"), "full", "stdio");
 

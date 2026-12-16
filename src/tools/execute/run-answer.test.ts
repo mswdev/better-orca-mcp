@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
-import { EARLIER_STEPS_SENTENCE } from "../_shared/action-errors.js";
+import { EARLIER_STEPS_SENTENCE, OUTCOME_UNKNOWN_SENTENCE } from "../_shared/action-errors.js";
 import { FAILURE_WORDS, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
 import { toRunAnswer } from "./run-answer.js";
 
@@ -196,6 +196,49 @@ describe("toRunAnswer", () => {
       code: "invalid_arguments",
       message: `${FAILURE_WORDS.invalid_arguments} Orca's code: invalid_argument. ${EARLIER_STEPS_SENTENCE}`,
       untrusted: { message: "Refused." },
+    });
+  });
+
+  /** A timeout after the gate allowed the call, of a class, and whether this server started it. */
+  function timedOut(
+    operationClass: "read" | "write" | undefined,
+    isNeverStarted = false,
+  ): CatalogCallOutcome {
+    const message = "The Orca CLI did not finish in time.";
+    return {
+      status: "failed",
+      ...WHERE,
+      ...(operationClass === undefined ? {} : { operationClass }),
+      failure: {
+        code: "timeout",
+        message,
+        retryable: true,
+        ...(isNeverStarted ? { serverNeverStarted: true } : {}),
+      },
+    };
+  }
+
+  it.each([
+    ["a write", "write"],
+    ["an unclassified operation", undefined],
+  ] as const)(
+    "says %s that started and timed out may have taken effect: check before a retry",
+    (_name, operationClass) => {
+      expect(toRunAnswer(timedOut(operationClass))).toMatchObject({
+        status: "failed",
+        code: "timeout",
+        message: `${FAILURE_WORDS.timeout} ${OUTCOME_UNKNOWN_SENTENCE}`,
+      });
+    },
+  );
+
+  it("tells a read that timed out in the fixed words alone", () => {
+    expect(toRunAnswer(timedOut("read"))).toMatchObject({ message: FAILURE_WORDS.timeout });
+  });
+
+  it("says a write this server never started did not run, with no other sentence", () => {
+    expect(toRunAnswer(timedOut("write", true))).toMatchObject({
+      message: "The Orca CLI did not finish in time.",
     });
   });
 });

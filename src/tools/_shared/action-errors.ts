@@ -88,12 +88,18 @@ const NO_EFFECT_CLAIM_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a failed action call may still have taken effect.
+ * Whether a failed action call may still have taken effect. A call this server never started
+ * (it waited in line for a slot until its time ran out or its caller cancelled it) did not: only
+ * the backend's own flag says so, never anything Orca sends, so a call that started and was then
+ * cut off is still unknown.
  *
  * @param failure - The failure of the call that acts.
  * @returns True when the action may have happened.
  */
 export function isActionOutcomeUnknown(failure: GatedFailure): boolean {
+  if (failure.serverNeverStarted === true) {
+    return false;
+  }
   if (OUTCOME_UNKNOWN_CODES.has(failure.code)) {
     return true;
   }
@@ -101,8 +107,9 @@ export function isActionOutcomeUnknown(failure: GatedFailure): boolean {
 }
 
 /**
- * The tool error for the call that acts. A denial, arguments refused before the call, or Orca's
- * own refusal did nothing (`effect: none`). A failure after which the action may have happened
+ * The tool error for the call that acts. A denial, arguments refused before the call, a call this
+ * server never started, or Orca's own refusal did nothing (`effect: none`); a call never started
+ * keeps this server's words, which say it did not run. A failure after which the action may have happened
  * is `effect: unknown`, never retryable, and says so.
  *
  * @param refusal - The denied or failed outcome of the action call.
@@ -157,6 +164,44 @@ export function mayHaveCompletedEarlierSteps(
     return false;
   }
   return !isRefusedByThisServer(failure);
+}
+
+/**
+ * Whether a failed call to an operation that may change something may have taken effect: it is
+ * not classed `read` (an unclassified operation counts as one that may change anything), and its
+ * outcome is unknown ({@link isActionOutcomeUnknown}). The one rule the run tools, a script's
+ * calls and the tools that act share: a call this server never started, and any read, are never
+ * such a call.
+ *
+ * @param failure - The failure.
+ * @param operationClass - The class the gate applied, or undefined for an unclassified operation.
+ * @returns True when the call may have taken effect, so a retry may make it happen twice.
+ */
+export function mayHaveTakenEffect(
+  failure: GatedFailure,
+  operationClass: OperationClass | undefined,
+): boolean {
+  return operationClass !== "read" && isActionOutcomeUnknown(failure);
+}
+
+/**
+ * The sentence a run tool and a script's call add to a failed call's words: that it may have
+ * taken effect and should be checked before a retry ({@link OUTCOME_UNKNOWN_SENTENCE}), or else
+ * that earlier steps may have completed ({@link EARLIER_STEPS_SENTENCE}); none for a read, or a
+ * call that did not run.
+ *
+ * @param failure - The failure.
+ * @param operationClass - The class the gate applied, or undefined for an unclassified operation.
+ * @returns The sentence, or undefined when none applies.
+ */
+export function failedCallSentence(
+  failure: GatedFailure,
+  operationClass: OperationClass | undefined,
+): string | undefined {
+  if (mayHaveTakenEffect(failure, operationClass)) {
+    return OUTCOME_UNKNOWN_SENTENCE;
+  }
+  return mayHaveCompletedEarlierSteps(failure, operationClass) ? EARLIER_STEPS_SENTENCE : undefined;
 }
 
 /**
@@ -218,7 +263,11 @@ export function toolErrorFromActingCheckRefusal(
 
 /** Whether a failed call never reached the target: refused by this server, or never started. */
 function neverReachedTarget(failure: GatedFailure): boolean {
-  return DID_NOT_RUN_CODES.has(failure.code) || isRefusedByThisServer(failure);
+  return (
+    DID_NOT_RUN_CODES.has(failure.code) ||
+    failure.serverNeverStarted === true ||
+    isRefusedByThisServer(failure)
+  );
 }
 
 /**

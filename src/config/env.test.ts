@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MIN_PROCESS_SLOTS } from "../backend/_shared/concurrency-limiter.js";
 import { type EnvSources, loadEnv, loadOperatorEnv } from "./env.js";
 import { NEVER_EMPTY_SETTINGS } from "./env-schema.js";
 
@@ -39,6 +40,7 @@ describe("loadEnv defaults", () => {
       ORCA_MCP_TARGET_TIMEOUT_MS: 15_000,
       ORCA_MCP_CALL_TIMEOUT_MS: 30_000,
       ORCA_MCP_CLI_CONCURRENCY: 4,
+      ORCA_MCP_CLI_PROCESSES: 8,
       ORCA_MCP_OUTPUT_LIMIT_BYTES: 65_536,
       ORCA_MCP_EVENTS_MAX_TARGETS: 32,
       ORCA_MCP_EVENTS_PER_TARGET: 1000,
@@ -165,12 +167,23 @@ describe("loadEnv field parsing", () => {
     expect(env.MCP_HTTP_ALLOWED_HOSTS).toEqual(["orca.example.com"]);
   });
 
+  it("allows as few CLI processes as the backend's process slots need, and no fewer", () => {
+    const fewest = String(MIN_PROCESS_SLOTS);
+
+    expect(load({ ORCA_MCP_CLI_PROCESSES: fewest }).ORCA_MCP_CLI_PROCESSES).toBe(MIN_PROCESS_SLOTS);
+    expect(() => load({ ORCA_MCP_CLI_PROCESSES: String(MIN_PROCESS_SLOTS - 1) })).toThrow(
+      /ORCA_MCP_CLI_PROCESSES must be at least/,
+    );
+  });
+
   it.each([
     ["MCP_TRANSPORT", "websocket"],
     ["ORCA_MCP_TIER", "admin"],
     ["ORCA_MCP_EXECUTE", "yes"],
     ["MCP_HTTP_PORT", "70000"],
     ["ORCA_MCP_CLI_CONCURRENCY", "0"],
+    ["ORCA_MCP_CLI_PROCESSES", "2"],
+    ["ORCA_MCP_CLI_PROCESSES", "257"],
     ["ORCA_MCP_CALL_TIMEOUT_MS", "1.5"],
     ["LOG_LEVEL", "verbose"],
     ["MCP_PUBLIC_URL", "orca.example.com"],
@@ -442,6 +455,7 @@ describe("loadOperatorEnv", () => {
       ORCA_USER_DATA_PATH: "/path/to/data/orca",
       ORCA_MCP_CALL_TIMEOUT_MS: 30_000,
       ORCA_MCP_CLI_CONCURRENCY: 4,
+      ORCA_MCP_CLI_PROCESSES: 8,
       ORCA_MCP_OUTPUT_LIMIT_BYTES: 65_536,
       ORCA_MCP_TARGET_TIMEOUT_MS: 15_000,
     });

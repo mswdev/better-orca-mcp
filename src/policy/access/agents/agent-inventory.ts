@@ -123,10 +123,34 @@ export async function readInventoryEntries(
     }),
   ]);
   if (listed.status !== "succeeded") {
-    return listed;
+    return listingRefusal(listed, details);
   }
   const answer = joinListing(listed.target, listed.answer, details);
   return { status: "succeeded", target: listed.target, answer };
+}
+
+/**
+ * The inventory's refusal when the listing failed. A listing this server never started says
+ * nothing about the target, so the details call says what is known of it:
+ * - it never started either, or was refused: the listing's refusal as it is (nothing was asked);
+ * - it succeeded: the listing's refusal, marked `targetAnswered` (the target was reached and
+ *   accepted this server's pairing; the listing did not run);
+ * - it started and failed: its own failure, the truth about the target.
+ */
+function listingRefusal<Answer>(
+  listed: GatedRefusal,
+  details: GatedOutcome<unknown>,
+): GatedOutcome<Answer> {
+  if (listed.status === "denied" || listed.failure.serverNeverStarted !== true) {
+    return listed;
+  }
+  if (details.status === "succeeded") {
+    return { ...listed, failure: { ...listed.failure, targetAnswered: true } };
+  }
+  if (details.status === "denied" || details.failure.serverNeverStarted === true) {
+    return listed;
+  }
+  return { status: "failed", target: details.target, failure: details.failure };
 }
 
 /** The listing: each readable `agent list` row with its matching details. */

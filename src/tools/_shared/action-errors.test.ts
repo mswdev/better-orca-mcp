@@ -9,9 +9,12 @@ import {
 import {
   ACTING_CHECK_NOT_FINISHED_SENTENCE,
   CHECK_NOT_FINISHED_SENTENCE,
+  EARLIER_STEPS_SENTENCE,
+  failedCallSentence,
   isActionOutcomeUnknown,
   isRefusedByThisServer,
   mayHaveCompletedEarlierSteps,
+  mayHaveTakenEffect,
   OUTCOME_UNKNOWN_SENTENCE,
   toolErrorFromActingCheckRefusal,
   toolErrorFromActionRefusal,
@@ -22,6 +25,12 @@ import { ToolError } from "./tool-error.js";
 
 const OPERATION = parseOperationAddress("cli:terminal send");
 const ALPHA = parseTargetName("alpha");
+
+/** A failed outcome this server never started: no slot came in time, or its caller cancelled it. */
+function neverStarted(code: "timeout" | "cancelled"): Extract<GatedRefusal, { status: "failed" }> {
+  const outcome = failure(code);
+  return { ...outcome, failure: { ...outcome.failure, serverNeverStarted: true } };
+}
 
 /** A failed outcome with a code and, when given, Orca's own code. */
 function failure(
@@ -62,8 +71,39 @@ describe("isActionOutcomeUnknown", () => {
     ["Orca's refusal", failure("orca_error", "agent_prompt_blocked")],
     ["Orca's error with no code", failure("orca_error")],
     ["refused arguments", failure("invalid_arguments")],
+    ["a timeout this server never started", neverStarted("timeout")],
+    ["a cancellation this server never started", neverStarted("cancelled")],
   ])("is false after %s", (_name, refusal) => {
     expect(isActionOutcomeUnknown(refusal.failure)).toBe(false);
+  });
+});
+
+describe("mayHaveTakenEffect and failedCallSentence: one rule for the run tools and scripts", () => {
+  it.each([
+    ["a write that timed out", failure("timeout"), "write", true],
+    [
+      "an unclassified operation that lost its connection",
+      failure("target_unreachable"),
+      undefined,
+      true,
+    ],
+    ["a read that timed out", failure("timeout"), "read", false],
+    ["a write this server never started", neverStarted("timeout"), "write", false],
+    ["a write Orca refused", failure("orca_error", "agent_prompt_blocked"), "write", false],
+  ] as const)("%s: may have taken effect is %s", (_name, outcome, operationClass, expected) => {
+    expect(mayHaveTakenEffect(outcome.failure, operationClass)).toBe(expected);
+  });
+
+  it("gives the unknown-outcome sentence first, the earlier-steps one after Orca's refusal, and none to a read", () => {
+    const refusedWrite = failure("orca_error", "agent_prompt_blocked").failure;
+
+    expect(failedCallSentence(failure("timeout").failure, "write")).toBe(OUTCOME_UNKNOWN_SENTENCE);
+    expect(failedCallSentence(failure("orca_error", "runtime_timeout").failure, "write")).toBe(
+      OUTCOME_UNKNOWN_SENTENCE,
+    );
+    expect(failedCallSentence(refusedWrite, "write")).toBe(EARLIER_STEPS_SENTENCE);
+    expect(failedCallSentence(failure("timeout").failure, "read")).toBeUndefined();
+    expect(failedCallSentence(neverStarted("timeout").failure, "write")).toBeUndefined();
   });
 });
 
@@ -87,6 +127,17 @@ describe("toolErrorFromActionRefusal", () => {
       code: "orca_error",
       orcaCode: "agent_prompt_blocked",
       effect: "none",
+      message: "It failed.",
+    });
+  });
+
+  it("says an action this server never started did nothing, keeping its own words and retryable", () => {
+    const error = toolErrorFromActionRefusal(neverStarted("timeout"));
+
+    expect(error.details).toMatchObject({
+      code: "timeout",
+      effect: "none",
+      retryable: true,
       message: "It failed.",
     });
   });
@@ -245,6 +296,11 @@ describe("toolErrorFromActingCheckRefusal", () => {
     [
       "a refused target selection",
       failure("target_selection_rejected"),
+      "It failed. Nothing launched.",
+    ],
+    [
+      "a check this server never started for want of a slot",
+      neverStarted("timeout"),
       "It failed. Nothing launched.",
     ],
   ])("says only what was not done after %s, with nothing done", (_name, refusal, message) => {

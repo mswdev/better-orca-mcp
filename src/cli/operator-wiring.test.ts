@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openOAuthDatabase } from "../auth/oauth/oauth-database.js";
 import { MachineCli } from "../backend/cli/machine/machine-cli.js";
+import { SERVER_PROCESS_SLOTS } from "../backend/cli/process-runner.js";
 import { CliBackend } from "../backend/cli/routed/cli-backend.js";
+import { LISTING_PROCESS_RESERVE } from "../config/cli-processes.js";
 import { loadOperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
@@ -32,6 +34,20 @@ describe("createOperatorDependencies", () => {
     expect(dependencies.stdout).toBe(streams.stdout);
     expect(dependencies.pinnedOrcaVersion).toBe(loadOrcaPin().version);
     expect(dependencies.targetTimeoutMs).toBe(5000);
+  });
+
+  it("sizes the process pool and the doctor's width from the same setting, so the doctor never starves itself", () => {
+    const sizeBefore = SERVER_PROCESS_SLOTS.size;
+    try {
+      const dependencies = createOperatorDependencies(
+        loadOperatorEnv({ ORCA_MCP_CLI_PROCESSES: "5" }),
+      );
+
+      expect(SERVER_PROCESS_SLOTS.size).toBe(5);
+      expect(dependencies.doctorConcurrency).toBe(5 - LISTING_PROCESS_RESERVE);
+    } finally {
+      SERVER_PROCESS_SLOTS.resize(sizeBefore);
+    }
   });
 
   it("lists targets through the configured CLI", async () => {

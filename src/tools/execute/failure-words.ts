@@ -66,19 +66,23 @@ export function refusal(code: string, message: string, note?: HostCallNote): Hos
  *   explanation, if any.
  * @param note - Facts for the call record.
  * @param addedSentence - A fixed sentence the caller adds last, such as what may have run.
- * @returns The answer: for a refusal this server made, the sentence a tool shows for it; for any
- *   other failure, the fixed sentence for its code.
+ * @returns The answer: for a refusal this server made, or a call it never started, the sentence
+ *   a tool shows for it; for any other failure, the fixed sentence for its code.
  */
 export function failed(
-  failure: Pick<GatedFailure, "code" | "message" | "orcaCode" | "untrustedMessage">,
+  failure: Pick<
+    GatedFailure,
+    "code" | "message" | "orcaCode" | "untrustedMessage" | "serverNeverStarted"
+  >,
   note: HostCallNote,
   addedSentence?: string,
 ): HostAnswer {
   const safeCode = toOrcaCode(failure.orcaCode);
   const codeSentence = safeCode === undefined ? undefined : `Orca's code: ${safeCode}.`;
-  const words = isRefusedByThisServer(failure)
-    ? toErrorMessage(failure.message)
-    : FAILURE_WORDS[failure.code];
+  // This server's own words when it refused the call or never started it: they say what did not
+  // happen, where the code's fixed words would say a timeout may have taken effect.
+  const isOwnWords = isRefusedByThisServer(failure) || failure.serverNeverStarted === true;
+  const words = isOwnWords ? toErrorMessage(failure.message) : FAILURE_WORDS[failure.code];
   const message = [words, codeSentence, addedSentence]
     .filter((sentence): sentence is string => sentence !== undefined)
     .join(" ");

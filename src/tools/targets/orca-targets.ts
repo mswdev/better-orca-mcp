@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import type { Target } from "../../fleet/target.js";
 import type { TargetHealth, TargetHealthError } from "../../fleet/target-health.js";
@@ -6,11 +7,11 @@ import { isHealthy } from "../../fleet/target-health-check.js";
 import { MAX_CURSOR_LENGTH, readPageStart } from "../../policy/access/item-pages.js";
 import {
   checkTargetHealth,
+  HEALTH_NOT_CHECKED_REASONS,
   type TargetHealthCheck,
 } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
 import { toErrorText } from "../../policy/access/untrusted-text.js";
-import { POLICY_DENIAL_REASONS } from "../../policy/gate.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { type FittedPage, fitPage, pageFields } from "../_shared/result-pages.js";
 
@@ -26,7 +27,7 @@ const InputSchema = z.strictObject({
     .boolean()
     .default(true)
     .describe(
-      "Check each listed target's health (one quick status call per target, at once). Pass false to list names only.",
+      "Check each listed target's health (one quick status call per target, as many at once as the server's Orca CLI processes can start). Pass false to list names only.",
     ),
   limit: z
     .number()
@@ -76,9 +77,11 @@ const TargetSchema = z.object({
     .describe("`local`: the machine this server runs on. `paired`: a paired machine."),
   health: HealthSchema.optional(),
   healthNotChecked: z
-    .object({ reason: z.enum(POLICY_DENIAL_REASONS), message: z.string() })
+    .object({ reason: z.enum(HEALTH_NOT_CHECKED_REASONS), message: z.string() })
     .optional()
-    .describe("The server's policy did not allow the health check."),
+    .describe(
+      "The health check did not run: the server's policy did not allow it, or (`not_asked`) this server had no free slot for an Orca CLI process in time, which says nothing about the target.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -151,8 +154,13 @@ function checkWindow(
   window: readonly Target[],
   pinnedVersion: string,
 ): Promise<TargetHealthCheck[]> {
-  const timeoutMs = call.dependencies.env.ORCA_MCP_TARGET_TIMEOUT_MS;
-  return checkTargetHealth(call.caller, { targets: window, timeoutMs, pinnedVersion });
+  const { env } = call.dependencies;
+  return checkTargetHealth(call.caller, {
+    targets: window,
+    timeoutMs: env.ORCA_MCP_TARGET_TIMEOUT_MS,
+    pinnedVersion,
+    concurrency: fanOutTargetsFor(env.ORCA_MCP_CLI_PROCESSES, 1),
+  });
 }
 
 /** One target as the tool reports it: its name, kind and, when checked, its health. */

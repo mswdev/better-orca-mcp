@@ -70,4 +70,6 @@ These require **explicit approval** before any change:
 
 - **Never touch a real Orca from tests.** `npm test` reaches no Orca; integration tests run only inside the container harness.
 - **Validate all input** from MCP clients with a schema. Never trust client input.
+- **Every Orca CLI process starts in `runProcess`** (`src/backend/cli/process-runner.ts`), which holds a slot of the server's one pool (`SERVER_PROCESS_SLOTS`, sized by `ORCA_MCP_CLI_PROCESSES`) from before the spawn until the process exits. A call takes its target's slot first, then the pool's, and its waits come out of its own time. No other file in `src/` reaches `node:child_process` except for its types; a test fails if one does. The `pair` command's processes run in a pool of their own. One pool slot is the listing's only, and calls that wait on purpose leave at least one more (`config/cli-processes.ts`, `ProcessSlots`).
+- **A fan-out over targets fits the pool.** It runs no more targets at once than `fanOutTargetsFor` allows, so it alone never leaves a target unasked. A call this server never started carries `serverNeverStarted` (set only by the backend, never read from Orca's data; a fan-out that stops a target's work sets it only by copying the flag of that work's own outcome), and readers show it as not asked, never as unreachable.
 - **Flag security concerns proactively.**

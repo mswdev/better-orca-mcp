@@ -10,7 +10,11 @@ import {
 } from "../_shared/answer-limits.js";
 import { AnswerSlots, FREE_ANSWER_BYTES, LARGE_ANSWER_SLOTS } from "../_shared/answer-slots.js";
 import { AnswerTurns } from "../_shared/answer-turns.js";
-import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
+import {
+  ConcurrencyLimiter,
+  QueueWaitAbortedError,
+  QueueWaitTimedOutError,
+} from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
 import {
@@ -25,7 +29,10 @@ import {
   PIPE_DRAIN_MS,
   type ProcessOutcome,
   type ProcessRunner,
+  type ProcessRunRequest,
   runProcess,
+  SERVER_PROCESS_SLOTS,
+  START_FLOOR_MS,
 } from "./process-runner.js";
 
 const SEARCH = { surface: "cli", name: "search" } as const;
@@ -35,6 +42,17 @@ const INVOCATION: CliInvocation = {
   queueKey: "harness",
   timeoutMs: 5000,
 };
+
+/** A target's slots whose every wait fails with an error of their own. */
+class BrokenLimiter extends ConcurrencyLimiter {
+  constructor(private readonly error: Error) {
+    super(1);
+  }
+
+  override async hold(): Promise<() => void> {
+    throw this.error;
+  }
+}
 
 /** An invoker over a fake process runner. */
 function invokerWith(runProcess: ProcessRunner, limit = 1, answerSlots?: AnswerSlots): CliInvoker {
@@ -53,6 +71,14 @@ function invokerWith(runProcess: ProcessRunner, limit = 1, answerSlots?: AnswerS
 function printing(stdout: string): ProcessRunner {
   return async () => ({ outcome: "exited", exitCode: 0, stdout, stderr: "" });
 }
+
+/** A wait short enough for a test, long enough to be sure it was waiting. */
+const SHORT_WAIT_MS = 50;
+/** How long a call stays queued behind another in the timing test. */
+const QUEUED_MS = 200;
+
+/** Room for a loaded machine between invoking a call and starting its process. */
+const SCHEDULING_SLACK_MS = 1_000;
 
 /** Slots per target in the long-wait tests: two for waits, one kept for ordinary calls. */
 const SLOTS = 3;
@@ -111,10 +137,13 @@ describe("CliInvoker", () => {
       args: INVOCATION.argv,
       environment: { PATH: "/usr/bin" },
       workingDirectory: "/",
-      timeoutMs: 5000,
+      kind: "call",
+      slotKey: INVOCATION.queueKey,
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
       signal: expect.any(AbortSignal),
     });
+    expect(requests[0]?.timeoutMs).toBeLessThanOrEqual(INVOCATION.timeoutMs);
+    expect(requests[0]?.timeoutMs).toBeGreaterThan(INVOCATION.timeoutMs - SCHEDULING_SLACK_MS);
   });
 
   it("returns the result and runtime id of a success", async () => {
@@ -257,7 +286,11 @@ describe("CliInvoker", () => {
     release();
     await first;
 
-    expect(error.code).toBe("cancelled");
+    expect(error).toMatchObject({
+      code: "cancelled",
+      serverNeverStarted: true,
+      message: /did not run/,
+    });
     expect(spawned).toBe(1);
   });
 
@@ -302,6 +335,155 @@ describe("CliInvoker", () => {
 
     await expect(invokerWith(runner).invoke(INVOCATION)).rejects.toThrow(TypeError);
   });
+
+  it("reports a run that never started as a timeout that did not run, in this server's own flag", async () => {
+    const error = await failureOf(invokerWith(endingWith("not_started")));
+
+    expect(error).toMatchObject({
+      code: "timeout",
+      message: expect.stringMatching(/did not run/),
+      orcaData: { effectsApplied: false, requestSent: false },
+      serverNeverStarted: true,
+      retryable: true,
+    });
+  });
+
+  it("reports a run withdrawn before it started as cancelled that did not run", async () => {
+    const error = await failureOf(invokerWith(endingWith("withdrawn")));
+
+    expect(error).toMatchObject({
+      code: "cancelled",
+      serverNeverStarted: true,
+      message: /did not run/,
+    });
+  });
+
+  it("never flags a run that started, nor an error whose Orca data says it was not sent", async () => {
+    const stopped = await failureOf(invokerWith(endingWith("cancelled")));
+    const unreachable = await failureOf(
+      invokerWith(
+        printing(
+          JSON.stringify({
+            ok: false,
+            error: { code: "runtime_unavailable", message: "x", data: { requestSent: false } },
+          }),
+        ),
+      ),
+    );
+
+    expect(stopped.serverNeverStarted).toBeUndefined();
+    expect(unreachable.serverNeverStarted).toBeUndefined();
+  });
+
+  it("reports a call whose time ran out waiting for its target's slot as not run, and never spawns it", async () => {
+    const { runner, spawned, releaseAll } = holdingRunner();
+    const invoker = invokerWith(runner, 1);
+
+    const first = invoker.invoke(ordinary("first"));
+    const error = await failureOf(invoker, { ...ordinary("second"), timeoutMs: SHORT_WAIT_MS });
+    releaseAll();
+    await first;
+
+    expect(error).toMatchObject({ code: "timeout", orcaData: { requestSent: false } });
+    expect(spawned).toEqual(["first"]);
+  });
+
+  it.each([
+    ["a cancelled wait's", new QueueWaitAbortedError()],
+    ["a timed-out wait's", new QueueWaitTimedOutError()],
+  ])(
+    "throws on %s error that the runner raised once asked for a process, never as not started",
+    async (_label, thrown) => {
+      const invoker = invokerWith(async () => {
+        throw thrown;
+      });
+
+      const ending = invoker.invoke(INVOCATION);
+
+      await expect(ending).rejects.toBe(thrown);
+    },
+  );
+
+  it("throws on an error of a target's slot wait that is not the wait ending, and runs nothing", async () => {
+    const broken = new Error("The slots broke.");
+    const spawned: ProcessRunRequest[] = [];
+    const invoker = new CliInvoker({
+      executable: "/path/to/orca-ide",
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      limiter: new BrokenLimiter(broken),
+      longWaitLimiter: new ConcurrencyLimiter(1),
+      runProcess: async (request) => {
+        spawned.push(request);
+        return { outcome: "exited", exitCode: 0, stdout: "", stderr: "" };
+      },
+    });
+
+    const ending = invoker.invoke(INVOCATION);
+
+    await expect(ending).rejects.toBe(broken);
+    expect(spawned).toEqual([]);
+  });
+
+  it("counts the time a call waited for its target's slot against the time its process gets", async () => {
+    const { runner, releaseAll } = holdingRunner();
+    const requests: ProcessRunRequest[] = [];
+    const invoker = invokerWith(async (request) => {
+      requests.push(request);
+      return await runner(request);
+    }, 1);
+
+    const first = invoker.invoke(ordinary("first"));
+    const second = invoker.invoke(ordinary("second"));
+    const secondAskedAt = performance.now();
+    await new Promise((resolve) => setTimeout(resolve, QUEUED_MS));
+    const firstReleasedAt = performance.now();
+    releaseAll();
+    await first;
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseAll();
+    await second;
+
+    // The second call's clock started inside `invoke`, before `secondAskedAt`, on the clock read
+    // here, and its process was asked for only after `firstReleasedAt`. The invoker rounds the
+    // time left up to a whole millisecond, so this is the most it can give.
+    const mostLeftMs = Math.ceil(INVOCATION.timeoutMs - (firstReleasedAt - secondAskedAt));
+    expect(requests[1]?.timeoutMs).toBeLessThanOrEqual(mostLeftMs);
+    expect(requests[1]).toMatchObject({ kind: "call", startFloorMs: START_FLOOR_MS });
+  });
+
+  it("gives a long wait's process the call's whole time however long it waited, in a long-wait slot", async () => {
+    const { runner, requests } = replayingProcessRunner(loadCliFixture("status-paired"));
+
+    await invokerWith(runner).invoke(longWait("terminal"));
+
+    expect(requests[0]).toMatchObject({
+      kind: "long-wait",
+      processTimeoutMs: INVOCATION.timeoutMs,
+    });
+    expect(requests[0]?.startFloorMs).toBeUndefined();
+  });
+
+  it("ends a long wait as not run once it has spent its line time waiting, though its whole time is longer", async () => {
+    const { runner, spawned, releaseAll } = holdingRunner();
+    const invoker = invokerWith(runner, 1);
+
+    const first = invoker.invoke(longWait("first"));
+    const error = await failureOf(invoker, { ...longWait("second"), lineTimeoutMs: SHORT_WAIT_MS });
+    releaseAll();
+    await first;
+
+    expect(error).toMatchObject({ code: "timeout", orcaData: { requestSent: false } });
+    expect(spawned).toEqual(["first"]);
+  });
+
+  it("runs a machine command in a machine slot", async () => {
+    const { runner, requests } = replayingProcessRunner(loadCliFixture("status-paired"));
+
+    await invokerWith(runner).invoke({ ...INVOCATION, isMachineCommand: true });
+
+    expect(requests[0]?.kind).toBe("machine");
+  });
 });
 
 describe("createCliInvoker", () => {
@@ -337,6 +519,19 @@ describe("createCliInvoker", () => {
       expect(child.env).not.toHaveProperty(name);
     }
     expect(child.cwd).toMatch(/^(\/|[A-Za-z]:\\)$/);
+  });
+
+  it("sizes this process's process slots from the setting, and leaves them be without one", () => {
+    const before = SERVER_PROCESS_SLOTS.size;
+
+    createCliInvoker({ concurrency: 2, processes: before + 1 });
+    const sized = SERVER_PROCESS_SLOTS.size;
+    createCliInvoker({ concurrency: 2 });
+    const unchanged = SERVER_PROCESS_SLOTS.size;
+    SERVER_PROCESS_SLOTS.resize(before);
+
+    expect(sized).toBe(before + 1);
+    expect(unchanged).toBe(before + 1);
   });
 
   it("falls back to the server's own environment, filtered, and Orca's default data directory", async () => {

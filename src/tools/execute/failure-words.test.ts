@@ -116,6 +116,19 @@ describe("failed, for a refusal this server made before the target's Orca was as
     expect(wordsOf(answer)).toBe(FAILURE_WORDS.timeout);
   });
 
+  it.each(["timeout", "cancelled"] as const)(
+    "gives a %s this server never started its own words, which say it did not run",
+    (code) => {
+      const message =
+        "No Orca CLI slot was free before the call's timeout; the call did not run, so it can be retried.";
+
+      const answer = failed({ code, message, serverNeverStarted: true }, {});
+
+      expect(wordsOf(answer)).toBe(message);
+      expect(wordsOf(answer)).not.toBe(FAILURE_WORDS[code]);
+    },
+  );
+
   it("never adds the sentence its caller gives for a target's refusal in its place", () => {
     const answer = failed({ code: "not_supported", message: "Refused here." }, {}, "Added.");
 

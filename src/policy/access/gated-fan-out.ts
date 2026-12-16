@@ -92,9 +92,15 @@ export async function fanOutGatedTask<Answer>(
     {
       timeoutMs: scope.timeoutMs,
       ...(scope.concurrency === undefined ? {} : { concurrency: scope.concurrency }),
+      isNeverStarted: isNeverStartedOutcome,
     },
   );
   return results.map((result) => toOutcome(result, operation));
+}
+
+/** Whether a target's outcome says the server never started its call (the backend's own flag). */
+function isNeverStartedOutcome<Answer>(outcome: GatedOutcome<Answer>): boolean {
+  return outcome.status === "failed" && outcome.failure.serverNeverStarted === true;
 }
 
 /** The per-target signal, also aborted when the caller's own signal aborts. */
@@ -111,11 +117,21 @@ function toOutcome<Answer>(
     return result.value;
   }
   const isTimeout = result.error.code === FAN_OUT_TIMEOUT_CODE;
+  // A target whose call the server never started (it waited for a slot all its time) keeps the
+  // flag, so readers show it as not asked rather than as a target that did not answer.
+  const neverStarted =
+    result.error.serverNeverStarted === true ? { serverNeverStarted: true as const } : {};
   return {
     status: "failed",
     target: result.target,
     failure: isTimeout
-      ? { code: "timeout", message: result.error.message, operation, retryable: true }
+      ? {
+          code: "timeout",
+          message: result.error.message,
+          operation,
+          retryable: true,
+          ...neverStarted,
+        }
       : { code: "internal", message: UNEXPECTED_FAILURE_MESSAGE, operation, retryable: false },
   };
 }

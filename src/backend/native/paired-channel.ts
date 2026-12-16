@@ -14,7 +14,7 @@ import {
   type RuntimeRpcResponse,
   readRuntimeRpcStagedReply,
 } from "./orca-client.js";
-import type { RuntimeChannel } from "./runtime-channel.js";
+import { holdForPart, holdToSend, type RuntimeChannel, type SlotHold } from "./runtime-channel.js";
 
 /**
  * Orca's code for an answer kept to be read in parts (`RUNTIME_RPC_REPLY_STAGED_CODE`,
@@ -128,7 +128,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     params: Readonly<Record<string, unknown>> | undefined,
     deadline: CallDeadline,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const reply = await this.dial(method, params, deadline);
+    const reply = await this.dial({ method, params, deadline }, holdToSend);
     if (!isStagedHandle(reply)) {
       return reply;
     }
@@ -148,7 +148,8 @@ export class PairedRuntimeChannel implements RuntimeChannel {
    * Reads a staged answer in parts with Orca's reader. It gets the read limit too, though the
    * handle's length was checked already, so it never reads past it. The reader turns anything its
    * parse step throws into an invalid reply, so the count's refusal is noted on the side and
-   * thrown here as what it is.
+   * thrown here as what it is. What fails once the whole answer is here and its parse turn has
+   * come is the answer's, whatever the clock says by now: the deadline notes it as such.
    */
   private async readStaged(
     reply: RuntimeRpcResponse<unknown>,
@@ -158,27 +159,31 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     const { maxLength } = this.options.stagedReplies;
     const parts = new LastPartTurn(length, this.options.run);
     const readPart = (partParams: unknown) =>
-      parts.read(() => this.dial(RUNTIME_RPC_READ_STAGED_REPLY_METHOD, partParams, deadline));
+      parts.read(() =>
+        this.dial({ method: RUNTIME_RPC_READ_STAGED_REPLY_METHOD, params: partParams, deadline }),
+      );
     const counted = new CountedParse();
     try {
       return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
     } catch (error) {
-      throw counted.isRefused ? new ReplyTooLargeError() : error;
+      const thrown = counted.isRefused ? new ReplyTooLargeError() : error;
+      throw parts.isParseTurnGranted ? deadline.answerFailed(thrown) : thrown;
     }
   }
 
   /**
    * One request on its own socket, once the target has a free slot. A final answer keeps the slot
    * until the call's run closes ({@link keepOrRelease}); otherwise it is freed when the socket's
-   * request ends.
+   * request ends. The call's own request takes its slot with {@link holdToSend}, so a wait that
+   * ends unsent says so; a staged answer's part, sent after the call ran, with {@link holdForPart}.
    */
   private async dial(
-    method: string,
-    params: unknown,
-    deadline: CallDeadline,
+    request: DialRequest,
+    hold: SlotHold = holdForPart,
   ): Promise<RuntimeRpcResponse<unknown>> {
+    const { method, params, deadline } = request;
     const { client, connection, limiter, target } = this.options;
-    const release = await limiter.hold(target, deadline.signal);
+    const release = await hold(limiter, target, deadline);
     try {
       const reply = await client.sendRemoteRuntimeRequestOnSocket<unknown>(
         connection,
@@ -220,6 +225,13 @@ export class PairedRuntimeChannel implements RuntimeChannel {
   }
 }
 
+/** One request a {@link PairedRuntimeChannel} dials. */
+interface DialRequest {
+  readonly method: string;
+  readonly params: unknown;
+  readonly deadline: CallDeadline;
+}
+
 /** Whether a reply is Orca's handle for an answer staged to be read in parts. */
 function isStagedHandle(
   reply: RuntimeRpcResponse<unknown>,
@@ -247,6 +259,7 @@ function handleLength(handle: unknown): number {
 export class LastPartTurn {
   private inFlight = 0;
   private received = 0;
+  private hasParseTurn = false;
 
   /**
    * @param length - The answer's length, as the handle names it.
@@ -275,8 +288,14 @@ export class LastPartTurn {
       this.inFlight -= 1;
       if (this.inFlight === 0 && this.received >= this.length) {
         await this.run.turn("count-and-parse");
+        this.hasParseTurn = true;
       }
     }
+  }
+
+  /** True once the whole answer is here and its parse turn has come: what fails next is its. */
+  get isParseTurnGranted(): boolean {
+    return this.hasParseTurn;
   }
 }
 

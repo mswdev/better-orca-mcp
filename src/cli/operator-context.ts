@@ -58,6 +58,8 @@ export interface OperatorDependencies {
   readonly pinnedOrcaVersion: string;
   /** How long each target gets to answer `doctor` (`ORCA_MCP_TARGET_TIMEOUT_MS`). */
   readonly targetTimeoutMs: number;
+  /** How many targets `doctor` checks at once (`fanOutTargetsFor` of `ORCA_MCP_CLI_PROCESSES`). */
+  readonly doctorConcurrency: number;
   /** Reads the Orca CLI's version for `doctor`, as the `orca://doctor` resource does. */
   readonly readCliVersion: CliVersionReader;
   /** The OAuth database, for `grants` and `oauth unlock`. */

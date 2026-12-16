@@ -1,5 +1,12 @@
-import { type CallContext, callError } from "../_shared/error-shaping.js";
+import { type CallContext, callError, neverStartedError } from "../_shared/error-shaping.js";
 import type { OrcaBackendError } from "../errors.js";
+
+/** What a call whose time ran out while it waited for a slot to its target tells its caller. */
+const NOT_SENT_TIMEOUT_MESSAGE =
+  "No slot to reach the target was free before the call's timeout; the call was not sent, so it can be retried.";
+/** What a call cancelled while it waited for a slot to its target tells its caller. */
+const NOT_SENT_CANCELLED_MESSAGE =
+  "The call was cancelled while it waited for a slot to reach the target; it was not sent.";
 
 /** The shortest wait handed to Orca, so a nearly spent deadline still gives a valid timeout. */
 const MIN_REMAINING_MS = 1;
@@ -17,6 +24,8 @@ export class CallDeadline {
   private readonly endsAt: number;
   private readonly timer: ReturnType<typeof setTimeout>;
   private hasTimedOut = false;
+  /** Errors that reading an answer Orca had already given ended with. */
+  private readonly answerErrors = new Set<unknown>();
   private readonly abortFromCaller = () => this.controller.abort();
 
   /**
@@ -52,6 +61,43 @@ export class CallDeadline {
    */
   abortError(context: CallContext): OrcaBackendError {
     return this.hasTimedOut ? callError(context, "timeout") : callError(context, "cancelled");
+  }
+
+  /**
+   * The error for a call stopped by this deadline before its request was sent: `timeout` or
+   * `cancelled` as {@link abortError} says, flagged as never started, in words that say so.
+   *
+   * @param context - The call.
+   * @returns The error.
+   */
+  notSentError(context: CallContext): OrcaBackendError {
+    return this.hasTimedOut
+      ? neverStartedError(context, "timeout", NOT_SENT_TIMEOUT_MESSAGE)
+      : neverStartedError(context, "cancelled", NOT_SENT_CANCELLED_MESSAGE);
+  }
+
+  /**
+   * Notes an error that reading an answer Orca had already given ended with: the answer refused
+   * for its size, or found invalid. Such an error keeps its own code and words whatever the clock
+   * says, because Orca ran the call; the deadline's error is only for a call still waiting on Orca.
+   *
+   * @param error - What reading the answer threw.
+   * @returns The same error, to throw.
+   */
+  answerFailed(error: unknown): unknown {
+    this.answerErrors.add(error);
+    return error;
+  }
+
+  /**
+   * Whether the deadline, not Orca's answer, ended the call: it fired, and the error is not one
+   * noted with {@link answerFailed}.
+   *
+   * @param error - What the call threw.
+   * @returns True when the deadline's own error ({@link abortError}) is the call's.
+   */
+  hasEnded(error: unknown): boolean {
+    return this.signal.aborted && !this.answerErrors.has(error);
   }
 
   /** Stops the clock and forgets the caller's signal. Call once the call has settled. */

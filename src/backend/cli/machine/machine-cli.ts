@@ -156,6 +156,9 @@ export class MachineCli {
       context,
       argv: [...context.operation.name.split(" "), ...flagTokens, renderFlag("json", true)],
       queueKey: MACHINE_QUEUE_KEY,
+      // The listing takes the process slot kept for machine commands, so a call's target is never
+      // resolved behind a queue of calls.
+      isMachineCommand: true,
       timeoutMs: this.timeoutMs,
     });
     return outcome.result;
