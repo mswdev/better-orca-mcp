@@ -258,9 +258,9 @@ describe("a health check through the real gate, invoker and runner when every pr
   it("reports the target as not asked, never as unreachable", async () => {
     const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
     const releases = await Promise.all([
-      slots.hold("machine"),
-      slots.hold("call"),
-      slots.hold("call"),
+      slots.hold({ kind: "machine" }),
+      slots.hold({ kind: "call" }),
+      slots.hold({ kind: "call" }),
     ]);
     const host: ProcessHost = {
       platform: process.platform,

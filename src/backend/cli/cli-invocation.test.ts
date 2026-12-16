@@ -123,6 +123,7 @@ describe("CliInvoker", () => {
       environment: { PATH: "/usr/bin" },
       workingDirectory: "/",
       kind: "call",
+      slotKey: INVOCATION.queueKey,
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
       signal: expect.any(AbortSignal),
     });

@@ -117,9 +117,9 @@ describe("orca_agent_send when the send never started, and when it started", () 
   it("says a send that waited out its time for a process slot did nothing and may be retried", async () => {
     const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
     const releases = await Promise.all([
-      slots.hold("machine"),
-      slots.hold("call"),
-      slots.hold("call"),
+      slots.hold({ kind: "machine" }),
+      slots.hold({ kind: "call" }),
+      slots.hold({ kind: "call" }),
     ]);
 
     const result = await sendMessage((request) => runProcess(request, hostOver(slots)));

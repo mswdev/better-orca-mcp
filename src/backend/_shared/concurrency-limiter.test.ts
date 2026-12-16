@@ -174,7 +174,16 @@ const SHORT_WAIT_MS = 50;
 async function holding(slots: ProcessSlots, kinds: readonly ProcessKind[]) {
   const releases: (() => void)[] = [];
   for (const kind of kinds) {
-    releases.push(await slots.hold(kind));
+    releases.push(await slots.hold({ kind }));
+  }
+  return releases;
+}
+
+/** Takes one call slot for each target named, in order; returns their releases. */
+async function holdingFor(slots: ProcessSlots, keys: readonly string[]) {
+  const releases: (() => void)[] = [];
+  for (const key of keys) {
+    releases.push(await slots.hold({ kind: "call", key }));
   }
   return releases;
 }
@@ -205,10 +214,10 @@ describe("ProcessSlots", () => {
     await holding(slots, ["call", "call", "call"]);
     let isCallGranted = false;
 
-    void slots.hold("call").then(() => {
+    void slots.hold({ kind: "call" }).then(() => {
       isCallGranted = true;
     });
-    const machine = await slots.hold("machine");
+    const machine = await slots.hold({ kind: "machine" });
     await settle();
 
     expect(slots.inUse).toEqual({ machine: 1, call: 3, "long-wait": 0 });
@@ -220,7 +229,7 @@ describe("ProcessSlots", () => {
     const slots = new ProcessSlots(4);
     await holding(slots, ["call", "machine"]);
 
-    await slots.hold("machine");
+    await slots.hold({ kind: "machine" });
 
     expect(slots.inUse).toEqual({ machine: 2, call: 1, "long-wait": 0 });
   });
@@ -230,7 +239,7 @@ describe("ProcessSlots", () => {
     await holding(slots, ["long-wait", "long-wait", "long-wait"]);
     let isWaitGranted = false;
 
-    void slots.hold("long-wait").then(() => {
+    void slots.hold({ kind: "long-wait" }).then(() => {
       isWaitGranted = true;
     });
     await holding(slots, ["call"]);
@@ -246,9 +255,9 @@ describe("ProcessSlots", () => {
     const order: string[] = [];
 
     const waits = [
-      granted(order, "second wait", slots.hold("long-wait")),
-      granted(order, "second call", slots.hold("call")),
-      granted(order, "third call", slots.hold("call")),
+      granted(order, "second wait", slots.hold({ kind: "long-wait" })),
+      granted(order, "second call", slots.hold({ kind: "call" })),
+      granted(order, "third call", slots.hold({ kind: "call" })),
     ];
     firstCall?.();
     await settle();
@@ -266,17 +275,88 @@ describe("ProcessSlots", () => {
     const [first] = await holding(slots, ["call", "call"]);
     const controller = new AbortController();
 
-    const aborted = slots.hold("call", controller.signal);
-    const timedOut = slots.hold("call", undefined, SHORT_WAIT_MS);
+    const aborted = slots.hold({ kind: "call" }, controller.signal);
+    const timedOut = slots.hold({ kind: "call" }, undefined, SHORT_WAIT_MS);
     controller.abort();
     await expect(aborted).rejects.toBeInstanceOf(QueueWaitAbortedError);
     await expect(timedOut).rejects.toBeInstanceOf(QueueWaitTimedOutError);
     first?.();
 
     expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 0 });
-    await expect(slots.hold("call", AbortSignal.abort())).rejects.toBeInstanceOf(
+    await expect(slots.hold({ kind: "call" }, AbortSignal.abort())).rejects.toBeInstanceOf(
       QueueWaitAbortedError,
     );
+  });
+
+  it("grants a free slot to a target holding none before earlier calls of a target holding more", async () => {
+    const slots = new ProcessSlots(4);
+    const [busy] = await holdingFor(slots, ["busy", "busy", "other"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "busy's third", slots.hold({ kind: "call", key: "busy" })),
+      granted(order, "idle's first", slots.hold({ kind: "call", key: "idle" })),
+    ];
+    busy?.();
+    await settle();
+
+    expect(order).toEqual(["idle's first"]);
+    expect(waits).toHaveLength(2);
+  });
+
+  it("grants targets holding as many in the order their calls arrived", async () => {
+    const slots = new ProcessSlots(4);
+    const [first] = await holdingFor(slots, ["busy", "busy", "busy"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "second", slots.hold({ kind: "call", key: "second" })),
+      granted(order, "third", slots.hold({ kind: "call", key: "third" })),
+    ];
+    first?.();
+    await settle();
+
+    expect(order).toEqual(["second"]);
+    expect(waits).toHaveLength(2);
+  });
+
+  it("serves a target with many calls waiting after the others while it holds more, then in turn", async () => {
+    const slots = new ProcessSlots(5);
+    const [many, one, two] = await holdingFor(slots, ["many", "one", "two", "many"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "many 1", slots.hold({ kind: "call", key: "many" })),
+      granted(order, "many 2", slots.hold({ kind: "call", key: "many" })),
+      granted(order, "one", slots.hold({ kind: "call", key: "one" })),
+      granted(order, "two", slots.hold({ kind: "call", key: "two" })),
+    ];
+    for (const release of [one, two, many]) {
+      release?.();
+      await settle();
+    }
+
+    // The third slot frees when every target holds one: the earliest waiter, many's, goes first.
+    expect(order).toEqual(["one", "two", "many 1"]);
+    expect(waits).toHaveLength(4);
+  });
+
+  it("passes over a wait the wait limit forbids, whatever its target holds", async () => {
+    const slots = new ProcessSlots(5);
+    await holding(slots, ["long-wait", "long-wait", "long-wait"]);
+    const [call] = await holdingFor(slots, ["caller"]);
+    const order: string[] = [];
+
+    const waits = [
+      granted(order, "idle's wait", slots.hold({ kind: "long-wait", key: "idle" })),
+      granted(order, "caller's call", slots.hold({ kind: "call", key: "caller" })),
+    ];
+    call?.();
+    await settle();
+
+    expect(order).toEqual(["caller's call"]);
+    expect(slots.inUse).toEqual({ machine: 0, call: 1, "long-wait": 3 });
+    expect(waits).toHaveLength(2);
   });
 
   it("frees a slot once however often its release is called", async () => {
@@ -294,12 +374,12 @@ describe("ProcessSlots", () => {
     const [first, second] = await holding(slots, ["call", "call"]);
     const order: string[] = [];
 
-    const waiting = granted(order, "third call", slots.hold("call"));
+    const waiting = granted(order, "third call", slots.hold({ kind: "call" }));
     slots.resize(4);
     await waiting;
     slots.resize(3);
     first?.();
-    const fourth = granted(order, "fourth call", slots.hold("call"));
+    const fourth = granted(order, "fourth call", slots.hold({ kind: "call" }));
     await settle();
     const whileOver = [...order];
     second?.();

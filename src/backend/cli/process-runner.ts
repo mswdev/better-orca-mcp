@@ -70,6 +70,12 @@ export interface ProcessRunRequest {
   readonly startFloorMs?: number;
   /** What the process is for, which decides the slots it may take; `call` when unset. */
   readonly kind?: ProcessKind;
+  /**
+   * The target the process runs for, as its key in the target's own limiter: the server's slots
+   * go first to the target holding the fewest. Unset for a process for no target, such as the
+   * listing.
+   */
+  readonly slotKey?: string;
   /** Stop the process when aborted. */
   readonly signal?: AbortSignal;
   /** Stop the process when stdout grows past this many bytes. */
@@ -188,7 +194,11 @@ export async function runProcess(
   const waitStartedAt = performance.now();
   let release: () => void;
   try {
-    release = await host.slots.hold(request.kind ?? "call", request.signal, request.timeoutMs);
+    const claim = {
+      kind: request.kind ?? "call",
+      ...(request.slotKey === undefined ? {} : { key: request.slotKey }),
+    };
+    release = await host.slots.hold(claim, request.signal, request.timeoutMs);
   } catch (error) {
     return withoutProcess(error instanceof QueueWaitAbortedError ? "withdrawn" : "not_started");
   }

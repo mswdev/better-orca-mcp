@@ -13,7 +13,11 @@ import {
   pidsFrom,
   waitUntilGone,
 } from "../../test-support/processes/process-scripts.js";
-import { MIN_PROCESS_SLOTS, ProcessSlots } from "../_shared/concurrency-limiter.js";
+import {
+  MIN_PROCESS_SLOTS,
+  type ProcessClaim,
+  ProcessSlots,
+} from "../_shared/concurrency-limiter.js";
 import { RunningProcesses } from "./process-groups.js";
 import {
   KILL_GRACE_PERIOD_MS,
@@ -254,7 +258,7 @@ class HeldAdmission {
 /** Two of three slots, held by calls: the most calls may hold, the last kept for the listing. */
 async function callsFillingSlots(): Promise<{ slots: ProcessSlots; releases: (() => void)[] }> {
   const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
-  const releases = [await slots.hold("call"), await slots.hold("call")];
+  const releases = [await slots.hold({ kind: "call" }), await slots.hold({ kind: "call" })];
   return { slots, releases };
 }
 
@@ -275,7 +279,27 @@ async function exists(path: string): Promise<boolean> {
 const SLOT_WAIT_MS = 1_000;
 const RUN_TIME_MS = 3_000;
 
+/** Process slots that record what each process asked them for. */
+class RecordingSlots extends ProcessSlots {
+  readonly claims: ProcessClaim[] = [];
+
+  override hold(claim: ProcessClaim, signal?: AbortSignal, timeoutMs?: number) {
+    this.claims.push(claim);
+    return super.hold(claim, signal, timeoutMs);
+  }
+}
+
 describe("runProcess and the server's process slots", () => {
+  it("asks the server's slots for the process's target, or for none", async () => {
+    const slots = new RecordingSlots(MIN_PROCESS_SLOTS);
+    const host = ownHost(process.platform, slots);
+
+    await runProcess(nodeScript("", { slotKey: "harness" }), host);
+    await runProcess(nodeScript("", { kind: "machine" }), host);
+
+    expect(slots.claims).toEqual([{ kind: "call", key: "harness" }, { kind: "machine" }]);
+  });
+
   it("starts nothing until a slot is free, then gives the process what is left of its time", async () => {
     const { slots, releases } = await callsFillingSlots();
     const host = ownHost(process.platform, slots);

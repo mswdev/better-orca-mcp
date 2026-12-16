@@ -144,9 +144,9 @@ describe("orca_run_write when a call runs out of time", () => {
   it("says a write this server never started did not run and may be retried", async () => {
     const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
     const releases = await Promise.all([
-      slots.hold("machine"),
-      slots.hold("call"),
-      slots.hold("call"),
+      slots.hold({ kind: "machine" }),
+      slots.hold({ kind: "call" }),
+      slots.hold({ kind: "call" }),
     ]);
 
     const result = await runWrite(

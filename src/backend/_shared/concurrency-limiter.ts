@@ -159,21 +159,40 @@ export function longWaitProcessSlotsFor(capacity: number): number {
   return Math.max(1, capacity - MACHINE_PROCESS_RESERVE - ORDINARY_PROCESS_RESERVE);
 }
 
-/** One caller waiting for a process slot of a kind. */
-interface KindWaiter extends Waiter {
+/** What a process slot is asked for: the process's kind, and the target it runs for. */
+export interface ProcessClaim {
   readonly kind: ProcessKind;
+  /**
+   * The target the process runs for, as its key in the target's own limiter. Left out for a
+   * process for no target, such as the listing: such claims count together as one key.
+   */
+  readonly key?: string;
+}
+
+/** The key the claims that name no target count under. */
+const NO_TARGET_KEY = "";
+
+/** One caller waiting for a process slot. */
+interface ClaimWaiter extends Waiter {
+  readonly kind: ProcessKind;
+  readonly key: string;
 }
 
 /**
  * The server's slots for processes: one pool every key shares, so at most `capacity` processes run
- * at once whatever the number of targets. Callers wait in one line, first come first served
- * across keys: a free slot goes to the earliest waiter whose kind may take it. Callers take their
- * target's own slot before they wait here, so one target has at most its own limit in this line.
+ * at once whatever the number of targets. A slot that frees goes to the waiter, among those whose
+ * kind may take it, whose target holds the fewest of these slots at that moment, the earliest
+ * among equals. So a target with nothing running is first in line, however many calls the busy
+ * targets have queued, and a busy target is never pushed below the others' share. Callers take
+ * their target's own slot before they wait here, so one target has at most its own limit in this
+ * line. No slot is ever taken back from a running process.
  */
 export class ProcessSlots {
   private capacity = MIN_PROCESS_SLOTS;
   private readonly held: Record<ProcessKind, number> = { machine: 0, call: 0, "long-wait": 0 };
-  private readonly waiting: KindWaiter[] = [];
+  /** Slots each target holds now; a target holding none has no entry. */
+  private readonly heldByKey = new Map<string, number>();
+  private readonly waiting: ClaimWaiter[] = [];
 
   /**
    * @param capacity - Processes allowed at once; at least {@link MIN_PROCESS_SLOTS}.
@@ -199,25 +218,27 @@ export class ProcessSlots {
   }
 
   /**
-   * Takes a slot for a process of a kind, waiting in line for one.
+   * Takes a slot for a process, waiting in line for one.
    *
-   * @param kind - What the process is for.
+   * @param claim - What the process is for, and the target it runs for.
    * @param signal - Aborting it while still waiting gives up the place in line.
    * @param timeoutMs - Gives up the place in line after this long; no limit when unset.
    * @returns Frees the slot; a second call does nothing.
    * @throws QueueWaitAbortedError when aborted before a slot was free, and
    *   QueueWaitTimedOutError when `timeoutMs` passed first.
    */
-  async hold(kind: ProcessKind, signal?: AbortSignal, timeoutMs?: number): Promise<() => void> {
+  async hold(claim: ProcessClaim, signal?: AbortSignal, timeoutMs?: number): Promise<() => void> {
     if (signal?.aborted) {
       throw new QueueWaitAbortedError();
     }
+    const { kind } = claim;
+    const key = claim.key ?? NO_TARGET_KEY;
     if (this.mayTake(kind)) {
-      this.held[kind] += 1;
+      this.take(kind, key);
     } else {
-      await waitInLine(this.waiting, (grant) => ({ kind, grant }), { signal, timeoutMs });
+      await waitInLine(this.waiting, (grant) => ({ kind, key, grant }), { signal, timeoutMs });
     }
-    return releaseOnce(() => this.release(kind));
+    return releaseOnce(() => this.release(kind, key));
   }
 
   /** How many processes may run at once. */
@@ -245,25 +266,53 @@ export class ProcessSlots {
     return kind === "call" || this.held["long-wait"] < longWaitProcessSlotsFor(this.capacity);
   }
 
+  /** Counts a slot as held by a process of the kind for the key. */
+  private take(kind: ProcessKind, key: string): void {
+    this.held[kind] += 1;
+    this.heldByKey.set(key, this.heldBy(key) + 1);
+  }
+
   /** Gives a slot back and hands free slots to the waiters that may take them. */
-  private release(kind: ProcessKind): void {
+  private release(kind: ProcessKind, key: string): void {
     this.held[kind] -= 1;
+    const left = this.heldBy(key) - 1;
+    if (left === 0) {
+      this.heldByKey.delete(key);
+    } else {
+      this.heldByKey.set(key, left);
+    }
     this.grantWaiting();
   }
 
-  /** Grants every waiter that may take a slot now, earliest first. */
+  /** Grants free slots, one at a time, each to the waiter {@link nextGranted} picks. */
   private grantWaiting(): void {
-    let index = 0;
-    while (index < this.waiting.length) {
-      const waiter = this.waiting[index] as KindWaiter;
+    for (let next = this.nextGranted(); next !== undefined; next = this.nextGranted()) {
+      this.waiting.splice(this.waiting.indexOf(next), 1);
+      this.take(next.kind, next.key);
+      next.grant();
+    }
+  }
+
+  /**
+   * The waiter a free slot goes to now: of those whose kind may take one, the one whose target
+   * holds the fewest slots, the earliest among equals; none when no waiter may take one.
+   */
+  private nextGranted(): ClaimWaiter | undefined {
+    let chosen: ClaimWaiter | undefined;
+    for (const waiter of this.waiting) {
       if (!this.mayTake(waiter.kind)) {
-        index += 1;
         continue;
       }
-      this.waiting.splice(index, 1);
-      this.held[waiter.kind] += 1;
-      waiter.grant();
+      if (chosen === undefined || this.heldBy(waiter.key) < this.heldBy(chosen.key)) {
+        chosen = waiter;
+      }
     }
+    return chosen;
+  }
+
+  /** How many slots the key's target holds now. */
+  private heldBy(key: string): number {
+    return this.heldByKey.get(key) ?? 0;
   }
 }
 

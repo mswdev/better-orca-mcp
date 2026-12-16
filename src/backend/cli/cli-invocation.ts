@@ -242,6 +242,7 @@ export class CliInvoker implements CliCommandRunner {
       timeoutMs: call.timeLeft(),
       ...processTimeOf(invocation),
       kind: processKindOf(invocation),
+      slotKey: invocation.queueKey,
       maxStdoutBytes: MAX_CLI_STDOUT_BYTES,
       largeOutput: { freeBytes: FREE_ANSWER_BYTES, admit: () => call.ticket.admit() },
       ...(invocation.signal === undefined ? {} : { signal: invocation.signal }),
