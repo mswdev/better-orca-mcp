@@ -1,4 +1,5 @@
 import { createOrcaAccess } from "../backend/orca-access.js";
+import { fanOutTargetsFor } from "../config/cli-processes.js";
 import { resolveDataLayout } from "../config/data-layout.js";
 import type { OperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
@@ -40,6 +41,7 @@ export function createOperatorDependencies(
     backend,
     pinnedOrcaVersion: loadOrcaPin().version,
     targetTimeoutMs: env.ORCA_MCP_TARGET_TIMEOUT_MS,
+    doctorConcurrency: fanOutTargetsFor(env.ORCA_MCP_CLI_PROCESSES, 1),
     readCliVersion: orcaCliVersionReader(env.ORCA_CLI_PATH),
     oauth: { open: () => openExistingOAuthStore(oauthDatabasePath(env)) },
   };

@@ -27,8 +27,9 @@ export const PIPE_DRAIN_MS = 500;
 export const MAX_STDERR_BYTES = 64 * 1024;
 
 /**
- * How a run ended. `not_started`: no process slot was free before its time ran out, so no process
- * started; `cancelled` is also what a run aborted while it waited for one ends as.
+ * How a run ended. Two outcomes start no process at all: `not_started` (no process slot came, or
+ * it came with less than the floor left, before the run's time ran out) and `withdrawn` (aborted
+ * before its process started). `cancelled` is a process stopped because the run was aborted.
  */
 export type ProcessOutcome =
   | "exited"
@@ -36,7 +37,8 @@ export type ProcessOutcome =
   | "cancelled"
   | "output_overflow"
   | "spawn_failed"
-  | "not_started";
+  | "not_started"
+  | "withdrawn";
 
 /** One process to run. */
 export interface ProcessRunRequest {
@@ -181,14 +183,14 @@ export async function runProcess(
   host: ProcessHost = THIS_PROCESS,
 ): Promise<ProcessRunResult> {
   if (request.signal?.aborted) {
-    return withoutProcess("cancelled");
+    return withoutProcess("withdrawn");
   }
   const waitStartedAt = performance.now();
   let release: () => void;
   try {
     release = await host.slots.hold(request.kind ?? "call", request.signal, request.timeoutMs);
   } catch (error) {
-    return withoutProcess(error instanceof QueueWaitAbortedError ? "cancelled" : "not_started");
+    return withoutProcess(error instanceof QueueWaitAbortedError ? "withdrawn" : "not_started");
   }
   const timeoutMs = processTimeFor(request, performance.now() - waitStartedAt);
   if (timeoutMs === undefined) {
@@ -212,7 +214,7 @@ function processTimeFor(request: ProcessRunRequest, waitedMs: number): number | 
 }
 
 /** The result of a run that started no process. */
-function withoutProcess(outcome: "cancelled" | "not_started"): ProcessRunResult {
+function withoutProcess(outcome: "withdrawn" | "not_started"): ProcessRunResult {
   return { outcome, exitCode: null, stdout: "", stderr: "" };
 }
 

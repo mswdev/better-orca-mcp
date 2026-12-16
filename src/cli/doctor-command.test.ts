@@ -66,6 +66,56 @@ describe("doctor", () => {
     );
   });
 
+  it("reports a target it never asked as not checked, and exits non-zero: the check is incomplete", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS, { id: "id-2", name: "queued" }, { id: "id-3", name: "asleep" }],
+      statuses: {
+        harness: recordedStatus("status-paired"),
+        queued: new OrcaBackendError({ code: "timeout", serverNeverStarted: true }),
+        asleep: new OrcaBackendError({
+          code: "target_unreachable",
+          message: "Unreachable.",
+          orcaData: { requestSent: false },
+        }),
+      },
+    });
+
+    const exitCode = await doctor([], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_FAILURE);
+    expect(setup.stdout.text).toBe(
+      [
+        CLI_LINE.trimEnd(),
+        "asleep: unhealthy, target_unreachable: Unreachable.",
+        "harness: healthy, Orca 1.4.302",
+        "queued: not checked, This server had no free slot for an Orca CLI process, so the target was not asked. The check is incomplete, not passed.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("checks no more targets at once than its Orca CLI processes can start", async () => {
+    const setup = fakeOperatorSetup({
+      environments: [HARNESS, { id: "id-2", name: "other" }],
+      statuses: { harness: {}, other: {} },
+    });
+    const backend = setup.dependencies.backend as FakeStatusBackend;
+    let inFlight = 0;
+    let peak = 0;
+    const answer = backend.call.bind(backend);
+    backend.call = async (request) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return answer(request);
+    };
+
+    await doctor([], { ...setup.dependencies, doctorConcurrency: 1 });
+
+    expect(peak).toBe(1);
+  });
+
   it("prints every TargetHealth as JSON with --json", async () => {
     const setup = fakeOperatorSetup({
       environments: [HARNESS],

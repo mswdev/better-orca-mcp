@@ -85,7 +85,8 @@ export type Machine = z.infer<typeof MachineSchema>;
 /**
  * One machine's status from its inventory outcome. Health comes from that outcome: the two
  * inventory calls answering means reachable and authenticated; a failure is read as
- * `orca_targets` reads a failed status call. No other call is made.
+ * `orca_targets` reads a failed status call. A refused read, and one this server never started,
+ * show only their error. No other call is made.
  *
  * @param outcome - The machine's inventory outcome.
  * @returns The machine, with at most {@link MAX_WAITING_LISTED_PER_MACHINE} waiting agents listed.
@@ -96,7 +97,9 @@ export function toMachine(outcome: GatedOutcome<AgentInventory>): Machine {
     return { target, reachable: true, authenticated: true, ...agentsPart(outcome.answer) };
   }
   const { target: _target, ...error } = toolErrorFromRefusal(outcome).details;
-  if (outcome.status === "denied") {
+  // A refused read, or one this server never started (no free slot for an Orca CLI process in
+  // time), says nothing about whether the machine answers.
+  if (outcome.status === "denied" || outcome.failure.serverNeverStarted === true) {
     return { target, error };
   }
   const health = healthFromFailure(target, outcome.failure);

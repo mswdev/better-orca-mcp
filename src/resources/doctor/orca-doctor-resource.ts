@@ -9,6 +9,7 @@
  * identity, so a client sees only the targets its allow-list permits.
  */
 
+import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { inspectDataLayout } from "../../config/data-layout.js";
 import type { Env } from "../../config/env.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
@@ -110,6 +111,7 @@ async function checkTargets(read: ResourceRead, pinnedVersion: string): Promise<
     targets: checked,
     timeoutMs,
     pinnedVersion,
+    concurrency: fanOutTargetsFor(read.dependencies.env.ORCA_MCP_CLI_PROCESSES, 1),
   });
   const items = toDoctorTargets(checked, checks);
   return { listed: true, items, beyond: targets.length - checked.length };

@@ -109,6 +109,13 @@ export interface OrcaBackendErrorOptions {
   orcaData?: ReadonlyJsonValue;
   /** Whether retrying unchanged may succeed; defaults by code. */
   retryable?: boolean;
+  /**
+   * Set only by this server, when it never started the call, so the request never reached Orca: no
+   * slot came for it in time, or it was cancelled while it waited for one. Never taken from Orca's
+   * own `data`, where Orca's CLI says `requestSent: false` for other reasons too (a runtime it could
+   * not reach, for example).
+   */
+  serverNeverStarted?: true;
   /** Underlying failure, for server-side logs only. Must already be redacted. */
   cause?: unknown;
 }
@@ -148,6 +155,8 @@ export class OrcaBackendError extends Error {
   readonly orcaData?: ReadonlyJsonValue;
   /** Whether retrying unchanged may succeed. */
   readonly retryable: boolean;
+  /** `true` when this server never started the call (see `OrcaBackendErrorOptions`). */
+  readonly serverNeverStarted?: true;
 
   /**
    * Builds a backend error.
@@ -166,6 +175,9 @@ export class OrcaBackendError extends Error {
     this.orcaMessage = options.orcaMessage;
     this.orcaData = options.orcaData;
     this.retryable = options.retryable ?? RETRYABLE_CODES.has(options.code);
+    if (options.serverNeverStarted === true) {
+      this.serverNeverStarted = true;
+    }
   }
 
   /**

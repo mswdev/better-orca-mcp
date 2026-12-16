@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAN_OUT_TIMEOUT_CODE, fanOut, fanOutBoundMs } from "./fan-out.js";
+import { FAN_OUT_STOP_MS, FAN_OUT_TIMEOUT_CODE, fanOut, fanOutBoundMs } from "./fan-out.js";
 import { createLocalTarget, createPairedTarget, type Target } from "./target.js";
 
 const LOCAL = createLocalTarget();
@@ -29,7 +29,7 @@ describe("fanOut", () => {
     ]);
   });
 
-  it("gives up on a target at its timeout and aborts its signal, without waiting", async () => {
+  it("gives up on a target at its timeout, aborts its signal, and waits at most the stop allowance for a task that ignores it", async () => {
     let abortedSignal: AbortSignal | undefined;
     const task = (target: Target, signal: AbortSignal) => {
       if (target.name === "slow") {
@@ -39,8 +39,10 @@ describe("fanOut", () => {
       return Promise.resolve("ok");
     };
 
+    const startedAt = Date.now();
     const results = await fanOut([SLOW, FAST], task, { timeoutMs: 50 });
 
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(50 + FAN_OUT_STOP_MS - 10);
     expect(results[0]).toEqual({
       target: "slow",
       ok: false,
@@ -48,7 +50,7 @@ describe("fanOut", () => {
     });
     expect(results[1]).toEqual({ target: "fast", ok: true, value: "ok" });
     expect(abortedSignal?.aborted).toBe(true);
-  });
+  }, 10_000);
 
   it("runs every target at once", async () => {
     const started: string[] = [];
@@ -164,17 +166,118 @@ describe("fanOut with a concurrency", () => {
 
 describe("fanOutBoundMs", () => {
   it.each([
-    [6, 4, 2_000],
-    [4, 4, 1_000],
-    [1, 4, 1_000],
-    [9, 4, 3_000],
+    [6, 4, 8_000],
+    [4, 4, 4_000],
+    [1, 4, 4_000],
+    [9, 4, 12_000],
     [0, 4, 0],
   ])("bounds %i targets at concurrency %i by %i ms", (targetCount, concurrency, bound) => {
     expect(fanOutBoundMs(targetCount, { timeoutMs: 1_000, concurrency })).toBe(bound);
   });
 
-  it("bounds a fan-out of every target at once by one timeout", () => {
-    expect(fanOutBoundMs(6, { timeoutMs: 1_000 })).toBe(1_000);
+  it("bounds a fan-out of every target at once by one timeout and one stop allowance", () => {
+    expect(fanOutBoundMs(6, { timeoutMs: 1_000 })).toBe(1_000 + FAN_OUT_STOP_MS);
     expect(fanOutBoundMs(0, { timeoutMs: 1_000 })).toBe(0);
+  });
+});
+
+/** What a stand-in call says when the server never started it. */
+const NEVER_STARTED = "never started";
+/** A call's own time and the fan-out's, the same, as for a health check. */
+const SAME_TIMEOUT_MS = 100;
+
+/**
+ * A call that waits in line until its own deadline or its stop, whichever comes first, and then
+ * says it never started; `ownDeadlineMs` sets its own clock apart from the fan-out's.
+ */
+function queuedCall(ownDeadlineMs: number) {
+  return (_target: Target, signal: AbortSignal) =>
+    new Promise<string>((resolve) => {
+      const own = setTimeout(() => resolve(NEVER_STARTED), ownDeadlineMs);
+      signal.addEventListener("abort", () => {
+        clearTimeout(own);
+        resolve(NEVER_STARTED);
+      });
+    });
+}
+
+/** Whether a result reports a target that was not asked: the call's own word, or the fan-out's. */
+function isNotAsked(result: {
+  ok: boolean;
+  value?: unknown;
+  error?: { serverNeverStarted?: true };
+}) {
+  return result.ok ? result.value === NEVER_STARTED : result.error?.serverNeverStarted === true;
+}
+
+describe("fanOut when the server never started a target's call", () => {
+  const options = {
+    timeoutMs: SAME_TIMEOUT_MS,
+    isNeverStarted: (value: string) => value === NEVER_STARTED,
+  };
+
+  it.each([
+    ["the call's own deadline first", SAME_TIMEOUT_MS - 20],
+    ["the fan-out's timer first", SAME_TIMEOUT_MS + 20],
+  ])("reports it as not asked, with %s", async (_label, ownDeadlineMs) => {
+    const [result] = await fanOut([SLOW], queuedCall(ownDeadlineMs), options);
+
+    expect(result && isNotAsked(result)).toBe(true);
+  });
+
+  it("reports it as not asked when both timers are due in one turn of a loop held busy", async () => {
+    const running = fanOut([SLOW], queuedCall(SAME_TIMEOUT_MS), options);
+    const busyUntil = Date.now() + SAME_TIMEOUT_MS * 3;
+    while (Date.now() < busyUntil) {
+      // Hold the loop past both deadlines, as a busy server can.
+    }
+
+    const [result] = await running;
+
+    expect(result && isNotAsked(result)).toBe(true);
+  });
+
+  it("reports as soon as the stopped call says how it ended, without the stop allowance", async () => {
+    const startedAt = Date.now();
+
+    const [result] = await fanOut([SLOW], queuedCall(SAME_TIMEOUT_MS * 10), options);
+
+    expect(result).toMatchObject({ ok: false, error: { serverNeverStarted: true } });
+    expect(Date.now() - startedAt).toBeLessThan(SAME_TIMEOUT_MS + FAN_OUT_STOP_MS / 2);
+  });
+
+  it("reports a started call stopped at its time as out of time, not as not asked", async () => {
+    const started = (_target: Target, signal: AbortSignal) =>
+      new Promise<string>((resolve) => signal.addEventListener("abort", () => resolve("stopped")));
+
+    const [result] = await fanOut([SLOW], started, options);
+
+    expect(result).toEqual({
+      target: "slow",
+      ok: false,
+      error: {
+        code: FAN_OUT_TIMEOUT_CODE,
+        message: `The target did not answer within ${SAME_TIMEOUT_MS} ms.`,
+      },
+    });
+  });
+
+  it("reads a thrown error's own flag, through the describer", async () => {
+    const thrown = (_target: Target, signal: AbortSignal) =>
+      new Promise<string>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("never started"))),
+      );
+    const describeError = () => ({
+      code: "cancelled",
+      message: "x",
+      serverNeverStarted: true as const,
+    });
+
+    const [result] = await fanOut([SLOW], thrown, { timeoutMs: SAME_TIMEOUT_MS, describeError });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: FAN_OUT_TIMEOUT_CODE, serverNeverStarted: true },
+    });
   });
 });

@@ -113,7 +113,10 @@ export interface CliInvokerOptions {
 }
 
 /** Runs that never produced an envelope, other than output too long to read or never started. */
-type ProcessFailureOutcome = Exclude<ProcessOutcome, "exited" | "output_overflow" | "not_started">;
+type ProcessFailureOutcome = Exclude<
+  ProcessOutcome,
+  "exited" | "output_overflow" | "not_started" | "withdrawn"
+>;
 
 /** Messages for runs that never produced an envelope. Never include raw output. */
 const PROCESS_FAILURES: Readonly<
@@ -135,6 +138,9 @@ const PROCESS_FAILURES: Readonly<
  */
 const NOT_STARTED_MESSAGE =
   "No Orca CLI slot was free before the call's timeout; the call did not run.";
+/** What a call cancelled while it waited for a slot tells its caller: nothing ran. */
+const WITHDRAWN_MESSAGE =
+  "The call was cancelled while it waited for a free Orca CLI slot; it did not run.";
 
 /**
  * Runs the Orca CLI: waits for a slot, spawns it with the allow-listed environment, parses the
@@ -193,7 +199,7 @@ export class CliInvoker implements CliCommandRunner {
       return await this.runInSlot(invocation, call);
     } catch (error) {
       if (error instanceof QueueWaitAbortedError) {
-        return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
+        return { outcome: "withdrawn", exitCode: null, stdout: "", stderr: "" };
       }
       if (error instanceof QueueWaitTimedOutError) {
         return { outcome: "not_started", exitCode: null, stdout: "", stderr: "" };
@@ -336,21 +342,27 @@ function processFailure(
   if (outcome === "output_overflow") {
     return answerTooLargeError(context);
   }
-  if (outcome === "not_started") {
-    return notStartedError(context);
+  if (outcome === "not_started" || outcome === "withdrawn") {
+    return unsentError(context, outcome);
   }
   const failure = PROCESS_FAILURES[outcome];
   return callError(context, failure.code, failure.message);
 }
 
-/** The error for a call that no slot came for before its timeout: `timeout`, and it did not run. */
-function notStartedError(context: CallContext): OrcaBackendError {
+/**
+ * The error for a call that never started: `timeout` when no slot came before its time ran out,
+ * `cancelled` when it was aborted while it waited. Either way it did not run, and says so in this
+ * server's own flag (`serverNeverStarted`), which nothing Orca sends can set.
+ */
+function unsentError(context: CallContext, outcome: "not_started" | "withdrawn"): OrcaBackendError {
+  const isTimeout = outcome === "not_started";
   return new OrcaBackendError({
-    code: "timeout",
-    message: NOT_STARTED_MESSAGE,
+    code: isTimeout ? "timeout" : "cancelled",
+    message: isTimeout ? NOT_STARTED_MESSAGE : WITHDRAWN_MESSAGE,
     target: context.target,
     operation: context.operation,
     orcaData: { effectsApplied: false, requestSent: false },
+    serverNeverStarted: true,
   });
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { fanOutBoundMs } from "../../fleet/fan-out.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
 import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
@@ -199,6 +200,55 @@ describe("orca_fleet_status", () => {
       },
     });
     expect(machines[2]).toMatchObject({ target: "gamma", reachable: true, authenticated: false });
+  });
+
+  it("shows a machine this server never asked with its error only, never as unreachable", async () => {
+    const gate = agentGate({
+      alpha: { overrides: { "agent list": () => failed("timeout", { serverNeverStarted: true }) } },
+    });
+
+    const result = await callStatus(gate, { target: "alpha" });
+
+    expect(outputOf(result).machines).toEqual([
+      { target: "alpha", error: expect.objectContaining({ code: "timeout" }) },
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted/);
+  });
+
+  it("reads no more machines at once than the server's Orca CLI processes can start for two calls each", async () => {
+    const inFlight = new Set<string>();
+    let peak = 0;
+    const slowList = async (call: PolicyCall) => {
+      inFlight.add(call.target.name);
+      peak = Math.max(peak, inFlight.size);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight.delete(call.target.name);
+      return failed("target_unreachable");
+    };
+    const slow = { overrides: { "agent list": slowList } };
+    const gate = agentGate({ alpha: slow, beta: slow, gamma: slow });
+
+    await callStatus(gate, {}, { variables: { ORCA_MCP_CLI_PROCESSES: "3" } });
+
+    expect(peak).toBe(1);
+  });
+
+  it("states the bound fanOutBoundMs keeps: the target timeout plus the stop allowance per round", async () => {
+    const connection = await connectToolClient({
+      tools: [ORCA_FLEET_STATUS_TOOL],
+      gate: agentGate(),
+      targets: THREE,
+      variables: {},
+      tier: "observe",
+    });
+    opened.push(connection);
+    const stopSeconds = fanOutBoundMs(1, { timeoutMs: 0 }) / 1_000;
+
+    const { tools } = await connection.client.listTools();
+
+    expect(tools[0]?.description).toContain(
+      `ceil(machines / machines at once) × (ORCA_MCP_TARGET_TIMEOUT_MS + ${stopSeconds} s)`,
+    );
   });
 
   it("shows a machine the policy refuses with the refusal only", async () => {

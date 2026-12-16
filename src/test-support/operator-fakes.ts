@@ -149,6 +149,7 @@ export function fakeOperatorSetup(
     backend: new FakeStatusBackend(options.statuses ?? {}),
     pinnedOrcaVersion: "1.4.302",
     targetTimeoutMs: 1000,
+    doctorConcurrency: 7,
     readCliVersion: async () => options.cliVersion ?? { status: "found", version: "1.4.302" },
     oauth: { open: () => openExistingOAuthStore(options.oauthDatabasePath) },
   };

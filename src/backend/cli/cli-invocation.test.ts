@@ -270,7 +270,11 @@ describe("CliInvoker", () => {
     release();
     await first;
 
-    expect(error.code).toBe("cancelled");
+    expect(error).toMatchObject({
+      code: "cancelled",
+      serverNeverStarted: true,
+      message: /did not run/,
+    });
     expect(spawned).toBe(1);
   });
 
@@ -316,15 +320,43 @@ describe("CliInvoker", () => {
     await expect(invokerWith(runner).invoke(INVOCATION)).rejects.toThrow(TypeError);
   });
 
-  it("reports a run that never started as a timeout that did not run", async () => {
+  it("reports a run that never started as a timeout that did not run, in this server's own flag", async () => {
     const error = await failureOf(invokerWith(endingWith("not_started")));
 
     expect(error).toMatchObject({
       code: "timeout",
       message: expect.stringMatching(/did not run/),
       orcaData: { effectsApplied: false, requestSent: false },
+      serverNeverStarted: true,
       retryable: true,
     });
+  });
+
+  it("reports a run withdrawn before it started as cancelled that did not run", async () => {
+    const error = await failureOf(invokerWith(endingWith("withdrawn")));
+
+    expect(error).toMatchObject({
+      code: "cancelled",
+      serverNeverStarted: true,
+      message: /did not run/,
+    });
+  });
+
+  it("never flags a run that started, nor an error whose Orca data says it was not sent", async () => {
+    const stopped = await failureOf(invokerWith(endingWith("cancelled")));
+    const unreachable = await failureOf(
+      invokerWith(
+        printing(
+          JSON.stringify({
+            ok: false,
+            error: { code: "runtime_unavailable", message: "x", data: { requestSent: false } },
+          }),
+        ),
+      ),
+    );
+
+    expect(stopped.serverNeverStarted).toBeUndefined();
+    expect(unreachable.serverNeverStarted).toBeUndefined();
   });
 
   it("reports a call whose time ran out waiting for its target's slot as not run, and never spawns it", async () => {

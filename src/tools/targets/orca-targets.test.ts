@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
+import { OrcaBackendError } from "../../backend/errors.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import { LOCAL_TARGET_NAME, type LocalTarget, parseTargetName } from "../../fleet/target.js";
@@ -134,6 +135,27 @@ describe("orca_targets", () => {
     });
   });
 
+  it("reports a check this server never started as not asked, with no flag in the output", async () => {
+    const gate = new FakePolicyGate(() => failed("timeout", { serverNeverStarted: true }));
+
+    const result = await callTargets(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(result.structuredContent).toMatchObject({
+      targets: [
+        {
+          name: "alpha",
+          kind: "paired",
+          healthNotChecked: {
+            reason: "not_asked",
+            message:
+              "This server had no free slot for an Orca CLI process, so the target was not asked.",
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted|requestSent/);
+  });
+
   it("never lists a target outside the allow-list", async () => {
     const all = new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("hidden-prod")]);
     const targets = new AllowedTargetRegistry(all, (name) => name !== "hidden-prod");
@@ -205,6 +227,42 @@ describe("orca_targets", () => {
 });
 
 describe("orca_targets through the real policy gate at observe", () => {
+  it("shows a check this server never started as not asked, Orca's own not-sent as unreachable, and audits neither flag", async () => {
+    const events: AuditEvent[] = [];
+    const backend = new FakeBackend((request) => {
+      if (request.target.name === "alpha") {
+        throw new OrcaBackendError({ code: "timeout", serverNeverStarted: true });
+      }
+      throw new OrcaBackendError({ code: "target_unreachable", orcaData: { requestSent: false } });
+    });
+    const config = createPolicyConfig({
+      ORCA_MCP_TIER: "observe",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    });
+    const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
+      lookup: getClassificationLookup(),
+      config,
+      router: backend,
+      audit: { record: async (event) => void events.push(event) },
+    });
+
+    const result = await callTargets(
+      gate,
+      new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("beta")]),
+    );
+
+    expect(result.structuredContent).toMatchObject({
+      targets: [
+        { name: "alpha", healthNotChecked: { reason: "not_asked" } },
+        { name: "beta", health: { healthy: false, reachable: false } },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/serverNeverStarted/);
+    expect(JSON.stringify(events)).not.toMatch(/serverNeverStarted|not_asked/);
+  });
+
   it("checks health with an audited status call per target", async () => {
     const events: AuditEvent[] = [];
     const backend = new FakeBackend(() => STATUS_PAIRED);

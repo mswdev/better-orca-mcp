@@ -5,6 +5,7 @@
  * gate as this resource, so a client whose tier may not run `status` sees `healthNotChecked`
  * with the gate's words, as the tool shows them.
  */
+import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import type { Target } from "../../fleet/target.js";
 import type { TargetHealth, TargetHealthError } from "../../fleet/target-health.js";
@@ -71,6 +72,7 @@ async function readTargets({
     targets: listed,
     timeoutMs: dependencies.env.ORCA_MCP_TARGET_TIMEOUT_MS,
     pinnedVersion: pinnedOrcaVersion,
+    concurrency: fanOutTargetsFor(dependencies.env.ORCA_MCP_CLI_PROCESSES, 1),
   });
   const beyondLimit = targets.length - listed.length;
   return fitItems({

@@ -13,6 +13,11 @@ export function describeBackendFailure(error: unknown): TargetHealthError {
   if (!isOrcaBackendError(error)) {
     return { code: "internal", message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.internal };
   }
-  const { code, message, orcaMessage } = error;
-  return { code, message, ...(orcaMessage === undefined ? {} : { untrustedMessage: orcaMessage }) };
+  const { code, message, orcaMessage, serverNeverStarted } = error;
+  return {
+    code,
+    message,
+    ...(orcaMessage === undefined ? {} : { untrustedMessage: orcaMessage }),
+    ...(serverNeverStarted === true ? { serverNeverStarted } : {}),
+  };
 }

@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
-import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
+import {
+  ConcurrencyLimiter,
+  MIN_PROCESS_SLOTS,
+  ProcessSlots,
+} from "../../backend/_shared/concurrency-limiter.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { CliInvoker } from "../../backend/cli/cli-invocation.js";
-import type { ProcessRunRequest, ProcessRunResult } from "../../backend/cli/process-runner.js";
+import { RunningProcesses } from "../../backend/cli/process-groups.js";
+import {
+  type ProcessHost,
+  type ProcessRunRequest,
+  type ProcessRunResult,
+  runProcess,
+} from "../../backend/cli/process-runner.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
@@ -25,6 +35,7 @@ import type { PolicyCall, PolicyExecution } from "../gate.js";
 import type { CuratedOperation } from "./curated-operation.js";
 import { callGated, type GatedCaller } from "./gated-call.js";
 import { fanOutGated, fanOutGatedTask } from "./gated-fan-out.js";
+import { checkTargetHealth, NOT_ASKED_MESSAGE } from "./operations/target-health.js";
 
 const SHORT_TIMEOUT_MS = 20;
 const OPERATION: CuratedOperation<{ n: number }> = {
@@ -203,11 +214,84 @@ describe("fanOutGatedTask", () => {
   });
 });
 
+/** Per-target CLI slots of the real gates below (`ORCA_MCP_CLI_CONCURRENCY`). */
+const REAL_CONCURRENCY = 4;
+
+/**
+ * The real gate at observe, over the real CLI backend and its real limiters, with processes run by
+ * `run`.
+ */
+function realGateOver(
+  run: (request: ProcessRunRequest) => Promise<ProcessRunResult>,
+  timeoutMs: number,
+): AuditedPolicyGate {
+  const runner = new CliInvoker({
+    executable: "orca",
+    environment: {},
+    workingDirectory: "/",
+    limiter: new ConcurrencyLimiter(REAL_CONCURRENCY),
+    longWaitLimiter: new ConcurrencyLimiter(REAL_CONCURRENCY - 1),
+    runProcess: run,
+  });
+  const backend = new CliBackend({
+    runner,
+    actsOnThisMachine: () => false,
+    defaults: { timeoutMs, outputLimitBytes: 65_536 },
+    served: EVERY_RUNTIME_SERVED,
+  });
+  return new AuditedPolicyGate({
+    turns: new AnswerTurns(),
+    lookup: getClassificationLookup(),
+    config: createPolicyConfig({
+      ORCA_MCP_TIER: "observe",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    }),
+    router: new SurfaceBackendRouter({ cli: backend }),
+    audit: { record: async () => undefined },
+  });
+}
+
+describe("a health check through the real gate, invoker and runner when every process slot is held", () => {
+  const TARGET_TIMEOUT_MS = 100;
+
+  it("reports the target as not asked, never as unreachable", async () => {
+    const slots = new ProcessSlots(MIN_PROCESS_SLOTS);
+    const releases = await Promise.all([
+      slots.hold("machine"),
+      slots.hold("call"),
+      slots.hold("call"),
+    ]);
+    const host: ProcessHost = {
+      platform: process.platform,
+      running: new RunningProcesses({ on: () => undefined }),
+      slots,
+    };
+    const gate = realGateOver((request) => runProcess(request, host), TARGET_TIMEOUT_MS);
+    const caller = { gate, auth: stdioAuth("observe"), mode: "stdio", tool: "t" } as const;
+
+    const checks = await checkTargetHealth(caller, {
+      targets: [pairedTarget("queued")],
+      timeoutMs: TARGET_TIMEOUT_MS,
+      pinnedVersion: "1.4.302",
+      concurrency: 1,
+    });
+    for (const release of releases) {
+      release();
+    }
+
+    expect(checks).toEqual([
+      { target: "queued", checked: false, reason: "not_asked", message: NOT_ASKED_MESSAGE },
+    ]);
+    expect(slots.inUse).toEqual({ machine: 0, call: 0, "long-wait": 0 });
+  });
+});
+
 describe("fanOutGated over the real CLI backend: six targets, four hanging, concurrency four", () => {
   const TARGET_TIMEOUT_MS = 100;
   /** Room for timers and promise settling on a busy machine. */
   const SCHEDULING_SLACK_MS = 200;
-  const CONCURRENCY = 4;
+  const CONCURRENCY = REAL_CONCURRENCY;
   const SIX_TARGETS = ["h1", "h2", "h3", "h4", "ok1", "ok2"].map(pairedTarget);
 
   /** A process that hangs on the `h…` targets until it is stopped, and answers on the others. */
@@ -224,32 +308,7 @@ describe("fanOutGated over the real CLI backend: six targets, four hanging, conc
 
   /** The real gate over the real CLI backend and its real limiter, at ORCA_MCP_CLI_CONCURRENCY 4. */
   function realGate(): AuditedPolicyGate {
-    const runner = new CliInvoker({
-      executable: "orca",
-      environment: {},
-      workingDirectory: "/",
-      limiter: new ConcurrencyLimiter(CONCURRENCY),
-      longWaitLimiter: new ConcurrencyLimiter(CONCURRENCY - 1),
-      runProcess: hangOrAnswer,
-    });
-    const backend = new CliBackend({
-      runner,
-      actsOnThisMachine: () => false,
-      defaults: { timeoutMs: TARGET_TIMEOUT_MS, outputLimitBytes: 65_536 },
-      served: EVERY_RUNTIME_SERVED,
-    });
-    const config = {
-      ORCA_MCP_TIER: "observe",
-      ORCA_MCP_TARGETS: undefined,
-      ORCA_MCP_DENY: undefined,
-    };
-    return new AuditedPolicyGate({
-      turns: new AnswerTurns(),
-      lookup: getClassificationLookup(),
-      config: createPolicyConfig({ ...config, ORCA_MCP_TIER: "observe" }),
-      router: new SurfaceBackendRouter({ cli: backend }),
-      audit: { record: async () => undefined },
-    });
+    return realGateOver(hangOrAnswer, TARGET_TIMEOUT_MS);
   }
 
   it.each([

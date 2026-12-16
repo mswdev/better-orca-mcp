@@ -156,7 +156,7 @@ describe("runProcess", () => {
 
     const result = await runProcess(request);
 
-    expect(result).toEqual({ outcome: "cancelled", exitCode: null, stdout: "", stderr: "" });
+    expect(result).toEqual({ outcome: "withdrawn", exitCode: null, stdout: "", stderr: "" });
   });
 
   it("stops a process whose output passes the cap, keeping only the cap", async () => {
@@ -311,7 +311,7 @@ describe("runProcess and the server's process slots", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it("ends as cancelled when aborted while it waits for a slot, and starts nothing", async () => {
+  it("ends as withdrawn when aborted while it waits for a slot, and starts nothing", async () => {
     const { slots, releases } = await callsFillingSlots();
     const controller = new AbortController();
     const directory = await mkdtemp(join(tmpdir(), "slots-"));
@@ -322,7 +322,7 @@ describe("runProcess and the server's process slots", () => {
     controller.abort();
     const result = await run;
 
-    expect(result).toEqual({ outcome: "cancelled", exitCode: null, stdout: "", stderr: "" });
+    expect(result).toEqual({ outcome: "withdrawn", exitCode: null, stdout: "", stderr: "" });
     expect(await exists(marker)).toBe(false);
     for (const release of releases) {
       release();

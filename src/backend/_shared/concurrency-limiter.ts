@@ -1,3 +1,4 @@
+import { LISTING_PROCESS_RESERVE } from "../../config/cli-processes.js";
 /** Thrown by {@link ConcurrencyLimiter.run} when the caller aborts while still waiting for a slot. */
 export class QueueWaitAbortedError extends Error {
   constructor() {
@@ -126,8 +127,11 @@ export class ConcurrencyLimiter {
  */
 export type ProcessKind = "machine" | "call" | "long-wait";
 
-/** Slots only machine commands may take, so a call's target is never resolved behind a queue. */
-export const MACHINE_PROCESS_RESERVE = 1;
+/**
+ * Slots only machine commands may take, so a call's target is never resolved behind a queue: the
+ * listing's reserve, as fan-outs count it too.
+ */
+export const MACHINE_PROCESS_RESERVE = LISTING_PROCESS_RESERVE;
 
 /**
  * Slots no long wait may hold, besides the machine command's: an ordinary call always finds one,
