@@ -1,11 +1,21 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../../fleet/target.js";
 import type { SavedEnvironment } from "../../../fleet/target-naming.js";
 import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
 import { FakeCommandRunner, loadCliFixture } from "../../../test-support/cli-fakes.js";
 import { OrcaBackendError } from "../../errors.js";
-import type { CliCommandRunner, CliInvocation, CliInvocationResult } from "../cli-invocation.js";
+import {
+  type CliCommandRunner,
+  type CliInvocation,
+  type CliInvocationResult,
+  createCliInvoker,
+} from "../cli-invocation.js";
 import { parseCliEnvelope } from "../envelope.js";
+import { KILL_GRACE_PERIOD_MS, PIPE_DRAIN_MS } from "../process-runner.js";
 import { MACHINE_COMMANDS, MACHINE_QUEUE_KEY, MachineCli } from "./machine-cli.js";
 
 const TIMEOUT_MS = 30_000;
@@ -342,5 +352,73 @@ describe("MachineCli's listing of saved environments", () => {
     });
     await expect(stayer).resolves.toEqual(["harness"]);
     expect(runner.listings).toBe(1);
+  });
+});
+
+describe("MachineCli's listing when a listing never answers", () => {
+  /** The listing's timeout here; `ORCA_MCP_CALL_TIMEOUT_MS` in production (30 s by default). */
+  const LISTING_TIMEOUT_MS = 400;
+  /** When the second caller asks, after the first listing started. */
+  const SECOND_CALLER_AFTER_MS = 200;
+  /** Timers may fire a little early; the lower bound allows this much. */
+  const TIMER_SLACK_MS = 50;
+  const EXECUTABLE_MODE = 0o755;
+  const directories: string[] = [];
+
+  afterEach(() => {
+    for (const directory of directories.splice(0)) {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  /** A stand-in CLI that logs each start and never answers, and the reader of its log. */
+  function silentOrca(): { readonly path: string; readonly starts: () => number } {
+    const directory = mkdtempSync(join(tmpdir(), "silent-orca-"));
+    directories.push(directory);
+    const log = join(directory, "starts.log");
+    const path = join(directory, "silent-orca");
+    writeFileSync(log, "");
+    writeFileSync(path, `#!/bin/sh\necho started >> "${log}"\nexec sleep 60\n`);
+    chmodSync(path, EXECUTABLE_MODE);
+    const starts = () =>
+      readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line !== "").length;
+    return { path, starts };
+  }
+
+  /** How long a call takes to fail, and how. */
+  async function timeFailure(call: Promise<unknown>): Promise<{ ms: number; error: unknown }> {
+    const started = Date.now();
+    const error = await call.then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    return { ms: Date.now() - started, error };
+  }
+
+  it("makes a caller that arrives during it wait for its timeout, then for a whole second listing", async () => {
+    const orca = silentOrca();
+    const cli = new MachineCli(
+      createCliInvoker({ cliPath: orca.path, concurrency: 4 }),
+      LISTING_TIMEOUT_MS,
+    );
+
+    const first = timeFailure(cli.listEnvironments());
+    await delay(SECOND_CALLER_AFTER_MS);
+    const second = await timeFailure(cli.listEnvironments());
+
+    expect((await first).error).toMatchObject({ code: "timeout" });
+    expect(second.error).toMatchObject({ code: "timeout" });
+    expect(orca.starts()).toBe(2);
+    // The rest of the first listing, then all of the second.
+    expect(second.ms).toBeGreaterThanOrEqual(
+      LISTING_TIMEOUT_MS - SECOND_CALLER_AFTER_MS + LISTING_TIMEOUT_MS - TIMER_SLACK_MS,
+    );
+    // The longest a call waits for its target: two listings, each stopped at the timeout and then
+    // given the stop's grace and the pipes' drain to end.
+    expect(second.ms).toBeLessThanOrEqual(
+      2 * (LISTING_TIMEOUT_MS + KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS),
+    );
   });
 });
