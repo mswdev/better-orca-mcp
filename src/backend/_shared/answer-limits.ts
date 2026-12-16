@@ -112,32 +112,41 @@ export function answerTooLargeError(call: AnsweredCall): OrcaBackendError {
 /**
  * The error for a call cancelled after Orca answered it, while its answer waited for a turn:
  * `cancelled`, which is not retryable, with {@link ANSWER_CANCELLED_MESSAGE}. Nothing of the answer
- * is in it.
- *
- * @param call - The call whose answer was dropped.
- * @returns The error.
+ * is in it. Its class, not its words, tells it apart ({@link isAnswerCancelledError}).
  */
-export function answerCancelledError(call: AnsweredCall): OrcaBackendError {
-  return new OrcaBackendError({
-    code: "cancelled",
-    message: ANSWER_CANCELLED_MESSAGE,
-    target: call.target,
-    operation: call.operation,
-  });
+export class AnswerCancelledError extends OrcaBackendError {
+  /**
+   * @param call - The call whose answer was dropped.
+   */
+  constructor(call: AnsweredCall) {
+    super({
+      code: "cancelled",
+      message: ANSWER_CANCELLED_MESSAGE,
+      target: call.target,
+      operation: call.operation,
+    });
+    this.name = "AnswerCancelledError";
+  }
 }
 
 /**
- * Whether an error is {@link answerCancelledError}'s: a call cancelled after Orca answered it.
+ * The error for a call cancelled after Orca answered it.
+ *
+ * @param call - The call whose answer was dropped.
+ * @returns An {@link AnswerCancelledError}.
+ */
+export function answerCancelledError(call: AnsweredCall): AnswerCancelledError {
+  return new AnswerCancelledError(call);
+}
+
+/**
+ * Whether an error is an {@link AnswerCancelledError}: a call cancelled after Orca answered it.
  *
  * @param error - Anything thrown.
  * @returns True for that error, which a backend passes on as it is.
  */
-export function isAnswerCancelledError(error: unknown): boolean {
-  return (
-    error instanceof OrcaBackendError &&
-    error.code === "cancelled" &&
-    error.message === ANSWER_CANCELLED_MESSAGE
-  );
+export function isAnswerCancelledError(error: unknown): error is AnswerCancelledError {
+  return error instanceof AnswerCancelledError;
 }
 
 /**

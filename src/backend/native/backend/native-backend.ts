@@ -217,18 +217,33 @@ export class NativeBackend implements OrcaBackend {
   }
 
   /**
-   * Passes the protocol check, sends, and returns Orca's reply, `ok` or not. The protocol check
-   * reads its small answer without the call's run; the call's answer is read in the run's turns.
+   * Passes the protocol check, sends, and returns Orca's reply, `ok` or not. The call's answer is
+   * read in the call's run.
    */
   private async sendChecked(
     checked: CheckedCall,
     deadline: CallDeadline,
     run: AnswerRun,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const check = this.channelFor(checked.target, checked.context);
-    await this.compatCheck.ensureCompatible(check, deadline, checked.context);
+    await this.checkProtocol(checked, deadline);
     const channel = this.channelFor(checked.target, checked.context, run);
     return channel.send(checked.method, checked.params, deadline);
+  }
+
+  /**
+   * The protocol check, its answer read in a run of its own: a runtime can answer `status.get`
+   * with a staged answer of any size, and make every call check again by answering from another
+   * runtime id. The run is closed before the call's own answer needs a slot. It names no call, so
+   * a check cancelled while its answer waits gives the deadline's own error: the call never ran.
+   */
+  private async checkProtocol(checked: CheckedCall, deadline: CallDeadline): Promise<void> {
+    const checkRun = this.turns.open(deadline.signal);
+    try {
+      const channel = this.channelFor(checked.target, checked.context, checkRun);
+      await this.compatCheck.ensureCompatible(channel, deadline, checked.context);
+    } finally {
+      checkRun.close();
+    }
   }
 
   /** The channel for a target, chosen from the target alone; reading in the run's turns if given. */

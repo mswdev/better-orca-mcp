@@ -21,6 +21,7 @@ import { isWithheldValue, redactValue } from "../../redaction.js";
 import type { ConfirmFn } from "../confirmation.js";
 import type { PolicyAllowed, PolicyCall, PolicyDenialReason, PolicyExecution } from "../gate.js";
 import {
+  type CallBeforeRun,
   CURATED_ANSWER_LIMIT_BYTES,
   executeInRun,
   fromBackendError,
@@ -142,7 +143,7 @@ async function catalogOutcome(
 }
 
 /** The gate call: the caller's identity, the command and its arguments, and the call's limits. */
-function buildPolicyCall(caller: GatedCaller, request: CatalogCallRequest): PolicyCall {
+function buildPolicyCall(caller: GatedCaller, request: CatalogCallRequest): CallBeforeRun {
   return {
     auth: caller.auth,
     mode: caller.mode,

@@ -204,6 +204,18 @@ describe("AnswerTurns", () => {
     ]);
   });
 
+  it("keeps granting when an observer throws", async () => {
+    const { turns, hops, records } = harness();
+    turns.watch(() => {
+      throw new Error("observer failed");
+    });
+
+    void turns.open().turn("result");
+    await hops.runAll();
+
+    expect(grants(records)).toEqual(["1:result"]);
+  });
+
   it("stops telling an observer once it is removed, and ignores a second removal", async () => {
     const { turns, hops } = harness();
     const seen: TurnRecord[] = [];

@@ -139,7 +139,7 @@ export async function callGated<Answer>(
   if (!("kind" in args)) {
     return { status: "failed", target, failure: args };
   }
-  const call: PolicyCall = {
+  const call: CallBeforeRun = {
     auth: caller.auth,
     mode: caller.mode,
     tool: caller.tool,
@@ -152,6 +152,9 @@ export async function callGated<Answer>(
   const scope = { target, operation: request.operation };
   return executeInRun(caller, call, (execution, run) => toGatedOutcome(execution, scope, run));
 }
+
+/** A gate call as its caller builds it, before `executeInRun` adds the run. */
+export type CallBeforeRun = Omit<PolicyCall, "options"> & { readonly options?: BackendCallOptions };
 
 /**
  * Runs one call through the gate in an answer run of its own and reads its answer in that run:
@@ -168,7 +171,7 @@ export async function callGated<Answer>(
  */
 export async function executeInRun<Outcome>(
   caller: GatedCaller,
-  call: PolicyCall,
+  call: CallBeforeRun,
   read: (execution: PolicyExecution, run: AnswerRun) => Promise<Outcome>,
 ): Promise<Outcome> {
   const run = caller.gate.turns.open(caller.signal);

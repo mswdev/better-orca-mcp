@@ -175,7 +175,8 @@ export class AnswerTurns {
   }
 
   /**
-   * Adds an observer of every grant, step and release.
+   * Adds an observer of every grant, step and release, for tests and diagnostics. An observer
+   * that throws is ignored.
    *
    * @param observer - Called in order.
    * @returns Removes it.
@@ -214,10 +215,14 @@ export class AnswerTurns {
     this.hopScheduler(callback);
   }
 
-  /** @internal Tells the observers. */
+  /** @internal Tells the observers; one that throws never stops the queue. */
   record(entry: TurnRecord): void {
     for (const observer of this.observers) {
-      observer(entry);
+      try {
+        observer(entry);
+      } catch {
+        // An observer is for tests and diagnostics: its failure must not hold any answer.
+      }
     }
   }
 

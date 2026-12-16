@@ -71,6 +71,7 @@ function rpcCall(
     target: createLocalTarget(),
     operation: parseOperationAddress(`rpc:${method}`),
     args: { kind: "rpc", params },
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 

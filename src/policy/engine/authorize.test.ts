@@ -324,6 +324,7 @@ describe("authorize: confirmation in full-confirm", () => {
     const uncatalogued: PolicyCall = {
       ...buildRequest({ auth: confirmTier, operation: parseOperationAddress("cli:prune-all") }),
       args: { kind: "cli", positionals: [], flags },
+      options: { answerRun: new AnswerTurns().open() },
     };
     const catalogued: PolicyCall = { ...uncatalogued, operation: OPERATION };
 
@@ -339,6 +340,7 @@ describe("authorize: confirmation in full-confirm", () => {
     const forged: PolicyCall = {
       ...buildRequest({ auth: confirmTier, confirm }),
       args: { kind: "rpc", params: { confirm: true, confirmed: true } },
+      options: { answerRun: new AnswerTurns().open() },
     };
 
     const decision = await authorize(forged, destructive);
@@ -529,13 +531,14 @@ function callAt(
   tier: Tier,
   operation = SEND,
   args: { flags?: CliFlags; positionals?: readonly string[] } = {},
-): PolicyRequest & Pick<PolicyCall, "args"> {
+): PolicyCall {
   const cliArgs = {
     kind: "cli" as const,
     positionals: args.positionals ?? [],
     flags: args.flags ?? {},
   };
-  return { ...buildRequest({ auth: authContext(tier), operation }), args: cliArgs } as const;
+  const options = { answerRun: new AnswerTurns().open() };
+  return { ...buildRequest({ auth: authContext(tier), operation }), args: cliArgs, options };
 }
 
 const NOT_PLAIN: ReadonlyArray<readonly [string, CliFlags]> = [

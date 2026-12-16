@@ -103,6 +103,7 @@ function worktreeList(tier: Tier = "full"): PolicyCall {
     target: LOCAL,
     operation: WORKTREE_LIST,
     args: { kind: "cli", positionals: [], flags: {} },
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 

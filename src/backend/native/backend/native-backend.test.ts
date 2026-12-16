@@ -696,3 +696,55 @@ describe("NativeBackend: answers read in turns", () => {
     expect(steps).toEqual(["error-shaping"]);
   });
 });
+
+describe("NativeBackend: the protocol check read in a run of its own", () => {
+  /** A client staging both its `status.get` answer and the call's, each read in parts. */
+  function stagingBoth(): { client: FakeOrcaClient; order: string[] } {
+    const client = new FakeOrcaClient();
+    const status = new StagedReplyServer(okReply(compatibleStatus()), 2);
+    const answer = new StagedReplyServer(okReply({ text: "x".repeat(3_000) }), 3);
+    const order: string[] = [];
+    let reading = status;
+    client.responder = (request) => {
+      order.push(request.method);
+      if (request.method === "status.get") {
+        reading = status;
+        return status.stagedAnswer();
+      }
+      if (request.method === "files.list") {
+        reading = answer;
+        return answer.stagedAnswer();
+      }
+      return reading.answerPart(request.method, request.params) ?? answer.stagedAnswer();
+    };
+    return { client, order };
+  }
+
+  it("parses a staged check answer in a turn, then reads the call's staged answer with the slot", async () => {
+    const { client } = stagingBoth();
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind !== "step" && steps.push(`${record.kind}:${record.run}`));
+
+    const result = await backendWith(client, { turns }).call(rpc("files.list"));
+
+    expect(result.meta.truncated).toBe(false);
+    expect(steps.slice(0, 2)).toEqual(["grant:2", "release:2"]);
+    expect(steps).toContain("grant:1");
+  });
+
+  it("shapes a failing check's error in a turn", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => failedReply("runtime_unavailable", "Not ready.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(rpc("files.list"))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ orcaCode: "runtime_unavailable" });
+    expect(steps).toEqual(["error-shaping"]);
+  });
+});

@@ -1,4 +1,4 @@
-import type { AnswerTurns } from "../backend/_shared/answer-turns.js";
+import type { AnswerRun, AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
   BackendSubscription,
@@ -135,12 +135,21 @@ export interface PolicyDenied {
 /** The gate's verdict on one request. */
 export type PolicyDecision = PolicyAllowed | PolicyDenied;
 
+/**
+ * A call's limits and controls, with the run its answer is read in: required, so a caller of
+ * `execute` cannot leave an answer's steps out of the server's turns.
+ */
+export interface PolicyCallOptions extends BackendCallOptions {
+  /** The call's answer turns, opened in {@link PolicyGate.turns} by the caller, closed by it. */
+  readonly answerRun: AnswerRun;
+}
+
 /** A request plus what the backend needs to run it. */
 export interface PolicyCall extends PolicyRequest {
   /** Arguments for the operation. */
   readonly args: BackendArgs;
-  /** Limits and controls. */
-  readonly options?: BackendCallOptions;
+  /** Limits and controls, with the call's answer run. */
+  readonly options: PolicyCallOptions;
 }
 
 /**

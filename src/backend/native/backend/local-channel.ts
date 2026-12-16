@@ -49,6 +49,11 @@ export interface LocalChannelOptions {
  * (`rpc-request-admission-prologue.ts:107-115`), so there is no local subscription to bound.
  */
 export class LocalRuntimeChannel implements RuntimeChannel {
+  /** {@inheritDoc RuntimeChannel.run} */
+  get run(): AnswerRun | undefined {
+    return this.options.run;
+  }
+
   /**
    * @param options - Client, limiter, target and data directory.
    */

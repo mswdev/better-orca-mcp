@@ -79,5 +79,6 @@ describe("answerCancelledError", () => {
     expect(isAnswerCancelledError(other)).toBe(false);
     expect(isAnswerCancelledError(answerTooLargeError(CALL))).toBe(false);
     expect(isAnswerCancelledError(new Error(ANSWER_CANCELLED_MESSAGE))).toBe(false);
+    expect(answerCancelledError(CALL)).toBeInstanceOf(OrcaBackendError);
   });
 });

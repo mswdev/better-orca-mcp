@@ -118,6 +118,11 @@ export interface PairedChannelOptions {
  * invalid reply.
  */
 export class PairedRuntimeChannel implements RuntimeChannel {
+  /** {@inheritDoc RuntimeChannel.run} */
+  get run(): AnswerRun | undefined {
+    return this.options.run;
+  }
+
   /**
    * @param options - Client, limiters, target and connection.
    */

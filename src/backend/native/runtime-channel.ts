@@ -1,3 +1,4 @@
+import type { AnswerRun } from "../_shared/answer-turns.js";
 import type { CallDeadline } from "./call-deadline.js";
 import type { RuntimeRpcResponse } from "./orca-client.js";
 
@@ -7,6 +8,9 @@ import type { RuntimeRpcResponse } from "./orca-client.js";
  * request can change where a channel sends.
  */
 export interface RuntimeChannel {
+  /** The run the channel reads answers in, if it was given one. */
+  readonly run?: AnswerRun;
+
   /**
    * Sends one request and returns Orca's whole reply.
    *

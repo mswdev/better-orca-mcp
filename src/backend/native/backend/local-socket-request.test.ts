@@ -21,6 +21,7 @@ import { ANSWER_TEXT_LIMITS, MAX_ANSWER_BYTES } from "../../_shared/answer-limit
 import { AnswerSlots, FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
 import {
+  INLINE_LINE_BYTES,
   LOCAL_REPLY_LIMITS,
   type LocalReplyLimits,
   localEndpointOf,
@@ -327,6 +328,9 @@ function captured(run: () => unknown): unknown {
   throw new Error("expected a throw");
 }
 
+/** A reply line longer than the lines parsed where they arrive. */
+const LONG_ANSWER = "a".repeat(INLINE_LINE_BYTES * 2);
+
 /** A queue of answer steps whose hops the test runs, and the hops scheduled so far. */
 function heldTurns(): { turns: AnswerTurns; hops: (() => void)[]; runHops: () => Promise<void> } {
   const hops: (() => void)[] = [];
@@ -342,7 +346,7 @@ function heldTurns(): { turns: AnswerTurns; hops: (() => void)[]; runHops: () =>
 
 describe("sendLocalRequest: a reply read in a call's run", () => {
   it("parses the reply in the run's turn, and does not fail for time while it waits", async () => {
-    const scripted = await runtimeWith((request) => [{ write: okLine(request, "answer") }]);
+    const scripted = await runtimeWith((request) => [{ write: okLine(request, LONG_ANSWER) }]);
     const { turns, hops, runHops } = heldTurns();
     const run = turns.open();
     const call = { timeoutMs: SHORT_TIMEOUT_MS, options: { limits: SMALL_LIMITS, run } };
@@ -352,7 +356,7 @@ describe("sendLocalRequest: a reply read in a call's run", () => {
     expect(hops).toHaveLength(1);
     await runHops();
 
-    expect(await calling).toMatchObject({ reply: { ok: true, result: "answer" } });
+    expect(await calling).toMatchObject({ reply: { ok: true, result: LONG_ANSWER } });
   });
 
   it("restarts its clock after a keepalive line, and reads the reply after it in a turn", async () => {
@@ -384,7 +388,7 @@ describe("sendLocalRequest: a reply read in a call's run", () => {
   });
 
   it("gives the run's cancellation error when the caller cancels while the line waits for its turn", async () => {
-    const scripted = await runtimeWith((request) => [{ write: okLine(request, "answer") }]);
+    const scripted = await runtimeWith((request) => [{ write: okLine(request, LONG_ANSWER) }]);
     const { turns } = heldTurns();
     const controller = new AbortController();
     const run = turns.open(controller.signal);
@@ -395,5 +399,25 @@ describe("sendLocalRequest: a reply read in a call's run", () => {
     controller.abort();
 
     await expect(calling).rejects.toMatchObject({ code: "cancelled", retryable: false });
+  });
+
+  it("ends a call cancelled while only keep-alives have arrived as it ends without a run", async () => {
+    const script: Script = () => [
+      { write: '{"_keepalive":true}\n' },
+      { write: '{"_keepalive":true}\n' },
+    ];
+    const scripted = await runtimeWith(script);
+    const endings: unknown[] = [];
+    for (const run of [new AnswerTurns().open(), undefined]) {
+      const controller = new AbortController();
+      const options = { limits: SMALL_LIMITS, ...(run === undefined ? {} : { run }) };
+      const calling = endingOf(ourCall(scripted, { options, signal: controller.signal }));
+      await delay(WAIT_MS);
+      controller.abort();
+      endings.push(await calling);
+    }
+
+    expect(endings[0]).toEqual(endings[1]);
+    expect(JSON.stringify(endings[0])).not.toContain("Orca ran the call");
   });
 });

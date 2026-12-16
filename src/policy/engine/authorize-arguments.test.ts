@@ -71,6 +71,7 @@ function buildCall(shape: CallShape): PolicyCall {
     target: shape.target,
     operation: shape.operation,
     args,
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 

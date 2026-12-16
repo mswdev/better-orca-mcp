@@ -116,6 +116,7 @@ function callOf(
     target: createPairedTarget({ name: "phone-target", environmentName: "environment-1" }),
     operation: parseOperationAddress(`rpc:${method}`),
     args: { kind: "rpc", params: params as RpcArgs["params"] },
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 

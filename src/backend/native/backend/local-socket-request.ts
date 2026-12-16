@@ -45,6 +45,12 @@ const REQUEST_TOO_LONG_MESSAGE = `The serialized runtime request exceeds the ${M
 /** The byte that ends a frame on the local socket. */
 const NEWLINE = 0x0a;
 
+/**
+ * The longest line parsed where it arrives, without waiting for a turn: a keep-alive is a few
+ * bytes, and a line this short costs microseconds to count and parse.
+ */
+export const INLINE_LINE_BYTES = 4 * 1024;
+
 /** How much of one reply line this reader holds, and how much of it may be parsed. */
 export interface LocalReplyLimits {
   /** The longest line, in bytes; a longer one is refused before the rest is read. */
@@ -315,18 +321,22 @@ class LocalSocketExchange {
   }
 
   /**
-   * Reads the pending line as one frame; a blank line is skipped, as Orca's client skips it. With
-   * the call's run, the line is counted and parsed in the run's turn, the exchange's clock stopped.
+   * Reads the pending line as one frame; a blank line is skipped, as Orca's client skips it. A
+   * line of at most {@link INLINE_LINE_BYTES} is parsed where it arrives, its clock running: a
+   * keep-alive is such a line, and Orca is still working when it comes. A longer line is the
+   * answer: with the call's run, the exchange's clock stops (Orca has answered) and the line is
+   * counted and parsed in the run's turn.
    */
   private async readLine(): Promise<void> {
-    const text = Buffer.concat(this.pending, this.pendingBytes).toString("utf8");
+    const bytes = this.pendingBytes;
+    const text = Buffer.concat(this.pending, bytes).toString("utf8");
     this.pending = [];
     this.pendingBytes = 0;
     if (text.trim().length === 0) {
       return;
     }
     const { run } = this.inputs.options;
-    if (run !== undefined) {
+    if (run !== undefined && bytes > INLINE_LINE_BYTES) {
       this.stopClock();
       await run.turn("count-and-parse");
     }

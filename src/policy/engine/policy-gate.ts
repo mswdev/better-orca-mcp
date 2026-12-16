@@ -405,7 +405,7 @@ export class AuditedPolicyGate implements PolicyGate {
       const answer = withoutAnswerSecrets(call, result);
       if (secrets.length > 0) {
         // A walk of every string of the answer: a step of its own, in the call's turn.
-        await call.options?.answerRun?.turn("call-secrets");
+        await call.options.answerRun.turn("call-secrets");
       }
       return { status: "succeeded", decision, result: withoutSecretsInResult(answer, secrets) };
     } catch (error) {

@@ -62,6 +62,7 @@ function buildCall(shape: LimitedCall): PolicyCall {
     args: { kind: "cli", positionals: shape.positionals ?? [], flags: shape.flags ?? {} },
     classLimit: shape.classLimit ?? "read",
     ...(shape.confirm === undefined ? {} : { confirm: shape.confirm }),
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 
