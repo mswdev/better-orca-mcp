@@ -7,6 +7,7 @@ import { builtinModules } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import type { Metafile } from "esbuild";
 import { WS_SUBSTITUTE } from "./client-bundle.js";
+import { socketSites } from "./socket-sites/socket-sites.js";
 
 /** Largest bundle accepted, in bytes. The pinned build is about 220 KB. */
 export const BUNDLE_BUDGET_BYTES = 400_000;
@@ -82,6 +83,7 @@ export function checkBundle(bundle: BuiltBundle, location: BuildLocation): strin
     ...electronImports(bundle),
     ...unexpectedExternals(bundle.metafile),
     ...unsubstitutedWs(bundle.code),
+    ...socketSites(bundle.code),
     ...localPaths(bundle.code, location),
     ...environmentReads(bundle.code),
     ...oversize(bundle.code),
@@ -132,7 +134,9 @@ export function substituteImportCount(code: string): number {
 
 /**
  * Any import of `ws` itself left in the output, and an output that imports the substitute
- * nowhere: either would let a socket handle more than one frame per loop turn.
+ * nowhere: either would let a socket handle more than one frame per loop turn. A socket built
+ * any other way (a global, a network module, a load of a computed name) is the socket census's
+ * to find ({@link socketSites}).
  */
 export function unsubstitutedWs(code: string): string[] {
   const problems = [...code.matchAll(BARE_WS_IMPORT)].map(

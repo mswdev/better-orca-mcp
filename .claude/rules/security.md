@@ -49,7 +49,7 @@ Every change must keep these true. A pull request that weakens one is rejected.
 These require **explicit approval** before any change:
 
 - `src/backend/native/vendored/` — the bundled Orca client, produced by a script at the commit pinned in `orca-pin.json`. **Never hand-edit;** regenerate it.
-  - The script changes one thing in Orca's code: its imports of `ws` load `src/backend/native/socket/deferred-web-socket.ts` instead (`WS_SUBSTITUTE` in `scripts/vendor-orca-client/client-bundle.ts`), and `npm run vendor:check` fails on any other import of `ws` in the bundle.
+  - The script changes one thing in Orca's code: its imports of `ws` load `src/backend/native/socket/deferred-web-socket.ts` instead (`WS_SUBSTITUTE` in `scripts/vendor-orca-client/client-bundle.ts`), and `npm run vendor:check` fails on any other import of `ws` in the bundle. It also fails on a socket built any other way: the bundle's socket sites, the globals and Node built-ins that could build one, and its loads of a computed name are counted against a pinned list (`scripts/vendor-orca-client/socket-sites/socket-sites.ts`, which names what the count cannot see).
   - That module is `ws`'s own `WebSocket`, with two options set on every client socket, overriding the caller's values:
     - `allowSynchronousEvents: false`, so each frame is handled in a loop turn of its own;
     - `perMessageDeflate: false`, so no compression is offered, and a runtime that answers with it anyway fails the handshake (`target_unreachable`).
