@@ -23,7 +23,9 @@ import {
   ScriptedLocalRuntime,
   type ScriptedRequest,
 } from "../../../test-support/native/scripted-local-runtime.js";
-import { MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import { ANSWER_CANCELLED_MESSAGE, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import { FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
+import { AnswerTurns } from "../../_shared/answer-turns.js";
 import type { BackendSubscriptionEvent } from "../../backend.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
 import { DEFAULT_FRAME_LIMITS } from "../frame-pacer.js";
@@ -597,5 +599,208 @@ describe("NativeBackend.subscribe", () => {
     expect(client.lastSocket().closeCalls).toBe(0);
     expect(events).toHaveLength(1);
     await subscription.close();
+  });
+});
+
+describe("NativeBackend: answers read in turns", () => {
+  /** A client staging every answer of `files.list` in three parts. */
+  function stagingClient(): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(okReply({ text: "x".repeat(3_000) }), 3);
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : (staged.answerPart(request.method, request.params) ?? staged.stagedAnswer());
+    return client;
+  }
+
+  it("reads a staged answer's steps in the run's turns, each its own grant", async () => {
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    await backendWith(stagingClient(), { turns }).call(rpc("files.list"));
+
+    expect(steps).toEqual(["count-and-parse", "result-count", "backend-redaction", "result"]);
+  });
+
+  it.each([
+    [
+      "a small one-frame answer runs its steps in one grant",
+      10,
+      ["grant:result-count", "step:backend-redaction", "step:result"],
+    ],
+    [
+      "a one-frame answer past 1 MiB gives each step after its count a grant of its own",
+      FREE_ANSWER_BYTES + 1,
+      ["grant:result-count", "grant:backend-redaction", "grant:result"],
+    ],
+  ])("%s", async (_label, length, expected) => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : okReply({ text: "x".repeat(length) });
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch(
+      (record) =>
+        (record.kind === "grant" || record.kind === "step") &&
+        steps.push(`${record.kind}:${record.step}`),
+    );
+    const backend = backendWith(client, {
+      turns,
+      defaults: { ...DEFAULTS, outputLimitBytes: 2 * FREE_ANSWER_BYTES },
+    });
+
+    await backend.call(rpc("files.list"));
+
+    expect(steps).toEqual(expected);
+  });
+
+  it("gives the answer-cancelled error, not a deadline's, when cancelled while the answer waits", async () => {
+    const hops: (() => void)[] = [];
+    const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+    const controller = new AbortController();
+    const answerRun = turns.open(controller.signal);
+    const backend = backendWith(stagingClient(), { turns });
+
+    const calling = backend.call(
+      rpc("files.list", undefined, { signal: controller.signal, answerRun }),
+    );
+    while (hops.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    controller.abort();
+
+    await expect(calling).rejects.toMatchObject({
+      code: "cancelled",
+      retryable: false,
+      message: ANSWER_CANCELLED_MESSAGE,
+    });
+  });
+
+  it("shapes Orca's error in a turn, after the deadline", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = (request) =>
+      request.method === "status.get"
+        ? okReply(compatibleStatus())
+        : failedReply("worktree_not_found", "No such worktree.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(rpc("files.list"))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ code: "orca_error", orcaCode: "worktree_not_found" });
+    expect(steps).toEqual(["error-shaping"]);
+  });
+});
+
+describe("NativeBackend: the protocol check read in a run of its own", () => {
+  /** A client staging both its `status.get` answer and the call's, each read in parts. */
+  function stagingBoth(): { client: FakeOrcaClient; order: string[] } {
+    const client = new FakeOrcaClient();
+    const status = new StagedReplyServer(okReply(compatibleStatus()), 2);
+    const answer = new StagedReplyServer(okReply({ text: "x".repeat(3_000) }), 3);
+    const order: string[] = [];
+    let reading = status;
+    client.responder = (request) => {
+      order.push(request.method);
+      if (request.method === "status.get") {
+        reading = status;
+        return status.stagedAnswer();
+      }
+      if (request.method === "files.list") {
+        reading = answer;
+        return answer.stagedAnswer();
+      }
+      return reading.answerPart(request.method, request.params) ?? answer.stagedAnswer();
+    };
+    return { client, order };
+  }
+
+  it("reads a stream's staged check answer in a turn of the queue, then opens the stream", async () => {
+    const client = new FakeOrcaClient();
+    const status = new StagedReplyServer(
+      okReply({ ...compatibleStatus(), padding: "x".repeat(200_000) }),
+      3,
+    );
+    client.responder = (request) =>
+      status.answerPart(request.method, request.params) ?? status.stagedAnswer();
+    const turns = new AnswerTurns();
+    const order: string[] = [];
+    turns.watch((record) => {
+      if (record.kind === "grant" || record.kind === "release") {
+        order.push(`${record.kind}:${record.kind === "grant" ? record.step : record.run}`);
+      }
+    });
+    const subscribe = client.subscribeRemoteRuntimeTransport;
+    Object.assign(client, {
+      subscribeRemoteRuntimeTransport: (...args: Parameters<typeof subscribe>) => {
+        order.push("stream dialled");
+        return subscribe(...args);
+      },
+    });
+
+    const subscription = await backendWith(client, { turns }).subscribe(
+      rpc("terminal.subscribe", { terminal: "term_1" }),
+      () => undefined,
+    );
+
+    expect(order).toEqual(["grant:count-and-parse", "stream dialled"]);
+    // The check's run frees its staged answer's slot in the check phase after it closed.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(order.at(-1)).toBe("release:1");
+    await subscription.close();
+  });
+
+  it("parses a staged check answer in a turn, then reads the call's staged answer with the slot", async () => {
+    const { client } = stagingBoth();
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch(
+      (record) =>
+        (record.kind === "grant" || record.kind === "release") &&
+        steps.push(`${record.kind}:${record.run}`),
+    );
+
+    const result = await backendWith(client, { turns }).call(rpc("files.list"));
+
+    expect(result.meta.truncated).toBe(false);
+    expect(steps.slice(0, 2)).toEqual(["grant:2", "release:2"]);
+    expect(steps).toContain("grant:1");
+  });
+
+  it("shapes a failing check's error in a turn on the local target too", async () => {
+    const client = new FakeOrcaClient();
+    client.localResponder = () => failedReply("runtime_unavailable", "Not ready.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(on(LOCAL, rpc("files.list")))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ orcaCode: "runtime_unavailable" });
+    expect(steps).toEqual(["error-shaping"]);
+  });
+
+  it("shapes a failing check's error in a turn", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => failedReply("runtime_unavailable", "Not ready.");
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+
+    const error = await backendWith(client, { turns })
+      .call(rpc("files.list"))
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ orcaCode: "runtime_unavailable" });
+    expect(steps).toEqual(["error-shaping"]);
   });
 });

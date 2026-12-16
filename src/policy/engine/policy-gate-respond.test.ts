@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { RpcArgs } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
@@ -88,6 +89,7 @@ function buildGate() {
     ORCA_MCP_DENY: undefined,
   });
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config,
     router: backend,
@@ -114,6 +116,7 @@ function callOf(
     target: createPairedTarget({ name: "phone-target", environmentName: "environment-1" }),
     operation: parseOperationAddress(`rpc:${method}`),
     args: { kind: "rpc", params: params as RpcArgs["params"] },
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 

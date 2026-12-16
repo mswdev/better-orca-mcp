@@ -6,6 +6,7 @@ import {
   okReply,
   tooOldStatus,
 } from "../../test-support/native/fake-replies.js";
+import { AnswerTurns } from "../_shared/answer-turns.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES } from "../errors.js";
 import { CallDeadline } from "./call-deadline.js";
 import type { RuntimeRpcResponse } from "./orca-client.js";
@@ -24,6 +25,8 @@ DEADLINE.dispose();
 /** A channel that answers `status.get` from a list, recording each call. */
 class StatusChannel implements RuntimeChannel {
   readonly methods: string[] = [];
+  /** A run of a queue of its own, granted through `setImmediate`. */
+  readonly run = new AnswerTurns().open();
 
   constructor(private readonly replies: RuntimeRpcResponse<unknown>[]) {}
 

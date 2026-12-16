@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
+import { ANSWER_CANCELLED_MESSAGE } from "../../backend/_shared/answer-limits.js";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
+import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
+import { SurfaceBackendRouter } from "../../backend/backend-router.js";
+import { CliInvoker, MAX_CLI_STDOUT_BYTES } from "../../backend/cli/cli-invocation.js";
+import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget, type Target } from "../../fleet/target.js";
 import { REDACTED } from "../../redaction.js";
+import { EVERY_RUNTIME_SERVED } from "../../test-support/cli-fakes.js";
 import {
   FakeBackend,
   FakePolicyGate,
@@ -42,6 +48,7 @@ function buildHarness(answer: (request: BackendRequest) => unknown = () => ({ ok
   const events: AuditEvent[] = [];
   const backend = new FakeBackend(answer);
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",
@@ -257,5 +264,152 @@ describe("callCatalogOperation", () => {
 
     expect(atFull).toMatchObject({ status: "succeeded", operationClass: undefined });
     expect(atConfirm).toMatchObject({ status: "denied", reason: "unclassified" });
+  });
+});
+
+describe("callCatalogOperation: a call cancelled after the backend answered", () => {
+  it("is audited as today, the backend's outcome, and returns no data", async () => {
+    const controller = new AbortController();
+    const { gate, events } = buildHarness((request) => {
+      request.options?.answerRun?.bind({
+        target: request.target.name,
+        operation: request.operation,
+      });
+      controller.abort();
+      return { ok: true };
+    });
+    const caller = { ...callerOf(gate), signal: controller.signal };
+
+    const outcome = await callCatalogOperation(caller, requestFor("worktree list"));
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      failure: { code: "cancelled", retryable: false, message: ANSWER_CANCELLED_MESSAGE },
+    });
+    expect(outcome).not.toHaveProperty("data");
+    expect(events.map((event) => (event.kind === "outcome" ? event.outcome : event.kind))).toEqual([
+      "decision",
+      "succeeded",
+    ]);
+  });
+
+  it("returns no data when cancelled while the answer waits for the output's turn", async () => {
+    const controller = new AbortController();
+    const { gate } = buildHarness((request) => {
+      request.options?.answerRun?.markHeavy();
+      return {
+        get note() {
+          controller.abort();
+          return "read by the gate's redaction pass";
+        },
+      };
+    });
+    const caller = { ...callerOf(gate), signal: controller.signal };
+
+    const outcome = await callCatalogOperation(caller, requestFor("worktree list"));
+
+    expect(outcome).toMatchObject({ status: "failed", failure: { code: "cancelled" } });
+    expect(outcome).not.toHaveProperty("data");
+  });
+});
+
+describe("callCatalogOperation: a write whose answer waits for its turns", () => {
+  const WRITE = "automations cancel-run";
+  const SHORT_TIMEOUT_MS = 20;
+
+  /** A gate over the real CLI backend and invoker, whose queue of answer steps the test drives. */
+  function heldWorld() {
+    const hops: (() => void)[] = [];
+    const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+    const runProcess = async () => ({
+      outcome: "exited" as const,
+      exitCode: 0,
+      stdout: '{"ok":true,"result":{"cancelled":true}}',
+      stderr: "",
+    });
+    const runner = new CliInvoker({
+      executable: "/path/to/orca-ide",
+      environment: { PATH: "/usr/bin" },
+      workingDirectory: "/",
+      limiter: new ConcurrencyLimiter(1),
+      longWaitLimiter: new ConcurrencyLimiter(1),
+      runProcess,
+      turns,
+    });
+    const backend = new CliBackend({
+      runner,
+      turns,
+      actsOnThisMachine: () => false,
+      defaults: { timeoutMs: SHORT_TIMEOUT_MS, outputLimitBytes: MAX_CLI_STDOUT_BYTES },
+      served: EVERY_RUNTIME_SERVED,
+    });
+    const gate = new AuditedPolicyGate({
+      turns,
+      lookup: getClassificationLookup(),
+      config: createPolicyConfig({
+        ORCA_MCP_TIER: "full",
+        ORCA_MCP_TARGETS: undefined,
+        ORCA_MCP_DENY: undefined,
+      }),
+      router: new SurfaceBackendRouter({ cli: backend }),
+      audit: { record: async () => undefined },
+    });
+    const runHops = async () => {
+      for (let hop = hops.shift(); hop !== undefined; hop = hops.shift()) {
+        hop();
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+    };
+    return { gate, hops, runHops };
+  }
+
+  it("returns its answer although its deadline passed while it waited", async () => {
+    const { gate, hops, runHops } = heldWorld();
+    const request = requestFor(WRITE, PAIRED, {
+      positionals: ["run-1"],
+      timeoutMs: SHORT_TIMEOUT_MS,
+    });
+
+    const calling = callCatalogOperation(callerOf(gate), request);
+    await new Promise((resolve) => setTimeout(resolve, SHORT_TIMEOUT_MS * 5));
+    expect(hops.length).toBeGreaterThan(0);
+    await runHops();
+
+    expect(await calling).toMatchObject({ status: "succeeded", data: { cancelled: true } });
+  });
+
+  it("returns no data and no retryable error when cancelled while it waited", async () => {
+    const { gate } = heldWorld();
+    const controller = new AbortController();
+    const caller = { ...callerOf(gate), signal: controller.signal };
+    const request = requestFor(WRITE, PAIRED, { positionals: ["run-1"] });
+
+    const calling = callCatalogOperation(caller, request);
+    await new Promise((resolve) => setTimeout(resolve, SHORT_TIMEOUT_MS));
+    controller.abort();
+    const outcome = await calling;
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      failure: { code: "cancelled", retryable: false, message: ANSWER_CANCELLED_MESSAGE },
+    });
+    expect(outcome).not.toHaveProperty("data");
+  });
+});
+
+describe("callCatalogOperation: the audit line and the gate's pass", () => {
+  it("audits the outcome before the gate's redaction pass, and returns the answer after it", async () => {
+    const { gate, events } = buildHarness(() => ({ ok: true }));
+    const auditedAtGatePass: string[] = [];
+    gate.turns.watch((record) => {
+      if (record.kind === "grant" && record.step === "gate-redaction") {
+        auditedAtGatePass.push(...events.map((event) => event.kind));
+      }
+    });
+
+    const outcome = await callCatalogOperation(callerOf(gate), requestFor("worktree list"));
+
+    expect(auditedAtGatePass).toEqual(["decision", "outcome"]);
+    expect(outcome).toMatchObject({ status: "succeeded", data: { ok: true } });
   });
 });

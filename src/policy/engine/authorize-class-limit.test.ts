@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { type OperationClass, parseOperationAddress } from "../../catalog/operation.js";
 import { createLocalTarget, type Target } from "../../fleet/target.js";
@@ -61,6 +62,7 @@ function buildCall(shape: LimitedCall): PolicyCall {
     args: { kind: "cli", positionals: shape.positionals ?? [], flags: shape.flags ?? {} },
     classLimit: shape.classLimit ?? "read",
     ...(shape.confirm === undefined ? {} : { confirm: shape.confirm }),
+    options: { answerRun: new AnswerTurns().open() },
   };
 }
 
@@ -69,6 +71,7 @@ function buildGate(config = buildConfig()) {
   const events: AuditEvent[] = [];
   const backend = new FakeBackend(() => ({ ok: true }));
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config,
     router: backend,

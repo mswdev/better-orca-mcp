@@ -1,5 +1,7 @@
 import { redactValue } from "../../../redaction.js";
 import { countAnswer, measureAnswer } from "../../_shared/answer-limits.js";
+import { FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
+import type { AnswerRun } from "../../_shared/answer-turns.js";
 import { callError } from "../../_shared/error-shaping.js";
 import type { OutputPage, OutputPageStore, PageOwner } from "../../_shared/output-pages.js";
 import type { BackendResult, BackendResultMeta } from "../../backend.js";
@@ -21,6 +23,10 @@ export interface CallInProgress {
  * `ANSWER_TEXT_LIMITS` (`countAnswer`) is refused. Orca's client counts no line breaks, and a
  * one-frame answer of 8 MiB can hold four million of them; the local runtime's answers it does
  * not count at all. The redacted result is measured again, since redaction can lengthen text.
+ *
+ * Each of these is a step that waits for the call's turn (`AnswerRun`): counting, redacting and
+ * building the result. An answer over `FREE_ANSWER_BYTES` is heavy: each of its steps takes a
+ * grant of its own.
  */
 export class CallResults {
   /**
@@ -38,11 +44,21 @@ export class CallResults {
    * @throws OrcaBackendError (`answerTooLargeError`) when the result is over `MAX_ANSWER_BYTES` or
    *   `ANSWER_TEXT_LIMITS`, before or after redaction.
    */
-  result(value: unknown, call: CallInProgress, runtimeId: string): BackendResult {
+  async result(
+    value: unknown,
+    call: CallInProgress & { readonly run: AnswerRun },
+    runtimeId: string,
+  ): Promise<BackendResult> {
+    const { run } = call;
+    await run.turn("result-count");
     const answer = JSON.stringify(value) ?? "null";
-    measureAnswer(answer, call.owner);
+    if (measureAnswer(answer, call.owner) > FREE_ANSWER_BYTES) {
+      run.markHeavy();
+    }
     countAnswer(answer, call.owner);
+    await run.turn("backend-redaction");
     const redacted = redactValue(value, "content");
+    await run.turn("result");
     const text = JSON.stringify(redacted) ?? "null";
     if (measureAnswer(text, call.owner) <= call.limitBytes) {
       return { data: redacted, meta: meta(call, { truncated: false }, runtimeId) };

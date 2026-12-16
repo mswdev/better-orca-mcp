@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { CliInvoker } from "../../backend/cli/cli-invocation.js";
@@ -243,6 +244,7 @@ describe("fanOutGated over the real CLI backend: six targets, four hanging, conc
       ORCA_MCP_DENY: undefined,
     };
     return new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: getClassificationLookup(),
       config: createPolicyConfig({ ...config, ORCA_MCP_TIER: "observe" }),
       router: new SurfaceBackendRouter({ cli: backend }),

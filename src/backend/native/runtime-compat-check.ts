@@ -60,6 +60,8 @@ export class RuntimeCompatCheck {
     }
     const reply = await channel.send(STATUS_METHOD, undefined, deadline);
     if (!reply.ok) {
+      // Orca's error data can be large: shaping it is a step of the channel's run.
+      await channel.run.turn("error-shaping");
       throw mapOrcaFailure(reply.error, context);
     }
     const verdict = verdictFor(reply.result);

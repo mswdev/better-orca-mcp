@@ -241,6 +241,7 @@ describe("createOrcaAccess's one listing of the targets at a time", () => {
     const access = createOrcaAccess(env);
     const caller: GatedCaller = {
       gate: new AuditedPolicyGate({
+        turns: access.turns,
         lookup: getClassificationLookup(),
         config: createPolicyConfig(env),
         router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),

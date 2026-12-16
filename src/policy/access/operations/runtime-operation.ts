@@ -11,6 +11,7 @@ import type { Target } from "../../../fleet/target.js";
 import type { GatedAuthorization } from "../gated-authorization.js";
 import {
   CURATED_ANSWER_LIMIT_BYTES,
+  executeInRun,
   type GatedCaller,
   type GatedOutcome,
   type GatedRefusal,
@@ -64,16 +65,17 @@ export async function callRuntimeGated<Params extends RuntimeParams, Answer>(
   if (!wire.fits) {
     return wire.refusal;
   }
-  const execution = await caller.gate.execute({
+  const call = {
     ...queryOf(caller, request),
-    args: { kind: "rpc", params: wire.params },
+    args: { kind: "rpc" as const, params: wire.params },
     options: {
       outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES,
       ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
       ...(caller.signal === undefined ? {} : { signal: caller.signal }),
     },
-  });
-  return toGatedOutcome(execution, { target: request.target.name, operation: request.operation });
+  };
+  const scope = { target: request.target.name, operation: request.operation };
+  return executeInRun(caller, call, (execution, run) => toGatedOutcome(execution, scope, run));
 }
 
 /** Which runtime method, on which target, with which parameters if they are known. */

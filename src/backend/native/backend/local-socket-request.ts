@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { ANSWER_TEXT_LIMITS, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import { type AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
+import type { AnswerRun } from "../../_shared/answer-turns.js";
 import { findJsonTextExcess, type JsonTextLimits } from "../../_shared/json-text-count.js";
 import { ReplyTooLargeError } from "../native-errors.js";
 import {
@@ -43,6 +44,12 @@ const REQUEST_TOO_LONG_MESSAGE = `The serialized runtime request exceeds the ${M
 
 /** The byte that ends a frame on the local socket. */
 const NEWLINE = 0x0a;
+
+/**
+ * The longest line parsed where it arrives, without waiting for a turn: a keep-alive is a few
+ * bytes, and a line this short costs microseconds to count and parse.
+ */
+export const INLINE_LINE_BYTES = 4 * 1024;
 
 /** How much of one reply line this reader holds, and how much of it may be parsed. */
 export interface LocalReplyLimits {
@@ -87,6 +94,12 @@ export interface LocalSocketOptions {
   readonly limits?: LocalReplyLimits;
   /** Opens the socket; `net.createConnection` outside tests. */
   readonly connect?: (endpoint: string) => Socket;
+  /**
+   * The call's answer turns. With one, a whole reply line is parsed in the call's turn, once the
+   * exchange's own clock is stopped (Orca has answered), and a slot taken for a long line is kept
+   * until the run closes.
+   */
+  readonly run?: AnswerRun;
 }
 
 /**
@@ -141,6 +154,7 @@ class LocalSocketExchange {
   private readonly limits: LocalReplyLimits;
   private socket: Socket | undefined;
   private timer: NodeJS.Timeout | undefined;
+  private timeoutMs = 0;
   private ticket: AnswerTicket | undefined;
   private pending: Buffer[] = [];
   private pendingBytes = 0;
@@ -173,15 +187,31 @@ class LocalSocketExchange {
     const connect = this.inputs.options.connect ?? createConnection;
     const socket = connect(endpoint);
     this.socket = socket;
-    this.timer = setTimeout(() => this.finish({ error: this.timeoutError() }), timeoutMs);
-    this.inputs.deadline.signal.addEventListener("abort", this.onAbort, { once: true });
+    this.timeoutMs = timeoutMs;
     socket.on("error", (error) => this.onEnded(connectionError(error)));
     socket.on("close", () => this.onEnded(closedError()));
     socket.on("data", (chunk: Buffer) => this.onData(chunk));
     socket.on("connect", () => this.writeRequest(socket));
+    this.startClock();
+  }
+
+  /** Starts the exchange's timeout, from now, and listens for the call's cancellation. */
+  private startClock(): void {
+    this.timer = setTimeout(() => this.finish({ error: this.timeoutError() }), this.timeoutMs);
+    this.inputs.deadline.signal.addEventListener("abort", this.onAbort, { once: true });
     if (this.inputs.deadline.signal.aborted) {
       this.onAbort();
     }
+  }
+
+  /**
+   * Stops the exchange's timeout and its listening for the deadline, once a whole line has
+   * arrived: Orca has answered, so waiting for the turn to read it never fails the call for time.
+   * The call's run still drops the read when the caller cancels.
+   */
+  private stopClock(): void {
+    clearTimeout(this.timer);
+    this.inputs.deadline.signal.removeEventListener("abort", this.onAbort);
   }
 
   /**
@@ -262,13 +292,14 @@ class LocalSocketExchange {
       const end = rest.indexOf(NEWLINE);
       this.isWholeLineWaiting = end !== -1;
       await this.take(end === -1 ? rest : rest.subarray(0, end));
-      this.isWholeLineWaiting = false;
       // The exchange may have ended while the line waited for a slot: nothing more is read.
       if (end === -1 || this.isSettled) {
+        this.isWholeLineWaiting = false;
         return;
       }
       rest = rest.subarray(end + 1);
-      this.readLine();
+      await this.readLine();
+      this.isWholeLineWaiting = false;
     }
   }
 
@@ -280,19 +311,34 @@ class LocalSocketExchange {
       throw new ReplyTooLargeError();
     }
     if (this.pendingBytes > this.limits.freeBytes && this.ticket === undefined) {
-      const { slots, target } = this.inputs.options;
-      this.ticket = new AnswerTicket(slots, target);
-      await this.ticket.admit();
+      const { slots, target, run } = this.inputs.options;
+      const ticket = new AnswerTicket(slots, target);
+      this.ticket = ticket;
+      run?.keep(() => ticket.finish());
+      run?.markHeavy();
+      await ticket.admit();
     }
   }
 
-  /** Reads the pending line as one frame; a blank line is skipped, as Orca's client skips it. */
-  private readLine(): void {
-    const text = Buffer.concat(this.pending, this.pendingBytes).toString("utf8");
+  /**
+   * Reads the pending line as one frame; a blank line is skipped, as Orca's client skips it. A
+   * line of at most {@link INLINE_LINE_BYTES} is parsed where it arrives, its clock running: a
+   * keep-alive is such a line, and Orca is still working when it comes. A longer line is the
+   * answer: with the call's run, the exchange's clock stops (Orca has answered) and the line is
+   * counted and parsed in the run's turn.
+   */
+  private async readLine(): Promise<void> {
+    const bytes = this.pendingBytes;
+    const text = Buffer.concat(this.pending, bytes).toString("utf8");
     this.pending = [];
     this.pendingBytes = 0;
     if (text.trim().length === 0) {
       return;
+    }
+    const { run } = this.inputs.options;
+    if (run !== undefined && bytes > INLINE_LINE_BYTES) {
+      this.stopClock();
+      await run.turn("count-and-parse");
     }
     this.readFrame(parseCounted(text, this.limits.text));
   }
@@ -300,7 +346,8 @@ class LocalSocketExchange {
   /** A keepalive restarts the timeout; a reply ends the exchange once its id and runtime match. */
   private readFrame(raw: unknown): void {
     if (isKeepaliveFrame(raw)) {
-      this.timer?.refresh();
+      this.stopClock();
+      this.startClock();
       return;
     }
     const parsed = RuntimeRpcEnvelopeSchema.safeParse(raw);
@@ -339,7 +386,10 @@ class LocalSocketExchange {
     clearTimeout(this.timer);
     this.inputs.deadline.signal.removeEventListener("abort", this.onAbort);
     this.socket?.destroy();
-    this.ticket?.finish();
+    // With a run, the run keeps the slot until the answer's last step has run.
+    if (this.inputs.options.run === undefined) {
+      this.ticket?.finish();
+    }
     this.pending = [];
     if ("response" in outcome) {
       this.inputs.resolve(outcome.response);

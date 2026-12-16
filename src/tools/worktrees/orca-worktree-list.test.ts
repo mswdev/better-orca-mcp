@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { ORCA_BACKEND_ERROR_CODES } from "../../backend/errors.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
@@ -518,6 +519,7 @@ describe("orca_worktree_list through the real policy gate at observe", () => {
       ORCA_MCP_DENY: undefined,
     });
     const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: getClassificationLookup(),
       config,
       router: backend,

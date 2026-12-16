@@ -19,7 +19,9 @@ import {
 } from "../../../test-support/native/scripted-local-runtime.js";
 import { ANSWER_TEXT_LIMITS, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import { AnswerSlots, FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
+import { AnswerTurns } from "../../_shared/answer-turns.js";
 import {
+  INLINE_LINE_BYTES,
   LOCAL_REPLY_LIMITS,
   type LocalReplyLimits,
   localEndpointOf,
@@ -325,3 +327,97 @@ function captured(run: () => unknown): unknown {
   }
   throw new Error("expected a throw");
 }
+
+/** A reply line longer than the lines parsed where they arrive. */
+const LONG_ANSWER = "a".repeat(INLINE_LINE_BYTES * 2);
+
+/** A queue of answer steps whose hops the test runs, and the hops scheduled so far. */
+function heldTurns(): { turns: AnswerTurns; hops: (() => void)[]; runHops: () => Promise<void> } {
+  const hops: (() => void)[] = [];
+  const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
+  const runHops = async () => {
+    for (let hop = hops.shift(); hop !== undefined; hop = hops.shift()) {
+      hop();
+      await delay(1);
+    }
+  };
+  return { turns, hops, runHops };
+}
+
+describe("sendLocalRequest: a reply read in a call's run", () => {
+  it("parses the reply in the run's turn, and does not fail for time while it waits", async () => {
+    const scripted = await runtimeWith((request) => [{ write: okLine(request, LONG_ANSWER) }]);
+    const { turns, hops, runHops } = heldTurns();
+    const run = turns.open();
+    const call = { timeoutMs: SHORT_TIMEOUT_MS, options: { limits: SMALL_LIMITS, run } };
+
+    const calling = endingOf(ourCall(scripted, call));
+    await delay(SHORT_TIMEOUT_MS * 3);
+    expect(hops).toHaveLength(1);
+    await runHops();
+
+    expect(await calling).toMatchObject({ reply: { ok: true, result: LONG_ANSWER } });
+  });
+
+  it("restarts its clock after a keepalive line, and reads the reply after it in a turn", async () => {
+    const scripted = await runtimeWith((request) => [
+      { write: '{"_keepalive":true}\n' },
+      { write: okLine(request, "answer") },
+    ]);
+    const run = new AnswerTurns().open();
+
+    const ending = await endingOf(ourCall(scripted, { options: { limits: SMALL_LIMITS, run } }));
+
+    expect(ending).toMatchObject({ reply: { ok: true, result: "answer" } });
+  });
+
+  it("keeps a long line's slot until the run closes, and marks the answer heavy", async () => {
+    const slots = new AnswerSlots(1);
+    const scripted = await runtimeWith(replyOf(ONE_CHUNK_BYTES));
+    const run = new AnswerTurns().open();
+    const options = { slots, limits: TINY_FREE_LIMITS, run };
+
+    await ourCall(scripted, { options });
+    const blocked = await slots.hold(LOCAL, AbortSignal.timeout(WAIT_MS)).catch(() => "still held");
+
+    expect(blocked).toBe("still held");
+    expect(run.isHeavy).toBe(true);
+    run.close();
+    const release = await slots.hold(LOCAL, AbortSignal.timeout(WAIT_MS));
+    release();
+  });
+
+  it("gives the run's cancellation error when the caller cancels while the line waits for its turn", async () => {
+    const scripted = await runtimeWith((request) => [{ write: okLine(request, LONG_ANSWER) }]);
+    const { turns } = heldTurns();
+    const controller = new AbortController();
+    const run = turns.open(controller.signal);
+    run.bind({ operation: { surface: "rpc", name: SCRIPTED_METHOD } });
+
+    const calling = ourCall(scripted, { options: { limits: SMALL_LIMITS, run } });
+    await delay(WAIT_MS);
+    controller.abort();
+
+    await expect(calling).rejects.toMatchObject({ code: "cancelled", retryable: false });
+  });
+
+  it("ends a call cancelled while only keep-alives have arrived as it ends without a run", async () => {
+    const script: Script = () => [
+      { write: '{"_keepalive":true}\n' },
+      { write: '{"_keepalive":true}\n' },
+    ];
+    const scripted = await runtimeWith(script);
+    const endings: unknown[] = [];
+    for (const run of [new AnswerTurns().open(), undefined]) {
+      const controller = new AbortController();
+      const options = { limits: SMALL_LIMITS, ...(run === undefined ? {} : { run }) };
+      const calling = endingOf(ourCall(scripted, { options, signal: controller.signal }));
+      await delay(WAIT_MS);
+      controller.abort();
+      endings.push(await calling);
+    }
+
+    expect(endings[0]).toEqual(endings[1]);
+    expect(JSON.stringify(endings[0])).not.toContain("Orca ran the call");
+  });
+});

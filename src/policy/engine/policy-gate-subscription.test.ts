@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import {
@@ -339,6 +340,7 @@ describe("a client's own call to a stream", () => {
             target: ALPHA,
             operation: SERVER_STREAMS[stream].operation,
             args: { kind: "rpc" },
+            options: { answerRun: new AnswerTurns().open() },
           }),
         ),
       );

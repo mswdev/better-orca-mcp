@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { createLocalTarget } from "../../fleet/target.js";
@@ -45,6 +46,7 @@ async function connect(era: ProtocolEra, elicitation?: ElicitationAnswer) {
   const events: AuditEvent[] = [];
   const backend = new FakeBackend((_request: BackendRequest) => ({ closed: true }));
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full-confirm",

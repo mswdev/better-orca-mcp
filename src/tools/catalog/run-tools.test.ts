@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import {
   DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
   OrcaBackendError,
@@ -63,6 +64,7 @@ function buildWorld(answer: (request: BackendRequest) => unknown = () => ({ ok: 
   const events: AuditEvent[] = [];
   const backend = new FakeBackend(answer);
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config: createPolicyConfig({
       ORCA_MCP_TIER: "full",

@@ -1,19 +1,23 @@
 import { randomUUID } from "node:crypto";
+import type { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
   BackendRouter,
   BackendSubscription,
   BackendSubscriptionEvent,
 } from "../../backend/backend.js";
+import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import {
   isOrcaBackendError,
   OrcaBackendError,
   type ReadonlyJsonValue,
 } from "../../backend/errors.js";
 import { isRuntimeChangedNotice } from "../../backend/native/backend/native-subscription.js";
+import type { OrcaAccess } from "../../backend/orca-access.js";
 import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
 import { redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
 import type {
@@ -43,6 +47,7 @@ import {
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
+import type { PolicyConfig } from "./policy-config.js";
 import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
 
 /** The client-safe message for an operation address that is not well formed. */
@@ -69,12 +74,44 @@ export const SERVER_SUBSCRIPTION_TOOL = "live-events";
 export interface PolicyGateOptions extends AuthorizeDependencies {
   /** Picks the backend for each allowed call. */
   readonly router: BackendRouter;
+  /** The server's queue of answer steps: the one its backends were built with. */
+  readonly turns: AnswerTurns;
   /** Receives one event per decision and per finished call. */
   readonly audit: AuditSink;
   /** Milliseconds since the epoch; `Date.now` by default. */
   readonly clock?: () => number;
   /** A fresh id for each call; `randomUUID` by default. */
   readonly createCallId?: () => string;
+}
+
+/** What the server's one gate is built from. */
+export interface ServerGateParts {
+  /** The operator's policy. */
+  readonly config: PolicyConfig;
+  /** Both backends, and the queue of answer steps they were built with. */
+  readonly access: OrcaAccess;
+  /** Where decisions and outcomes are recorded. */
+  readonly audit: AuditSink;
+}
+
+/**
+ * The server's one policy gate: it classifies by the catalog, decides by the operator's policy,
+ * routes `cli:` operations to the CLI backend and `rpc:` ones to the native backend, audits each,
+ * and hands its callers the queue of answer steps the backends were built with, so the gate's own
+ * steps take their turns in the same queue.
+ *
+ * @param parts - Policy, Orca access and audit sink.
+ * @returns The gate.
+ */
+export function createServerGate(parts: ServerGateParts): AuditedPolicyGate {
+  const { config, access, audit } = parts;
+  return new AuditedPolicyGate({
+    lookup: getClassificationLookup(),
+    config,
+    router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
+    turns: access.turns,
+    audit,
+  });
 }
 
 /** Every execution except a denial: a call that ran, or one that failed. */
@@ -101,13 +138,17 @@ type SubscriptionStep = Pick<AuditSubscriptionEvent, "phase" | "endedBy" | "erro
  * already run.
  */
 export class AuditedPolicyGate implements PolicyGate {
+  /** {@inheritDoc PolicyGate.turns} */
+  readonly turns: AnswerTurns;
   private readonly clock: () => number;
   private readonly createCallId: () => string;
 
   /**
-   * @param options - Classification lookup, policy settings, router, audit sink, clock and id source.
+   * @param options - Classification lookup, policy settings, router, the server's answer turns,
+   *   audit sink, clock and id source.
    */
   constructor(private readonly options: PolicyGateOptions) {
+    this.turns = options.turns;
     this.clock = options.clock ?? Date.now;
     this.createCallId = options.createCallId ?? randomUUID;
   }
@@ -347,7 +388,9 @@ export class AuditedPolicyGate implements PolicyGate {
   /**
    * Routes and runs the call, turning every failure into a client-safe error. The secret values
    * an `rpc:` call sends are removed from its answer and its error (`findCallSecrets`), and so are
-   * the credentials its method's answer holds under ordinary keys (`removeAnswerSecrets`).
+   * the credentials its method's answer holds under ordinary keys (`removeAnswerSecrets`). Removing
+   * sent values walks every string of the answer, so it waits for the call's turn
+   * (`options.answerRun`); removing the method's credentials copies only along fixed paths.
    */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
     const secrets = findCallSecrets(call.operation.name, call.args);
@@ -360,6 +403,10 @@ export class AuditedPolicyGate implements PolicyGate {
         options: call.options,
       });
       const answer = withoutAnswerSecrets(call, result);
+      if (secrets.length > 0) {
+        // A walk of every string of the answer: a step of its own, in the call's turn.
+        await call.options.answerRun.turn("call-secrets");
+      }
       return { status: "succeeded", decision, result: withoutSecretsInResult(answer, secrets) };
     } catch (error) {
       const backendError = withoutSecretsInError(toBackendError(error, call), secrets);

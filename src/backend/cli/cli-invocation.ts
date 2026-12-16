@@ -1,6 +1,7 @@
 import { redactValue } from "../../redaction.js";
 import { answerTooLargeError, countAnswer, MAX_ANSWER_BYTES } from "../_shared/answer-limits.js";
 import { AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
+import { type AnswerRun, AnswerTurns } from "../_shared/answer-turns.js";
 import { ConcurrencyLimiter, QueueWaitAbortedError } from "../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../_shared/error-shaping.js";
 import { withoutDroppedResultKeys } from "../_shared/result-shaping.js";
@@ -35,6 +36,8 @@ export interface CliInvocation {
   readonly signal?: AbortSignal;
   /** Whether the call waits on purpose (see `isLongWait`); it then also takes a long-wait slot. */
   readonly isLongWait?: boolean;
+  /** The call's answer turns; the invoker opens and closes its own when none is given. */
+  readonly run?: AnswerRun;
 }
 
 /** A successful run. */
@@ -79,6 +82,8 @@ export interface CliInvokerOptions {
   readonly runProcess: ProcessRunner;
   /** The server's slots for large answers, shared with the native backend; its own by default. */
   readonly answerSlots?: AnswerSlots;
+  /** The server's queue of answer steps, shared with the native backend; its own by default. */
+  readonly turns?: AnswerTurns;
 }
 
 /** Runs that never produced an envelope, other than output too long to read. */
@@ -110,32 +115,50 @@ const PROCESS_FAILURES: Readonly<
  */
 export class CliInvoker implements CliCommandRunner {
   private readonly answerSlots: AnswerSlots;
+  private readonly turns: AnswerTurns;
 
   /**
-   * @param options - Program, environment, directory, concurrency, process runner and slots.
+   * @param options - Program, environment, directory, concurrency, process runner, slots and
+   *   the queue of answer steps.
    */
   constructor(private readonly options: CliInvokerOptions) {
     this.answerSlots = options.answerSlots ?? new AnswerSlots();
+    this.turns = options.turns ?? new AnswerTurns();
   }
 
-  /** {@inheritDoc CliCommandRunner.invoke} */
+  /**
+   * {@inheritDoc CliCommandRunner.invoke}
+   *
+   * The answer's slot, when it took one, is kept by the call's run until the run closes, so the
+   * answer stays counted until its last step has run: here when the invoker opened the run, else
+   * by whoever opened it.
+   */
   async invoke(invocation: CliInvocation): Promise<CliInvocationResult> {
+    const run = invocation.run ?? this.turns.open(invocation.signal);
+    run.bind(invocation.context);
     const ticket = new AnswerTicket(this.answerSlots, invocation.queueKey);
+    run.keep(() => ticket.finish());
     try {
-      const run = await this.runQueued(invocation, ticket);
-      return readAnswer(run, invocation.context);
+      const output = await this.runQueued(invocation, ticket, run);
+      if (ticket.holdsSlot) {
+        run.markHeavy();
+      }
+      return await readAnswer(output, invocation.context, run);
     } finally {
-      ticket.finish();
+      if (invocation.run === undefined) {
+        run.close();
+      }
     }
   }
 
-  /** Waits for a slot, then runs the process. */
+  /** Waits for a slot, then runs the process; the run keeps the slots it took. */
   private async runQueued(
     invocation: CliInvocation,
     ticket: AnswerTicket,
+    run: AnswerRun,
   ): Promise<ProcessRunResult> {
     try {
-      return await this.runInSlot(invocation, ticket);
+      return await this.runInSlot(invocation, ticket, run);
     } catch (error) {
       if (error instanceof QueueWaitAbortedError) {
         return { outcome: "cancelled", exitCode: null, stdout: "", stderr: "" };
@@ -147,15 +170,24 @@ export class CliInvoker implements CliCommandRunner {
   /**
    * Runs the process in one of the target's slots. A long wait first takes a long-wait slot and
    * only then queues for a slot, so at most `longWaitLimiter`'s count of waits hold slots at once.
+   *
+   * The call's run keeps both slots until it closes, not only until the process exits: the next
+   * process on the target starts only once an answer already read has run its steps, so answers
+   * read and waiting for their turns are at most the target's slots, whatever their size (an
+   * answer past 1 MiB also keeps its large-answer ticket). The run frees each slot once, on every
+   * way out; a call still waiting for a slot has started no process.
    */
-  private runInSlot(invocation: CliInvocation, ticket: AnswerTicket): Promise<ProcessRunResult> {
+  private async runInSlot(
+    invocation: CliInvocation,
+    ticket: AnswerTicket,
+    run: AnswerRun,
+  ): Promise<ProcessRunResult> {
     const { queueKey, signal } = invocation;
-    const spawn = () => this.spawn(invocation, ticket);
-    const inSlot = () => this.options.limiter.run(queueKey, spawn, signal);
-    if (invocation.isLongWait !== true) {
-      return inSlot();
+    if (invocation.isLongWait === true) {
+      run.keep(await this.options.longWaitLimiter.hold(queueKey, signal));
     }
-    return this.options.longWaitLimiter.run(queueKey, inSlot, signal);
+    run.keep(await this.options.limiter.hold(queueKey, signal));
+    return await this.spawn(invocation, ticket);
   }
 
   /**
@@ -183,19 +215,26 @@ export class CliInvoker implements CliCommandRunner {
  * @throws OrcaBackendError for a run that failed, an answer too large, Orca's own failure, or
  *   output that is no envelope.
  */
-function readAnswer(run: ProcessRunResult, context: CallContext): CliInvocationResult {
-  if (run.outcome !== "exited") {
-    throw processFailure(run.outcome, context);
+async function readAnswer(
+  output: ProcessRunResult,
+  context: CallContext,
+  run: AnswerRun,
+): Promise<CliInvocationResult> {
+  if (output.outcome !== "exited") {
+    throw processFailure(output.outcome, context);
   }
-  countAnswer(run.stdout, context);
-  const envelope = parseCliEnvelope(run);
+  await run.turn("count-and-parse");
+  countAnswer(output.stdout, context);
+  const envelope = parseCliEnvelope(output);
   if (envelope.kind === "failure") {
+    await run.turn("error-shaping");
     throw mapCliFailure(envelope, context);
   }
   if (envelope.kind === "malformed") {
-    const message = `The Orca CLI printed no JSON envelope (exit ${run.exitCode ?? "signal"}).`;
+    const message = `The Orca CLI printed no JSON envelope (exit ${output.exitCode ?? "signal"}).`;
     throw callError(context, "internal", message);
   }
+  await run.turn("backend-redaction");
   return {
     result: redactValue(withoutDroppedResultKeys(envelope.result, context.operation), "content"),
     ...(envelope.runtimeId === undefined ? {} : { runtimeId: envelope.runtimeId }),
@@ -226,6 +265,8 @@ export interface CliInvokerConfiguration {
   readonly variables?: Readonly<Record<string, string | undefined>>;
   /** The server's slots for large answers; a set of its own by default. */
   readonly answerSlots?: AnswerSlots;
+  /** The server's queue of answer steps; a queue of its own by default. */
+  readonly turns?: AnswerTurns;
 }
 
 /**
@@ -249,5 +290,6 @@ export function createCliInvoker(configuration: CliInvokerConfiguration): CliInv
     longWaitLimiter: new ConcurrencyLimiter(longWaitSlotsFor(configuration.concurrency)),
     runProcess,
     ...(configuration.answerSlots === undefined ? {} : { answerSlots: configuration.answerSlots }),
+    ...(configuration.turns === undefined ? {} : { turns: configuration.turns }),
   });
 }

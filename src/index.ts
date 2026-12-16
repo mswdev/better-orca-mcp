@@ -2,9 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import type { Logger } from "pino";
 import { createAuthenticators } from "./auth/authenticators.js";
 import { type OAuthService, openOAuthService } from "./auth/oauth/web/provider/oauth-service.js";
-import { SurfaceBackendRouter } from "./backend/backend-router.js";
-import { createOrcaAccess, type OrcaAccess } from "./backend/orca-access.js";
-import { getClassificationLookup } from "./catalog/classification-lookup.js";
+import { createOrcaAccess } from "./backend/orca-access.js";
 import { isOperatorCommand, runOperatorCommand } from "./cli/operator-commands.js";
 import { createOperatorDependencies } from "./cli/operator-wiring.js";
 import { type DataLayout, ensureDataLayout } from "./config/data-layout.js";
@@ -14,13 +12,9 @@ import { EventJournal } from "./events/event-journal.js";
 import { journalSettingsFrom } from "./events/journal-types.js";
 import { createLogger, formatFatalLine } from "./logging.js";
 import { AllowedTargetRegistry } from "./policy/access/allowed-target-registry.js";
-import { type AuditLog, createAuditLog } from "./policy/audit/audit-log.js";
-import {
-  createPolicyConfig,
-  isTargetAllowed,
-  type PolicyConfig,
-} from "./policy/engine/policy-config.js";
-import { AuditedPolicyGate } from "./policy/engine/policy-gate.js";
+import { createAuditLog } from "./policy/audit/audit-log.js";
+import { createPolicyConfig, isTargetAllowed } from "./policy/engine/policy-config.js";
+import { createServerGate } from "./policy/engine/policy-gate.js";
 import type { PolicyGate } from "./policy/gate.js";
 import { registerSecretValues } from "./redaction.js";
 import { type ResourceChangePublisher, startLiveResourceUpdates } from "./resources/registry.js";
@@ -122,7 +116,7 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
   const policyConfig = createPolicyConfig(env);
   const access = createOrcaAccess(env);
   const audit = createAuditLog({ logger, ...(dataLayout === undefined ? {} : { dataLayout }) });
-  const gate = createGate(policyConfig, access, audit);
+  const gate = createServerGate({ config: policyConfig, access, audit });
   // Tools, resources and prompts see only the targets the operator allows (ORCA_MCP_TARGETS).
   const targets = new AllowedTargetRegistry(access.registry, (name) =>
     isTargetAllowed(policyConfig, name),
@@ -151,19 +145,6 @@ function compose(env: Env, logger: Logger, dataLayout: DataLayout | undefined): 
         audit,
       }),
   };
-}
-
-/**
- * The one policy gate: it classifies by the catalog, decides by the operator's policy, routes
- * `cli:` operations to the CLI backend and `rpc:` ones to the native backend, and audits each.
- */
-function createGate(config: PolicyConfig, access: OrcaAccess, audit: AuditLog): AuditedPolicyGate {
-  return new AuditedPolicyGate({
-    lookup: getClassificationLookup(),
-    config,
-    router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
-    audit,
-  });
 }
 
 /** What the live-event journal is built from. */

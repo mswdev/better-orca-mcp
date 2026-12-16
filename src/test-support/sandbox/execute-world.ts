@@ -4,6 +4,7 @@
  * reaches an Orca: it answers each request with a function the test gives, which may hang until
  * the call is aborted.
  */
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { BackendResult, BackendRouter, OrcaBackend } from "../../backend/backend.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import type { BackendRequest } from "../../backend/request.js";
@@ -103,6 +104,7 @@ export async function connectExecuteWorld(setup: ExecuteWorldSetup = {}): Promis
     ORCA_MCP_DENY: undefined,
   });
   const gate = new AuditedPolicyGate({
+    turns: new AnswerTurns(),
     lookup: getClassificationLookup(),
     config,
     router: backend,

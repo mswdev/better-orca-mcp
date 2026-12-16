@@ -111,6 +111,11 @@ export class AnswerTicket {
     this.release = release;
   }
 
+  /** True while the ticket holds a slot: the answer grew past {@link FREE_ANSWER_BYTES}. */
+  get holdsSlot(): boolean {
+    return this.release !== undefined;
+  }
+
   /** Gives up the slot, or the place in the queue for one. */
   finish(): void {
     this.finished.abort();

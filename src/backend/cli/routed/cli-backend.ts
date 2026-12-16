@@ -1,4 +1,5 @@
 import { measureAnswer } from "../../_shared/answer-limits.js";
+import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
 import { assertUsableLimits } from "../../_shared/call-limits.js";
 import { callError } from "../../_shared/error-shaping.js";
 import { type OutputPage, OutputPageStore, type PageOwner } from "../../_shared/output-pages.js";
@@ -30,6 +31,8 @@ export interface CliBackendOptions {
   readonly served: ServedRuntimes;
   /** Where truncated results wait to be read; a fresh store by default. */
   readonly pages?: OutputPageStore;
+  /** The server's queue of answer steps; a queue of its own by default. */
+  readonly turns?: AnswerTurns;
 }
 
 /** One call in progress, for building its result. */
@@ -53,12 +56,14 @@ export class CliBackend implements OrcaBackend {
   /** Always `cli`. */
   readonly kind = "cli" as const;
   private readonly pages: OutputPageStore;
+  private readonly turns: AnswerTurns;
 
   /**
    * @param options - Runner, predicate, default limits and page store.
    */
   constructor(private readonly options: CliBackendOptions) {
     this.pages = options.pages ?? new OutputPageStore();
+    this.turns = options.turns ?? new AnswerTurns();
   }
 
   /** {@inheritDoc OrcaBackend.call} */
@@ -77,14 +82,24 @@ export class CliBackend implements OrcaBackend {
     if (cursor !== undefined) {
       return this.storedPage(cursor, call);
     }
-    return this.result(await this.invoke(request), call);
+    const given = request.options?.answerRun;
+    const run = given ?? this.turns.open(request.options?.signal);
+    try {
+      const outcome = await this.invoke(request, run);
+      await run.turn("result");
+      return this.result(outcome, call);
+    } finally {
+      if (given === undefined) {
+        run.close();
+      }
+    }
   }
 
   /**
    * Plans the call, refuses it when it would open a runtime this server does not serve, and only
    * then runs the CLI.
    */
-  private async invoke(request: BackendRequest): Promise<CliInvocationResult> {
+  private async invoke(request: BackendRequest, run: AnswerRun): Promise<CliInvocationResult> {
     const { secondRuntime, ...plan } = planCliCall(
       { target: request.target, operation: request.operation, args: request.args as CliArgs },
       this.options.actsOnThisMachine,
@@ -93,6 +108,7 @@ export class CliBackend implements OrcaBackend {
     return this.options.runner.invoke({
       ...plan,
       timeoutMs: request.options?.timeoutMs ?? this.options.defaults.timeoutMs,
+      run,
       ...(request.options?.signal === undefined ? {} : { signal: request.options.signal }),
     });
   }

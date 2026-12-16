@@ -37,6 +37,7 @@ export function harnessCaller(tool: string, tier: Tier = "observe"): GatedCaller
     lookup: getClassificationLookup(),
     config: createPolicyConfig({ ...env, ORCA_MCP_TIER: tier }),
     router: new SurfaceBackendRouter({ cli: access.backend }),
+    turns: access.turns,
     audit: { record: async () => undefined },
   });
   return { gate, auth: stdioAuth(tier), mode: "stdio", tool };

@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import { loadEnv } from "../config/env.js";
 import {
   PROMPT_REGISTRATIONS,
@@ -17,6 +18,7 @@ function createFakePromptDependencies(): PromptDependencies {
   };
   return {
     gate: {
+      turns: new AnswerTurns(),
       authorize: unused,
       execute: unused,
       openServerSubscription: unused,

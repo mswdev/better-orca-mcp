@@ -45,12 +45,33 @@ export class ConcurrencyLimiter {
    *   task throws.
    */
   async run<Value>(key: string, task: () => Promise<Value>, signal?: AbortSignal): Promise<Value> {
-    await this.acquire(key, signal);
+    const release = await this.hold(key, signal);
     try {
       return await task();
     } finally {
-      this.release(key);
+      release();
     }
+  }
+
+  /**
+   * Takes a slot for a key, waiting in line for one, and hands back its release: for a slot kept
+   * past the task that took it, such as a paired call's, kept until the call's answer has run
+   * its steps.
+   *
+   * @param key - The queue to wait in, such as a target name.
+   * @param signal - Aborting it while still waiting gives up the place in the queue.
+   * @returns Frees the slot; a second call does nothing.
+   * @throws QueueWaitAbortedError when aborted before a slot was free.
+   */
+  async hold(key: string, signal?: AbortSignal): Promise<() => void> {
+    await this.acquire(key, signal);
+    let isReleased = false;
+    return () => {
+      if (!isReleased) {
+        isReleased = true;
+        this.release(key);
+      }
+    };
   }
 
   /** Takes a slot now, or waits in line for one. */

@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type { CliArgs } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { createLocalTarget } from "../../fleet/target.js";
@@ -79,6 +80,7 @@ function gateParts(world: { readonly events: AuditEvent[] }) {
       ORCA_MCP_DENY: undefined,
     }),
     audit: { record: async (event: AuditEvent) => void world.events.push(event) },
+    turns: new AnswerTurns(),
   };
 }
 

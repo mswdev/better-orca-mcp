@@ -7,6 +7,7 @@ import { parseTargetName } from "../../../fleet/target.js";
 import { clearSecretValues, REDACTED, redactText } from "../../../redaction.js";
 import { FakeOrcaClient } from "../../../test-support/native/fake-orca-client.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
+import { AnswerTurns } from "../../_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import { CallDeadline } from "../call-deadline.js";
 import { RuntimeClientError, VENDORED_ORCA_CLIENT } from "../orca-client.js";
@@ -93,6 +94,7 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
       target: TARGET,
       orcaUserDataPath: dataDirectory,
       slots: new AnswerSlots(),
+      run: new AnswerTurns().open(),
     });
   }
 
@@ -183,6 +185,7 @@ describe("LocalRuntimeChannel with Orca's own local client", () => {
       target: TARGET,
       orcaUserDataPath: dataDirectory,
       slots: new AnswerSlots(),
+      run: new AnswerTurns().open(),
     });
     const deadline = new CallDeadline(TIMEOUT_MS, AbortSignal.abort());
 

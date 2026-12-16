@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_ANSWER_BYTES } from "../../backend/_shared/answer-limits.js";
 import { AnswerSlots } from "../../backend/_shared/answer-slots.js";
+import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import { findJsonTextExcess, type JsonTextLimits } from "../../backend/_shared/json-text-count.js";
 import { OutputPageStore } from "../../backend/_shared/output-pages.js";
@@ -188,10 +189,15 @@ export async function openAnswerPaths(): Promise<AnswerPaths> {
   fake.environments.push({ ...fake.environments[0], id: "env-2", name: SECOND_TARGET.name });
   const staged = new RuntimeAnswers(fake);
   const local = await LocalAnswers.start(fake);
-  const shared = { answerSlots: new AnswerSlots(), pages: new OutputPageStore() };
+  const shared = {
+    answerSlots: new AnswerSlots(),
+    pages: new OutputPageStore(),
+    turns: new AnswerTurns(),
+  };
   const cli = cliBackend(writeCli(directory, answerFile), shared);
   const audit = auditLogIn(directory);
-  const client = await connectClient(cli, nativeBackend(fake, shared), audit);
+  const backends = { cli, native: nativeBackend(fake, shared), turns: shared.turns };
+  const client = await connectClient(backends, audit);
   const sends = new AnswerSends(client, answerFile, { staged, local });
   const close = async () => {
     await client.close();
@@ -206,6 +212,7 @@ export async function openAnswerPaths(): Promise<AnswerPaths> {
 interface SharedAnswerLimits {
   readonly answerSlots: AnswerSlots;
   readonly pages: OutputPageStore;
+  readonly turns: AnswerTurns;
 }
 
 /** The stand-in runtimes: the paired one the fake client answers for, and the local one. */
@@ -323,6 +330,7 @@ function writeCli(directory: string, answerFile: string): string {
 function cliBackend(executable: string, shared: SharedAnswerLimits): CliBackend {
   const runner = new CliInvoker({
     answerSlots: shared.answerSlots,
+    turns: shared.turns,
     executable,
     environment: buildChildEnvironment({ variables: process.env }),
     workingDirectory: neutralWorkingDirectory(),
@@ -333,6 +341,7 @@ function cliBackend(executable: string, shared: SharedAnswerLimits): CliBackend 
   return new CliBackend({
     runner,
     pages: shared.pages,
+    turns: shared.turns,
     actsOnThisMachine: () => false,
     defaults: { timeoutMs: CALL_TIMEOUT_MS, outputLimitBytes: MAX_CLI_STDOUT_BYTES },
     served: EVERY_RUNTIME_SERVED,
@@ -357,18 +366,23 @@ function nativeBackend(fake: FakeOrcaClient, shared: SharedAnswerLimits): Native
   });
 }
 
+/** Both backends, and the queue of answer steps they share with the gate. */
+interface AnswerBackends {
+  readonly cli: CliBackend;
+  readonly native: NativeBackend;
+  readonly turns: AnswerTurns;
+}
+
 /** Connects a client to a server offering `orca_run_read` at `observe`, behind the real gate. */
-async function connectClient(
-  cli: CliBackend,
-  native: NativeBackend,
-  audit: AuditLog,
-): Promise<ToolClient> {
+async function connectClient(backends: AnswerBackends, audit: AuditLog): Promise<ToolClient> {
+  const { cli, native, turns } = backends;
   const variables = SERVER_VARIABLES;
   const env = loadEnv({ variables });
   const gate = new AuditedPolicyGate({
     lookup: getClassificationLookup(),
     config: createPolicyConfig(env),
     router: new SurfaceBackendRouter({ cli, rpc: native }),
+    turns,
     audit,
   });
   const targets = new FakeTargetRegistry([TARGET, SECOND_TARGET, LOCAL_TARGET]);

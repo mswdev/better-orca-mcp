@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createLocalTarget, createPairedTarget } from "../../../fleet/target.js";
 import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../../test-support/cli-fakes.js";
 import { MAX_ANSWER_BYTES, REPLY_TOO_LARGE_CODE } from "../../_shared/answer-limits.js";
+import { AnswerTurns } from "../../_shared/answer-turns.js";
 import { MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "../../_shared/call-limits.js";
 import { OutputPageStore } from "../../_shared/output-pages.js";
 import { OrcaBackendError } from "../../errors.js";
@@ -288,5 +289,30 @@ describe("CliBackend: commands that open a second runtime", () => {
 
     expect(error.code).toBe("target_selection_rejected");
     expect(runner.invocations).toEqual([]);
+  });
+});
+
+describe("CliBackend: a call read in a given run", () => {
+  it("passes the run to the runner, takes the result's turn in it, and leaves it open", async () => {
+    const runner = new FakeCommandRunner();
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const answerRun = turns.open();
+
+    await backendWith(runner).call(request({ options: { answerRun } }));
+    await answerRun.turn("gate-redaction");
+
+    expect(runner.invocations[0]?.run).toBe(answerRun);
+    expect(steps).toEqual(["result", "gate-redaction"]);
+  });
+
+  it("opens and closes a run of its own when none is given", async () => {
+    const runner = new FakeCommandRunner();
+
+    await backendWith(runner).call(request());
+
+    const own = runner.invocations[0]?.run;
+    await expect(own?.turn("result")).rejects.toMatchObject({ reason: "closed" });
   });
 });

@@ -1,3 +1,4 @@
+import type { AnswerRun, AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
   BackendSubscription,
@@ -134,12 +135,21 @@ export interface PolicyDenied {
 /** The gate's verdict on one request. */
 export type PolicyDecision = PolicyAllowed | PolicyDenied;
 
+/**
+ * A call's limits and controls, with the run its answer is read in: required, so a caller of
+ * `execute` cannot leave an answer's steps out of the server's turns.
+ */
+export interface PolicyCallOptions extends BackendCallOptions {
+  /** The call's answer turns, opened in {@link PolicyGate.turns} by the caller, closed by it. */
+  readonly answerRun: AnswerRun;
+}
+
 /** A request plus what the backend needs to run it. */
 export interface PolicyCall extends PolicyRequest {
   /** Arguments for the operation. */
   readonly args: BackendArgs;
-  /** Limits and controls. */
-  readonly options?: BackendCallOptions;
+  /** Limits and controls, with the call's answer run. */
+  readonly options: PolicyCallOptions;
 }
 
 /**
@@ -301,6 +311,14 @@ export type PolicyExecution =
  * only through `execute`; nothing else above `policy/` may import a backend's values.
  */
 export interface PolicyGate {
+  /**
+   * The server's one queue of answer steps, the one its backends take turns in. A caller of
+   * `execute` opens a run in it, passes the run as `options.answerRun`, takes the turns of its own
+   * steps after the gate returns (its redaction pass, the tool's output) in that run, and closes
+   * the run once the last of them has run.
+   */
+  readonly turns: AnswerTurns;
+
   /**
    * Decides whether a request may run, asking the human through `request.confirm` when the
    * tier requires it. Does not call any backend. A denial is recorded in the audit log with the

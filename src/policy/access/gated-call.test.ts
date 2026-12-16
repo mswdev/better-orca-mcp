@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { ANSWER_CANCELLED_MESSAGE } from "../../backend/_shared/answer-limits.js";
+import { AnswerRun, AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
@@ -67,7 +69,12 @@ describe("callGated", () => {
         target: TARGET,
         operation: STATUS,
         args: { kind: "cli", positionals: [], flags: { lines: "5" } },
-        options: { outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES, timeoutMs: TIMEOUT_MS, signal },
+        options: {
+          outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES,
+          timeoutMs: TIMEOUT_MS,
+          signal,
+          answerRun: expect.any(AnswerRun),
+        },
       },
     ]);
     expect(gate.calls[0]).not.toHaveProperty("confirm");
@@ -80,9 +87,12 @@ describe("callGated", () => {
 
     expect(gate.calls[0]).toMatchObject({
       origin: "resource",
-      options: { outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES },
+      options: { outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES, answerRun: expect.any(AnswerRun) },
     });
-    expect(gate.calls[0]?.options).toEqual({ outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES });
+    expect(gate.calls[0]?.options).toEqual({
+      outputLimitBytes: CURATED_ANSWER_LIMIT_BYTES,
+      answerRun: expect.any(AnswerRun),
+    });
   });
 
   it("returns the parsed answer", async () => {
@@ -308,6 +318,7 @@ describe("callGated through the real gate and CLI backend", () => {
       served: EVERY_RUNTIME_SERVED,
     });
     return new AuditedPolicyGate({
+      turns: new AnswerTurns(),
       lookup: getClassificationLookup(),
       config: createPolicyConfig({
         ORCA_MCP_TIER: "observe",
@@ -332,5 +343,52 @@ describe("callGated through the real gate and CLI backend", () => {
 
     expect(outcome.status).toBe("succeeded");
     expect(outcome.status === "succeeded" && outcome.answer.worktrees).toHaveLength(WORKTREE_COUNT);
+  });
+});
+
+describe("callGated: a call cancelled after the backend answered", () => {
+  it.each([
+    ["a backend named the call", true],
+    ["no backend named the call", false],
+  ])("returns no answer and a non-retryable cancellation when %s", async (_label, isBound) => {
+    const controller = new AbortController();
+    const gate = new FakePolicyGate((call) => {
+      if (isBound) {
+        call.options?.answerRun?.bind({ target: TARGET.name, operation: STATUS });
+      }
+      controller.abort();
+      return succeeded(call, { ok: true });
+    });
+
+    const outcome = await callGated(callerFor(gate, { signal: controller.signal }), {
+      target: TARGET,
+      operation: PING,
+    });
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      failure: { code: "cancelled", retryable: false, message: ANSWER_CANCELLED_MESSAGE },
+    });
+  });
+
+  it("returns no answer when cancelled while the answer waits for the output's turn", async () => {
+    const controller = new AbortController();
+    const answer = {
+      get ok() {
+        controller.abort();
+        return true;
+      },
+    };
+    const gate = new FakePolicyGate((call) => {
+      call.options?.answerRun?.markHeavy();
+      return succeeded(call, answer);
+    });
+
+    const outcome = await callGated(callerFor(gate, { signal: controller.signal }), {
+      target: TARGET,
+      operation: PING,
+    });
+
+    expect(outcome).toMatchObject({ status: "failed", failure: { code: "cancelled" } });
   });
 });

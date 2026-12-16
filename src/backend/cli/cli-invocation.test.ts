@@ -9,6 +9,7 @@ import {
   REPLY_TOO_LARGE_CODE,
 } from "../_shared/answer-limits.js";
 import { AnswerSlots, FREE_ANSWER_BYTES, LARGE_ANSWER_SLOTS } from "../_shared/answer-slots.js";
+import { AnswerTurns } from "../_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { AMBIENT_SELECTION_VARIABLES } from "../ambient-variables.js";
 import { OrcaBackendError } from "../errors.js";
@@ -498,5 +499,41 @@ describe("CliInvoker with the server's slots for large answers", () => {
     const free = await slots.hold(INVOCATION.queueKey);
 
     expect(free).toBeTypeOf("function");
+  });
+});
+
+describe("CliInvoker: a call read in a given run", () => {
+  it("keeps the answer's slot in the run until the run closes, and marks the answer heavy", async () => {
+    const slots = new AnswerSlots(1);
+    const runner: ProcessRunner = async (request) => {
+      await request.largeOutput?.admit();
+      return { outcome: "exited", exitCode: 0, stdout: '{"ok":true,"result":{}}', stderr: "" };
+    };
+    const run = new AnswerTurns().open();
+
+    await invokerWith(runner, 1, slots).invoke({ ...INVOCATION, run });
+    const blocked = await slots
+      .hold(INVOCATION.queueKey, AbortSignal.timeout(50))
+      .catch(() => "still held");
+
+    expect(blocked).toBe("still held");
+    expect(run.isHeavy).toBe(true);
+    run.close();
+    const release = await slots.hold(INVOCATION.queueKey, AbortSignal.timeout(5_000));
+    release();
+  });
+
+  it("takes its turns in the server's queue when built with one", async () => {
+    const turns = new AnswerTurns();
+    const steps: string[] = [];
+    turns.watch((record) => record.kind === "grant" && steps.push(record.step));
+    const invoker = createCliInvoker({ concurrency: 1, cliPath: process.execPath, turns });
+
+    await invoker.invoke({
+      ...INVOCATION,
+      argv: ["-e", "process.stdout.write(JSON.stringify({ ok: true, result: { n: 1 } }))"],
+    });
+
+    expect(steps).toEqual(["count-and-parse"]);
   });
 });
