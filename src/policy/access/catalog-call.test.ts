@@ -396,3 +396,20 @@ describe("callCatalogOperation: a write whose answer waits for its turns", () =>
     expect(outcome).not.toHaveProperty("data");
   });
 });
+
+describe("callCatalogOperation: the audit line and the gate's pass", () => {
+  it("audits the outcome before the gate's redaction pass, and returns the answer after it", async () => {
+    const { gate, events } = buildHarness(() => ({ ok: true }));
+    const auditedAtGatePass: string[] = [];
+    gate.turns.watch((record) => {
+      if (record.kind === "grant" && record.step === "gate-redaction") {
+        auditedAtGatePass.push(...events.map((event) => event.kind));
+      }
+    });
+
+    const outcome = await callCatalogOperation(callerOf(gate), requestFor("worktree list"));
+
+    expect(auditedAtGatePass).toEqual(["decision", "outcome"]);
+    expect(outcome).toMatchObject({ status: "succeeded", data: { ok: true } });
+  });
+});
