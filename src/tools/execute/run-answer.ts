@@ -13,7 +13,7 @@ import {
 } from "../../catalog/operation.js";
 import type { CatalogCallOutcome } from "../../policy/access/catalog-call.js";
 import type { HostAnswer, HostCallNote } from "../../sandbox/host.js";
-import { EARLIER_STEPS_SENTENCE, mayHaveCompletedEarlierSteps } from "../_shared/action-errors.js";
+import { failedCallSentence } from "../_shared/action-errors.js";
 import { failed, refusal, UNKNOWN_TARGET_WORDS } from "./failure-words.js";
 
 /**
@@ -70,8 +70,9 @@ export function toRunAnswer(outcome: CatalogCallOutcome): HostAnswer {
 
 /**
  * A failure. The record names the gate's decision only when the gate applied a class before the
- * call failed. A failure the target's Orca gave for an operation not classed `read` also says that
- * earlier steps may have completed ({@link EARLIER_STEPS_SENTENCE}).
+ * call failed. A failure of an operation not classed `read` also says, by the run tools' rule
+ * ({@link failedCallSentence}), that it may have taken effect, or that earlier steps may have
+ * completed.
  */
 function failedAnswer(
   outcome: Extract<CatalogCallOutcome, { status: "failed" }>,
@@ -79,8 +80,11 @@ function failedAnswer(
 ): HostAnswer {
   const decided: HostCallNote = outcome.operationClass === undefined ? {} : { decision: "allowed" };
   const failedNote = { ...note, ...classNote(outcome.operationClass), ...decided };
-  const mayHaveRun = mayHaveCompletedEarlierSteps(outcome.failure, outcome.operationClass);
-  return failed(outcome.failure, failedNote, mayHaveRun ? EARLIER_STEPS_SENTENCE : undefined);
+  return failed(
+    outcome.failure,
+    failedNote,
+    failedCallSentence(outcome.failure, outcome.operationClass),
+  );
 }
 
 /**

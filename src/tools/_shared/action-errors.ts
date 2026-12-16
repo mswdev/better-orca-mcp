@@ -167,6 +167,44 @@ export function mayHaveCompletedEarlierSteps(
 }
 
 /**
+ * Whether a failed call to an operation that may change something may have taken effect: it is
+ * not classed `read` (an unclassified operation counts as one that may change anything), and its
+ * outcome is unknown ({@link isActionOutcomeUnknown}). The one rule the run tools, a script's
+ * calls and the tools that act share: a call this server never started, and any read, are never
+ * such a call.
+ *
+ * @param failure - The failure.
+ * @param operationClass - The class the gate applied, or undefined for an unclassified operation.
+ * @returns True when the call may have taken effect, so a retry may make it happen twice.
+ */
+export function mayHaveTakenEffect(
+  failure: GatedFailure,
+  operationClass: OperationClass | undefined,
+): boolean {
+  return operationClass !== "read" && isActionOutcomeUnknown(failure);
+}
+
+/**
+ * The sentence a run tool and a script's call add to a failed call's words: that it may have
+ * taken effect and should be checked before a retry ({@link OUTCOME_UNKNOWN_SENTENCE}), or else
+ * that earlier steps may have completed ({@link EARLIER_STEPS_SENTENCE}); none for a read, or a
+ * call that did not run.
+ *
+ * @param failure - The failure.
+ * @param operationClass - The class the gate applied, or undefined for an unclassified operation.
+ * @returns The sentence, or undefined when none applies.
+ */
+export function failedCallSentence(
+  failure: GatedFailure,
+  operationClass: OperationClass | undefined,
+): string | undefined {
+  if (mayHaveTakenEffect(failure, operationClass)) {
+    return OUTCOME_UNKNOWN_SENTENCE;
+  }
+  return mayHaveCompletedEarlierSteps(failure, operationClass) ? EARLIER_STEPS_SENTENCE : undefined;
+}
+
+/**
  * The tool error for a read that runs before the action and did not succeed: the action never
  * started (`effect: none`), and the sentence says what was not done. A read that was cut off is
  * described as unfinished, never in words that say it may have taken effect.

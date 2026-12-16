@@ -9,9 +9,12 @@ import {
 import {
   ACTING_CHECK_NOT_FINISHED_SENTENCE,
   CHECK_NOT_FINISHED_SENTENCE,
+  EARLIER_STEPS_SENTENCE,
+  failedCallSentence,
   isActionOutcomeUnknown,
   isRefusedByThisServer,
   mayHaveCompletedEarlierSteps,
+  mayHaveTakenEffect,
   OUTCOME_UNKNOWN_SENTENCE,
   toolErrorFromActingCheckRefusal,
   toolErrorFromActionRefusal,
@@ -72,6 +75,35 @@ describe("isActionOutcomeUnknown", () => {
     ["a cancellation this server never started", neverStarted("cancelled")],
   ])("is false after %s", (_name, refusal) => {
     expect(isActionOutcomeUnknown(refusal.failure)).toBe(false);
+  });
+});
+
+describe("mayHaveTakenEffect and failedCallSentence: one rule for the run tools and scripts", () => {
+  it.each([
+    ["a write that timed out", failure("timeout"), "write", true],
+    [
+      "an unclassified operation that lost its connection",
+      failure("target_unreachable"),
+      undefined,
+      true,
+    ],
+    ["a read that timed out", failure("timeout"), "read", false],
+    ["a write this server never started", neverStarted("timeout"), "write", false],
+    ["a write Orca refused", failure("orca_error", "agent_prompt_blocked"), "write", false],
+  ] as const)("%s: may have taken effect is %s", (_name, outcome, operationClass, expected) => {
+    expect(mayHaveTakenEffect(outcome.failure, operationClass)).toBe(expected);
+  });
+
+  it("gives the unknown-outcome sentence first, the earlier-steps one after Orca's refusal, and none to a read", () => {
+    const refusedWrite = failure("orca_error", "agent_prompt_blocked").failure;
+
+    expect(failedCallSentence(failure("timeout").failure, "write")).toBe(OUTCOME_UNKNOWN_SENTENCE);
+    expect(failedCallSentence(failure("orca_error", "runtime_timeout").failure, "write")).toBe(
+      OUTCOME_UNKNOWN_SENTENCE,
+    );
+    expect(failedCallSentence(refusedWrite, "write")).toBe(EARLIER_STEPS_SENTENCE);
+    expect(failedCallSentence(failure("timeout").failure, "read")).toBeUndefined();
+    expect(failedCallSentence(neverStarted("timeout").failure, "write")).toBeUndefined();
   });
 });
 

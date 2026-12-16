@@ -79,7 +79,11 @@ const CallCountsSchema = z
 
 /** The tool's output. */
 export const ExecuteOutputSchema = z.object({
-  status: z.enum(["completed", "failed"]).describe("completed: the script returned."),
+  status: z
+    .enum(["completed", "failed"])
+    .describe(
+      "completed: the script returned, even if it caught a failed call; a write in it that may have taken effect says so in its own error in `calls`. failed: the script threw or was stopped.",
+    ),
   error: ErrorSchema.optional().describe("Why the script did not complete."),
   untrusted: z.object({
     result: z.unknown().optional().describe("What the script returned; absent for nothing."),

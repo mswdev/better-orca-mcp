@@ -22,7 +22,7 @@ import { type CatalogCallOutcome, callCatalogOperation } from "../../policy/acce
 import { resolveTarget } from "../../policy/access/target-resolution.js";
 import { TRUNCATION_MARKER } from "../../policy/access/untrusted-text.js";
 import type { ConfirmFn } from "../../policy/confirmation.js";
-import { EARLIER_STEPS_SENTENCE, mayHaveCompletedEarlierSteps } from "../_shared/action-errors.js";
+import { failedCallSentence, mayHaveTakenEffect } from "../_shared/action-errors.js";
 import type { ToolCall } from "../_shared/define-tool.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
@@ -298,9 +298,10 @@ const SEARCH_HINT = "Call orca_search to find the command, and orca_describe for
 
 /**
  * The tool error for a refused or failed call, with the next step: `orca_search` when the
- * command is not in the catalog, and the tool's own hint for a class-limit refusal. A failure the
- * target's Orca gave for an operation not classed `read` also says that earlier steps may have
- * completed ({@link EARLIER_STEPS_SENTENCE}).
+ * command is not in the catalog, and the tool's own hint for a class-limit refusal. A failure of
+ * an operation not classed `read` also says what may have happened ({@link failedCallSentence}):
+ * one whose outcome is unknown (it started and then timed out, was cancelled or lost its
+ * connection) may have taken effect, and is not retryable, by the same rule as the tools that act.
  *
  * @param outcome - The refusal.
  * @param hints - The tool's hints.
@@ -313,23 +314,25 @@ export function runRefusalError(
   const error = toolErrorFromRefusal(outcome);
   const extra = [
     outcome.status === "denied" && outcome.reason === "class_limit" ? hints.classLimit : undefined,
-    mayHaveRunEarlierSteps(outcome) ? EARLIER_STEPS_SENTENCE : undefined,
+    outcome.status === "failed"
+      ? failedCallSentence(outcome.failure, outcome.operationClass)
+      : undefined,
     isUncatalogued(outcome.operation) ? SEARCH_HINT : undefined,
   ].filter((hint): hint is string => hint !== undefined);
   if (extra.length === 0) {
     return error;
   }
-  return new ToolError({ ...error.details, message: [error.details.message, ...extra].join(" ") });
+  const message = [error.details.message, ...extra].join(" ");
+  return new ToolError({ ...error.details, message, ...retryability(outcome) });
 }
 
-/** True for a failure after which an earlier step of the operation may have taken effect. */
-function mayHaveRunEarlierSteps(
-  outcome: Exclude<CatalogCallOutcome, { status: "succeeded" }>,
-): boolean {
-  return (
-    outcome.status === "failed" &&
-    mayHaveCompletedEarlierSteps(outcome.failure, outcome.operationClass)
-  );
+/** A failure that may have taken effect is never retryable: retried, it may happen twice. */
+function retryability(outcome: Exclude<CatalogCallOutcome, { status: "succeeded" }>): {
+  readonly retryable?: false;
+} {
+  const isUnknown =
+    outcome.status === "failed" && mayHaveTakenEffect(outcome.failure, outcome.operationClass);
+  return isUnknown ? { retryable: false } : {};
 }
 
 /** True for a CLI command the catalog has neither as a command nor as an alias, or a method it lacks. */
