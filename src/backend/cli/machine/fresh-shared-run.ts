@@ -1,9 +1,10 @@
 /**
  * One run of a task at a time, shared only by the callers that asked before it started. The
  * machine CLI lists Orca's saved environments through it: however many calls resolve their
- * targets at once, at most one `environment list` runs and at most one more waits to start, and no
- * caller gets a listing that began before it asked, so a pairing removed or added before a call
- * arrives is never missed by that call.
+ * targets at once, at most one `environment list` runs in this process and at most one more
+ * waits to start (an operator's `pair` command is a process of its own, with a listing of its
+ * own), and no caller gets a listing that began before it asked, so a pairing removed or added
+ * before a call arrives is never missed by that call.
  */
 
 /** One run of the task and the callers waiting for it. */

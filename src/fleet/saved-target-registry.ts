@@ -18,7 +18,8 @@ export interface SavedTargetSources {
    * Lists Orca's saved environments. In production this is the machine CLI's `listEnvironments`:
    * `orca environment list --json` through the machine-scoped path, so Orca's own store reader
    * stays the source of truth and this process never reads the store file, which also holds
-   * pairing credentials. Its answer comes from a listing that started after the call, one at a time.
+   * pairing credentials. Its answer comes from a listing that started after the call, one at a
+   * time in this process.
    */
   readonly listEnvironments: () => Promise<readonly SavedEnvironment[]>;
 }

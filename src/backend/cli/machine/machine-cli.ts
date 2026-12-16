@@ -77,10 +77,11 @@ export class MachineCli {
   ) {}
 
   /**
-   * The listing of Orca's saved environments: one `environment list` at a time, shared only by
-   * the callers that asked before it started (see {@link FreshSharedRun}). Every reader of the
-   * saved environments comes here (the target registry, and the `pair` commands directly), so
-   * none can list around it.
+   * The listing of Orca's saved environments: one `environment list` at a time in this process
+   * (an operator's `pair` command is a process of its own, with a listing of its own), shared
+   * only by the callers that asked before it started (see {@link FreshSharedRun}). Every reader
+   * of the saved environments comes here (the target registry, and the `pair` commands
+   * directly), so none can list around it.
    */
   private readonly listing = new FreshSharedRun(
     () => this.readEnvironments(),
@@ -90,7 +91,7 @@ export class MachineCli {
   /**
    * Lists Orca's saved environments, from an `environment list` that starts after this call: a
    * pairing removed or added before the call is never missed. Callers that ask before a listing
-   * starts share it, and one listing runs at a time.
+   * starts share it, and one listing runs at a time in this process.
    *
    * @param signal - Aborting it gives up this caller's wait; the listing goes on for the others.
    * @returns Each environment's id and name.
@@ -181,7 +182,7 @@ function parseAnswer<Schema extends z.ZodType>(
 const SHORT_PAIRING_CODE_MESSAGE =
   "The pairing code is too short to be one. Paste the whole code or link Orca printed.";
 
-/** What a caller of the listing gets when it stops waiting: the runner's words for a cancelled call. */
+/** What a caller of the listing gets when it stops waiting: the runner's words for a cancel. */
 const LISTING_CANCELLED_MESSAGE = "The call to Orca was cancelled.";
 
 /** The error context of a machine-scoped command. */

@@ -416,7 +416,10 @@ describe("MachineCli's listing when a listing never answers", () => {
       LISTING_TIMEOUT_MS - SECOND_CALLER_AFTER_MS + LISTING_TIMEOUT_MS - TIMER_SLACK_MS,
     );
     // The longest a call waits for its target: two listings, each stopped at the timeout and then
-    // given the stop's grace and the pipes' drain to end.
+    // given the stop's grace and the pipes' drain to end. The stand-in exits on SIGTERM, so the
+    // wait measured about 0.6 s where this bound is 5.8 s: a loaded runner can be over 5 s slower
+    // to start the two processes and fire their timers before this, the only assertion here that
+    // a slow machine can fail, does.
     expect(second.ms).toBeLessThanOrEqual(
       2 * (LISTING_TIMEOUT_MS + KILL_GRACE_PERIOD_MS + PIPE_DRAIN_MS),
     );
