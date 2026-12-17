@@ -9,6 +9,7 @@ import {
   NodeScriptRunner,
   SCRIPT_PATHS,
   type ScriptContext,
+  scratchHome,
   scrubMachinePaths,
 } from "./child-scripts.js";
 
@@ -41,9 +42,33 @@ describe("childEnvironment", () => {
     const environment = childEnvironment(source, CONTEXT);
 
     expect(environment.PATH).toBe("/usr/bin");
-    expect(environment.HOME).toBe("/path/to/home");
     expect(environment).not.toHaveProperty("GITHUB_TOKEN");
     expect(environment).not.toHaveProperty("GH_TOKEN");
+  });
+
+  it("names a scratch home in the bump's folder, never the caller's", () => {
+    const source = {
+      HOME: "/path/to/home",
+      USERPROFILE: "C:\\path\\to\\home",
+      HOMEDRIVE: "C:",
+      HOMEPATH: "\\path\\to\\home",
+      XDG_CONFIG_HOME: "/path/to/home/.config",
+      APPDATA: "C:\\path\\to\\home\\AppData\\Roaming",
+    };
+
+    const environment = childEnvironment(source, CONTEXT);
+
+    const home = scratchHome(CONTEXT);
+    expect(home).toBe("/path/to/bump/tmp/home");
+    expect(environment).toMatchObject({
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: home,
+      APPDATA: home,
+      LOCALAPPDATA: home,
+    });
+    expect(environment).not.toHaveProperty("HOMEDRIVE");
+    expect(environment).not.toHaveProperty("HOMEPATH");
   });
 
   it("points every temporary-directory variable and the Orca checkout at the bump's own", () => {
@@ -89,7 +114,9 @@ function repositoryPrintingItsEnvironment(): ScriptContext {
   mkdirSync(dirname(script), { recursive: true });
   writeFileSync(
     script,
-    "process.stdout.write(JSON.stringify({ names: Object.keys(process.env), tmp: process.env.TMPDIR }));\n" +
+    "const { existsSync } = require('node:fs');\n" +
+      "const home = process.env.HOME;\n" +
+      "process.stdout.write(JSON.stringify({ names: Object.keys(process.env), tmp: process.env.TMPDIR, home, made: existsSync(home) }));\n" +
       "process.exitCode = Number(process.argv[2] ?? 0);\n",
   );
   // The runner loads tsx from the copy, as the bump's copy links node_modules to the repository's.
@@ -108,9 +135,15 @@ describe("NodeScriptRunner", () => {
     const result = await runner.run("fetch-source");
 
     expect(result.ok).toBe(true);
-    const printed = JSON.parse(result.output) as { names: string[]; tmp: string };
+    const printed = JSON.parse(result.output) as {
+      names: string[];
+      tmp: string;
+      home: string;
+      made: boolean;
+    };
     expect(printed.names).not.toContain("GITHUB_TOKEN");
     expect(printed.tmp).toBe("<bump folder>/tmp");
+    expect(printed).toMatchObject({ home: "<bump folder>/tmp/home", made: true });
     expect(result.output).not.toContain(FAKE_TOKEN);
   });
 

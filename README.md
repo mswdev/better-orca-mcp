@@ -607,7 +607,7 @@ GitHub does not start CI for a pull request that a workflow's own token opened: 
 
 The job runs code built from an Orca release nobody here has reviewed, with the cache write access GitHub gives a scheduled run on the default branch, so no workflow in this repository restores or saves an Actions cache: each declares `cache-mode: none`, and a test fails if one gains a cache.
 
-To see what a release would change, or to move the pin in a checkout:
+To see what a release would change, or to move the pin in a checkout, run the script yourself. It builds and runs code from that Orca release, which nobody here has reviewed, as you: the scripts it starts get a scratch `HOME` in its temporary folder and no token, but they keep your proxy variables and can read anything your account can, so run it in a throwaway account, VM or container if that matters.
 
 ```bash
 npm run orca-drift -- --dry-run                      # report on Orca's latest release; writes nothing outside a temporary folder

@@ -5,8 +5,10 @@
  * run from the copy it reads the new pin and writes only into the copy; and the catalog builder
  * executes code bundled from Orca's source, which gets an environment with no token in it.
  */
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { GIT_ENVIRONMENT_ALLOW_LIST } from "../../fetch-orca-source/git-environment.js";
 import { ORCA_SOURCE_DIR_ENV } from "../../fetch-orca-source/orca-checkout.js";
 
@@ -23,6 +25,18 @@ export const SCRIPT_PATHS: Readonly<Record<DriftScript, string>> = {
 
 /** The variables that name a temporary directory, on POSIX and on Windows. */
 const TEMPORARY_VARIABLES = ["TMPDIR", "TEMP", "TMP"] as const;
+/** The variables that name the user's home or a folder in it, on POSIX and on Windows. */
+const HOME_VARIABLES = [
+  "HOME",
+  "USERPROFILE",
+  "XDG_CONFIG_HOME",
+  "APPDATA",
+  "LOCALAPPDATA",
+] as const;
+/** Windows' second way to name the home, left out so only the scratch home is named. */
+const DROPPED_HOME_VARIABLES = ["HOMEDRIVE", "HOMEPATH"] as const;
+/** The scratch home's folder, inside the scripts' temporary directory. */
+const SCRATCH_HOME_FOLDER = "home";
 /** How long one script may run: fetching Orca's source and bundling its code take minutes. */
 const SCRIPT_TIMEOUT_MS = 20 * 60 * 1000;
 /** The most output kept from one script, from its end, while it runs. */
@@ -68,9 +82,20 @@ export interface ScriptContext {
 }
 
 /**
- * The environment of a script: the allow-list the scripts already give git (system paths, home,
- * proxy and certificate variables), a temporary directory of the bump's own and the Orca checkout
- * to use. Nothing else passes, so no token reaches code built from Orca's source.
+ * The home the scripts get: a folder of the bump's own, so code built from Orca's source finds none
+ * of the user's configuration through its home. It still runs as the user.
+ *
+ * @param context - Where the scripts run.
+ * @returns The scratch home's path, inside the scripts' temporary directory.
+ */
+export function scratchHome(context: ScriptContext): string {
+  return join(context.temporary, SCRATCH_HOME_FOLDER);
+}
+
+/**
+ * The environment of a script: the allow-list the scripts already give git (system paths, proxy and
+ * certificate variables), a scratch home and a temporary directory of the bump's own, and the Orca
+ * checkout to use. Nothing else passes, so no token reaches code built from Orca's source.
  *
  * @param source - The variables to pick from.
  * @param context - Where the scripts run.
@@ -88,6 +113,12 @@ export function childEnvironment(
   }
   for (const name of TEMPORARY_VARIABLES) {
     environment[name] = context.temporary;
+  }
+  for (const name of HOME_VARIABLES) {
+    environment[name] = scratchHome(context);
+  }
+  for (const name of DROPPED_HOME_VARIABLES) {
+    delete environment[name];
   }
   environment[ORCA_SOURCE_DIR_ENV] = context.orcaSource;
   return environment;
@@ -128,17 +159,7 @@ export class NodeScriptRunner implements ScriptRunner {
 
   /** @inheritdoc */
   run(script: DriftScript, args: readonly string[] = []): Promise<ScriptResult> {
-    const { repository } = this.context;
-    const child = spawn(
-      process.execPath,
-      ["--import", "tsx", join(repository, SCRIPT_PATHS[script]), ...args],
-      {
-        cwd: repository,
-        env: childEnvironment(process.env, this.context),
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: SCRIPT_TIMEOUT_MS,
-      },
-    );
+    const child = this.start(script, args);
     let output = "";
     const keep = (chunk: Buffer) => {
       output = `${output}${chunk.toString("utf8")}`.slice(-MAX_OUTPUT_CHARACTERS);
@@ -154,6 +175,25 @@ export class NodeScriptRunner implements ScriptRunner {
         resolve({ ok: code === 0, output: this.clean(`${output}${stopped}`) });
       });
     });
+  }
+
+  /** Starts one script in the copy, with its scratch home made first. */
+  private start(
+    script: DriftScript,
+    args: readonly string[],
+  ): ChildProcessByStdio<null, Readable, Readable> {
+    const { repository } = this.context;
+    mkdirSync(scratchHome(this.context), { recursive: true });
+    return spawn(
+      process.execPath,
+      ["--import", "tsx", join(repository, SCRIPT_PATHS[script]), ...args],
+      {
+        cwd: repository,
+        env: childEnvironment(process.env, this.context),
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: SCRIPT_TIMEOUT_MS,
+      },
+    );
   }
 
   /** The end of a script's output, with machine paths replaced. */
