@@ -46,7 +46,11 @@ export const NEVER_REFUSED_CHARACTERS = 256 * 1024;
  * so every honest part's frame fits the reservation.
  *
  * At the pinned commit, Orca's runtime stages a reply whose JSON text is over 4 MiB of UTF-8
- * (`limitRuntimeRpcReplySize`, `src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts`),
+ * (`limitRuntimeRpcReplySize`, `src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts`,
+ * which asks `mobileE2EETextPayloadAdmissionBytes` in
+ * `src/main/runtime/rpc/mobile/e2ee/mobile-e2ee-outbound-admission.ts` against
+ * `REMOTE_RUNTIME_MAX_OUTBOUND_JSON_BYTES` in
+ * `src/shared/remote-runtime/remote-runtime-memory-limits.ts`),
  * and the handle names that text's length in UTF-16 units. A part is at most
  * `RUNTIME_RPC_STAGED_REPLY_PART_CHARS` (1,048,576) units of the text
  * (`src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts`), sent as the JSON of
@@ -59,10 +63,11 @@ export const NEVER_REFUSED_CHARACTERS = 256 * 1024;
  * by as much as its envelope. Each escaped unit is one UTF-8 byte and any other at most three, so
  * an answer of length L whose part holds q escaped units is staged only if 3L - 2q > 4 MiB, and
  * the frame passes L by less than the envelope + 4/3 x 1,048,576 - 4 MiB / 3, which is the
- * envelope. In Orca's envelope, a reply of 524,255 backslashes and then 1,048,556 three-byte
+ * envelope. A lower threshold would let an honest part's frame pass its answer's length by more.
+ * In Orca's envelope, a reply of 524,255 backslashes and then 1,048,556 three-byte
  * characters (4 MiB and 2 bytes) is 2,097,194 long, and its first part's frame 2,097,232: 38 over.
  *
- * `npm run vendor:check` watches those three files. The envelope's other inputs are not watched,
+ * `npm run vendor:check` watches those five files. The envelope's other inputs are not watched,
  * because their files change most weeks for other reasons: `successResponse`'s fields
  * (`src/main/runtime/rpc/responses/rpc-response.ts`) and the UUID runtime id
  * (`src/main/runtime/construction/runtime-identity-state.ts`).

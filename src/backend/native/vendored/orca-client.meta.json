@@ -459,6 +459,18 @@
       "dependent": "src/backend/native/paired-channel.ts",
       "note": "staged only past 4 MiB of UTF-8, so an honest part's frame passes its answer's length by less than its envelope: reservationFor's allowance rests on it",
       "sha256": "eaa75646fd94c2570ab385e1b33652663bd397a5d698cf0548be21950b32f71d"
+    },
+    {
+      "module": "src/main/runtime/rpc/mobile/e2ee/mobile-e2ee-outbound-admission.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "the staging test: a lower threshold than 4 MiB of UTF-8 lets an honest part's frame pass STAGED_PART_ENVELOPE_ALLOWANCE, which reservationFor rests on",
+      "sha256": "df4bdceb0978af0c2b9c1ea233d5b2d2c697baddab6aee761cb5b274e65fe4df"
+    },
+    {
+      "module": "src/shared/remote-runtime/remote-runtime-memory-limits.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "the staging threshold, 4 MiB of UTF-8: a lower one lets an honest part's frame pass STAGED_PART_ENVELOPE_ALLOWANCE, which reservationFor rests on",
+      "sha256": "10c5cbd1c5dd33ebc066e9d1020a16a62cf0d8e5d4324ed6dec9813cd99010b0"
     }
   ],
   "externals": [
