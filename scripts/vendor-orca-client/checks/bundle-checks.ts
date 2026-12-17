@@ -12,6 +12,7 @@ import {
   substituteImportCount,
   WS_SUBSTITUTE,
 } from "../client-bundle.js";
+import { oneLinkSites } from "./one-link.js";
 import { parseSites } from "./parse-sites.js";
 import { socketSites } from "./socket-sites.js";
 
@@ -94,6 +95,7 @@ export function checkBundle(bundle: BuiltBundle, location: BuildLocation): strin
     ...unsubstitutedWs(bundle.code),
     ...socketSites(bundle.code),
     ...parseSites(bundle.code),
+    ...oneLinkSites(bundle.code),
     ...localPaths(bundle.code, location),
     ...environmentReads(bundle.code),
     ...oversize(bundle.code),
