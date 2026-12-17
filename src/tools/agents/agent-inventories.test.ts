@@ -18,6 +18,11 @@ afterEach(async () => {
   }
 });
 
+/** Whether an event is the end of a turn: its step ended, or its run let go of its slot. */
+function isTurnEnd(event: string): boolean {
+  return event === "step-end" || event === "release";
+}
+
 /** A call that never answers on its own: it ends only when its target's time is up. */
 function answerWhenCancelled(signal: AbortSignal | undefined, onCancel: () => void) {
   return new Promise<PolicyExecution>((resolve) => {
@@ -54,7 +59,7 @@ function recordingTool(events: string[]) {
 }
 
 describe("readInventories", () => {
-  it("shapes each target's inventory in that target's own task, before a slower target times out", async () => {
+  it("shapes each target's inventory in that target's own task, inside its last answer turn, before a slower target times out", async () => {
     const events: string[] = [];
     const gate = agentGate({
       fast: { agents: [RECORDED_TERMINAL_ROW] },
@@ -64,6 +69,11 @@ describe("readInventories", () => {
             answerWhenCancelled(call.options.signal, () => events.push("slow timed out")),
         },
       },
+    });
+    // Every step of reading an answer, so the test can see which turn the shaping ran in.
+    gate.turns.watch((entry) => {
+      const isStep = entry.kind === "grant" || entry.kind === "step";
+      events.push(isStep ? `turn ${entry.step}` : entry.kind);
     });
     const connection = await connectToolClient({
       tools: [recordingTool(events)],
@@ -76,7 +86,9 @@ describe("readInventories", () => {
 
     const result = await connection.client.callTool({ name: TEST_TOOL_NAME, arguments: {} });
 
-    expect(events).toEqual(["shaped fast", "slow timed out", "settled"]);
+    const milestones = events.filter((event) => !event.startsWith("turn") && !isTurnEnd(event));
+    expect(milestones).toEqual(["shaped fast", "slow timed out", "settled"]);
+    expect(events[events.indexOf("shaped fast") - 1]).toBe("turn tool-output");
     expect(result.structuredContent).toEqual({ statuses: ["failed", "succeeded"] });
   });
 });
