@@ -28,10 +28,15 @@ import {
  * one grant. How a record avoids writing a credential to disk is described in
  * `stored-record.ts`; how much is kept, in `storage-limits.ts`.
  *
- * Refresh tokens differ: a used one leaves `oauth_record` for the compact table of used tokens,
- * `consumed_refresh_token`, which keeps it until its grant ends, and using one up is where a
- * replay at the same moment and each grant's ceiling on refreshes are caught (see
- * {@link SqliteRefreshTokenAdapter}).
+ * Codes and refresh tokens are used once: the library asks the store to `consume` one only after
+ * its `find` gave it back unused, and a second use revokes the grant. Two requests can both find
+ * one unused before either uses it, so `consume` is where that second use is caught, in the
+ * transaction that marks the first: the grant is removed and the request fails with
+ * `invalid_grant` (see {@link SqliteAuthorizationCodeAdapter} and
+ * {@link SqliteRefreshTokenAdapter}). Refresh tokens differ again: a used one leaves
+ * `oauth_record` for the compact table of used tokens, `consumed_refresh_token`, which keeps it
+ * until its grant ends, and using one up is also where each grant's ceiling on refreshes is
+ * checked.
  */
 
 const MILLISECONDS_PER_SECOND = 1000;
@@ -70,11 +75,15 @@ export interface ModelAdapterOptions {
    */
   readonly refreshCeiling?: RefreshCeiling;
   /**
-   * Told the id of a grant revoked because two refreshes used one of its refresh tokens at once,
-   * so the server can log it: the library's own `grant.revoked` event is not sent for it.
+   * Told the id of a grant revoked because two requests used one of its codes or refresh tokens
+   * at once, and which of the two it was, so the server can log it: the library's own
+   * `grant.revoked` event is not sent for it.
    */
-  readonly onRefreshTokenReplayed?: (grantId: string) => void;
+  readonly onConcurrentReplay?: (grantId: string, model: UsedOnceModel) => void;
 }
+
+/** The models whose records are used once: a second use revokes the grant. */
+export type UsedOnceModel = "AuthorizationCode" | "RefreshToken";
 
 /** A ceiling on how often one grant may refresh. */
 export interface RefreshCeiling {
@@ -92,6 +101,9 @@ const NO_REFRESH_CEILING: RefreshCeiling = { tryTake: () => true };
 
 /** Ignores what it is told. */
 const ignoreGrant = (_grantId: string): void => undefined;
+
+/** Ignores a revocation for a second use at once. */
+const ignoreConcurrentReplay = (_grantId: string, _model: UsedOnceModel): void => undefined;
 
 /** The bounds on used refresh tokens outside tests. */
 const CONSUMED_REFRESH_TOKEN_LIMITS: ConsumedRefreshTokenLimits = {
@@ -123,6 +135,9 @@ export function createModelAdapterFactory(options: ModelAdapterOptions): Adapter
     }
     if (name === "RefreshToken") {
       return new SqliteRefreshTokenAdapter(options, now);
+    }
+    if (name === "AuthorizationCode") {
+      return new SqliteAuthorizationCodeAdapter(options, now);
     }
     return new SqliteModelAdapter(name, options.database, now);
   };
@@ -309,6 +324,84 @@ class SqliteModelAdapter implements Adapter {
   }
 }
 
+/** What marking a code used did, decided in one transaction. */
+type MarkOutcome =
+  | { readonly kind: "marked" }
+  | { readonly kind: "missing" }
+  | { readonly kind: "replayed"; readonly grantId: string | undefined };
+
+/**
+ * The adapter for authorization codes. The library exchanges a code in one token request
+ * (`lib/actions/grants/authorization_code.js` at 9.16.1): it finds the code, checks it, then
+ * `consumeGrantSource` (`lib/helpers/grant_source.js` 23-32) revokes the grant if `find` gave
+ * the code back marked used, and otherwise calls `consume` and issues tokens. Two exchanges of
+ * one code can both find it unused before either marks it; marking it in place without a
+ * condition, as the other models do, then let both get tokens. RFC 6749 section 4.1.2 says the
+ * second use must be refused, and should revoke what the first was issued.
+ */
+class SqliteAuthorizationCodeAdapter extends SqliteModelAdapter {
+  private readonly onConcurrentReplay: (grantId: string, model: UsedOnceModel) => void;
+
+  constructor(options: ModelAdapterOptions, now: () => number) {
+    super("AuthorizationCode", options.database, now);
+    this.onConcurrentReplay = options.onConcurrentReplay ?? ignoreConcurrentReplay;
+  }
+
+  /**
+   * Marks the code used, only if it is not used yet. The library calls this only for a code its
+   * `find` gave back unused, so a code already marked was used by another exchange between this
+   * one's `find` and now. Its grant is removed with every token and code of it, in the same
+   * transaction, and the exchange fails with `invalid_grant`, as the library's own branch does
+   * for a code that comes back later; tokens the other exchange saves after that belong to no
+   * grant and are refused (the bearer lookup and the library's grant check both need the grant).
+   *
+   * A code with no row changes nothing, as a refresh token with none does: its grant was removed
+   * while the exchange ran (`grants revoke`, or the sweep), and the tokens it is about to get
+   * are refused at their first use. A used code without a grant, which the library never
+   * issues, is refused with nothing to remove.
+   *
+   * @throws errors.InvalidGrant when the code was already used; its grant is gone.
+   */
+  override async consume(id: string): Promise<void> {
+    const key = recordKey(this.model, id);
+    const now = this.now();
+    const outcome = inTransaction(this.database, () => this.markUsedOnce(key, now));
+    if (outcome.kind !== "replayed") {
+      return;
+    }
+    if (outcome.grantId !== undefined) {
+      this.onConcurrentReplay(outcome.grantId, "AuthorizationCode");
+    }
+    throw new errors.InvalidGrant("authorization code already used");
+  }
+
+  /**
+   * The work of {@link SqliteAuthorizationCodeAdapter.consume}, inside its transaction. A replay
+   * is returned, not thrown, so that the grant's removal is kept.
+   */
+  private markUsedOnce(key: string, now: number): MarkOutcome {
+    const marked = this.database
+      .prepare(
+        `UPDATE oauth_record SET consumed_at = ?
+         WHERE model = ? AND record_key = ? AND consumed_at IS NULL`,
+      )
+      .run(Math.floor(now / MILLISECONDS_PER_SECOND), this.model, key);
+    if (Number(marked.changes) > 0) {
+      return { kind: "marked" };
+    }
+    const row = this.database
+      .prepare("SELECT grant_id FROM oauth_record WHERE model = ? AND record_key = ?")
+      .get(this.model, key) as { grant_id: string | null } | undefined;
+    if (row === undefined) {
+      return { kind: "missing" };
+    }
+    if (row.grant_id !== null) {
+      removeGrant(this.database, row.grant_id, now);
+    }
+    return { kind: "replayed", grantId: row.grant_id ?? undefined };
+  }
+}
+
 /** What using up a refresh token did, decided in one transaction. */
 type UseUpOutcome =
   | { readonly kind: "moved" }
@@ -338,7 +431,7 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
   private readonly consumedTokens: ConsumedRefreshTokens;
   private readonly ceiling: RefreshCeiling;
   private readonly onBoundReached: (grantId: string) => void;
-  private readonly onReplayed: (grantId: string) => void;
+  private readonly onConcurrentReplay: (grantId: string, model: UsedOnceModel) => void;
 
   constructor(options: ModelAdapterOptions, now: () => number) {
     super("RefreshToken", options.database, now);
@@ -346,7 +439,7 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
     this.consumedTokens = new ConsumedRefreshTokens(options.database, limits);
     this.ceiling = options.refreshCeiling ?? NO_REFRESH_CEILING;
     this.onBoundReached = options.onRefreshBoundReached ?? ignoreGrant;
-    this.onReplayed = options.onRefreshTokenReplayed ?? ignoreGrant;
+    this.onConcurrentReplay = options.onConcurrentReplay ?? ignoreConcurrentReplay;
   }
 
   /**
@@ -395,7 +488,7 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
     const now = this.now();
     const outcome = inTransaction(this.database, () => this.useUp(key, now));
     if (outcome.kind === "replayed") {
-      this.onReplayed(outcome.grantId);
+      this.onConcurrentReplay(outcome.grantId, "RefreshToken");
       throw new errors.InvalidGrant("refresh token already used");
     }
     if (outcome.kind === "notMovable") {

@@ -232,8 +232,8 @@ export type OAuthStorageOptions = Pick<OAuthServerOptions, "database" | "now" | 
  * The storage adapter the server gives the library, unless a test gives its own: the model
  * adapters over the database, with each grant's ceiling on refreshes
  * (`MAX_REFRESHES_PER_GRANT_PER_MINUTE`), logging a grant revoked for using up its refreshes or
- * because two refreshes used one refresh token at once. The library logs every other revocation
- * itself (`grant.revoked`, see {@link reportLibraryEvents}).
+ * because two requests used one of its codes or refresh tokens at once. The library logs every
+ * other revocation itself (`grant.revoked`, see {@link reportLibraryEvents}).
  *
  * @param options - The database, the clock and the logger.
  * @returns The factory for the library's `adapter` option.
@@ -249,8 +249,11 @@ export function createOAuthStorageAdapter(options: OAuthStorageOptions): Adapter
         { grantId, refreshes: MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT },
         "OAuth grant used up its refreshes; revoking it, so its client must be approved again",
       ),
-    onRefreshTokenReplayed: (grantId) =>
-      logger.warn({ grantId }, "OAuth grant revoked: two refreshes used one refresh token at once"),
+    onConcurrentReplay: (grantId, model) =>
+      logger.warn(
+        { grantId, model },
+        "OAuth grant revoked: two requests used one code or token at once",
+      ),
   });
 }
 
