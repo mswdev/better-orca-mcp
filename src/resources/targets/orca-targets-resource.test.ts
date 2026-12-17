@@ -7,7 +7,10 @@ import { LOCAL_TARGET_NAME, type LocalTarget, parseTargetName } from "../../flee
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import { AllowedTargetRegistry } from "../../policy/access/allowed-target-registry.js";
 import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
-import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
+import {
+  UNTRUSTED_CONTENT_NOTE,
+  UNTRUSTED_EXPLANATION_SENTENCE,
+} from "../../policy/access/untrusted-text.js";
 import { type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig, isTargetAllowed } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
@@ -24,6 +27,8 @@ import {
 } from "../../test-support/gate/gate-fakes.js";
 import {
   connectResourceClient,
+  hasUntrustedKey,
+  listedDescription,
   type ResourceClient,
   readJsonResource,
 } from "../../test-support/gate/resource-client.js";
@@ -137,6 +142,17 @@ describe("orca://targets", () => {
         }),
       }),
     ]);
+  });
+
+  it("ends its description with the untrusted-content note, as its body holds a target's text", async () => {
+    const gate = new FakePolicyGate(() => failed("orca_error", { orcaMessage: "Orca's words" }));
+    const { client } = await connect(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    const { body } = await readJsonResource(client, ORCA_TARGETS_RESOURCE_URI);
+    const description = await listedDescription(client, ORCA_TARGETS_RESOURCE_URI);
+
+    expect(hasUntrustedKey(body)).toBe(true);
+    expect(description?.endsWith(UNTRUSTED_CONTENT_NOTE)).toBe(true);
   });
 
   it("checks health as this resource, through the gate", async () => {

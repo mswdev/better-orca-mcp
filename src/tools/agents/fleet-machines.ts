@@ -91,13 +91,14 @@ export type Machine = z.infer<typeof MachineSchema>;
  * call: then it is reachable and authenticated, with the error of the listing that did not run.
  * No other call is made.
  *
- * @param outcome - The machine's inventory outcome.
+ * @param outcome - The machine's inventory outcome, its agents already shaped by
+ *   {@link toMachineAgents} in the machine's own fan-out task.
  * @returns The machine, with at most {@link MAX_WAITING_LISTED_PER_MACHINE} waiting agents listed.
  */
-export function toMachine(outcome: GatedOutcome<AgentInventory>): Machine {
+export function toMachine(outcome: GatedOutcome<MachineAgents>): Machine {
   const target = outcome.target;
   if (outcome.status === "succeeded") {
-    return { target, reachable: true, authenticated: true, ...agentsPart(outcome.answer) };
+    return { target, reachable: true, authenticated: true, ...outcome.answer };
   }
   const { target: _target, ...error } = toolErrorFromRefusal(outcome).details;
   if (outcome.status === "denied") {
@@ -116,10 +117,20 @@ export function toMachine(outcome: GatedOutcome<AgentInventory>): Machine {
   return { target, reachable: health.reachable, authenticated: health.authenticated, error };
 }
 
-/** The agent counts and the waiting agents of a machine that answered. */
-function agentsPart(
-  inventory: AgentInventory,
-): Pick<Machine, "agentCounts" | "listingComplete" | "waitingOnUser" | "waitingNotListed"> {
+/** The part of a machine's status that its inventory gives: counts and waiting agents. */
+export type MachineAgents = Pick<
+  Machine,
+  "agentCounts" | "listingComplete" | "waitingOnUser" | "waitingNotListed"
+>;
+
+/**
+ * The agent counts and the waiting agents of a machine that answered.
+ *
+ * @param inventory - The machine's agent inventory.
+ * @returns Its counts by state, and at most {@link MAX_WAITING_LISTED_PER_MACHINE} waiting agents,
+ *   newest first.
+ */
+export function toMachineAgents(inventory: AgentInventory): MachineAgents {
   const waiting = inventory.agents
     .filter((agent) => agent.state === "waiting_for_user")
     .sort((first, second) => second.updatedAt - first.updatedAt);

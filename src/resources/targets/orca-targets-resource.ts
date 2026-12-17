@@ -16,7 +16,11 @@ import {
   type TargetHealthCheck,
 } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
-import { type ErrorText, toErrorText } from "../../policy/access/untrusted-text.js";
+import {
+  type ErrorText,
+  toErrorText,
+  UNTRUSTED_CONTENT_NOTE,
+} from "../../policy/access/untrusted-text.js";
 import { defineResource, type ResourceRead } from "../_shared/define-resource.js";
 import { fitItems } from "../_shared/fit-items.js";
 
@@ -50,6 +54,8 @@ const DESCRIPTION = [
   "the answer orca_targets gives with its defaults, in one body.",
   "Health says whether the target answers, accepts this server's pairing, speaks a compatible protocol, and which Orca release it runs.",
   "omittedCount counts targets left out to stay within the server's output limit; orca_targets pages through all of them.",
+  "A target's own explanation of an error is under `untrusted`.",
+  UNTRUSTED_CONTENT_NOTE,
 ].join(" ");
 
 /** `orca://targets`. */

@@ -248,8 +248,8 @@ describe("EventJournal.read: limit and cursor", () => {
     const rest = await read(built.journal, page.cursor);
 
     expect(page.events.map((event) => event.untrusted)).toEqual([
-      { title: expect.any(String), body: "one" },
-      { title: expect.any(String), body: "two" },
+      expect.objectContaining({ title: expect.any(String), body: "one" }),
+      expect.objectContaining({ title: expect.any(String), body: "two" }),
     ]);
     expect(page.more).toBe(true);
     expect(rest.events.map((event) => (event.untrusted as { body: string }).body)).toEqual([
@@ -591,7 +591,7 @@ describe("EventJournal: live views", () => {
     const result = await built.journal.readNotifications({ caller: OBSERVER, targets: [ALPHA] });
 
     expect(result.notifications).toHaveLength(MAX_RECENT_NOTIFICATIONS);
-    expect(result.notifications[0]).toMatchObject({ notificationId: "n-1" });
+    expect(result.notifications[0]).toMatchObject({ untrusted: { notificationId: "n-1" } });
   });
 
   it("answers no notifications for a target that sent none", async () => {

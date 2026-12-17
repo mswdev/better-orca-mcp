@@ -5,7 +5,13 @@ import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
 import { readInventories } from "./agent-inventories.js";
-import { type Machine, MachineSchema, toMachine, type WaitingAgent } from "./fleet-machines.js";
+import {
+  type Machine,
+  MachineSchema,
+  toMachine,
+  toMachineAgents,
+  type WaitingAgent,
+} from "./fleet-machines.js";
 
 /** The tool's name. */
 export const ORCA_FLEET_STATUS_TOOL_NAME = "orca_fleet_status";
@@ -86,7 +92,7 @@ export const ORCA_FLEET_STATUS_TOOL = defineTool<Input, Output>({
 
 /** Reads every machine asked, then fits the result within its size bound. */
 async function fleetStatus(call: ToolCall<Input>): Promise<Output> {
-  const outcomes = await readInventories(call, call.input.target);
+  const outcomes = await readInventories(call, call.input.target, toMachineAgents);
   const limitBytes = Math.min(
     FLEET_STATUS_MAX_BYTES,
     call.dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES,

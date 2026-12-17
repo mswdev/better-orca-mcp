@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOrcaSessionId, isTerminalHandle } from "../policy/access/operations/orca-identifiers.js";
 import {
   toKeyword,
   toUntrustedIdentifier,
@@ -9,8 +10,11 @@ import {
  * The fields each stream promises, read from Orca's source at the commit in `orca-pin.json` and
  * checked against events recorded from the harness's `orca-ide serve`. Every schema reads only the
  * fields kept and ignores the rest, so a field Orca adds never reaches a client. Text an agent or a
- * person wrote is redacted, cut and kept under `untrusted`; Orca's ids are kept as they are when
- * they hold nothing to redact, and left out when they do; short machine words are kept as words.
+ * person wrote is redacted, cut and kept under `untrusted`; short machine words are kept as words.
+ * An id is kept as it is only when it holds nothing to redact, and left out when it does. Ids whose
+ * shape Orca fixes (a terminal handle, a chat's session id) are kept outside `untrusted` only when
+ * they have that shape; every other id (a worktree's, a tab's, a pane's, a notification's) can
+ * hold a path or text a person chose, so it is kept under `untrusted`, with the same name.
  */
 
 /** Keeps a value only when it is there. */
@@ -34,6 +38,35 @@ function untrustedFields(
 /** An id kept only when it holds nothing to redact. */
 function identifier(value: string | undefined): string | undefined {
   return value === undefined ? undefined : toUntrustedIdentifier(value);
+}
+
+/** A terminal handle, kept only when it has Orca's shape (`term_` and an id) and nothing to redact. */
+function terminalHandle(value: string | undefined): string | undefined {
+  return value !== undefined && isTerminalHandle(value) ? identifier(value) : undefined;
+}
+
+/** A chat's session id, kept only when it has Orca's shape and nothing to redact. */
+function sessionIdentifier(value: string | undefined): string | undefined {
+  return value !== undefined && isOrcaSessionId(value) ? identifier(value) : undefined;
+}
+
+/**
+ * An id from under an event's `untrusted` key.
+ *
+ * @param event - A reduced event, or a part of one (a tab, a chat).
+ * @param key - The id's name, such as `worktreeId`.
+ * @returns The id, or `undefined` when the event has none.
+ */
+export function untrustedIdOf(
+  event: Readonly<Record<string, unknown>>,
+  key: string,
+): string | undefined {
+  const untrusted = event.untrusted;
+  if (typeof untrusted !== "object" || untrusted === null) {
+    return undefined;
+  }
+  const value = (untrusted as Readonly<Record<string, unknown>>)[key];
+  return typeof value === "string" ? value : undefined;
 }
 
 /**
@@ -93,7 +126,8 @@ function reduceTerminalAgent(agent: z.infer<typeof TerminalAgentSchema>): Record
  * Reduces one tab, or leaves it out when it does not have the promised shape.
  *
  * @param value - A tab as Orca sent it.
- * @returns The tab's type, id, title and, for a terminal, its handle and its agent.
+ * @returns The tab's type and, for a terminal, its handle and its agent; its id and title under
+ *   `untrusted`.
  */
 export function reduceTab(value: unknown): Record<string, unknown> | undefined {
   const parsed = TabSchema.safeParse(value);
@@ -101,13 +135,15 @@ export function reduceTab(value: unknown): Record<string, unknown> | undefined {
     return undefined;
   }
   const tab = parsed.data;
-  const terminal = identifier(tab.terminal ?? tab.agentStatus?.terminalHandle);
+  const terminal = terminalHandle(tab.terminal ?? tab.agentStatus?.terminalHandle);
   return {
     type: toKeyword(tab.type),
-    ...present("tabId", identifier(tab.id)),
     ...present("terminal", terminal),
     ...(tab.agentStatus ? { agent: reduceTerminalAgent(tab.agentStatus) } : {}),
-    untrusted: untrustedFields({ title: tab.title }),
+    untrusted: {
+      ...present("tabId", identifier(tab.id)),
+      ...untrustedFields({ title: tab.title }),
+    },
   };
 }
 
@@ -136,18 +172,18 @@ const SessionSummarySchema = z.looseObject({
  * Reduces one chat's status, or leaves it out when it does not have the promised shape.
  *
  * @param value - The summary as Orca sent it.
- * @returns The session's id, workspace, agent, status, times and its untrusted text.
+ * @returns The session's id, agent, status and times; its workspace and its text under `untrusted`.
+ *   A session whose id does not have Orca's shape is left out.
  */
 export function reduceSessionSummary(value: unknown): Record<string, unknown> | undefined {
   const parsed = SessionSummarySchema.safeParse(value);
-  const sessionId = parsed.success ? identifier(parsed.data.sessionId) : undefined;
+  const sessionId = parsed.success ? sessionIdentifier(parsed.data.sessionId) : undefined;
   if (!parsed.success || sessionId === undefined) {
     return undefined;
   }
   const summary = parsed.data;
   return {
     sessionId,
-    ...present("workspaceId", identifier(summary.workspaceId)),
     agent: toKeyword(summary.agent),
     status: summary.status === null ? null : toKeyword(summary.status),
     ...present("updatedAt", summary.updatedAt),
@@ -158,7 +194,15 @@ export function reduceSessionSummary(value: unknown): Record<string, unknown> | 
     ),
     ...present("awaitsAnswer", summary.awaitsAnswer),
     ...present("awaitsApproval", summary.awaitsApproval === undefined ? undefined : true),
-    untrusted: untrustedFields({
+    untrusted: sessionUntrusted(summary),
+  };
+}
+
+/** A chat's workspace id and the text an agent or a person wrote. */
+function sessionUntrusted(summary: z.infer<typeof SessionSummarySchema>): Record<string, string> {
+  return {
+    ...present("workspaceId", identifier(summary.workspaceId)),
+    ...untrustedFields({
       latestPrompt: summary.latestPrompt,
       lastAssistantMessage: summary.lastAssistantMessage,
       conversationName: summary.conversationName,
@@ -186,7 +230,7 @@ const NotificationSchema = z.looseObject({
  * Reduces one notification, or leaves it out when it does not have the promised shape.
  *
  * @param value - The event as Orca sent it.
- * @returns Its source, ids, agent state, time, and its title and body as untrusted text.
+ * @returns Its source, agent state and time; its ids, title and body under `untrusted`.
  */
 export function reduceNotification(value: unknown): Record<string, unknown> | undefined {
   const parsed = NotificationSchema.safeParse(value);
@@ -196,15 +240,24 @@ export function reduceNotification(value: unknown): Record<string, unknown> | un
   const notification = parsed.data;
   return {
     source: toKeyword(notification.source),
-    ...present("notificationId", identifier(notification.notificationId)),
-    ...present("worktreeId", identifier(notification.worktreeId)),
-    ...present("paneKey", identifier(notification.paneKey)),
     ...present(
       "agentState",
       notification.agentState === undefined ? undefined : toKeyword(notification.agentState),
     ),
     ...present("emittedAt", notification.emittedAt),
-    untrusted: untrustedFields({ title: notification.title, body: notification.body }),
+    untrusted: notificationUntrusted(notification),
+  };
+}
+
+/** A notification's ids, which can hold a path or an automation's name, and its title and body. */
+function notificationUntrusted(
+  notification: z.infer<typeof NotificationSchema>,
+): Record<string, string> {
+  return {
+    ...present("notificationId", identifier(notification.notificationId)),
+    ...present("worktreeId", identifier(notification.worktreeId)),
+    ...present("paneKey", identifier(notification.paneKey)),
+    ...untrustedFields({ title: notification.title, body: notification.body }),
   };
 }
 
@@ -215,12 +268,13 @@ const DismissSchema = z.looseObject({ notificationId: z.string() });
  * Reduces one dismissal.
  *
  * @param value - The event as Orca sent it.
- * @returns The id of the notification taken back, or `undefined` when it has none to keep.
+ * @returns The id of the notification taken back, under `untrusted`, or `undefined` when it has
+ *   none to keep.
  */
 export function reduceDismissal(value: unknown): Record<string, unknown> | undefined {
   const parsed = DismissSchema.safeParse(value);
   const notificationId = parsed.success ? identifier(parsed.data.notificationId) : undefined;
-  return notificationId === undefined ? undefined : { notificationId };
+  return notificationId === undefined ? undefined : { untrusted: { notificationId } };
 }
 
 /** The ids of the chats a `removed` event drops. */
@@ -230,14 +284,14 @@ const RemovedSchema = z.looseObject({ sessionIds: z.array(z.string()) });
  * Reduces a `removed` event.
  *
  * @param value - The event as Orca sent it.
- * @returns The removed sessions' ids that hold nothing to redact.
+ * @returns The removed sessions' ids that have Orca's shape and hold nothing to redact.
  */
 export function reduceRemovedSessions(value: unknown): Record<string, unknown> | undefined {
   const parsed = RemovedSchema.safeParse(value);
   if (!parsed.success) {
     return undefined;
   }
-  const sessionIds = parsed.data.sessionIds.map(identifier).filter((id) => id !== undefined);
+  const sessionIds = parsed.data.sessionIds.map(sessionIdentifier).filter((id) => id !== undefined);
   return { sessionIds };
 }
 
@@ -245,7 +299,7 @@ export function reduceRemovedSessions(value: unknown): Record<string, unknown> |
  * Reduces a worktree's tab frame.
  *
  * @param value - The frame as Orca sent it.
- * @returns The worktree's id, whether it was removed, and its tabs.
+ * @returns Whether the worktree was removed, and its tabs; its id under `untrusted`.
  */
 export function reduceTabsFrame(value: unknown): Record<string, unknown> | undefined {
   const parsed = TabsFrameSchema.safeParse(value);
@@ -255,8 +309,8 @@ export function reduceTabsFrame(value: unknown): Record<string, unknown> | undef
   const frame = parsed.data;
   const tabs = (frame.tabs ?? []).map(reduceTab).filter((tab) => tab !== undefined);
   return {
-    ...present("worktreeId", identifier(frame.worktree)),
     ...present("removed", frame.removed),
     tabs,
+    untrusted: present("worktreeId", identifier(frame.worktree)),
   };
 }

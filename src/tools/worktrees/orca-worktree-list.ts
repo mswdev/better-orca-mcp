@@ -1,25 +1,30 @@
 import { z } from "zod";
 import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
-import type { GatedOutcome } from "../../policy/access/gated-call.js";
-import { fanOutGated } from "../../policy/access/gated-fan-out.js";
+import { callGated, type GatedOutcome } from "../../policy/access/gated-call.js";
+import { fanOutGatedTask } from "../../policy/access/gated-fan-out.js";
 import { MAX_CURSOR_LENGTH, readPageStart } from "../../policy/access/item-pages.js";
 import {
   WORKTREE_PS_OPERATION,
   WORKTREE_PS_READ_LIMIT,
-  type WorktreePsAnswer,
 } from "../../policy/access/operations/worktree-ps.js";
 import { resolveTargets } from "../../policy/access/target-resolution.js";
 import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { type FittedPage, fitPage, pageFields } from "../_shared/result-pages.js";
+import { shapingEachTarget } from "../_shared/target-shaping.js";
 import { toolErrorFromRefusal } from "../_shared/tool-error.js";
 import {
+  type MatchingWorktrees,
   TargetListingSchema,
+  toMatchingWorktrees,
   toTargetWorktrees,
   type WorktreeItem,
   WorktreeItemSchema,
 } from "./worktree-items.js";
+
+/** The `worktree ps` arguments: every row up to the read limit; the repository filter is ours. */
+const PS_INPUT = { flags: { limit: String(WORKTREE_PS_READ_LIMIT) } };
 
 /** The tool's name. */
 export const ORCA_WORKTREE_LIST_TOOL_NAME = "orca_worktree_list";
@@ -118,7 +123,7 @@ async function listWorktrees(call: ToolCall<Input>): Promise<Output> {
   };
   const start = readPageStart(input.cursor, query);
   const outcomes = await readWorktrees(call);
-  const perTarget = outcomes.map((outcome) => toTargetWorktrees(outcome, input.repository));
+  const perTarget = outcomes.map(toTargetWorktrees);
   const items = perTarget.flatMap((target) => target.items);
   const targets = perTarget.map((target) => target.listing);
   const render = (page: FittedPage<WorktreeItem>): Output => ({
@@ -132,19 +137,25 @@ async function listWorktrees(call: ToolCall<Input>): Promise<Output> {
 
 /**
  * Runs `worktree ps` on every target asked, as many at once as the server's Orca CLI processes can
- * start (`fanOutTargetsFor`). When the client named one target, a refusal
- * is the tool's error; across all targets, each refusal is reported with its target.
+ * start (`fanOutTargetsFor`), and shapes each target's answer in that target's own task, as soon as
+ * it returns (`shapingEachTarget`). When the client named one target, a refusal is the tool's
+ * error; across all targets, each refusal is reported with its target.
  */
-async function readWorktrees(call: ToolCall<Input>): Promise<GatedOutcome<WorktreePsAnswer>[]> {
+async function readWorktrees(call: ToolCall<Input>): Promise<GatedOutcome<MatchingWorktrees>[]> {
   const { input, dependencies } = call;
   const targets = await resolveTargets(dependencies.targets, input.target);
-  const outcomes = await fanOutGated(call.caller, {
-    targets,
-    operation: WORKTREE_PS_OPERATION,
-    input: { flags: { limit: String(WORKTREE_PS_READ_LIMIT) } },
-    timeoutMs: dependencies.env.ORCA_MCP_TARGET_TIMEOUT_MS,
-    concurrency: fanOutTargetsFor(dependencies.env.ORCA_MCP_CLI_PROCESSES, 1),
-  });
+  const timeoutMs = dependencies.env.ORCA_MCP_TARGET_TIMEOUT_MS;
+  const concurrency = fanOutTargetsFor(dependencies.env.ORCA_MCP_CLI_PROCESSES, 1);
+  const outcomes = await fanOutGatedTask(
+    call.caller,
+    { targets, timeoutMs, concurrency },
+    shapingEachTarget(
+      (caller, target) =>
+        callGated(caller, { target, operation: WORKTREE_PS_OPERATION, input: PS_INPUT, timeoutMs }),
+      (answer, target) => toMatchingWorktrees(answer, target, input.repository),
+    ),
+    WORKTREE_PS_OPERATION.address,
+  );
   const [only] = outcomes;
   if (input.target !== undefined && only !== undefined && only.status !== "succeeded") {
     throw toolErrorFromRefusal(only);

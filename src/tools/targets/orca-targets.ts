@@ -11,7 +11,7 @@ import {
   type TargetHealthCheck,
 } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
-import { toErrorText } from "../../policy/access/untrusted-text.js";
+import { toErrorText, UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import { type FittedPage, fitPage, pageFields } from "../_shared/result-pages.js";
 
@@ -110,6 +110,7 @@ const DESCRIPTION = [
   "Every other tool takes a target name from this list.",
   "Health says whether the target answers, accepts this server's pairing, speaks a compatible protocol, and which Orca release it runs.",
   "Pass checkHealth: false to list names only, without contacting any target.",
+  UNTRUSTED_CONTENT_NOTE,
 ].join(" ");
 
 /** `orca_targets`: the targets this client may use, with their health. */
