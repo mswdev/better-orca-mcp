@@ -110,6 +110,46 @@ export function countConsumedRefreshTokens(database: DatabaseSync, grantId?: str
   return row.count;
 }
 
+/** The used refresh tokens of each grant and in all. */
+export interface ConsumedRefreshTokenCounts {
+  /** For each grant that has any, how many. */
+  readonly perGrant: Readonly<Record<string, number>>;
+  /** How many in all. */
+  readonly total: number;
+}
+
+/**
+ * The counts the database keeps of used refresh tokens (`consumed_refresh_token_count` and
+ * `consumed_refresh_token_total`), and the same counted from the rows, for tests that check the
+ * kept counts never drift from the rows.
+ *
+ * @param database - The open OAuth database.
+ * @returns The kept counts and the counted ones.
+ */
+export function consumedRefreshTokenCounts(database: DatabaseSync): {
+  kept: ConsumedRefreshTokenCounts;
+  counted: ConsumedRefreshTokenCounts;
+} {
+  const kept = database
+    .prepare("SELECT grant_id, used FROM consumed_refresh_token_count")
+    .all() as Array<{ grant_id: string; used: number }>;
+  const counted = database
+    .prepare("SELECT grant_id, COUNT(*) AS used FROM consumed_refresh_token GROUP BY grant_id")
+    .all() as Array<{ grant_id: string; used: number }>;
+  const total = database.prepare("SELECT used FROM consumed_refresh_token_total").get() as {
+    used: number;
+  };
+  return {
+    kept: { perGrant: byGrant(kept), total: total.used },
+    counted: { perGrant: byGrant(counted), total: countConsumedRefreshTokens(database) },
+  };
+}
+
+/** Rows of a grant and a count, as one object keyed by grant. */
+function byGrant(rows: ReadonlyArray<{ grant_id: string; used: number }>): Record<string, number> {
+  return Object.fromEntries(rows.map((row) => [row.grant_id, row.used]));
+}
+
 /** One grant's used refresh tokens to add directly, for tests of the bounds. */
 export interface ConsumedRefreshTokenFill {
   /** The grant they belong to. */

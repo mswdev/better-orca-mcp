@@ -17,6 +17,8 @@
  *   grant ends, so presenting it again revokes the grant. Nothing ever removes one to make room:
  *   a grant that has used {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT} is revoked at its next
  *   refresh, and while {@link MAX_CONSUMED_REFRESH_TOKENS} are kept in all, refreshes are refused.
+ *   How fast a grant may add them is bounded too (`MAX_REFRESHES_PER_GRANT_PER_MINUTE` in
+ *   `web/request-ceiling.ts`).
  * - **The operator:** grants (after consent) and authorization codes (each issued only after
  *   the password).
  *
@@ -48,9 +50,10 @@ export const MAX_GRANTS = 200;
 export const MAX_ACCESS_TOKENS_PER_GRANT = 20;
 /**
  * Most live refresh tokens per grant; a new one beyond this removes the grant's oldest. A grant
- * normally holds one, since each refresh uses it up and issues the next; two refreshes racing
- * with the same token can leave two. A used token leaves this table for the table of used
- * tokens (see {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT}), so this never removes one.
+ * holds one: each refresh uses it up and issues the next, and two refreshes with the same token
+ * revoke the grant, whether one follows the other or both run at once (`consume` in
+ * `model-adapter.ts`). A used token leaves this table for the table of used tokens (see
+ * {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT}), so this never removes one.
  */
 export const MAX_REFRESH_TOKENS_PER_GRANT = 50;
 /**
@@ -72,9 +75,12 @@ export const FULL_CADENCE_REFRESHES_PER_GRANT = 4_320;
 export const MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT = 20_000;
 /**
  * Most used refresh tokens kept in all: enough for {@link MAX_GRANTS} grants that each refresh
- * at full cadence for their whole life, so honest clients never reach it. When it is reached,
- * the refresh that would add one more is refused and its client keeps the token it presented;
- * no other grant's used tokens are removed to make room. About 172 MB at about 200 bytes each
+ * at full cadence for their whole life. Clients that refresh earlier reach it sooner: about 100
+ * grants that refresh at half their access token's life (8,640 each) fill it by the end of their
+ * 30 days. When it is reached, every refresh that would add one more is refused with
+ * `server_error`, whatever its grant, and its client keeps the token it presented; no grant's
+ * used tokens are removed to make room, so refreshes go through again only as grants expire and
+ * the sweep removes them, or the operator revokes some. About 172 MB at about 200 bytes each
  * (hash, grant id, two times and the index by grant).
  */
 export const MAX_CONSUMED_REFRESH_TOKENS = MAX_GRANTS * FULL_CADENCE_REFRESHES_PER_GRANT;

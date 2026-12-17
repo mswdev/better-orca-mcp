@@ -1,6 +1,7 @@
 import type { Adapter } from "oidc-provider";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  consumedRefreshTokenCounts,
   countConsumedRefreshTokens,
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
@@ -29,7 +30,10 @@ describe("grant records", () => {
   });
 
   afterEach(() => {
+    const { kept, counted } = consumedRefreshTokenCounts(store.database);
     store.remove();
+    // Whatever was removed, the counts the database keeps match its rows.
+    expect(kept).toEqual(counted);
   });
 
   /** A grant with one live access token, one live and one used refresh token, and a code. */

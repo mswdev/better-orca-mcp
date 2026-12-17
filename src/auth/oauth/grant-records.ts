@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { cleanClientName } from "./client-name.js";
 import { inTransaction } from "./oauth-database.js";
-import { markClientsActive } from "./record-sweep.js";
+import { markClientsActive, removeGrant } from "./record-sweep.js";
 
 /**
  * The grants the operator approved, as the `grants` commands list and revoke them. A grant is
@@ -123,14 +123,7 @@ export function nameGrantClient(
  * @returns True when the grant existed.
  */
 export function revokeGrant(database: DatabaseSync, grantId: string, now: number): boolean {
-  return inTransaction(database, () => {
-    markClientsActive(database, now, grantId);
-    database.prepare("DELETE FROM oauth_record WHERE grant_id = ?").run(grantId);
-    const removed = database
-      .prepare("DELETE FROM oauth_record WHERE model = 'Grant' AND record_key = ?")
-      .run(grantId);
-    return Number(removed.changes) > 0;
-  });
+  return inTransaction(database, () => removeGrant(database, grantId, now));
 }
 
 /**

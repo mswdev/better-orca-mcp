@@ -150,7 +150,7 @@ The client then opens your browser at the sign-in page. It shows the client's na
 
 - The page offers every tier up to `ORCA_MCP_TIER`, with none preselected. A client that asks for a narrower scope is offered only the tiers in it.
 - The client's tokens carry the tier you chose (scope `orca:<tier>`). Restarting with a lower `ORCA_MCP_TIER` lowers every client above it; a higher one raises no one, so sign in again to choose a higher tier.
-- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. A grant whose client refreshes more than 20,000 times (a refresh every 2 minutes 10 seconds for its whole 30 days) is revoked at its next refresh and needs a new approval. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
+- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. Two refreshes with the same refresh token revoke the grant, whether one follows the other or both are sent at once, so a client must refresh once and share the result. A grant whose client refreshes more than 20,000 times (a refresh every 2 minutes 10 seconds for its whole 30 days) is revoked at its next refresh and needs a new approval. The server keeps at most 864,000 used refresh tokens in all, enough for 200 grants refreshing every 10 minutes or about 100 refreshing every 5, and once it holds that many every client's refresh fails with `server_error` until grants expire or you revoke some. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
 
 ### Grants and the sign-in lock
 
@@ -197,6 +197,8 @@ Ceilings, each a fixed one-minute window that starts at the first request after 
   - A flood that lasts longer than a day, or a restart during one (copies are kept in memory only), can still stop a client you approved: its refreshes fail until one of its fetches gets through. Starting its sign-in again from your browser fetches the document under your own address, unless the server-wide ceiling is full as well.
 
 With dynamic registration on, another ceiling allows 8 registrations a minute, 3 from any one address; past either, registration answers `429`.
+
+Each grant may refresh 10 times a minute, fifty times what a client refreshing every 5 minutes needs; past that a refresh answers `400` with `slow_down`, and the client keeps its refresh token for the next minute.
 
 ### Metadata hosts and redirect URIs
 
