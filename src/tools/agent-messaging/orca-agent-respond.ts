@@ -13,6 +13,7 @@ import {
 import { MAX_PROMPT_REFERENCE_LENGTH } from "../../policy/access/operations/chats/prompt-view.js";
 import { TERMINAL_SEND_OPERATION } from "../../policy/access/operations/messaging/terminal-send.js";
 import { resolveTarget } from "../../policy/access/target-resolution.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { toolErrorFromActionRefusal } from "../_shared/action-errors.js";
 import { clientTextSchema } from "../_shared/client-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
@@ -116,9 +117,16 @@ const OutputSchema = z.object({
       answers: z
         .array(
           z.object({
-            question: z.string(),
             options: z.array(z.string()),
             text: z.boolean().describe("Whether your text went with this answer."),
+            untrusted: z.object({
+              question: z
+                .string()
+                .optional()
+                .describe(
+                  "The question's id, as orca_agent_read shows it; absent when it holds text this server does not pass on.",
+                ),
+            }),
           }),
         )
         .optional()
@@ -152,8 +160,9 @@ const DESCRIPTION = [
   "Answering a chat's question needs the message tier; an approval can let the agent run commands, so it needs a full tier.",
   "This server never allows an approval it could not show whole, or one the agent lets only a person allow (person_required); refusing it still works, or answer it in Orca. A chat prompt whose options share an id is not answered here at all (not_supported): answer it in Orca.",
   "Each chat answer gets a fresh operation id. If an answer times out it may still have landed: read the chat before answering again. Once Orca has recorded an answer this tool refuses another to the same prompt, and Orca never applies two answers to one prompt.",
-  "The result says what was sent and the agent's state at one read afterwards.",
+  "The result says what was sent, with a chat question's id under `untrusted`, and the agent's state at one read afterwards.",
   "Mail held for the agent is released once it is idle again.",
+  UNTRUSTED_CONTENT_NOTE,
 ].join(" ");
 
 /** `orca_agent_respond`: one answer typed with `terminal send`. */

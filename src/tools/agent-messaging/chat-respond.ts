@@ -41,6 +41,7 @@ import {
   authorizeRuntimeGated,
   callRuntimeGated,
 } from "../../policy/access/operations/runtime-operation.js";
+import { toUntrustedIdentifier } from "../../policy/access/untrusted-text.js";
 import { toolErrorFromActionRefusal, toolErrorFromCheckRefusal } from "../_shared/action-errors.js";
 import { ToolError, type ToolErrorCode } from "../_shared/tool-error.js";
 import {
@@ -125,7 +126,11 @@ export interface ChatRespondContext {
 /** The answer as sent: Orca's ids, and whether text went with each question's answer. */
 export interface SentChatAnswer {
   readonly option?: string;
-  readonly answers?: { question: string; options: string[]; text: boolean }[];
+  readonly answers?: {
+    options: string[];
+    text: boolean;
+    untrusted: { question?: string };
+  }[];
 }
 
 /** What answering a chat reports. */
@@ -373,17 +378,25 @@ function notAnswered(code: ToolErrorCode, message: string, orcaCode?: string): T
   });
 }
 
-/** What was sent, with Orca's ids; the caller's text is never repeated. */
+/**
+ * What was sent, with Orca's ids; the caller's text is never repeated. A question's id is the
+ * agent's own and can be one the caller never sent (one question answered with `option`), so it
+ * is shown under `untrusted`, as orca_agent_read shows it, and left out when it holds text this
+ * server does not pass on.
+ */
 function sentOf(plan: ChatAnswerPlan): SentChatAnswer {
   if (plan.kind === "approval") {
     return { option: plan.optionId };
   }
   return {
-    answers: plan.answers.map((answer) => ({
-      question: answer.questionId,
-      options: [...answer.optionIds],
-      text: answer.other !== undefined,
-    })),
+    answers: plan.answers.map((answer) => {
+      const question = toUntrustedIdentifier(answer.questionId);
+      return {
+        options: [...answer.optionIds],
+        text: answer.other !== undefined,
+        untrusted: question === undefined ? {} : { question },
+      };
+    }),
   };
 }
 
