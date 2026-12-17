@@ -1,13 +1,7 @@
 import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
-import {
-  type RunInput,
-  RunInputSchema,
-  type RunOutput,
-  RunOutputSchema,
-  runCommand,
-  runRefusalError,
-} from "./run-command.js";
+import { type RunInput, RunInputSchema, runCommand, runRefusalError } from "./run-command.js";
+import { type RunOutput, RunOutputSchema } from "./run-output.js";
 
 /** The tool's name. */
 export const ORCA_RUN_READ_TOOL_NAME = "orca_run_read";

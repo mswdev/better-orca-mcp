@@ -80,6 +80,7 @@ describe("buildServer", () => {
           openServerSubscription: unused,
           authorizeStreamRead: unused,
           recordStreamRead: unused,
+          readPage: unused,
         },
       },
     ],
@@ -102,6 +103,7 @@ describe("buildServer", () => {
       openServerSubscription: unused,
       authorizeStreamRead: unused,
       recordStreamRead: unused,
+      readPage: unused,
     };
     const targets = { list: unused, get: unused };
     const dependencies = { ...dependenciesWithoutOrca(), gate, targets };

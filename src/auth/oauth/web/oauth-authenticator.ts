@@ -87,8 +87,12 @@ export class OAuthAuthenticator implements RequestAuthenticator {
   }
 }
 
-/** The caller's context: the client's id, its cleaned name if any, and the tier. */
+/**
+ * The caller's context: the client's id, its cleaned name if any, the tier, and the grant, which
+ * only binds the pages of a long answer to the grant that asked.
+ */
 function toAuthContext(token: LiveAccessToken, tier: Tier): AuthContext {
-  const { clientId, clientName } = token;
-  return { scheme: "oauth", clientId, ...(clientName === undefined ? {} : { clientName }), tier };
+  const { clientId, clientName, grantId } = token;
+  const named = clientName === undefined ? {} : { clientName };
+  return { scheme: "oauth", clientId, ...named, tier, grantId };
 }

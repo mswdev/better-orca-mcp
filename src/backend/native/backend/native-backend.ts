@@ -5,7 +5,6 @@ import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../_shared/concurrency-limiter.js";
 import { type CallContext, callError } from "../../_shared/error-shaping.js";
-import { OutputPageStore } from "../../_shared/output-pages.js";
 import type {
   BackendResult,
   BackendSubscription,
@@ -63,8 +62,6 @@ export interface NativeBackendOptions {
   readonly dialConcurrency: number;
   /** Orca's client; the vendored one by default. */
   readonly client?: OrcaClient;
-  /** Where truncated results wait to be read; a fresh store by default. */
-  readonly pages?: OutputPageStore;
   /** Receives the pairing store reader's warnings; dropped by default. */
   readonly warn?: (message: string) => void;
   /** Subscription bounds; {@link DEFAULT_SUBSCRIPTION_LIMITS} by default. */
@@ -127,7 +124,7 @@ export class NativeBackend implements OrcaBackend {
     this.stagedReplies = new StagedReplyLimits(undefined, this.answerSlots);
     const warn = options.warn ?? ignore;
     this.connections = new PairedConnections(this.client, options.orcaUserDataPath, warn);
-    this.results = new CallResults(options.pages ?? new OutputPageStore());
+    this.results = new CallResults();
     this.limits = options.subscriptionLimits ?? DEFAULT_SUBSCRIPTION_LIMITS;
     this.subscriptions = new SubscriptionRegistry(this.limits.maxPerTarget);
   }
@@ -140,10 +137,6 @@ export class NativeBackend implements OrcaBackend {
       limitBytes: request.options?.outputLimitBytes ?? this.options.defaults.outputLimitBytes,
       startedAt: performance.now(),
     };
-    const cursor = request.options?.cursor;
-    if (cursor !== undefined) {
-      return this.results.storedPage(cursor, call);
-    }
     if (isStreamingMethod(checked.method)) {
       throw callError(
         checked.context,

@@ -1,8 +1,9 @@
+import type { OperationAddress } from "../../../catalog/operation.js";
+import type { TargetName } from "../../../fleet/target.js";
 import { measureAnswer } from "../../_shared/answer-limits.js";
 import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
 import { assertUsableLimits } from "../../_shared/call-limits.js";
-import { callError } from "../../_shared/error-shaping.js";
-import { type OutputPage, OutputPageStore, type PageOwner } from "../../_shared/output-pages.js";
+import { splitAtByteLimit } from "../../_shared/output-cut.js";
 import type { BackendResult, BackendResultMeta, OrcaBackend } from "../../backend.js";
 import { assertArgsMatchOperation, type BackendRequest, type CliArgs } from "../../request.js";
 import type { CliCommandRunner, CliInvocationResult } from "../cli-invocation.js";
@@ -29,15 +30,13 @@ export interface CliBackendOptions {
    * whether this machine's Orca is a target, the allow-list, and the registry's inventory.
    */
   readonly served: ServedRuntimes;
-  /** Where truncated results wait to be read; a fresh store by default. */
-  readonly pages?: OutputPageStore;
   /** The server's queue of answer steps; a queue of its own by default. */
   readonly turns?: AnswerTurns;
 }
 
 /** One call in progress, for building its result. */
 interface CallInProgress {
-  readonly owner: PageOwner;
+  readonly owner: { readonly target: TargetName; readonly operation: OperationAddress };
   readonly limitBytes: number;
   readonly startedAt: number;
 }
@@ -46,8 +45,8 @@ interface CallInProgress {
  * The CLI backend: runs one `cli:` operation on one target through the Orca CLI. It chooses the
  * routing itself (callers only name the target), refuses selection flags and operations that act
  * on this machine for paired targets, pins risky command options, refuses a command that would
- * open a runtime this server does not serve, and cuts long results into pages. It has no
- * `subscribe`.
+ * open a runtime this server does not serve, and cuts a result longer than the call's output
+ * limit (keeping no rest). It has no `subscribe`.
  *
  * It renders every call in one order, which the policy gate relies on: name words, then
  * positionals, then flags as single `--name=value` tokens, then its own flags (see `planCliCall`).
@@ -55,14 +54,12 @@ interface CallInProgress {
 export class CliBackend implements OrcaBackend {
   /** Always `cli`. */
   readonly kind = "cli" as const;
-  private readonly pages: OutputPageStore;
   private readonly turns: AnswerTurns;
 
   /**
-   * @param options - Runner, predicate, default limits and page store.
+   * @param options - Runner, predicate, default limits and the queue of answer steps.
    */
   constructor(private readonly options: CliBackendOptions) {
-    this.pages = options.pages ?? new OutputPageStore();
     this.turns = options.turns ?? new AnswerTurns();
   }
 
@@ -78,10 +75,6 @@ export class CliBackend implements OrcaBackend {
       limitBytes: request.options?.outputLimitBytes ?? this.options.defaults.outputLimitBytes,
       startedAt: performance.now(),
     };
-    const cursor = request.options?.cursor;
-    if (cursor !== undefined) {
-      return this.storedPage(cursor, call);
-    }
     const given = request.options?.answerRun;
     const run = given ?? this.turns.open(request.options?.signal);
     try {
@@ -115,46 +108,25 @@ export class CliBackend implements OrcaBackend {
     });
   }
 
-  /** The next page of an earlier result; never runs the CLI. */
-  private storedPage(cursor: string, call: CallInProgress): BackendResult {
-    const page = this.pages.nextPage(cursor, call.limitBytes, call.owner);
-    if (page === undefined) {
-      throw callError(call.owner, "invalid_arguments", "The cursor is unknown or has expired.");
-    }
-    return pageResult(page, call, undefined);
-  }
-
   /**
-   * The whole result when it fits the limit, else its first page. A result over
-   * `MAX_ANSWER_BYTES` once redacted is refused (`measureAnswer`), never cut into pages.
+   * The whole result when it fits the limit, else the start of its JSON text, cut at the limit
+   * and marked `truncated`; the rest is dropped. A result over `MAX_ANSWER_BYTES` is refused
+   * (`measureAnswer`), never cut.
    */
   private result(outcome: CliInvocationResult, call: CallInProgress): BackendResult {
     const text = JSON.stringify(outcome.result);
     if (measureAnswer(text, call.owner) <= call.limitBytes) {
-      return { data: outcome.result, meta: meta(call, { truncated: false }, outcome.runtimeId) };
+      return { data: outcome.result, meta: meta(call, false, outcome.runtimeId) };
     }
-    const page = this.pages.firstPage(text, call.limitBytes, call.owner);
-    return pageResult(page, call, outcome.runtimeId);
+    const { head } = splitAtByteLimit(text, call.limitBytes);
+    return { data: head, meta: meta(call, true, outcome.runtimeId) };
   }
-}
-
-/** One page of a long result: the page's text, with the cursor to the next page when kept. */
-function pageResult(
-  page: OutputPage,
-  call: CallInProgress,
-  runtimeId: string | undefined,
-): BackendResult {
-  const paging = {
-    truncated: page.truncated,
-    ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-  };
-  return { data: page.text, meta: meta(call, paging, runtimeId) };
 }
 
 /** Builds a result's meta. */
 function meta(
   call: CallInProgress,
-  paging: Pick<BackendResultMeta, "truncated" | "nextCursor">,
+  truncated: boolean,
   runtimeId: string | undefined,
 ): BackendResultMeta {
   return {
@@ -162,7 +134,7 @@ function meta(
     operation: call.owner.operation,
     backend: "cli",
     durationMs: Math.round(performance.now() - call.startedAt),
-    ...paging,
+    truncated,
     ...(runtimeId === undefined ? {} : { runtimeId }),
   };
 }

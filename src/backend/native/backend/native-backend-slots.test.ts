@@ -24,7 +24,6 @@ import {
 } from "../../../test-support/native/fake-replies.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
-import { OutputPageStore } from "../../_shared/output-pages.js";
 import { SurfaceBackendRouter } from "../../backend-router.js";
 import type { RuntimeRpcResponse } from "../orca-client.js";
 import { NativeBackend } from "./native-backend.js";
@@ -69,7 +68,6 @@ function composition() {
     sendLocal: client.sendLocal,
     turns,
     answerSlots: new AnswerSlots(),
-    pages: new OutputPageStore(),
   });
   const env = loadEnv({ variables: { MCP_TRANSPORT: "stdio", ORCA_MCP_TIER: "observe" } });
   const gate = new AuditedPolicyGate({

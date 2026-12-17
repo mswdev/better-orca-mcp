@@ -446,6 +446,11 @@ export class AnswerRun implements QueuedRun {
     return this.heavy;
   }
 
+  /** True once the run's later steps were dropped: it was closed, or its caller cancelled. */
+  get isDropped(): boolean {
+    return this.droppedFor !== undefined;
+  }
+
   /**
    * Names the call, once; a backend binds the run when the call starts, so a cancelled step
    * gives the error for that call.

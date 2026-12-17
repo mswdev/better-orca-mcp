@@ -16,12 +16,8 @@ import {
   establishedConnections,
 } from "../../../test-support/native/tcp-connections.js";
 import { assertInsideRunner, HARNESS_ENVIRONMENT_NAME } from "../../../test-support/orca-cli.js";
-import type {
-  BackendResult,
-  BackendSubscription,
-  BackendSubscriptionEvent,
-  OrcaBackend,
-} from "../../backend.js";
+import { MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
+import type { BackendSubscription, BackendSubscriptionEvent, OrcaBackend } from "../../backend.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../../errors.js";
 import { createOrcaAccess } from "../../orca-access.js";
 import type { BackendCallOptions, BackendRequest, CliFlags } from "../../request.js";
@@ -39,8 +35,8 @@ const FIXTURE_FILE_COUNT = 4_990;
  * src/shared/remote-runtime/remote-runtime-memory-limits.ts:8). A larger reply was staged.
  */
 const SINGLE_REPLY_LIMIT_BYTES = 4 * 1024 * 1024;
-/** Pages for the staged listing: several of them, so the rejoin is real. */
-const LISTING_PAGE_BYTES = 1024 * 1024;
+/** Room for the whole staged listing in one result: the backend no longer pages. */
+const WHOLE_LISTING_BYTES = MAX_ANSWER_BYTES;
 /** Creating or removing thousands of files in the server's terminal takes a while. */
 const FIXTURE_TIMEOUT_MS = 120_000;
 /** How long `terminal.wait` would block on its own: longer than any call below waits for it. */
@@ -239,18 +235,6 @@ describe("a reply too large for one frame", () => {
     );
   }, FIXTURE_TIMEOUT_MS);
 
-  /** Every page of a paged call, following its cursors. */
-  async function allPages(request: BackendRequest): Promise<BackendResult[]> {
-    const pages = [await native.call(request)];
-    let cursor = pages[0]?.meta.nextCursor;
-    while (cursor !== undefined) {
-      const page = await native.call({ ...request, options: { ...request.options, cursor } });
-      pages.push(page);
-      cursor = page.meta.nextCursor;
-    }
-    return pages;
-  }
-
   /** The leading hex digits of the fixture's file list digest, computed by the server's shell. */
   async function serverDigest(): Promise<string> {
     const marker = newMarker("digest");
@@ -262,15 +246,15 @@ describe("a reply too large for one frame", () => {
     return line.slice(marker.length + 1, marker.length + 1 + DIGEST_PREFIX_LENGTH);
   }
 
-  it("arrives whole through Orca's staged reply, and its pages rejoin to it", async () => {
+  it("arrives whole through Orca's staged reply", async () => {
     const expectedDigest = await serverDigest();
 
-    const pages = await allPages(
-      rpc("files.list", { worktree: PROJECT_WORKTREE }, { outputLimitBytes: LISTING_PAGE_BYTES }),
+    const result = await native.call(
+      rpc("files.list", { worktree: PROJECT_WORKTREE }, { outputLimitBytes: WHOLE_LISTING_BYTES }),
     );
 
-    const text = pages.map((page) => page.data as string).join("");
-    const listing = JSON.parse(text) as { files: { relativePath: string }[]; truncated: boolean };
+    const listing = result.data as { files: { relativePath: string }[]; truncated: boolean };
+    const text = JSON.stringify(listing);
     const fixturePaths = listing.files
       .map((file) => file.relativePath)
       .filter((path) => path.startsWith(`${fixture}/`));
@@ -283,13 +267,11 @@ describe("a reply too large for one frame", () => {
       )
       .digest("hex");
     expect(Buffer.byteLength(text, "utf8")).toBeGreaterThan(SINGLE_REPLY_LIMIT_BYTES);
-    expect(pages.length).toBeGreaterThan(1);
+    expect(result.meta.truncated).toBe(false);
     expect(listing.truncated).toBe(false);
     expect(fixturePaths).toHaveLength(FIXTURE_FILE_COUNT);
     expect(digest.slice(0, DIGEST_PREFIX_LENGTH)).toBe(expectedDigest);
-    // Only the first page called Orca; the rest came from the page store, as with the CLI backend.
-    expect(pages[0]?.meta.runtimeId).toEqual(expect.any(String));
-    expect(pages.slice(1).every((page) => page.meta.runtimeId === undefined)).toBe(true);
+    expect(result.meta.runtimeId).toEqual(expect.any(String));
   });
 });
 

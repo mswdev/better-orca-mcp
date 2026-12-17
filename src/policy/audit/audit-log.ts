@@ -80,9 +80,9 @@ export interface AuditFileWriter {
 
 /**
  * True for a record that gates an action, which runs only once the record is written: an allowed
- * call's decision, a server subscription's `opening`, and a read of the journal. A denial, a
- * subscription's other steps and a call's outcome gate nothing: the action was refused or has
- * already happened.
+ * call's decision, a server subscription's `opening`, a read of the journal, and a page read that
+ * returns a page. A denial, a page read that returns none, a subscription's other steps and a
+ * call's outcome gate nothing: the action was refused or has already happened.
  *
  * @param event - Any audit event.
  * @returns Whether the action waits on this record.
@@ -95,6 +95,8 @@ export function isGatingEvent(event: AuditEvent): boolean {
       return event.phase === "opening";
     case "stream_read":
       return true;
+    case "page_read":
+      return event.outcome === "returned";
     case "outcome":
       return false;
   }

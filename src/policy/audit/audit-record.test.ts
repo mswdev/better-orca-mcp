@@ -14,6 +14,7 @@ import type {
   AuditDecisionEvent,
   AuditedCall,
   AuditOutcomeEvent,
+  AuditPageReadEvent,
   AuditStreamReadEvent,
   AuditSubscriptionEvent,
 } from "../audit-event.js";
@@ -260,6 +261,64 @@ describe("buildAuditRecord for the server's own subscriptions", () => {
     });
     expect(record).not.toHaveProperty("decision");
     expect(record).not.toHaveProperty("class");
+  });
+});
+
+describe("buildAuditRecord for a page read", () => {
+  const READ: AuditPageReadEvent = {
+    kind: "page_read",
+    time: TIME,
+    readId: "read-1",
+    auth: { scheme: "oauth", clientId: "client-1", tier: "full" },
+    tool: "orca_run_page",
+    origin: "tool",
+    outcome: "returned",
+    call: {
+      callId: "call-1",
+      target: parseTargetName("build-server"),
+      operation: parseOperationAddress("cli:worktree list"),
+      operationClass: "read",
+    },
+    pageBytes: 812,
+    isLast: false,
+  };
+
+  it("records who read which call's page, and how much it showed", () => {
+    expect(buildAuditRecord(READ)).toEqual({
+      time: "2026-01-02T03:04:05.006Z",
+      event: "page_read",
+      readId: "read-1",
+      client: { id: "client-1", scheme: "oauth" },
+      tool: "orca_run_page",
+      origin: "tool",
+      result: "returned",
+      callId: "call-1",
+      target: "build-server",
+      operation: "cli:worktree list",
+      class: "read",
+      pageBytes: 812,
+      last: false,
+    });
+  });
+
+  it("records a refusal's reason, and an unclassified call's class as null", () => {
+    const { pageBytes: _bytes, isLast: _last, ...refused } = READ;
+    const call = { ...READ.call, operationClass: undefined } as AuditPageReadEvent["call"];
+
+    const record = buildAuditRecord({ ...refused, outcome: "denied", reason: "tier", call });
+
+    expect(record).toMatchObject({ result: "denied", reason: "tier", class: null });
+    expect(record).not.toHaveProperty("pageBytes");
+  });
+
+  it("records an unknown cursor with no call, and nothing the client typed", () => {
+    const { call: _call, pageBytes: _bytes, isLast: _last, ...unknown } = READ;
+
+    const record = buildAuditRecord({ ...unknown, outcome: "unknown_cursor" });
+
+    expect(Object.keys(record).sort()).toEqual(
+      ["client", "event", "origin", "readId", "result", "time", "tool"].sort(),
+    );
   });
 });
 

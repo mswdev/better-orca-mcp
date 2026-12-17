@@ -673,5 +673,6 @@ function denyingTarget(gate: PolicyGate, rule: { clientId: string; target: strin
         ? { allowed: false, reason: "target_not_allowed", message: "Not this target." }
         : gate.authorizeStreamRead(query),
     recordStreamRead: (record) => gate.recordStreamRead(record),
+    readPage: (query) => gate.readPage(query),
   };
 }

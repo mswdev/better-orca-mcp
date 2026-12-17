@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AnswerBudget } from "../../backend/_shared/answer-budget.js";
 import { isAnswerCancelledError } from "../../backend/_shared/answer-limits.js";
 import type { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type {
@@ -28,6 +29,7 @@ import {
   type OperationAddress,
 } from "../../catalog/operation.js";
 import { REDACTED, redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
+import { AnswerPageStore, type RemainderFacts } from "../answer-pages.js";
 import type {
   AuditEvent,
   AuditedCall,
@@ -39,6 +41,8 @@ import type { AuthContext } from "../auth-context.js";
 import {
   AUDIT_UNAVAILABLE_MESSAGE,
   AuditUnavailableError,
+  type PageReadQuery,
+  type PageReadResult,
   type PolicyAllowed,
   type PolicyCall,
   type PolicyDecision,
@@ -53,7 +57,13 @@ import {
   type StreamReadQuery,
   type StreamReadRecord,
 } from "../gate.js";
-import { type AuthorizeDependencies, authorize } from "./authorize.js";
+import { PageReads } from "../page-reads.js";
+import {
+  type AuthorizeDependencies,
+  authorize,
+  decidePageRead,
+  listDenyPaths,
+} from "./authorize.js";
 import { findFoldedCommand, hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import type { PolicyConfig } from "./policy-config.js";
 import {
@@ -120,6 +130,11 @@ export interface PolicyGateOptions extends AuthorizeDependencies {
   readonly clock?: () => number;
   /** A fresh id for each call; `randomUUID` by default. */
   readonly createCallId?: () => string;
+  /**
+   * Where the rest of a long answer is kept for the client that asked; a store on a budget of
+   * its own by default. The server's gate keeps it on the server's one answer budget.
+   */
+  readonly pages?: AnswerPageStore;
 }
 
 /** What the server's one gate is built from. */
@@ -149,6 +164,7 @@ export function createServerGate(parts: ServerGateParts): AuditedPolicyGate {
     router: new SurfaceBackendRouter({ cli: access.backend, rpc: access.native }),
     turns: access.turns,
     audit,
+    pages: new AnswerPageStore({ budget: access.answerBudget }),
   });
 }
 
@@ -180,15 +196,24 @@ export class AuditedPolicyGate implements PolicyGate {
   readonly turns: AnswerTurns;
   private readonly clock: () => number;
   private readonly createCallId: () => string;
+  private readonly pageReads: PageReads;
 
   /**
    * @param options - Classification lookup, policy settings, router, the server's answer turns,
-   *   audit sink, clock and id source.
+   *   audit sink, clock, id source and the store of long answers' remainders.
    */
   constructor(private readonly options: PolicyGateOptions) {
     this.turns = options.turns;
     this.clock = options.clock ?? Date.now;
     this.createCallId = options.createCallId ?? randomUUID;
+    this.pageReads = new PageReads({
+      store: options.pages ?? new AnswerPageStore({ budget: new AnswerBudget() }),
+      turns: options.turns,
+      audit: options.audit,
+      clock: this.clock,
+      createId: this.createCallId,
+      decide: (reader, facts) => decidePageRead({ ...reader, ...facts }, this.options.config),
+    });
   }
 
   /**
@@ -287,6 +312,16 @@ export class AuditedPolicyGate implements PolicyGate {
     } catch {
       throw new AuditUnavailableError();
     }
+  }
+
+  /**
+   * Reads the next page of a long answer kept for the caller. See `PolicyGate.readPage`.
+   *
+   * @param query - The reader, the target and operation it names, the cursor and the page size.
+   * @returns The page, `unknown`, `denied` or `failed`. Never rejects.
+   */
+  async readPage(query: PageReadQuery): Promise<PageReadResult> {
+    return this.pageReads.read(query);
   }
 
   /** Records the decision on a subscription, then dials it when allowed and recorded. */
@@ -421,7 +456,32 @@ export class AuditedPolicyGate implements PolicyGate {
     const execution = await this.callBackend(call, decision);
     const durationMs = this.clock() - startedAt;
     await this.recordQuietly(() => this.outcomeEvent(audited, execution, durationMs));
-    return execution;
+    if (execution.status !== "succeeded") {
+      return execution;
+    }
+    const facts = this.remainderFacts(call, audited, execution);
+    const keepRemainder = this.pageReads.keeperFor(call.auth, facts, call.options.answerRun);
+    return keepRemainder === undefined ? execution : { ...execution, keepRemainder };
+  }
+
+  /**
+   * What a later page read of this call's answer is decided on. It holds no argument value: the
+   * deny patterns are matched against the command paths the call could run, computed now.
+   */
+  private remainderFacts(
+    call: PolicyCall,
+    audited: AuditedCall,
+    execution: Extract<PolicyExecution, { readonly status: "succeeded" }>,
+  ): RemainderFacts {
+    return {
+      target: call.target.name,
+      operation: call.operation,
+      operationClass: execution.decision.operationClass,
+      confirmedByHuman: execution.decision.confirmedByHuman,
+      backend: execution.result.meta.backend,
+      commandPaths: listDenyPaths(call, this.options.catalog ?? getCliCatalog()),
+      callId: audited.callId,
+    };
   }
 
   /**

@@ -22,7 +22,6 @@ import { AnswerSlots } from "../../backend/_shared/answer-slots.js";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import { findJsonTextExcess, type JsonTextLimits } from "../../backend/_shared/json-text-count.js";
-import { OutputPageStore } from "../../backend/_shared/output-pages.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { buildChildEnvironment } from "../../backend/cli/child-environment.js";
 import { neutralWorkingDirectory } from "../../backend/cli/cli-executable.js";
@@ -191,7 +190,6 @@ export async function openAnswerPaths(): Promise<AnswerPaths> {
   const local = await LocalAnswers.start(fake);
   const shared = {
     answerSlots: new AnswerSlots(),
-    pages: new OutputPageStore(),
     turns: new AnswerTurns(),
   };
   const cli = cliBackend(writeCli(directory, answerFile), shared);
@@ -211,7 +209,6 @@ export async function openAnswerPaths(): Promise<AnswerPaths> {
 /** What both backends share, as in `createOrcaAccess`. */
 interface SharedAnswerLimits {
   readonly answerSlots: AnswerSlots;
-  readonly pages: OutputPageStore;
   readonly turns: AnswerTurns;
 }
 
@@ -340,7 +337,6 @@ function cliBackend(executable: string, shared: SharedAnswerLimits): CliBackend 
   });
   return new CliBackend({
     runner,
-    pages: shared.pages,
     turns: shared.turns,
     actsOnThisMachine: () => false,
     defaults: { timeoutMs: CALL_TIMEOUT_MS, outputLimitBytes: MAX_CLI_STDOUT_BYTES },

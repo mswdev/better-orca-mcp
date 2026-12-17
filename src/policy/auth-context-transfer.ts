@@ -32,6 +32,7 @@ const AuthContextSchema = z.strictObject({
   clientId: z.string().min(1).max(MAX_CLIENT_TEXT_LENGTH),
   clientName: z.string().max(MAX_CLIENT_TEXT_LENGTH).optional(),
   tier: z.enum(TIERS),
+  grantId: z.string().min(1).max(MAX_CLIENT_TEXT_LENGTH).optional(),
 });
 
 /**

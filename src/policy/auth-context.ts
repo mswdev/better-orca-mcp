@@ -16,6 +16,13 @@ export interface AuthContext {
   readonly clientName?: string;
   /** The effective tier for this caller, never above the server's tier (see `capTier`). */
   readonly tier: Tier;
+  /**
+   * The OAuth grant the caller's token belongs to; set only by the OAuth authenticator. It is an
+   * owner key and nothing else: it binds the pages of a long answer to the grant that asked
+   * (`AnswerPageStore`), since one client id can hold several grants at different tiers. It is
+   * never read for a decision and never written to the audit record, a log line or an error.
+   */
+  readonly grantId?: string;
 }
 
 /**

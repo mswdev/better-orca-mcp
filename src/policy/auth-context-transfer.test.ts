@@ -16,7 +16,12 @@ function carrierWith(field: string, value: unknown): Record<string, unknown> {
 
 describe("writeAuthContext and readAuthContext", () => {
   it("round-trips a context", () => {
-    const caller: AuthContext = { ...BEARER_CALLER, scheme: "oauth", clientName: "Claude" };
+    const caller: AuthContext = {
+      ...BEARER_CALLER,
+      scheme: "oauth",
+      clientName: "Claude",
+      grantId: "grant-1",
+    };
 
     const read = readAuthContext(writeAuthContext(caller), "full");
 
@@ -55,6 +60,8 @@ describe("readAuthContext fails closed", () => {
     ["an empty client id", carrierWith("clientId", "")],
     ["a client id that is not text", carrierWith("clientId", 7)],
     ["an overlong client name", carrierWith("clientName", "x".repeat(2049))],
+    ["an empty grant id", carrierWith("grantId", "")],
+    ["an overlong grant id", carrierWith("grantId", "x".repeat(2049))],
     ["an unexpected field", carrierWith("grantedBy", "someone")],
   ])("on %s", (_case, carrier) => {
     expect(readAuthContext(carrier, "full")).toBeUndefined();

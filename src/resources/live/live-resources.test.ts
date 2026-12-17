@@ -358,5 +358,6 @@ function refusingTarget(target: string): (gate: PolicyGate) => PolicyGate {
         ? { allowed: false, reason: "target_not_allowed", message: "Not this target." }
         : gate.authorizeStreamRead(query),
     recordStreamRead: (record) => gate.recordStreamRead(record),
+    readPage: (query) => gate.readPage(query),
   });
 }

@@ -29,6 +29,7 @@ function createFakeResourceDependencies(): ResourceDependencies {
       openServerSubscription: unused,
       authorizeStreamRead: unused,
       recordStreamRead: unused,
+      readPage: unused,
     },
     targets: { list: unused, get: unused },
     auth: { scheme: "stdio", clientId: "stdio", tier: "full" },

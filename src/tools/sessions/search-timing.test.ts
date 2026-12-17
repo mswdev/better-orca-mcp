@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
-import { MIN_PAGE_BYTES } from "../../backend/_shared/call-limits.js";
 import { ConcurrencyLimiter } from "../../backend/_shared/concurrency-limiter.js";
 import type { BackendResult, BackendRouter, OrcaBackend } from "../../backend/backend.js";
 import { CliInvoker } from "../../backend/cli/cli-invocation.js";
@@ -9,6 +8,7 @@ import type { ProcessRunner } from "../../backend/cli/process-runner.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
 import type { BackendRequest } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { TRUNCATION_MARKER } from "../../policy/access/untrusted-text.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
@@ -18,13 +18,15 @@ import { FakeTargetRegistry, pairedTarget } from "../../test-support/gate/gate-f
 import { connectToolClient, type ToolClient } from "../../test-support/gate/tool-client.js";
 import { ORCA_RUN_READ_TOOL } from "../catalog/orca-run-read.js";
 import { ORCA_RUN_WRITE_TOOL } from "../catalog/orca-run-write.js";
+import { ORCA_RUN_PAGE_TOOL } from "../catalog/run-page/orca-run-page.js";
 import { createOrcaExecuteTool } from "../execute/orca-execute.js";
 import { ORCA_SESSION_SEARCH_TOOL } from "./orca-session-search.js";
 
 /**
  * Orca's own timing of a search (`durationMs`) reaches no client, whichever way the answer
  * travels: through the real CLI invoker and CLI backend behind the real gate, over a process
- * that prints a fixed Orca answer. The drop happens once, before redaction and paging.
+ * that prints a fixed Orca answer. The drop happens once, in the backend, before redaction and
+ * before the run tools cut a long answer into pages.
  */
 
 /** Real script workers start in tens of milliseconds; a whole script test gets this long. */
@@ -92,7 +94,11 @@ afterAll(async () => {
 });
 
 /** A client at a tier, with every route to a search, over the recording router. */
-async function connect(tier: Tier, answer: unknown) {
+async function connect(
+  tier: Tier,
+  answer: unknown,
+  variables: Readonly<Record<string, string>> = {},
+) {
   const router = new RecordingRouter(cliBackend(answer));
   const gate = new AuditedPolicyGate({
     turns: new AnswerTurns(),
@@ -109,12 +115,14 @@ async function connect(tier: Tier, answer: unknown) {
     tools: [
       ORCA_RUN_READ_TOOL,
       ORCA_RUN_WRITE_TOOL,
+      ORCA_RUN_PAGE_TOOL,
       ORCA_SESSION_SEARCH_TOOL,
       createOrcaExecuteTool(),
     ],
     gate,
     targets: new FakeTargetRegistry([pairedTarget("alpha")]),
     tier,
+    variables,
   });
   opened.push(connection);
   return { client: connection.client, router };
@@ -175,29 +183,41 @@ describe("Orca's timing figure of a search", () => {
     expect(router.data).toEqual([WITHOUT_TIMING]);
   });
 
-  it("is in no page of a long answer, the first or a later one from the page store", async () => {
+  it("is in no page of a long answer, the first or a later one", async () => {
     const hits = Array.from({ length: 40 }, (_, index) => ({ title: `session ${index}` }));
     const long = { ...SEARCH_ANSWER, hits };
-    const backend = cliBackend(long);
-    const request: BackendRequest = {
-      target: pairedTarget("alpha"),
-      operation: { surface: "cli", name: "search" },
-      args: { kind: "cli", positionals: [], flags: { query: "probe", scope: "conversation" } },
-      options: { outputLimitBytes: MIN_PAGE_BYTES },
-    };
+    const { client } = await connect("observe", long, { ORCA_MCP_OUTPUT_LIMIT_BYTES: "1024" });
+    const target = "alpha";
+    const operation = "cli:search";
+    const first = await client.callTool({
+      name: "orca_run_read",
+      arguments: { target, operation, flags: { query: "probe", scope: "conversation" } },
+    });
 
-    const first = await backend.call(request);
-    const pages = [first.data as string];
-    let cursor = first.meta.nextCursor;
+    type Page = { untrusted: string; truncated?: true; nextCursor?: string };
+    const pages = [first.structuredContent as Page];
+    let cursor = pages[0]?.nextCursor;
     while (cursor !== undefined) {
-      const next = await backend.call({ ...request, options: { ...request.options, cursor } });
-      pages.push(next.data as string);
-      cursor = next.meta.nextCursor;
+      const next = await client.callTool({
+        name: "orca_run_page",
+        arguments: { target, operation, cursor },
+      });
+      const page = next.structuredContent as Page;
+      pages.push(page);
+      cursor = page.nextCursor;
     }
 
+    // A page that more follows ends with the marker; the last page has none.
+    const text = pages
+      .map((page) =>
+        page.truncated === true
+          ? page.untrusted.slice(0, -TRUNCATION_MARKER.length)
+          : page.untrusted,
+      )
+      .join("");
     const { durationMs: _dropped, ...expected } = long;
     expect(pages.length).toBeGreaterThan(1);
-    expect(JSON.parse(pages.join(""))).toEqual(expected);
+    expect(JSON.parse(text)).toEqual(expected);
   });
 
   it("is left in an answer of another command", async () => {

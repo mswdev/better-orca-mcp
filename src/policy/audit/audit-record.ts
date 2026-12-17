@@ -3,6 +3,7 @@ import type {
   AuditDecisionEvent,
   AuditEvent,
   AuditOutcomeEvent,
+  AuditPageReadEvent,
   AuditStreamReadEvent,
   AuditSubscriptionEvent,
 } from "../audit-event.js";
@@ -28,6 +29,11 @@ import { limitStrings, limitStructure } from "./bounded-value.js";
  * for `ended`, and `errorCode` for a failure. A read of the journal writes a `stream_read` record:
  * `time`, `event`, `readId`, `client`, `tool`, `origin` and `reads`, one entry per target and
  * stream read with its `operation` and `events` (how many). Neither ever holds an event's content.
+ *
+ * A read of a page of a long answer writes a `page_read` record: `time`, `event`, `readId`,
+ * `client`, `tool`, `origin` and `result` (`returned`, `denied` or `unknown_cursor`). A read of a
+ * kept remainder adds the call's `callId`, `target`, `operation` and `class`; `denied` adds
+ * `reason`, and `returned` adds `pageBytes` and `last`. It never holds the cursor or the page.
  */
 export type AuditRecord = Readonly<Record<string, unknown>>;
 
@@ -75,6 +81,8 @@ function rawFields(event: AuditEvent): Record<string, unknown> {
       return subscriptionFields(event);
     case "stream_read":
       return streamReadFields(event);
+    case "page_read":
+      return pageReadFields(event);
   }
 }
 
@@ -168,5 +176,29 @@ function streamReadFields(event: AuditStreamReadEvent): Record<string, unknown> 
       const address = `${operation.surface}:${operation.name}`;
       return { target: read.target, operation: address, events: read.eventCount };
     }),
+  };
+}
+
+/** One page read: who, the call whose answer it showed, and what came of it. */
+function pageReadFields(event: AuditPageReadEvent): Record<string, unknown> {
+  const { call } = event;
+  return {
+    time: new Date(event.time).toISOString(),
+    event: event.kind,
+    readId: event.readId,
+    client: clientFields(event.auth),
+    tool: event.tool,
+    origin: event.origin,
+    result: event.outcome,
+    ...(call === undefined
+      ? {}
+      : {
+          callId: call.callId,
+          target: call.target,
+          operation: `${call.operation.surface}:${call.operation.name}`,
+          class: call.operationClass ?? null,
+        }),
+    ...(event.reason === undefined ? {} : { reason: event.reason }),
+    ...(event.pageBytes === undefined ? {} : { pageBytes: event.pageBytes, last: event.isLast }),
   };
 }

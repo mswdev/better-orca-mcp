@@ -340,6 +340,7 @@ describe("the built entry point serving stdio, run from another directory", () =
         "orca_describe",
         "orca_run_read",
         "orca_run_write",
+        "orca_run_page",
         "orca_execute",
       ]);
       expect(prompts.map((prompt) => prompt.name)).toEqual([
