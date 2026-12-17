@@ -137,5 +137,5 @@ async function searchOnce(call: ToolCall<Input>, request: PageRequest): Promise<
   if (outcome.status !== "succeeded") {
     throw toolErrorFromRefusal(outcome);
   }
-  return toSearchOutput(outcome.answer, binding);
+  return toSearchOutput(outcome.answer, binding, limit);
 }

@@ -426,3 +426,35 @@ describe("orca_session_search", () => {
     expect(errorOf(unknown)).toMatchObject({ code: "unknown_target" });
   });
 });
+
+describe("orca_session_search, cut on receipt", () => {
+  /** A gate whose Orca answers every search with `count` hits, whatever the limit asked. */
+  function overAnsweringGate(count: number, page: { cursor: string | null; hasMore: boolean }) {
+    const [hit] = FIRST_PAGE.hits;
+    const hits = Array.from({ length: count }, (_unused, index) => ({
+      ...hit,
+      title: `hit ${index}`,
+    }));
+    hits[25] = { broken: true } as unknown as (typeof hits)[number];
+    return searchGate((call) => succeeded(call, { kind: "results", hits, page }));
+  }
+
+  it.each([
+    ["says it has no more", { cursor: null, hasMore: false }],
+    ["gives a cursor", { cursor: ORCA_CURSOR, hasMore: true }],
+  ])(
+    "reads only the hits asked for when Orca sends more and %s, and says more match",
+    async (_name, page) => {
+      const gate = overAnsweringGate(150, page);
+
+      const output = outputOf(await callSearch(gate, { limit: 20 }));
+
+      expect(output.hits.map((hit) => (hit.untrusted as { title: string }).title)).toEqual(
+        Array.from({ length: 20 }, (_unused, index) => `hit ${index}`),
+      );
+      expect(output).toMatchObject({ hasMore: true, hint: NOT_PAGEABLE_HINT });
+      expect(output.nextCursor).toBeUndefined();
+      expect(output).not.toHaveProperty("unreadableHitCount");
+    },
+  );
+});
