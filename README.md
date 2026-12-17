@@ -92,9 +92,25 @@ better-orca-mcp doctor [--json]
 ```
 
 - Get a pairing code from the runtime you want to reach (for example `orca-ide pair` on a server running `orca-ide serve`), in a shell on that machine: the server's tools refuse Orca's `pair` and `serve`, which mint an offer whose code this server never shows. A pairing code is a secret: `pair add` accepts it only from a pipe or a redirected file, never from a terminal, and never prints it. Orca's CLI, though, takes the code only as a command-line flag (`--pairing-code`) in the release this server is built against. For as long as the exchange takes, the code is in the argument list of the `orca` process that `pair add` starts, and anyone who can list that machine's processes can read it. Run `pair add` where no other user can inspect processes. Delete the file afterwards; a code is single use. A value shorter than 12 characters is refused before Orca sees it: it cannot be a pairing code, and it is too short to remove from Orca's answer.
-- `doctor` first says whether the Orca CLI the server runs is the release this server was built and tested against, or a newer or older one. Then it checks every target, as many at once as its Orca CLI processes can start (`ORCA_MCP_CLI_PROCESSES` less the listing's slot): reachable, accepts this server's pairing, speaks a compatible protocol, and whether it runs a newer Orca than that release. It exits non-zero when any target is unhealthy, and when any target was not asked because no CLI process slot came in time: that target is shown as not checked, and the check is incomplete, not passed. A connected client can read the same checks, and more, from the [`orca://doctor`](#resources) resource.
+- `doctor` first says whether the Orca CLI the server runs is the release this server was built and tested against, or a newer or older one. Then it checks every target, as many at once as its Orca CLI processes can start (`ORCA_MCP_CLI_PROCESSES` less the listing's slot): reachable, accepts this server's pairing, speaks a compatible protocol, how its Orca release compares with that release, and which capabilities this server relies on it lacks (see [When a target runs another Orca release](#when-a-target-runs-another-orca-release)). It exits non-zero when any target is unhealthy, and when any target was not asked because no CLI process slot came in time: that target is shown as not checked, and the check is incomplete, not passed. A connected client can read the same checks, and more, from the [`orca://doctor`](#resources) resource.
 
 Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the server, and with `MCP_TRANSPORT=http` if the server runs over HTTP, so `doctor` does not check `local`.
+
+### When a target runs another Orca release
+
+This server is built and tested against one Orca release (`pinnedOrcaVersion`). `doctor`, [`orca://doctor`](#resources), [`orca_targets`](#orca_targets) and `orca://targets` report how each target's release compares with it, for every target whose status was read. `comparedWithPinnedRelease` is `same`, `older`, `newer`, or `unknown` when the target reports no `major.minor.patch` version, such as a prerelease or none at all; an unknown release is never taken to be the same. `pinnedReleaseNote` says what a difference means, and is absent for `same`:
+
+- **Older:** a method this server knows may be missing there, and a call to it fails with `not_supported` ("The target's Orca does not support this operation.").
+- **Newer:** commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.
+
+On connect, the target's protocol versions are checked, and an incompatible one is refused with `incompatible_protocol`. This server's runtime client reads them from `status.get` for an `rpc:` call; Orca's CLI checks them for a `cli:` call. Nothing else is refused in advance: a method the target lacks is reported when it is called.
+
+The same reports also name two capabilities that the chat tools rely on, when the target's Orca does not list them in its status (`missingCapabilities`). The value is `not_reported` when the target sends no list, which never means missing:
+
+- **`question_answers`:** that Orca refuses an answer to a chat's question in the form this server sends. `orca_agent_respond` cannot answer questions there; the call fails with `invalid_arguments`. Answer them in Orca. Approvals are not affected.
+- **`item_detail`:** that Orca has no method to read one chat item. `orca_agent_read` shows `pendingPromptsError` (`not_supported`) in place of a chat's pending prompts, and `orca_agent_respond` cannot answer them.
+
+A different release and a missing capability are warnings: neither makes a target unhealthy, and `doctor` does not exit non-zero for them. These fields replace `newerThanPinnedRelease` (a boolean, in `orca_targets`, `orca://targets` and `orca://doctor`) and `catalogOlderThanRuntime` (in `doctor --json`).
 
 ## HTTP authentication
 
@@ -345,7 +361,7 @@ The tools that only read are read-only, non-destructive and idempotent; the five
 
 ### `orca_targets`
 
-Lists the targets this client may use, each with its health: reachable, authenticated, protocol compatible, Orca version, and whether it is newer than the release this server was built against. A target whose check did not run has `healthNotChecked` instead: the policy refused it, or (`not_asked`) this server had no free slot for an Orca CLI process in time, which says nothing about the target. Pass `checkHealth: false` to list names only. Paged with `limit` and `cursor`.
+Lists the targets this client may use, each with its health: reachable, authenticated, protocol compatible, Orca version, how that release compares with the release this server was built against (`comparedWithPinnedRelease`, with `pinnedReleaseNote`), and the chat capabilities it lacks (`missingCapabilities`; see [When a target runs another Orca release](#when-a-target-runs-another-orca-release)). A target whose check did not run has `healthNotChecked` instead: the policy refused it, or (`not_asked`) this server had no free slot for an Orca CLI process in time, which says nothing about the target. Pass `checkHealth: false` to list names only. Paged with `limit` and `cursor`.
 
 ### `orca_worktree_list`
 
@@ -454,7 +470,7 @@ Each call to Orca also keeps to `ORCA_MCP_CALL_TIMEOUT_MS` and never runs past t
 All six are JSON. `orca://targets`, `orca://doctor` and the two live resources are read through the policy gate like the tools: a client sees only the targets `ORCA_MCP_TARGETS` permits, and a failure is stated in the body rather than raised.
 
 - **`orca://targets`**: what `orca_targets` gives with its defaults, every target with its health, in one body (at most 100 targets, within `ORCA_MCP_OUTPUT_LIMIT_BYTES`; `omittedCount` says how many were left out). A target's own explanation of an error is under `untrusted`.
-- **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words. It never holds a path, an address, a pairing code or a token.
+- **`orca://doctor`**: the server's version, transport and tiers; the Orca CLI's release against the one this server was built for, and what a difference means; whether each part of the data directory is private; and each target's reachability in plain words, with how its release compares and the chat capabilities it lacks. It never holds a path, an address, a pairing code or a token.
 - **`orca://catalog/cli`**: every Orca CLI command this server knows, in name order, with its summary and class: the listing `orca_search` pages through, without hidden or refused commands, within `ORCA_MCP_OUTPUT_LIMIT_BYTES` (`omittedCount` says how many were left out). It reaches no Orca.
 - **`orca://catalog/rpc`**: every Orca runtime method this server knows, by name, grouped by class (and `unclassified`), all within the default `ORCA_MCP_OUTPUT_LIMIT_BYTES`; a smaller limit keeps the first and counts the rest in `omittedCount`. `orca_search` with `surface: "rpc"` gives each method's summary and the reason for its class, and `orca_describe` its parameters. It reaches no Orca.
 - **`orca://agents/status`**: every agent's latest status on the paired targets, chats and terminal agents alike, from the live subscriptions, with each target's stream states. Each agent's worktree id is under `untrusted`. Listed only while a paired target exists.

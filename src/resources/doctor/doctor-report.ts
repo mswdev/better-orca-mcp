@@ -5,12 +5,16 @@
 import type { DataDirectoryState, DataLayoutState } from "../../config/data-layout.js";
 import type { Target } from "../../fleet/target.js";
 import type { TargetHealth } from "../../fleet/target-health.js";
-import { isHealthy } from "../../fleet/target-health-check.js";
+import {
+  isHealthy,
+  type VersionSkewFields,
+  versionSkewFields,
+} from "../../fleet/target-health-check.js";
 import { describeTargetProblem } from "../../policy/access/doctor-checks.js";
 import type { TargetHealthCheck } from "../../policy/access/operations/target-health.js";
 
 /** One target as the doctor reports it. */
-export interface DoctorTargetItem {
+export interface DoctorTargetItem extends VersionSkewFields {
   readonly name: string;
   readonly kind: Target["kind"];
   readonly healthy?: boolean;
@@ -18,7 +22,6 @@ export interface DoctorTargetItem {
   readonly authenticated?: boolean;
   readonly protocolCompatible?: boolean;
   readonly orcaVersion?: string;
-  readonly newerThanPinnedRelease?: boolean;
   /** Why the target is not healthy: the failure's code and fixed words for it. */
   readonly problem?: { readonly code: string; readonly words: string };
   /**
@@ -121,9 +124,7 @@ function toHealthFields(health: TargetHealth): Omit<DoctorTargetItem, "name" | "
       ? {}
       : { protocolCompatible: health.protocolCompatible }),
     ...(health.orcaVersion === undefined ? {} : { orcaVersion: health.orcaVersion }),
-    ...(health.catalogOlderThanRuntime === undefined
-      ? {}
-      : { newerThanPinnedRelease: health.catalogOlderThanRuntime }),
+    ...versionSkewFields(health),
     ...(error === undefined
       ? {}
       : { problem: { code: error.code, words: describeTargetProblem(error.code) } }),

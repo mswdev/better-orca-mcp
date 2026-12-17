@@ -131,7 +131,9 @@ describe("orca://doctor", () => {
           authenticated: true,
           protocolCompatible: true,
           orcaVersion: PINNED,
-          newerThanPinnedRelease: false,
+          comparedWithPinnedRelease: "same",
+          // The recorded status keeps only three of the runtime's capabilities.
+          missingCapabilities: ["question_answers", "item_detail"],
         },
       ],
     });

@@ -39,6 +39,13 @@ describe("checkOrcaCli", () => {
     expect(check.words).toMatch(/older than 1\.4\.302.*may be missing/);
   });
 
+  it("never calls two releases it cannot read the same", () => {
+    const check = checkOrcaCli({ status: "found", version: "1.4.302" }, "dev");
+
+    expect(check.comparedWithPin).toBe("unknown");
+    expect(check.words).toMatch(/cannot be compared with dev.*major\.minor\.patch/);
+  });
+
   it("reports a CLI that could not be started as not found", () => {
     const check = checkOrcaCli({ status: "not_found" }, PINNED);
 

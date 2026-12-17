@@ -1,3 +1,5 @@
+import type { ReleaseComparison } from "./pinned-release.js";
+import type { CapabilityReport } from "./runtime-capabilities.js";
 import type { TargetName } from "./target.js";
 
 /**
@@ -15,8 +17,19 @@ export interface TargetHealth {
   readonly orcaVersion?: string;
   /** The target speaks a runtime protocol version this server supports. */
   readonly protocolCompatible?: boolean;
-  /** The target's Orca is newer than the catalog this server was built with. */
-  readonly catalogOlderThanRuntime?: boolean;
+  /**
+   * How {@link TargetHealth.orcaVersion} compares with the release this server was built against:
+   * `unknown` when the target reported none this server can compare. Present when the target's
+   * status was read, absent when the check failed.
+   */
+  readonly comparedWithPinnedRelease?: ReleaseComparison;
+  /** What that comparison means, in this server's fixed words; absent for the same release. */
+  readonly pinnedReleaseNote?: string;
+  /**
+   * The runtime capabilities this server depends on that the target lacks, in this server's names,
+   * or `not_reported`. Present when the target's status was read, absent when the check failed.
+   */
+  readonly missingCapabilities?: CapabilityReport;
   /** Why a check failed, safe to show to a client. */
   readonly error?: TargetHealthError;
 }

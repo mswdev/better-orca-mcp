@@ -15,7 +15,7 @@ import {
   healthFromFailure,
   healthFromStatus,
   isHealthy,
-  isNewerVersion,
+  versionSkewFields,
 } from "./target-health-check.js";
 
 const TARGET = parseTargetName("harness");
@@ -36,7 +36,9 @@ describe("healthFromStatus", () => {
       authenticated: true,
       protocolCompatible: true,
       orcaVersion: "1.4.302",
-      catalogOlderThanRuntime: false,
+      comparedWithPinnedRelease: "same",
+      // The recorded status keeps only three of the runtime's capabilities, none of these two.
+      missingCapabilities: ["question_answers", "item_detail"],
     });
     expect(isHealthy(health)).toBe(true);
   });
@@ -49,20 +51,49 @@ describe("healthFromStatus", () => {
     expect(isHealthy(health)).toBe(false);
   });
 
-  it("flags a runtime newer than the catalog without calling it unhealthy", () => {
-    const status = { runtime: { reachable: true, appVersion: "1.5.0" } };
+  it.each([
+    ["1.5.0", "newer"],
+    ["1.4.301", "older"],
+  ] as const)(
+    "reports a runtime at %s as %s, with its note, without calling it unhealthy",
+    (appVersion, comparison) => {
+      const status = { runtime: { reachable: true, appVersion } };
 
-    const health = healthFromStatus(TARGET, status, PINNED);
+      const health = healthFromStatus(TARGET, status, PINNED);
 
-    expect(health.catalogOlderThanRuntime).toBe(true);
-    expect(isHealthy(health)).toBe(true);
+      expect(health.comparedWithPinnedRelease).toBe(comparison);
+      expect(health.pinnedReleaseNote).toContain(`${comparison} Orca than the release`);
+      expect(isHealthy(health)).toBe(true);
+    },
+  );
+
+  it("gives no note for the pinned release", () => {
+    const status = { runtime: { reachable: true, appVersion: PINNED } };
+
+    expect(healthFromStatus(TARGET, status, PINNED)).not.toHaveProperty("pinnedReleaseNote");
   });
 
-  it("leaves version checks out when the runtime reports no version", () => {
+  it("reports the release as unknown when the runtime reports no version", () => {
     const health = healthFromStatus(TARGET, { runtime: { reachable: true } }, PINNED);
 
     expect(health).not.toHaveProperty("orcaVersion");
-    expect(health).not.toHaveProperty("catalogOlderThanRuntime");
+    expect(health.comparedWithPinnedRelease).toBe("unknown");
+    expect(health.pinnedReleaseNote).toMatch(/whether it is older or newer is not known/);
+  });
+
+  it("reports which depended capabilities the runtime lists", () => {
+    const capabilities = ["agent-session.item-detail.v1", "other.v1"];
+
+    const health = healthFromStatus(TARGET, { runtime: { reachable: true, capabilities } }, PINNED);
+
+    expect(health.missingCapabilities).toEqual(["question_answers"]);
+  });
+
+  it("says capabilities were not reported when the runtime sends no list", () => {
+    const health = healthFromStatus(TARGET, { runtime: { reachable: true } }, PINNED);
+
+    expect(health.missingCapabilities).toBe("not_reported");
+    expect(isHealthy(health)).toBe(true);
   });
 
   it.each(["1.4.302\u001b[2J", "x".repeat(65), "", "-1.0.0", 1.4])(
@@ -81,15 +112,23 @@ describe("healthFromStatus", () => {
     expect(healthFromStatus(TARGET, status, PINNED).orcaVersion).toBe("1.5.0-rc.1+build.7");
   });
 
-  it("leaves the catalog check out for a version it cannot compare", () => {
-    const health = healthFromStatus(
-      TARGET,
-      { runtime: { reachable: true, appVersion: "dev" } },
-      PINNED,
-    );
+  it.each(["dev", "1.5.0-rc.1+build.7"])(
+    "reports a version %s it cannot compare as unknown, never as the same",
+    (appVersion) => {
+      const health = healthFromStatus(TARGET, { runtime: { reachable: true, appVersion } }, PINNED);
 
-    expect(health.orcaVersion).toBe("dev");
-    expect(health).not.toHaveProperty("catalogOlderThanRuntime");
+      expect(health.orcaVersion).toBe(appVersion);
+      expect(health.comparedWithPinnedRelease).toBe("unknown");
+    },
+  );
+
+  it.each([
+    ["an unreadable status", { runtime: "x" }],
+    ["a runtime that is not running", { runtime: { reachable: false, appVersion: PINNED } }],
+  ])("compares nothing for %s", (_name, status) => {
+    const health = healthFromStatus(TARGET, status, PINNED);
+
+    expect(versionSkewFields(health)).toEqual({});
   });
 
   it.each([null, "text", [], { runtime: "x" }, { runtime: { reachable: "yes" } }])(
@@ -177,20 +216,22 @@ describe("healthFromFailure", () => {
   });
 });
 
-describe("isNewerVersion", () => {
-  it.each([
-    ["1.4.303", "1.4.302", true],
-    ["1.5.0", "1.4.302", true],
-    ["2.0.0", "1.9.9", true],
-    ["1.4.302", "1.4.302", false],
-    ["1.4.301", "1.4.302", false],
-    ["1.3.999", "1.4.0", false],
-  ])("compares %s with %s", (candidate, baseline, expected) => {
-    expect(isNewerVersion(candidate, baseline)).toBe(expected);
+describe("versionSkewFields", () => {
+  it("passes on the comparison, its note and the capabilities", () => {
+    const status = { runtime: { reachable: true, appVersion: "1.5.0", capabilities: [] } };
+
+    const fields = versionSkewFields(healthFromStatus(TARGET, status, PINNED));
+
+    expect(fields).toEqual({
+      comparedWithPinnedRelease: "newer",
+      pinnedReleaseNote: expect.stringMatching(/^This target runs a newer Orca/),
+      missingCapabilities: ["question_answers", "item_detail"],
+    });
   });
 
-  it("cannot compare versions that are not major.minor.patch", () => {
-    expect(isNewerVersion("1.4", "1.4.302")).toBeUndefined();
-    expect(isNewerVersion("1.4.302", "v1.4.302")).toBeUndefined();
+  it("passes on nothing for a failed check", () => {
+    const health = healthFromFailure(TARGET, { code: "timeout", message: "late" });
+
+    expect(versionSkewFields(health)).toEqual({});
   });
 });
