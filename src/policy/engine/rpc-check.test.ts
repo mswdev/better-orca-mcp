@@ -607,6 +607,9 @@ describe("removeAnswerSecrets", () => {
 });
 
 describe("findCallSecrets", () => {
+  const setCredentials = parseOperationAddress("rpc:browser.setCredentials");
+  const cliSetCredentials = parseOperationAddress("cli:set credentials");
+
   it("collects secret rows and credential-named keys, longest first, skipping short values", () => {
     const short = "x".repeat(MIN_CALL_SECRET_LENGTH - 1);
     const params = {
@@ -615,15 +618,38 @@ describe("findCallSecrets", () => {
       extra: { apiToken: ["token-value-long"], authKey: short },
     };
 
-    expect(findCallSecrets("browser.setCredentials", { kind: "rpc", params })).toEqual([
+    expect(findCallSecrets(setCredentials, { kind: "rpc", params })).toEqual([
       "token-value-long",
       "secret-pass",
     ]);
   });
 
-  it("finds none for a CLI call or a call without parameters", () => {
-    expect(findCallSecrets("git.diff", { kind: "cli", positionals: [], flags: {} })).toEqual([]);
-    expect(findCallSecrets("git.diff", { kind: "rpc" })).toEqual([]);
+  it("collects a CLI call's secret flag values, longest first, each once, skipping short values", () => {
+    const short = "x".repeat(MIN_CALL_SECRET_LENGTH - 1);
+    const flags = { user: "FAKE-user-value", pass: ["FAKE-pass", short, "FAKE-pass-longer"] };
+
+    const secrets = findCallSecrets(cliSetCredentials, { kind: "cli", positionals: [], flags });
+
+    expect(secrets).toEqual(["FAKE-pass-longer", "FAKE-pass"]);
+  });
+
+  it("takes only the answer of an account sign-in answer, not its key", () => {
+    const operation = parseOperationAddress("cli:account add");
+    const flags = { agent: "opencode", answer: ["api-key=FAKE-answer-value"] };
+
+    const secrets = findCallSecrets(operation, { kind: "cli", positionals: [], flags });
+
+    expect(secrets).toEqual(["FAKE-answer-value"]);
+  });
+
+  it("finds none for a CLI command without secret flags, or a call without parameters", () => {
+    const gitDiff = parseOperationAddress("rpc:git.diff");
+    const worktreeList = parseOperationAddress("cli:worktree list");
+    const flags = { pass: "FAKE-pass-value" };
+
+    expect(findCallSecrets(worktreeList, { kind: "cli", positionals: [], flags })).toEqual([]);
+    expect(findCallSecrets(gitDiff, { kind: "rpc" })).toEqual([]);
+    expect(findCallSecrets(gitDiff, undefined)).toEqual([]);
   });
 });
 
