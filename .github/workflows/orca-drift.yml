@@ -27,6 +27,14 @@ on:
 
 permissions: {}
 
+# No Actions cache access at all, enforced by GitHub with scoped cache tokens. A scheduled or
+# dispatched run from the default branch would otherwise hold write access to the cache in that
+# branch's scope, and the first job runs code built from an Orca release nobody here has reviewed:
+# a cache entry it saved could rewrite files in any later run that restored it. No workflow in this
+# repository restores an Actions cache (ci.yml says the same; scripts/orca-drift/workflow-caches.test.ts
+# keeps it so).
+cache-mode: none
+
 concurrency:
   group: orca-drift
   cancel-in-progress: false
@@ -52,11 +60,11 @@ jobs:
           # A scheduled run starts from the default branch; the bump is made against develop.
           ref: ${{ env.BASE_BRANCH }}
           persist-credentials: false
-      # No npm cache here: this job runs Orca's code, and a cache it saved from the default
-      # branch would be restored by every other workflow run.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          # Off even if package.json ever names npm as its package manager (see cache-mode above).
+          package-manager-cache: false
       - run: npm ci
       - name: Bump the pin and regenerate
         env:
@@ -144,10 +152,9 @@ jobs:
         with:
           name: orca-drift
           path: ${{ runner.temp }}/orca-drift-in
-      # Everything from the first job is data from a job that ran Orca's code: check it all.
-      # (Orca's code could outlive its step there and change what that job uploads, or use the
-      # runner's own token to write to the run's artifacts or to the Actions cache. The only cache
-      # other workflows restore is npm's, which npm checks against package-lock.json's hashes.)
+      # Everything from the first job is data from a job that ran Orca's code: check it all. That
+      # code could outlive its step there, change what the job uploads, or write the job's step
+      # summary; it cannot reach the cache (cache-mode: none) or this job's token.
       - name: Check the artifact
         run: |
           set -euo pipefail

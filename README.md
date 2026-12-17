@@ -605,6 +605,8 @@ The job classifies nothing and records no hash in `scripts/vendor-orca-client/en
 
 GitHub does not start CI for a pull request that a workflow's own token opened: approve the runs on the pull request, or close and reopen it, or push a commit. CI's image jobs on that pull request rebuild the container image from the new pin; the drift job publishes nothing. For the job to open its pull request, the repository must allow it under Settings → Actions → General → Workflow permissions ("Allow GitHub Actions to create and approve pull requests"). GitHub runs a scheduled workflow, and offers to run it from the Actions tab, only once the file is on the default branch.
 
+The job runs code built from an Orca release nobody here has reviewed, with the cache write access GitHub gives a scheduled run on the default branch, so no workflow in this repository restores or saves an Actions cache: each declares `cache-mode: none`, and a test fails if one gains a cache.
+
 To see what a release would change, or to move the pin in a checkout:
 
 ```bash
