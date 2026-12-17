@@ -2,6 +2,8 @@ import type { ServerContext } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import { SECRET_FLAGS } from "../../catalog/arguments/secret-flags.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
@@ -153,6 +155,16 @@ describe("the prompt for a command with a secret flag", () => {
   };
   /** A cookie value shaped like a JWT, which the strict redactor removes. Fake. */
   const JWT_VALUE = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.RkFLRS1zaWduYXR1cmUtdmFsdWU";
+
+  it("is reached only by cookie set, whose hidden value never says where the call acts", () => {
+    const lookup = getClassificationLookup();
+    const addresses = SECRET_FLAGS.map((row) => parseOperationAddress(`cli:${row.command}`));
+
+    const prompted = addresses.filter((address) => lookup.lookup(address) === "destructive");
+
+    expect(prompted.map((address) => address.name)).toEqual(["cookie set"]);
+    expect(addresses.filter((address) => lookup.argumentRule(address) !== undefined)).toEqual([]);
+  });
 
   it("hides the value, keeps the flag's name and every other argument, and says so", () => {
     const call = callWith({ flags: { name: "sid", value: "FAKE-cookie-value" } });

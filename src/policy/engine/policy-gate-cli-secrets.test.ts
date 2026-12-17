@@ -204,17 +204,44 @@ describe("AuditedPolicyGate: a cli: call's secret flags in the audit record", ()
     expect(JSON.stringify(audit.events)).not.toContain(SECRET);
   });
 
-  it.each(FORMS)("$name: the log line holds the marker, never the value", async (form) => {
-    const logger = new RecordingLogger();
-    const { gate } = gateOver(new AuditLog(logger));
+  it.each(FORMS)(
+    "$name: a refusal's log line holds the flag's name and the marker",
+    async (form) => {
+      const logger = new RecordingLogger();
+      const { gate } = gateOver(new AuditLog(logger));
 
-    await gate.execute(cliCall(form.operation, form.args, "observe"));
-    await gate.authorize(cliCall(form.operation, form.args, "observe"));
+      await gate.authorize(cliCall(form.operation, form.args, "observe"));
 
-    expect(logger.infos.length).toBeGreaterThan(0);
-    expect(JSON.stringify(logger.infos)).not.toContain(SECRET);
-    expect(JSON.stringify(logger.infos)).not.toContain(OTHER_SECRET);
-  });
+      expect(logger.infos).toEqual([
+        {
+          audit: expect.objectContaining({
+            decision: "denied",
+            args: { kind: "cli", ...form.recorded },
+          }),
+        },
+      ]);
+      expect(JSON.stringify(logger.infos)).not.toContain(SECRET);
+      expect(JSON.stringify(logger.infos)).not.toContain(OTHER_SECRET);
+    },
+  );
+
+  it.each(FORMS.filter((form) => form.form === "a flag"))(
+    "$name: an allowed call's log line holds the flag's name and the marker",
+    async (form) => {
+      const logger = new RecordingLogger();
+      const { gate } = gateOver(new AuditLog(logger));
+
+      await gate.execute(cliCall(form.operation, form.args));
+
+      expect(logger.infos[0]).toEqual({
+        audit: expect.objectContaining({
+          decision: "allowed",
+          args: { kind: "cli", ...form.recorded },
+        }),
+      });
+      expect(JSON.stringify(logger.infos)).not.toContain(SECRET);
+    },
+  );
 
   it.each(FORMS.filter((form) => form.form === "a flag"))(
     "$name: an allowed call records the marker, and the backend gets the value",
