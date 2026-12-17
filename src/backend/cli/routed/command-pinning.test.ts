@@ -53,6 +53,15 @@ describe("applyCommandPinning", () => {
     },
   );
 
+  // Orca's pre-parser branches read only the first words (`src/cli/cli-main.ts:66,71`,
+  // `src/cli/index.ts:15`), so words after them in an operation's name still reach the branch.
+  it.each(["mcp stdio-bridge extra", "agent-teams-tmux extra words", "claude-teams extra"])(
+    "refuses %s, a pre-parser entry with words after it in the name",
+    (command) => {
+      expect(outcome(input(command))).toBe("not_supported");
+    },
+  );
+
   it.each([["cdp-url"], ["CDP-URL"], ["cdp_url"], [["url", "cdp-url"]]])(
     "refuses get --what %o, which returns the address that controls the browser",
     (what) => {
