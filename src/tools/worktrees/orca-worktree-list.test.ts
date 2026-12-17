@@ -348,6 +348,23 @@ describe("orca_worktree_list", () => {
     expect(outputOf(result).targets[0]).toMatchObject({ complete: false });
   });
 
+  it.each([
+    { sent: 1000, complete: true },
+    { sent: 1001, complete: false },
+    { sent: 5000, complete: false },
+  ])("reads only the 1,000 rows it asks for: Orca sends $sent", async ({ sent, complete }) => {
+    const gate = new FakePolicyGate((call) => succeeded(call, manyWorktreesAnswer(sent)));
+
+    const result = await callList(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(outputOf(result).targets[0]).toEqual({
+      name: "alpha",
+      listed: true,
+      complete,
+      matchingCount: 1000,
+    });
+  });
+
   it("reports an answer it cannot read as unexpected_answer, naming the operation", async () => {
     const gate = new FakePolicyGate((call) => succeeded(call, { worktrees: "none" }));
 

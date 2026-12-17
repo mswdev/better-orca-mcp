@@ -3,6 +3,7 @@ import type { TargetName } from "../../fleet/target.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
 import {
   isWorktreeListingComplete,
+  WORKTREE_PS_READ_LIMIT,
   type WorktreePsAnswer,
   type WorktreePsRow,
 } from "../../policy/access/operations/worktree-ps.js";
@@ -100,7 +101,10 @@ export interface TargetWorktrees {
 }
 
 /**
- * Reads one target's `worktree ps` outcome.
+ * Reads one target's `worktree ps` outcome. Only the first `WORKTREE_PS_READ_LIMIT` rows are read,
+ * the most this server asks for: an honest Orca never sends more (it cuts a page to the limit,
+ * `selectHostBalancedPage` in `src/shared/execution-host/host-balanced-listing-page.ts` at the
+ * pinned commit), and a listing cut here is reported as not complete.
  *
  * @param outcome - The gated call's outcome for one target.
  * @param repository - Keep only worktrees of this repository (name or id, exactly).
@@ -115,8 +119,11 @@ export function toTargetWorktrees(
     const { target: _target, ...error } = toolErrorFromRefusal(outcome).details;
     return { listing: { name, listed: false, error }, items: [] };
   }
-  const rows = outcome.answer.worktrees.filter((row) => isInRepository(row, repository));
-  const complete = isWorktreeListingComplete(outcome.answer);
+  const { worktrees } = outcome.answer;
+  const received = worktrees.slice(0, WORKTREE_PS_READ_LIMIT);
+  const rows = received.filter((row) => isInRepository(row, repository));
+  const isCut = received.length < worktrees.length;
+  const complete = !isCut && isWorktreeListingComplete(outcome.answer);
   const items = rows.map((row) => toWorktreeItem(name, row));
   return { listing: { name, listed: true, complete, matchingCount: items.length }, items };
 }
