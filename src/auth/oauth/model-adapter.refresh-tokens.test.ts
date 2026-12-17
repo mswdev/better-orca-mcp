@@ -11,6 +11,7 @@ import {
   type ConsumedRefreshTokenLimits,
   createModelAdapterFactory,
   type ModelAdapterOptions,
+  type UsedOnceModel,
 } from "./model-adapter.js";
 import { sweepOAuthRecords } from "./record-sweep.js";
 import { MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT, OAuthStorageLimitError } from "./storage-limits.js";
@@ -102,7 +103,7 @@ describe("refresh tokens in the store", () => {
   let database: DatabaseSync;
   let clock: FakeClock;
   let reached: string[];
-  let replayed: string[];
+  let replayed: Array<{ grantId: string; model: UsedOnceModel }>;
   let ceiling: SwitchedCeiling;
 
   beforeEach(() => {
@@ -127,7 +128,8 @@ describe("refresh tokens in the store", () => {
       now: clock.now,
       refreshCeiling: ceiling,
       onRefreshBoundReached: (grantId: string) => reached.push(grantId),
-      onRefreshTokenReplayed: (grantId: string) => replayed.push(grantId),
+      onConcurrentReplay: (grantId: string, model: UsedOnceModel) =>
+        replayed.push({ grantId, model }),
     };
     const factory = createModelAdapterFactory(
       limits === undefined ? options : { ...options, consumedRefreshTokenLimits: limits },
@@ -341,7 +343,7 @@ describe("refresh tokens in the store", () => {
       expect(recordsOf(GRANT)).toBe(0);
       expect(usedCount(database, GRANT)).toBe(0);
       expect(recordsOf(OTHER_GRANT)).toBe(2);
-      expect(replayed).toEqual([GRANT]);
+      expect(replayed).toEqual([{ grantId: GRANT, model: "RefreshToken" }]);
     });
 
     it("revokes for the second use even when the grant is past its ceiling", async () => {
@@ -369,7 +371,7 @@ describe("refresh tokens in the store", () => {
       await expect(refused).rejects.toBeInstanceOf(errors.SlowDown);
       await expect(refused).rejects.toMatchObject({
         error: "slow_down",
-        error_description: expect.stringMatching(/refreshed too often in the last minute/),
+        error_description: expect.stringMatching(/too many refreshes in the last minute/),
       });
       expect(liveRows(database)).toEqual([{ consumed_at: null }]);
       expect(usedCount(database, GRANT)).toBe(0);

@@ -243,7 +243,7 @@ describe("the ceiling on each grant's refreshes", () => {
     );
   });
 
-  it("refuses a grant only by its own ceiling, each grant counted in a window of its own", () => {
+  it("counts every grant's ceiling server-wide, each grant counted in a window of its own", () => {
     expect(MAX_REFRESHES_PER_MINUTE).toBe(MAX_GRANTS * MAX_REFRESHES_PER_GRANT_PER_MINUTE);
     expect(MAX_GRANTS).toBeLessThan(MAX_COUNTED_SOURCES);
   });
