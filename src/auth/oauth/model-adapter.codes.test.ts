@@ -126,12 +126,20 @@ describe("authorization codes", () => {
     expect(replayed).toEqual([]);
   });
 
-  it("changes nothing for a code with no row, as when its grant was removed meanwhile", async () => {
-    await approve(OTHER_GRANT);
+  it("refuses a code that expired and was removed after the exchange found it, keeping its grant", async () => {
+    await approve(GRANT);
+    const codes = adapterFor("AuthorizationCode");
+    const found = await codes.find(codeOf(GRANT));
+    database.prepare("DELETE FROM oauth_record WHERE model = 'AuthorizationCode'").run();
 
-    await adapterFor("AuthorizationCode").consume("unknown-code");
+    const late = codes.consume(codeOf(GRANT));
 
-    expect(recordsOf(OTHER_GRANT)).toBe(4);
+    expect(found?.consumed).toBeUndefined();
+    await expect(late).rejects.toMatchObject({
+      error: "invalid_grant",
+      error_detail: "authorization code not found",
+    });
+    expect(recordsOf(GRANT)).toBe(3);
     expect(replayed).toEqual([]);
   });
 });

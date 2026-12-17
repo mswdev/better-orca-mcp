@@ -358,19 +358,24 @@ class SqliteAuthorizationCodeAdapter extends SqliteModelAdapter {
    * for a code that comes back later; tokens the other exchange saves after that belong to no
    * grant and are refused (the bearer lookup and the library's grant check both need the grant).
    *
-   * A code with no row changes nothing, as a refresh token with none does: its grant was removed
-   * while the exchange ran (`grants revoke`, or the sweep), and the tokens it is about to get
-   * are refused at their first use. A used code without a grant, which the library never
-   * issues, is refused with nothing to remove.
+   * A code with no row is refused, with nothing to remove: it expired and was removed (by the
+   * sweep, or by a full store making room), or its grant was removed, while the exchange ran. A
+   * code lives a minute and its grant thirty days, so the grant may still be live, and going on
+   * would give live tokens for a code no longer kept, to every exchange that found it. A used code
+   * without a grant, which the library never issues, is refused with nothing to remove.
    *
-   * @throws errors.InvalidGrant when the code was already used; its grant is gone.
+   * @throws errors.InvalidGrant when the code was already used, and its grant is gone; or when
+   *   the code is no longer kept.
    */
   override async consume(id: string): Promise<void> {
     const key = recordKey(this.model, id);
     const now = this.now();
     const outcome = inTransaction(this.database, () => this.markUsedOnce(key, now));
-    if (outcome.kind !== "replayed") {
+    if (outcome.kind === "marked") {
       return;
+    }
+    if (outcome.kind === "missing") {
+      throw new errors.InvalidGrant("authorization code not found");
     }
     if (outcome.grantId !== undefined) {
       this.onConcurrentReplay(outcome.grantId, "AuthorizationCode");
