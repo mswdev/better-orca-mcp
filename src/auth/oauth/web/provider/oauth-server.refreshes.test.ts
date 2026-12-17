@@ -18,11 +18,13 @@ import {
   openMemoryOAuthDatabase,
 } from "../../../../test-support/oauth-storage.js";
 import { listGrants } from "../../grant-records.js";
+import { CEILING_WINDOW_MS, MAX_REFRESHES_PER_GRANT_PER_MINUTE } from "../request-ceiling.js";
 import { createOAuthStorageAdapter } from "./oauth-server.js";
 
 /**
  * Refreshes through the real library: two refreshes with one refresh token at once, forced into
- * the order in which both find the token live before either uses it up.
+ * the order in which both find the token live before either uses it up, and each grant's ceiling
+ * on refreshes.
  */
 
 const START_MS = 1_800_000_000_000;
@@ -228,6 +230,32 @@ describe("two refreshes with one refresh token at once", () => {
   );
 });
 
+describe("each grant's ceiling on refreshes", () => {
+  it("answers slow_down past it, keeps the grant, and lets the same token refresh a minute later", async () => {
+    const server = await start();
+    const tokens = await observeTokens(server);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let newest = tokens?.refresh_token ?? "";
+    for (let index = 0; index < MAX_REFRESHES_PER_GRANT_PER_MINUTE; index += 1) {
+      const response = await refreshTokens(server.origin, newest);
+      newest = ((await response.json()) as Tokens).refresh_token ?? "";
+    }
+
+    const refused = await refreshTokens(server.origin, newest);
+    const refusedBody = (await refused.json()) as Tokens;
+    vi.setSystemTime(Date.now() + CEILING_WINDOW_MS);
+    const later = await refreshTokens(server.origin, newest);
+
+    expect(refused.status).toBe(400);
+    expect(refusedBody.error).toBe("slow_down");
+    expect(later.status).toBe(200);
+    expect(listGrants(server.database, Date.now())).toHaveLength(1);
+    expect(server.logLines).toContainEqual(
+      expect.objectContaining({ msg: "OAuth request refused", error: "slow_down" }),
+    );
+  });
+});
+
 describe("createOAuthStorageAdapter", () => {
   /** The server's storage adapter on an in-memory database, logging into an array. */
   function storage() {
@@ -261,6 +289,21 @@ describe("createOAuthStorageAdapter", () => {
     await expect(tokens.consume("token-0")).rejects.toMatchObject({ error: "invalid_grant" });
 
     expect(lines).toContainEqual(expect.objectContaining({ grantId: GRANT, msg: REPLAY_REVOKED }));
+    database.close();
+  });
+
+  it("holds each grant to its ceiling on refreshes", async () => {
+    const { database, factory } = storage();
+    const tokens = await approve(factory);
+    const payload: AdapterPayload = { grantId: GRANT, clientId: CLIENT_ID, accountId: "operator" };
+    for (let index = 0; index < MAX_REFRESHES_PER_GRANT_PER_MINUTE; index += 1) {
+      await tokens.consume(`token-${index}`);
+      await tokens.upsert(`token-${index + 1}`, payload, THIRTY_DAYS_S);
+    }
+
+    const refused = tokens.consume(`token-${MAX_REFRESHES_PER_GRANT_PER_MINUTE}`);
+
+    await expect(refused).rejects.toMatchObject({ error: "slow_down" });
     database.close();
   });
 });

@@ -67,6 +67,11 @@ const GRANT_TTL_MS = GRANT_TTL_SECONDS * 1000;
 const PAST_THE_OLD_TRIM = 60;
 /** Refreshes well past the most live refresh tokens a grant keeps. */
 const PAST_EVERY_TRIM = 3 * MAX_REFRESH_TOKENS_PER_GRANT;
+/**
+ * How often {@link refreshRepeatedly} refreshes: at half a 10-minute access token's life, as an
+ * honest client that refreshes early does, under each grant's ceiling.
+ */
+const HONEST_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const servers: OAuthTestServer[] = [];
 
 afterEach(async () => {
@@ -77,9 +82,12 @@ afterEach(async () => {
   }
 });
 
-/** Starts a server that is closed after the test. */
+/**
+ * Starts a server that is closed after the test. Its clock reads `Date` at each call, so a test
+ * that sets the system time moves the server's clock with the library's.
+ */
 async function start(options: OAuthTestServerOptions = {}): Promise<OAuthTestServer> {
-  const server = await startOAuthTestServer(options);
+  const server = await startOAuthTestServer({ now: () => Date.now(), ...options });
   servers.push(server);
   return server;
 }
@@ -123,14 +131,20 @@ interface RefreshedTokens {
   readonly refresh_token: string;
 }
 
-/** Refreshes `count` times in a row, each time with the token the last refresh returned. */
+/**
+ * Refreshes `count` times in a row, each time with the token the last refresh returned, one
+ * {@link HONEST_REFRESH_INTERVAL_MS} after the last. Time is moved, not waited for: `Date`, which
+ * the server and the library both read, is set forward before each refresh.
+ */
 async function refreshRepeatedly(
   server: OAuthTestServer,
   firstRefreshToken: string,
   count: number,
 ): Promise<RefreshedTokens> {
   let newest: RefreshedTokens = { access_token: "", refresh_token: firstRefreshToken };
+  vi.useFakeTimers({ toFake: ["Date"] });
   for (let index = 0; index < count; index += 1) {
+    vi.setSystemTime(Date.now() + HONEST_REFRESH_INTERVAL_MS);
     const response = await refreshTokens(server.origin, newest.refresh_token);
     expect(response.status).toBe(200);
     newest = (await response.json()) as RefreshedTokens;

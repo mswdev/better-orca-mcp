@@ -17,6 +17,8 @@
  *   grant ends, so presenting it again revokes the grant. Nothing ever removes one to make room:
  *   a grant that has used {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT} is revoked at its next
  *   refresh, and while {@link MAX_CONSUMED_REFRESH_TOKENS} are kept in all, refreshes are refused.
+ *   How fast a grant may add them is bounded too (`MAX_REFRESHES_PER_GRANT_PER_MINUTE` in
+ *   `web/request-ceiling.ts`).
  * - **The operator:** grants (after consent) and authorization codes (each issued only after
  *   the password).
  *

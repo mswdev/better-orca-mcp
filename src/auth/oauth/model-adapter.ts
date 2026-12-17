@@ -30,10 +30,15 @@ import {
  *
  * Refresh tokens differ: a used one leaves `oauth_record` for the compact table of used tokens,
  * `consumed_refresh_token`, which keeps it until its grant ends, and using one up is where a
- * replay at the same moment is caught (see {@link SqliteRefreshTokenAdapter}).
+ * replay at the same moment and each grant's ceiling on refreshes are caught (see
+ * {@link SqliteRefreshTokenAdapter}).
  */
 
 const MILLISECONDS_PER_SECOND = 1000;
+
+/** What a refresh refused by its grant's ceiling is told, with the `slow_down` error. */
+const REFRESH_CEILING_DESCRIPTION =
+  "this grant has refreshed too often in the last minute; refresh again in a minute";
 
 /** How many used refresh tokens are kept: for one grant, and in all. */
 export interface ConsumedRefreshTokenLimits {
@@ -60,11 +65,30 @@ export interface ModelAdapterOptions {
    */
   readonly onRefreshBoundReached?: (grantId: string) => void;
   /**
+   * The ceiling on each grant's refreshes; none when unset. The server sets one
+   * (`MAX_REFRESHES_PER_GRANT_PER_MINUTE` in `web/request-ceiling.ts`).
+   */
+  readonly refreshCeiling?: RefreshCeiling;
+  /**
    * Told the id of a grant revoked because two refreshes used one of its refresh tokens at once,
    * so the server can log it: the library's own `grant.revoked` event is not sent for it.
    */
   readonly onRefreshTokenReplayed?: (grantId: string) => void;
 }
+
+/** A ceiling on how often one grant may refresh. */
+export interface RefreshCeiling {
+  /**
+   * Counts one refresh of a grant if its window has room.
+   *
+   * @param grantId - The grant being refreshed.
+   * @returns True when the refresh may go on; false when the grant is past its ceiling.
+   */
+  tryTake(grantId: string): boolean;
+}
+
+/** No ceiling: every refresh may go on. */
+const NO_REFRESH_CEILING: RefreshCeiling = { tryTake: () => true };
 
 /** Ignores what it is told. */
 const ignoreGrant = (_grantId: string): void => undefined;
@@ -307,10 +331,12 @@ type UseUpOutcome =
  * at its next refresh instead of the store dropping its oldest used token.
  *
  * `consume` also catches what `find` cannot: two refreshes that both found the token live before
- * either used it up (see {@link SqliteRefreshTokenAdapter.consume}).
+ * either used it up (see {@link SqliteRefreshTokenAdapter.consume}), and a grant refreshing past
+ * its ceiling.
  */
 class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
   private readonly consumedTokens: ConsumedRefreshTokens;
+  private readonly ceiling: RefreshCeiling;
   private readonly onBoundReached: (grantId: string) => void;
   private readonly onReplayed: (grantId: string) => void;
 
@@ -318,6 +344,7 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
     super("RefreshToken", options.database, now);
     const limits = options.consumedRefreshTokenLimits ?? CONSUMED_REFRESH_TOKEN_LIMITS;
     this.consumedTokens = new ConsumedRefreshTokens(options.database, limits);
+    this.ceiling = options.refreshCeiling ?? NO_REFRESH_CEILING;
     this.onBoundReached = options.onRefreshBoundReached ?? ignoreGrant;
     this.onReplayed = options.onRefreshTokenReplayed ?? ignoreGrant;
   }
@@ -358,6 +385,8 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
    * has just been removed, is marked used in place, as the other models are.
    *
    * @throws errors.InvalidGrant when the token was already used; the grant is gone.
+   * @throws errors.SlowDown when its grant is past its ceiling; nothing changes, and the token
+   *   stays live.
    * @throws OAuthStorageLimitError when the grant or the store is at its bound; nothing changes,
    *   and the token stays live.
    */
@@ -393,6 +422,9 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
     const live = this.consumedTokens.movableRow(key);
     if (live === undefined) {
       return this.revokeIfUsed(key, now);
+    }
+    if (!this.ceiling.tryTake(live.grant_id)) {
+      throw new errors.SlowDown(REFRESH_CEILING_DESCRIPTION);
     }
     this.consumedTokens.move(key, live, now);
     return { kind: "moved" };

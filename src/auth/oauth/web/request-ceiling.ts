@@ -6,9 +6,11 @@
  * fill either store within a sign-in's lifetime; it refuses new requests for as long as it is
  * kept up, a window at a time. A third ceiling bounds the client metadata documents this server
  * fetches. Each of the three also has a ceiling per source, below the server-wide one, so that
- * one source cannot fill the server-wide ceiling alone.
+ * one source cannot fill the server-wide ceiling alone. A fourth bounds how often each approved
+ * grant refreshes, counted per grant instead of per source.
  */
 
+import { MAX_GRANTS } from "../storage-limits.js";
 import type { FetchCeiling } from "./document-fetches.js";
 
 /**
@@ -61,6 +63,24 @@ export const MAX_METADATA_DOCUMENT_FETCHES_PER_MINUTE = 10;
  * document is not cached from signing in; it now takes at least four sources.
  */
 export const MAX_METADATA_DOCUMENT_FETCHES_PER_SOURCE_PER_MINUTE = 3;
+
+/**
+ * Refreshes allowed per window for one grant. A client refreshes as its 10-minute access token
+ * runs out, or at half its life, one refresh every five minutes; ten a minute is fifty times
+ * that, and leaves room for a client that refreshes again soon after a failure. A refresh past it
+ * answers `slow_down` and its client keeps the token it presented. Each refresh writes two rows
+ * and removes one, so this bounds how fast one grant can make the store write; the grant's bound
+ * on used tokens (`MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT`) still revokes one that keeps it up.
+ */
+export const MAX_REFRESHES_PER_GRANT_PER_MINUTE = 10;
+
+/**
+ * Refreshes allowed per window for every grant together: each grant's own ceiling for as many
+ * grants as the store keeps, so a grant is refused only by its own ceiling, never because others
+ * used theirs. Grants are counted one window each, as sources are, and {@link MAX_GRANTS} is
+ * well under {@link MAX_COUNTED_SOURCES}.
+ */
+export const MAX_REFRESHES_PER_MINUTE = MAX_GRANTS * MAX_REFRESHES_PER_GRANT_PER_MINUTE;
 
 /** The length of one window. */
 export const CEILING_WINDOW_MS = 60_000;

@@ -80,6 +80,18 @@ function liveRows(database: DatabaseSync): unknown[] {
     .map((row) => ({ ...row }));
 }
 
+/** A ceiling the test opens and closes by hand, recording the grants it was asked for. */
+class SwitchedCeiling {
+  isOpen = true;
+  readonly asked: string[] = [];
+
+  /** Lets the refresh through while open. */
+  readonly tryTake = (grantId: string): boolean => {
+    this.asked.push(grantId);
+    return this.isOpen;
+  };
+}
+
 /** Adds used tokens to a grant directly, faster than refreshing that many times. */
 function addUsedTokens(database: DatabaseSync, grantId: string, count: number): void {
   const expiresAt = START_MS + THIRTY_DAYS_S * MILLISECONDS_PER_SECOND;
@@ -91,12 +103,14 @@ describe("refresh tokens in the store", () => {
   let clock: FakeClock;
   let reached: string[];
   let replayed: string[];
+  let ceiling: SwitchedCeiling;
 
   beforeEach(() => {
     database = openMemoryOAuthDatabase();
     clock = new FakeClock();
     reached = [];
     replayed = [];
+    ceiling = new SwitchedCeiling();
   });
 
   afterEach(() => {
@@ -111,6 +125,7 @@ describe("refresh tokens in the store", () => {
     const options: ModelAdapterOptions = {
       database,
       now: clock.now,
+      refreshCeiling: ceiling,
       onRefreshBoundReached: (grantId: string) => reached.push(grantId),
       onRefreshTokenReplayed: (grantId: string) => replayed.push(grantId),
     };
@@ -327,6 +342,60 @@ describe("refresh tokens in the store", () => {
       expect(usedCount(database, GRANT)).toBe(0);
       expect(recordsOf(OTHER_GRANT)).toBe(2);
       expect(replayed).toEqual([GRANT]);
+    });
+
+    it("revokes for the second use even when the grant is past its ceiling", async () => {
+      const tokens = adapterFor("RefreshToken");
+      await approve(GRANT);
+      await tokens.consume(tokenOf(GRANT, 0));
+      ceiling.isOpen = false;
+
+      const late = tokens.consume(tokenOf(GRANT, 0));
+
+      await expect(late).rejects.toMatchObject({ error: "invalid_grant" });
+      expect(recordsOf(GRANT)).toBe(0);
+      expect(ceiling.asked).toEqual([GRANT]);
+    });
+  });
+
+  describe("each grant's ceiling on refreshes", () => {
+    it("refuses a refresh past it with slow_down, and the token stays live", async () => {
+      const tokens = adapterFor("RefreshToken");
+      await approve(GRANT);
+      ceiling.isOpen = false;
+
+      const refused = tokens.consume(tokenOf(GRANT, 0));
+
+      await expect(refused).rejects.toBeInstanceOf(errors.SlowDown);
+      await expect(refused).rejects.toMatchObject({
+        error: "slow_down",
+        error_description: expect.stringMatching(/refreshed too often in the last minute/),
+      });
+      expect(liveRows(database)).toEqual([{ consumed_at: null }]);
+      expect(usedCount(database, GRANT)).toBe(0);
+      expect(ceiling.asked).toEqual([GRANT]);
+    });
+
+    it("lets the same token refresh once the ceiling has room again", async () => {
+      const tokens = adapterFor("RefreshToken");
+      await approve(GRANT);
+      ceiling.isOpen = false;
+      await expect(tokens.consume(tokenOf(GRANT, 0))).rejects.toBeInstanceOf(errors.SlowDown);
+
+      ceiling.isOpen = true;
+      await tokens.consume(tokenOf(GRANT, 0));
+
+      expect(usedCount(database, GRANT)).toBe(1);
+      expect(liveRows(database)).toEqual([]);
+    });
+
+    it("has none when the server gives none", async () => {
+      const tokens = createModelAdapterFactory({ database, now: clock.now })("RefreshToken");
+      await approve(GRANT);
+
+      await rotate(tokens, GRANT, OLD_TRIM_BOUNDARY);
+
+      expect(usedCount(database, GRANT)).toBe(OLD_TRIM_BOUNDARY);
     });
   });
 

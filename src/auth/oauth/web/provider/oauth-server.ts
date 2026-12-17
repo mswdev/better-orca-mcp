@@ -11,7 +11,7 @@ import {
 import type { HttpRoute, HttpRouteHandler } from "../../../../transport/routes.js";
 import { findLiveAccessToken } from "../../access-token-lookup.js";
 import { clientHoldsGrant } from "../../grant-records.js";
-import { createModelAdapterFactory } from "../../model-adapter.js";
+import { createModelAdapterFactory, type RefreshCeiling } from "../../model-adapter.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
 import { MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT } from "../../storage-limits.js";
 import {
@@ -34,6 +34,8 @@ import {
   MAX_NEW_AUTHORIZATIONS_PER_SOURCE_PER_MINUTE,
   MAX_NEW_REGISTRATIONS_PER_MINUTE,
   MAX_NEW_REGISTRATIONS_PER_SOURCE_PER_MINUTE,
+  MAX_REFRESHES_PER_GRANT_PER_MINUTE,
+  MAX_REFRESHES_PER_MINUTE,
   SourceCeiling,
 } from "../request-ceiling.js";
 import { createAuthorizationHandler, createResumeHandler } from "./authorization-request.js";
@@ -228,8 +230,9 @@ export type OAuthStorageOptions = Pick<OAuthServerOptions, "database" | "now" | 
 
 /**
  * The storage adapter the server gives the library, unless a test gives its own: the model
- * adapters over the database, logging a grant revoked for using up its refreshes or because two
- * refreshes used one refresh token at once. The library logs every other revocation
+ * adapters over the database, with each grant's ceiling on refreshes
+ * (`MAX_REFRESHES_PER_GRANT_PER_MINUTE`), logging a grant revoked for using up its refreshes or
+ * because two refreshes used one refresh token at once. The library logs every other revocation
  * itself (`grant.revoked`, see {@link reportLibraryEvents}).
  *
  * @param options - The database, the clock and the logger.
@@ -240,6 +243,7 @@ export function createOAuthStorageAdapter(options: OAuthStorageOptions): Adapter
   return createModelAdapterFactory({
     database: options.database,
     now: options.now,
+    refreshCeiling: refreshCeiling(options.now ?? Date.now),
     onRefreshBoundReached: (grantId) =>
       logger.warn(
         { grantId, refreshes: MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT },
@@ -248,6 +252,16 @@ export function createOAuthStorageAdapter(options: OAuthStorageOptions): Adapter
     onRefreshTokenReplayed: (grantId) =>
       logger.warn({ grantId }, "OAuth grant revoked: two refreshes used one refresh token at once"),
   });
+}
+
+/** Each grant's ceiling on refreshes, counted per grant id. */
+function refreshCeiling(now: () => number): RefreshCeiling {
+  const limits = {
+    perSource: MAX_REFRESHES_PER_GRANT_PER_MINUTE,
+    perServer: MAX_REFRESHES_PER_MINUTE,
+  };
+  const ceiling = new SourceCeiling(limits, now);
+  return { tryTake: (grantId) => ceiling.tryTake(grantId) === undefined };
 }
 
 /**

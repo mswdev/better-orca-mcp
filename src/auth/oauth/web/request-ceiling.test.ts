@@ -3,15 +3,22 @@ import {
   ClientSourceResolver,
   RequestSourceContext,
 } from "../../../transport/http/client-source.js";
+import { MAX_GRANTS } from "../storage-limits.js";
 import {
   CEILING_WINDOW_MS,
   ceilingForCurrentSource,
   MAX_COUNTED_SOURCES,
+  MAX_REFRESHES_PER_GRANT_PER_MINUTE,
+  MAX_REFRESHES_PER_MINUTE,
   RequestCeiling,
   SourceCeiling,
 } from "./request-ceiling.js";
 
 const LIMIT = 3;
+/** How often a client that refreshes at half a 10-minute access token's life refreshes. */
+const HALF_LIFE_REFRESH_INTERVAL_MINUTES = 5;
+/** How many times that pace each grant's ceiling allows in a minute, at least. */
+const REFRESH_CEILING_MARGIN = 50;
 
 describe("RequestCeiling", () => {
   it("lets the limit through in one window and refuses the next", () => {
@@ -224,5 +231,20 @@ describe("ceilingForCurrentSource", () => {
     const taken = [1, 2, 3].map(() => ceiling.tryTake());
 
     expect(taken).toEqual([true, true, false]);
+  });
+});
+
+describe("the ceiling on each grant's refreshes", () => {
+  it("lets a client that refreshes at half its access token's life through many times over", () => {
+    const honestPerMinute = 1 / HALF_LIFE_REFRESH_INTERVAL_MINUTES;
+
+    expect(MAX_REFRESHES_PER_GRANT_PER_MINUTE).toBeGreaterThanOrEqual(
+      REFRESH_CEILING_MARGIN * honestPerMinute,
+    );
+  });
+
+  it("refuses a grant only by its own ceiling, each grant counted in a window of its own", () => {
+    expect(MAX_REFRESHES_PER_MINUTE).toBe(MAX_GRANTS * MAX_REFRESHES_PER_GRANT_PER_MINUTE);
+    expect(MAX_GRANTS).toBeLessThan(MAX_COUNTED_SOURCES);
   });
 });
