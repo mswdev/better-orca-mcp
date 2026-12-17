@@ -162,14 +162,14 @@ describe("an open quoted value's rest", () => {
     expect(redacted).toBe(`token="${REDACTED}\r${REDACTED}\nback more" ok`);
   });
 
-  it("takes a row whole when an earlier value's rest already took its closing quote", () => {
+  it("ends at the later closing quote when one row ends the rests of two values", () => {
     const text = `token="front\rpassword='middle\rback' more" after`;
 
     const redacted = redactText(text);
 
-    // The first value's rest takes the middle row whole and the last row up to its double quote,
-    // the single quote with it; the second value's rest then finds no quote and takes the rest.
-    expect(redacted).toBe(`token="${REDACTED}\r${REDACTED}\r${REDACTED}`);
+    // The double-quoted value's rest takes the middle row whole; the last row ends both rests, the
+    // single quote first, so it goes up to its double quote, and what follows both stays.
+    expect(redacted).toBe(`token="${REDACTED}\r${REDACTED}\r${REDACTED}" after`);
   });
 
   it("is left alone when the row's last credential value is closed", () => {
@@ -186,5 +186,136 @@ describe("an open quoted value's rest", () => {
     const redacted = redactContentText(text);
 
     expect(redacted).toBe(text);
+  });
+});
+
+/**
+ * Where a credential's key sits before a quote left open at its row's end, as the row's rules
+ * read it: also inside what the key-value rule took as an earlier key's value, or a header's.
+ */
+const KEYS_TAKEN_EARLIER = [
+  ["another key's unquoted value", 'password=token="', `password=${REDACTED}"`, '"'],
+  ["a header's value", 'Cookie: token="', `Cookie: ${REDACTED}"`, '"'],
+  [
+    "a header's value, a password's key",
+    'Authorization: x_password="',
+    `Authorization: ${REDACTED}"`,
+    '"',
+  ],
+  [
+    "one of several keys' values",
+    "secret=x a_token=api_key='",
+    `secret=${REDACTED} a_token=${REDACTED}'`,
+    "'",
+  ],
+] as const;
+
+describe.each(BREAKS_INSIDE_A_LINE)(
+  "a value left open over %s whose key an earlier rule took",
+  (_name, rowBreak) => {
+    it.each(KEYS_TAKEN_EARLIER)(
+      "is found by its key inside %s",
+      (_shape, keys, shownKeys, quote) => {
+        const text = `${keys}front${rowBreak}${VALUE}${quote} after`;
+
+        const redacted = redactText(text);
+
+        expect(redacted).toBe(`${shownKeys}${REDACTED}${rowBreak}${REDACTED}${quote} after`);
+      },
+    );
+
+    it("takes its row whole when a rule took the open quote inside a closed value", () => {
+      const text = `api_key='x_password="'${VALUE}'more api_key='${rowBreak}back"; after`;
+
+      const redacted = redactText(text);
+
+      expect(redacted).toBe(`${REDACTED}${rowBreak}${REDACTED}"; after`);
+    });
+  },
+);
+
+/**
+ * A row where an open value's rest ends, its closing quote read both ways: as the open value's
+ * end, so what follows it starts there, and as the row's own rules read it.
+ */
+const CLOSING_ROWS = [
+  [
+    "a quoted key after the closing quote",
+    (rowBreak: string) => `password="one${rowBreak}x_password="apiKey": ${VALUE}`,
+    (rowBreak: string) => `password="${REDACTED}${rowBreak}${REDACTED}"${REDACTED}": ${REDACTED}`,
+  ],
+  [
+    "a key and its quoted value after the closing quote",
+    (rowBreak: string) => `api_key='one${rowBreak}api_key='api_key='${VALUE}'`,
+    (rowBreak: string) => `api_key='${REDACTED}${rowBreak}${REDACTED}'${REDACTED}'${REDACTED}'`,
+  ],
+  [
+    "a header's quoted key after the closing quote",
+    (rowBreak: string) => `token="one${rowBreak}Cookie: "apiKey": ${VALUE}" after`,
+    (rowBreak: string) =>
+      `token="${REDACTED}${rowBreak}${REDACTED}"${REDACTED}": ${REDACTED}" after`,
+  ],
+  [
+    "the row's own reading: a key's value that the closing quote opens",
+    (rowBreak: string) => `token="a${rowBreak}password="${VALUE}" after`,
+    (rowBreak: string) => `token="${REDACTED}${rowBreak}${REDACTED}"${REDACTED}" after`,
+  ],
+] as const;
+
+describe.each(BREAKS_INSIDE_A_LINE)(
+  "the row where a value open over %s ends",
+  (_name, rowBreak) => {
+    it.each(CLOSING_ROWS)(
+      "loses the credential either reading finds: %s",
+      (_shape, text, expected) => {
+        const redacted = redactText(text(rowBreak));
+
+        expect(redacted).toBe(expected(rowBreak));
+      },
+    );
+
+    it("keeps a value whose key the reading from the closing quote takes as a value, as one row does (a named hole, pinned)", () => {
+      const text = `password="one${rowBreak}x_password="apiKey": password: ${VALUE}`;
+
+      const redacted = redactText(text);
+
+      expect(redacted).toBe(
+        `password="${REDACTED}${rowBreak}${REDACTED}"${REDACTED}": ${REDACTED} ${VALUE}`,
+      );
+    });
+
+    it("goes whole when the row's own open value took the closing quote", () => {
+      const text = `password="one${rowBreak}api_key='c"${VALUE} more`;
+
+      const redacted = redactText(text);
+
+      expect(redacted).toBe(`password="${REDACTED}${rowBreak}${REDACTED}`);
+    });
+  },
+);
+
+describe("a credential's quoted value open at the end of a row of its own", () => {
+  it("goes when an earlier rule of the row took its key", () => {
+    const text = `password=token="${VALUE}`;
+
+    const redacted = redactText(text);
+
+    expect(redacted).toBe(`password=${REDACTED}"${REDACTED}`);
+  });
+
+  it("is cut once, at the earlier open quote, and keeps what comes before the key", () => {
+    const text = `2026 INFO token='{"password":"${VALUE}`;
+
+    const redacted = redactText(text);
+
+    expect(redacted).toBe(`2026 INFO token='${REDACTED}`);
+  });
+
+  it("leaves a closed value's own reading alone: a quoted key an earlier key took keeps its value (a named hole, pinned)", () => {
+    const text = `x_password="apiKey": ${VALUE}`;
+
+    const redacted = redactText(text);
+
+    expect(redacted).toBe(`x_password="${REDACTED}": ${VALUE}`);
   });
 });
