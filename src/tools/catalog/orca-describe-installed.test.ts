@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INSTALLED_LIST_PROBLEMS } from "../../catalog/installed/agent-context.js";
+import { MAX_INSTALLED_ONLY_COMMANDS } from "../../catalog/installed/installed-merge.js";
 import type { InstalledCatalogView } from "../../policy/access/installed-cli/installed-view.js";
 import { INSTALLED_LIST_PROBLEM_WORDS } from "../../policy/access/installed-cli/installed-words.js";
 import type { TransportMode } from "../../policy/tier.js";
@@ -170,6 +171,20 @@ describe("orca_describe with the installed CLI's list", () => {
       code: "invalid_arguments",
       message: expect.stringContaining("The installed Orca CLI does not list it either."),
     });
+  });
+});
+
+describe("orca_describe past the installed-only commands it keeps", () => {
+  it("never says the installed CLI lacks a name it may have left out", async () => {
+    const many = Array.from({ length: MAX_INSTALLED_ONLY_COMMANDS + 1 }, (_, index) =>
+      listedCommand(`zz-extra-${String(index).padStart(3, "0")}`),
+    );
+    const view = viewOf(driftedAgentContext({ add: many }));
+
+    const { result } = await describeWith(`cli:zz-extra-${MAX_INSTALLED_ONLY_COMMANDS}`, view);
+
+    expect(errorOf(result).code).toBe("invalid_arguments");
+    expect(String(errorOf(result).message)).not.toContain("installed Orca CLI");
   });
 });
 

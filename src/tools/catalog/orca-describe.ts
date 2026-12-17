@@ -120,7 +120,8 @@ function describeInstalledOnly(
 ): DescriptionOutput {
   const entry = findInstalledOnly(installed, address.name);
   if (entry === undefined) {
-    return notFound("command", installed.compared);
+    // Past the kept installed-only commands the list was not read in full, so it may hold the name.
+    return notFound("command", installed.compared && installed.installedOnlyBeyond === 0);
   }
   return toInstalledOnlyDescriptionOutput(entry, {
     requested: formatOperationAddress(address),
@@ -130,8 +131,8 @@ function describeInstalledOnly(
 }
 
 /** The error for an operation the catalog lacks, and the installed CLI too when it was read. */
-function notFound(kind: string, isInstalledCompared = false): never {
-  const installed = isInstalledCompared ? " The installed Orca CLI does not list it either." : "";
+function notFound(kind: string, isAbsentFromInstalled = false): never {
+  const installed = isAbsentFromInstalled ? " The installed Orca CLI does not list it either." : "";
   throw new ToolError({
     code: "invalid_arguments",
     message: `No such ${kind} at the Orca release this server was built for.${installed} Call orca_search to find one.`,
