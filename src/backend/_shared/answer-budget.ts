@@ -306,11 +306,12 @@ export class AnswerAccount {
   }
 
   /**
-   * What a frame of this length makes the account hold: the reservation while the frame fits it,
-   * and otherwise the frame's own length, which the budget refuses when it is not a length.
+   * What a frame of this length makes the account hold: the reservation while the frame is a
+   * length that fits it, and otherwise the value itself, which the budget refuses when it is not a
+   * length.
    */
   private holdingFor(characters: number): number {
-    const fitsReservation = characters >= 0 && characters <= this.reserved;
+    const fitsReservation = isLength(characters) && characters <= this.reserved;
     return fitsReservation ? this.reserved : characters;
   }
 

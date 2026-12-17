@@ -452,6 +452,9 @@ describe("AnswerAccount: a staged part's frame past the reservation", () => {
   it.each([
     ["a negative length", -1],
     ["a length that is not a number", Number.NaN],
+    ["a fractional length within the reservation", 0.5],
+    ["null", null as unknown as number],
+    ["a numeric string", "5" as unknown as number],
   ])("refuses a frame of %s, reserved or not, and keeps what it held", (_name, characters) => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const unreserved = accountOn(budget, ALPHA).account;
