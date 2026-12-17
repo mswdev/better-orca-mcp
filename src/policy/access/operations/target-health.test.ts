@@ -99,6 +99,36 @@ describe("checkTargetHealth", () => {
     });
   });
 
+  it("reads an answer this server dropped as reachable and authenticated, the error without Orca's code", async () => {
+    const gate = new FakePolicyGate((call) =>
+      call.target.name === "dropped"
+        ? failed("internal", { orcaCode: "reply_too_large" })
+        : failed("internal"),
+    );
+    const caller = { gate, auth: stdioAuth(), mode: "stdio", tool: "orca_targets" } as const;
+
+    const checks = await checkTargetHealth(caller, {
+      targets: [pairedTarget("dropped"), pairedTarget("broken")],
+      timeoutMs: TIMEOUT_MS,
+      pinnedVersion: PINNED_VERSION,
+      concurrency: CONCURRENCY,
+    });
+
+    const error = { code: "internal", message: DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.internal };
+    expect(checks).toEqual([
+      {
+        target: "dropped",
+        checked: true,
+        health: { target: "dropped", reachable: true, authenticated: true, error },
+      },
+      {
+        target: "broken",
+        checked: true,
+        health: { target: "broken", reachable: false, authenticated: false, error },
+      },
+    ]);
+  });
+
   it("reports a denied status call as not checked, never as an unreachable target", async () => {
     const gate = new FakePolicyGate(() => denied("denied_by_pattern", "Denied by the operator."));
     const caller = { gate, auth: stdioAuth(), mode: "stdio", tool: "orca_targets" } as const;

@@ -103,8 +103,17 @@ function toHealthCheck(outcome: GatedOutcome<unknown>, pinnedVersion: string): T
   return { target, checked: true, health };
 }
 
-/** A failed status call as a health error: this server's words, and Orca's apart from them. */
+/**
+ * A failed status call as a health error: this server's words, Orca's apart from them, and Orca's
+ * code, which `healthFromFailure` reads to tell an answer it dropped from a target that never
+ * answered, and leaves out of the error it returns.
+ */
 function toHealthError(failure: GatedFailure): TargetHealthError {
-  const { code, message, untrustedMessage } = failure;
-  return { code, message, ...(untrustedMessage === undefined ? {} : { untrustedMessage }) };
+  const { code, message, untrustedMessage, orcaCode } = failure;
+  return {
+    code,
+    message,
+    ...(untrustedMessage === undefined ? {} : { untrustedMessage }),
+    ...(orcaCode === undefined ? {} : { orcaCode }),
+  };
 }

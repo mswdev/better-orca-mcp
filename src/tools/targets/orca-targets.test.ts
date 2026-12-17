@@ -263,6 +263,39 @@ describe("orca_targets through the real policy gate at observe", () => {
     expect(JSON.stringify(events)).not.toMatch(/serverNeverStarted|not_asked/);
   });
 
+  it("shows a target whose answer this server dropped as reachable and authenticated, and a plain internal failure as unreachable", async () => {
+    const backend = new FakeBackend((request) => {
+      const orcaCode = request.target.name === "alpha" ? { orcaCode: "reply_too_large" } : {};
+      throw new OrcaBackendError({ code: "internal", ...orcaCode });
+    });
+    const config = createPolicyConfig({
+      ORCA_MCP_TIER: "observe",
+      ORCA_MCP_TARGETS: undefined,
+      ORCA_MCP_DENY: undefined,
+    });
+    const gate = new AuditedPolicyGate({
+      turns: new AnswerTurns(),
+      lookup: getClassificationLookup(),
+      config,
+      router: backend,
+      audit: { record: async () => undefined },
+    });
+
+    const result = await callTargets(
+      gate,
+      new FakeTargetRegistry([pairedTarget("alpha"), pairedTarget("beta")]),
+    );
+
+    const error = { code: "internal", message: expect.any(String) };
+    expect(result.structuredContent).toMatchObject({
+      targets: [
+        { name: "alpha", health: { healthy: false, reachable: true, authenticated: true, error } },
+        { name: "beta", health: { healthy: false, reachable: false, authenticated: false, error } },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/orcaCode|reply_too_large/);
+  });
+
   it("checks health with an audited status call per target", async () => {
     const events: AuditEvent[] = [];
     const backend = new FakeBackend(() => STATUS_PAIRED);
