@@ -44,7 +44,8 @@ CREATE TABLE login_source (
 /**
  * The used refresh tokens (version 4). Removing a grant's row removes its used tokens with it,
  * however the grant goes: the operator's revocation, the library's, or the sweep of expired and
- * unused grants. Nothing else removes them.
+ * unused grants. Otherwise only the adapter removes one: a used token the library destroys, and
+ * the tokens of expired grants when the table is full (see `model-adapter.ts`).
  */
 const CONSUMED_REFRESH_TOKEN_TABLE = `
 CREATE TABLE consumed_refresh_token (

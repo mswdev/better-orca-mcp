@@ -401,6 +401,23 @@ describe("authorization and token requests", () => {
     expect(listGrants(server.database, Date.now())).toEqual([]);
   });
 
+  it("revokes the grant when an old refresh token comes back after its client revoked its access token", async () => {
+    const server = await start();
+    const tokens = await observeTokens(server);
+    const newest = await refreshRepeatedly(server, tokens?.refresh_token ?? "", PAST_THE_OLD_TRIM);
+    await postForm(`${server.origin}/oauth/revoke`, {
+      token: newest.access_token,
+      client_id: LOCAL_CLIENT_ID,
+    });
+    const grantsAfterRevocation = listGrants(server.database, Date.now());
+
+    const replay = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+
+    expect(grantsAfterRevocation).toHaveLength(1);
+    expect(replay.status).toBe(400);
+    expect(listGrants(server.database, Date.now())).toEqual([]);
+  });
+
   it("revokes a grant at its next refresh once it has used up its refreshes, and says why", async () => {
     const server = await start();
     const tokens = await observeTokens(server);

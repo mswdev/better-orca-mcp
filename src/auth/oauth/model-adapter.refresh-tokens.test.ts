@@ -239,21 +239,27 @@ describe("refresh tokens in the store", () => {
       expect(await tokens.find(tokenOf(GRANT, 0))).toBeUndefined();
     });
 
-    it("removes a used token the library destroys, and the used tokens of a grant it revokes", async () => {
+    it("removes a used token the library destroys", async () => {
       const tokens = adapterFor("RefreshToken");
       await approve(GRANT);
-      await approve(OTHER_GRANT);
       await rotate(tokens, GRANT, 2);
-      await rotate(tokens, OTHER_GRANT, 1);
 
       await tokens.destroy(tokenOf(GRANT, 0));
-      const afterDestroy = usedCount(database, GRANT);
+
+      expect(await tokens.find(tokenOf(GRANT, 0))).toBeUndefined();
+      expect(usedCount(database, GRANT)).toBe(1);
+    });
+
+    it("keeps a grant's used tokens when the library revokes its tokens but keeps the grant", async () => {
+      const tokens = adapterFor("RefreshToken");
+      await approve(GRANT);
+      await rotate(tokens, GRANT, 2);
+
       await tokens.revokeByGrantId(GRANT);
 
-      expect(afterDestroy).toBe(1);
-      expect(usedCount(database, GRANT)).toBe(0);
       expect(await tokens.find(tokenOf(GRANT, 2))).toBeUndefined();
-      expect(await tokens.find(tokenOf(OTHER_GRANT, 0))).toBeDefined();
+      expect((await tokens.find(tokenOf(GRANT, 0)))?.consumed).toEqual(expect.any(Number));
+      expect(usedCount(database, GRANT)).toBe(2);
     });
 
     it("marks a token used in place when it has no grant to move with", async () => {

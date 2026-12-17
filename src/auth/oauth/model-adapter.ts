@@ -348,11 +348,10 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
     this.consumedTokens.remove(recordKey(this.model, id));
   }
 
-  /** Removes a grant's tokens, live and used. */
-  override async revokeByGrantId(grantId: string): Promise<void> {
-    await super.revokeByGrantId(grantId);
-    this.consumedTokens.removeGrant(grantId);
-  }
+  // `revokeByGrantId` is the base one: it removes the grant's live tokens and keeps its used
+  // ones. The library calls it with the grant kept when a client revokes its own access token
+  // (`revokeGrantPolicy`, `lib/helpers/defaults.js`), and a used token presented afterwards must
+  // still revoke that grant. The used tokens go when the grant's row does.
 }
 
 /** A used token as {@link ConsumedRefreshTokens.find} reads it, with its grant's payload. */
@@ -376,9 +375,10 @@ type GrantPayload = z.infer<typeof GrantPayloadSchema>;
 
 /**
  * The used refresh tokens (`consumed_refresh_token`): for each, its SHA-256, its grant, its
- * expiry and when it was used. A grant's rows go only with the grant itself (a trigger removes
- * them when its row is deleted, see `oauth-database.ts`), or when the library or the operator
- * revokes its tokens; never to make room.
+ * expiry and when it was used. A grant's rows go with the grant's own row (a trigger removes them
+ * when it is deleted, see `oauth-database.ts`), one at a time when the library destroys a token
+ * it was shown, and, when the table is full, those of grants that have expired; never a live
+ * grant's to make room.
  */
 class ConsumedRefreshTokens {
   constructor(
@@ -445,11 +445,6 @@ class ConsumedRefreshTokens {
     this.database
       .prepare("DELETE FROM consumed_refresh_token WHERE token_key = ?")
       .run(tokenKey(key));
-  }
-
-  /** Removes a grant's used tokens. */
-  removeGrant(grantId: string): void {
-    this.database.prepare("DELETE FROM consumed_refresh_token WHERE grant_id = ?").run(grantId);
   }
 
   /** A refresh token's row in `oauth_record` with an expiry and a grant that still exists. */
