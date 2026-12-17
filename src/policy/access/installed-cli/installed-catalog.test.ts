@@ -3,6 +3,7 @@ import type { CliVersionReading } from "../../../backend/cli/cli-version.js";
 import type { AgentContextReading } from "../../../catalog/installed/agent-context.js";
 import { recordedAgentContext } from "../../../test-support/installed-cli.js";
 import {
+  INSTALLED_LIST_BUSY_RETRY_MS,
   INSTALLED_LIST_MAX_AGE_MS,
   INSTALLED_LIST_RETRY_MS,
   InstalledCatalogCache,
@@ -109,14 +110,17 @@ describe("InstalledCatalogCache", () => {
     expect(sources.listReads).toBe(2);
   });
 
-  it("keeps no run that never started, so the next reader asks again", async () => {
+  it("keeps a run that found no process slot for a short time only", async () => {
     const { cache, sources } = cacheWith();
     sources.reading = { status: "failed", problem: "not_started" };
     await cache.read();
 
     await cache.read();
+    const readsWhileKept = sources.listReads;
+    sources.time += INSTALLED_LIST_BUSY_RETRY_MS;
+    await cache.read();
 
-    expect(sources.listReads).toBe(2);
+    expect([readsWhileKept, sources.listReads]).toEqual([1, 2]);
   });
 
   it("states no release when the CLI reported none", async () => {

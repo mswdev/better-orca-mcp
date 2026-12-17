@@ -293,6 +293,25 @@ describe("orca_search through the process-wide cache", () => {
 
     expect(errorOf(result)).toMatchObject({ code: "invalid_arguments" });
   });
+
+  it("keeps a cursor across readings that failed: the listing is the catalog's alone", async () => {
+    let snapshot = 0;
+    const setup = setupWith(async () => {
+      snapshot += 1;
+      return { ...failedView("not_started"), snapshot };
+    });
+    const first = await callToolOnce(setup, "orca_search", { query: "worktree", limit: 1 });
+
+    const second = await callToolOnce(setup, "orca_search", {
+      query: "worktree",
+      limit: 1,
+      cursor: first.structuredContent?.nextCursor,
+    });
+
+    expect(second.isError).toBeFalsy();
+    expect(commandsOf(second)).toHaveLength(1);
+    expect(snapshot).toBe(2);
+  });
 });
 
 describe("ORCA_SEARCH_TOOL", () => {

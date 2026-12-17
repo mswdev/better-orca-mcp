@@ -236,7 +236,8 @@ function pageQueryOf(input: Input, scope: ListingScope) {
     query: input.query,
     ...scope.options,
     surface: input.surface ?? "all",
-    installed: scope.installed?.snapshot ?? null,
+    // A listing without the comparison is the catalog's alone, whichever reading failed.
+    installed: scope.installed?.compared === true ? scope.installed.snapshot : null,
   };
 }
 

@@ -10,7 +10,8 @@
  * How long it is kept: a list until the installed CLI's version changes (the version probe's
  * reading, itself kept five minutes) or {@link INSTALLED_LIST_MAX_AGE_MS} passes; a failure for
  * {@link INSTALLED_LIST_RETRY_MS}, so readers do not each wait out a timeout while the CLI is
- * missing; a run that never started (no process slot came in time) not at all.
+ * missing; a run that never started (no process slot came in time) for
+ * {@link INSTALLED_LIST_BUSY_RETRY_MS}, so searches on a busy server do not each wait for a slot.
  */
 
 import { resolveCliExecutable } from "../../../backend/cli/cli-executable.js";
@@ -29,6 +30,12 @@ import { buildInstalledView, type InstalledCatalogView } from "./installed-view.
 export const INSTALLED_LIST_MAX_AGE_MS = 30 * 60 * 1000;
 /** How long a failed reading is kept: five minutes, as a failed version reading is. */
 export const INSTALLED_LIST_RETRY_MS = 5 * 60 * 1000;
+/**
+ * How long a run that found no free process slot is kept: thirty seconds. The pool was busy, not
+ * the CLI broken, so the list is asked for again soon; but each ask waits up to the run's whole
+ * time for a slot, so not on every search.
+ */
+export const INSTALLED_LIST_BUSY_RETRY_MS = 30 * 1000;
 
 /** Reads the installed CLI's list as shown; never rejects. */
 export type InstalledCatalogReader = () => Promise<InstalledCatalogView>;
@@ -97,12 +104,18 @@ export class InstalledCatalogCache {
     const cliVersion = version.status === "found" ? { cliVersion: version.version } : {};
     const stamp = { snapshot: this.snapshots, ...cliVersion };
     const view = buildInstalledView(reading, stamp, this.catalog);
-    if (reading.status === "read" || reading.problem !== "not_started") {
-      const age = view.compared ? INSTALLED_LIST_MAX_AGE_MS : INSTALLED_LIST_RETRY_MS;
-      this.kept = { view, versionKey: versionKeyOf(version), expiresAt: startedAt + age };
-    }
+    const expiresAt = startedAt + keepingTimeOf(reading);
+    this.kept = { view, versionKey: versionKeyOf(version), expiresAt };
     return view;
   }
+}
+
+/** How long a reading is kept: a list longest, a busy pool shortest. */
+function keepingTimeOf(reading: AgentContextReading): number {
+  if (reading.status === "read") {
+    return INSTALLED_LIST_MAX_AGE_MS;
+  }
+  return reading.problem === "not_started" ? INSTALLED_LIST_BUSY_RETRY_MS : INSTALLED_LIST_RETRY_MS;
 }
 
 /** One cache per CLI executable, for the whole process. */
