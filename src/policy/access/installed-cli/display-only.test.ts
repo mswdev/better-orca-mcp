@@ -6,9 +6,10 @@
  * no module of the gate or the backend's routed path imports anything that reads the list.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { AnswerTurns } from "../../../backend/_shared/answer-turns.js";
 import type { CliFlags } from "../../../backend/request.js";
 import { resolveDispatchedCommand } from "../../../catalog/arguments/positional-resolution.js";
 import { maskSecretArguments } from "../../../catalog/arguments/secret-arguments.js";
@@ -17,7 +18,11 @@ import { getCliCatalog } from "../../../catalog/cli-catalog.js";
 import type { AgentContext } from "../../../catalog/installed/agent-context.js";
 import { parseOperationAddress } from "../../../catalog/operation.js";
 import { createLocalTarget, createPairedTarget, type Target } from "../../../fleet/target.js";
-import { FakePolicyGate, FakeTargetRegistry } from "../../../test-support/gate/gate-fakes.js";
+import {
+  FakeBackend,
+  FakePolicyGate,
+  FakeTargetRegistry,
+} from "../../../test-support/gate/gate-fakes.js";
 import { callToolOnce } from "../../../test-support/gate/tool-client.js";
 import { driftedAgentContext, listedCommand } from "../../../test-support/installed-cli.js";
 import { createOrcaDescribeTool } from "../../../tools/catalog/orca-describe.js";
@@ -25,6 +30,7 @@ import { createOrcaSearchTool } from "../../../tools/catalog/orca-search.js";
 import { checkCallArguments } from "../../engine/argument-check.js";
 import { authorize } from "../../engine/authorize.js";
 import { createPolicyConfig } from "../../engine/policy-config.js";
+import { AuditedPolicyGate } from "../../engine/policy-gate.js";
 import type { PolicyRequest } from "../../gate.js";
 import { TIERS, TRANSPORT_MODES } from "../../tier.js";
 import { InstalledCatalogCache } from "./installed-catalog.js";
@@ -219,6 +225,51 @@ describe("the installed CLI's list is display only", () => {
   });
 });
 
+/** Runs one call through the real policy gate and its audit, over a backend that only counts. */
+async function executeThroughGate(request: PolicyRequest, backend: FakeBackend) {
+  const turns = new AnswerTurns();
+  const gate = new AuditedPolicyGate({
+    turns,
+    lookup: getClassificationLookup(),
+    config: CONFIG,
+    router: backend,
+    audit: { record: async () => undefined },
+  });
+  const answerRun = turns.open();
+  const args = { kind: "cli" as const, positionals: [], flags: {} };
+  try {
+    const execution = await gate.execute({ ...request, args, options: { answerRun } });
+    return execution.status === "denied" ? execution.decision.reason : execution.status;
+  } finally {
+    answerRun.close();
+  }
+}
+
+describe("a command only the installed CLI lists, through the policy gate", () => {
+  it.each([
+    ["stdio", ["unclassified", "unclassified", "unclassified", "succeeded"], 1],
+    ["http", Array.from({ length: TIERS.length }, () => "uncatalogued_over_http"), 0],
+  ] as const)(
+    "over %s is refused below full, and reaches Orca only when run",
+    async (mode, expected, runs) => {
+      await showHostileList();
+      const backend = new FakeBackend(() => ({}));
+      const operation = parseOperationAddress("cli:worktree teleport");
+      const target = TARGETS[1] as Target;
+
+      const outcomes = [];
+      for (const tier of TIERS) {
+        outcomes.push(
+          await executeThroughGate(requestFor({ mode, target, tier, operation }), backend),
+        );
+      }
+
+      expect(outcomes).toEqual(expected);
+      expect(backend.requests).toHaveLength(runs);
+    },
+  );
+});
+
 /** Where this test runs from, and the source root. */
 const SOURCE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -259,20 +310,47 @@ function productFiles(directory = SOURCE_ROOT): string[] {
   });
 }
 
-/** True when a file's source imports one of the reader modules. */
-function importsReader(file: string): boolean {
-  const source = readFileSync(join(SOURCE_ROOT, file), "utf8");
-  const specifiers = [...source.matchAll(/from\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']/g)];
-  return specifiers.some((match) =>
-    READER_MODULES.some((module) => (match[1] ?? match[2] ?? "").includes(module)),
-  );
+/** Every module specifier a source names: static imports and re-exports, side-effect and dynamic imports. */
+const SPECIFIER_PATTERN = /(?:from|import)\s*\(?\s*["']([^"']+)["']/g;
+
+/**
+ * True when a source imports one of the reader modules. A relative specifier is resolved against
+ * the importing file's directory first, so `./installed-cli/x.js` from `policy/access/` counts.
+ */
+function importsReader(file: string, source: string): boolean {
+  const specifiers = [...source.matchAll(SPECIFIER_PATTERN)].map((match) => match[1] ?? "");
+  return specifiers
+    .filter((specifier) => specifier.startsWith("."))
+    .map((specifier) => posix.join(posix.dirname(file), specifier))
+    .some((resolved) => READER_MODULES.some((module) => resolved.startsWith(module)));
+}
+
+/** True when a product file under `src/` imports one of the reader modules. */
+function fileImportsReader(file: string): boolean {
+  return importsReader(file, readFileSync(join(SOURCE_ROOT, file), "utf8"));
 }
 
 describe("what may read the installed CLI's list", () => {
   it("is imported only by its own path and the displays, never by the gate or the routed backend", () => {
-    const importers = productFiles().filter(importsReader);
+    const importers = productFiles().filter(fileImportsReader);
 
     expect(importers.filter((file) => !ALLOWED_IMPORTERS.has(file))).toEqual([]);
-    expect(importers.length).toBeGreaterThan(0);
+    expect(importers).toEqual(expect.arrayContaining(["tools/catalog/orca-search.ts"]));
+  });
+
+  it.each([
+    ["policy/access/catalog-call.ts", 'import { x } from "./installed-cli/installed-view.js";'],
+    ["catalog/classification.ts", 'export { x } from "./installed/installed-merge.js";'],
+    ["backend/cli/routed/cli-backend.ts", 'await import("../machine/agent-context-probe.js");'],
+    ["policy/engine/authorize.ts", 'import "../access/installed-cli/installed-catalog.js";'],
+    ["tools/catalog/orca-search.ts", 'import type { X } from "./installed-listing.js";'],
+  ])("sees an import of a reader from %s, written relative to it", (file, source) => {
+    expect(importsReader(file, source)).toBe(true);
+  });
+
+  it("does not take a module with a similar name for a reader", () => {
+    const source = 'import { x } from "../access/installed-cli-notes.js"; import "./installed.js";';
+
+    expect(importsReader("policy/engine/authorize.ts", source)).toBe(false);
   });
 });
