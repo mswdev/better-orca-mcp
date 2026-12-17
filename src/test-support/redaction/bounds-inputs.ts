@@ -344,8 +344,9 @@ function secretCutEveryCharacter(rowBreaks: readonly string[]): { note: string }
 
 /**
  * An object whose note opens a credential's quoted value and never closes it, then holds every row
- * break but a line feed in turn, as many rows as the budget allows. The strict level reads such a
- * value across rows before it splits them, and must read it once, not once for each break.
+ * break but a line feed in turn, as many rows as the budget allows. The strict level finds such a
+ * value at its row's end and scans the rows after it for a closing quote, and must scan them once,
+ * not once for each break.
  */
 function openQuotedValueOverRowBreaks(quote: string): { note: string } {
   const objectKeyAndFirstRows = 3;
