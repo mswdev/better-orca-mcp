@@ -17,8 +17,10 @@ import {
   findCallerParameterPaths,
   findParameterReach,
 } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import { findSecretArgumentValues } from "../../catalog/arguments/secret-arguments.js";
 import type { RpcMethodEntry, RpcParams } from "../../catalog/catalog-entry.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import type { OperationAddress } from "../../catalog/operation.js";
 import { isCredentialKey, REDACTED } from "../../redaction.js";
 import type { ArgumentCheck, ArgumentCheckRequest, ArgumentRefusal } from "./argument-check.js";
 import {
@@ -351,17 +353,33 @@ export function maskCallSecrets(
 }
 
 /**
- * The secret values one call sends: every string under a parameter the reach table marks as a
- * secret, and every string under a credential-named key at any depth (which covers the methods
- * the table has no row for). The gate removes them from that call's answer and errors only; they
- * never join the secrets registered for every output, so another call's output is left as it is.
+ * The secret values one call sends. For a runtime method: every string under a parameter the reach
+ * table marks as a secret, and every string under a credential-named key at any depth (which covers
+ * the methods the table has no row for). For a CLI command: the secret part of every value of a
+ * flag the catalog marks secret (`SECRET_FLAGS`), read as Orca's parser reads the arguments
+ * (`findSecretArgumentValues`). The gate removes them from that call's answer and errors only;
+ * they never join the secrets registered for every output, so another call's output is left as it
+ * is.
  *
- * @param name - The method name.
+ * @param operation - The operation the call names.
  * @param args - The call's arguments.
- * @returns The values, longest first, so a value holding another goes whole.
+ * @returns The values of at least {@link MIN_CALL_SECRET_LENGTH} characters, each once, longest
+ *   first, so a value holding another goes whole.
  */
-export function findCallSecrets(name: string, args: BackendArgs | undefined): string[] {
-  const params = args?.kind === "rpc" ? args.params : undefined;
+export function findCallSecrets(
+  operation: OperationAddress,
+  args: BackendArgs | undefined,
+): string[] {
+  const values =
+    args?.kind === "cli"
+      ? findSecretArgumentValues({ command: operation.name, args })
+      : findParameterSecrets(operation.name, args?.params);
+  const kept = new Set(values.filter((value) => value.length >= MIN_CALL_SECRET_LENGTH));
+  return [...kept].sort((first, second) => second.length - first.length);
+}
+
+/** The secret values a runtime method call sends, by the reach table and by key name. */
+function findParameterSecrets(name: string, params: unknown): string[] {
   if (!isJsonObject(params)) {
     return [];
   }
@@ -371,8 +389,5 @@ export function findCallSecrets(name: string, args: BackendArgs | undefined): st
   const byName = keysIn(params)
     .filter((key) => isCredentialKey(key.name))
     .flatMap((key) => stringsIn(key.value));
-  const values = new Set(
-    [...byRow, ...byName].filter((value) => value.length >= MIN_CALL_SECRET_LENGTH),
-  );
-  return [...values].sort((first, second) => second.length - first.length);
+  return [...byRow, ...byName];
 }

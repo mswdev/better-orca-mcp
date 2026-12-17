@@ -14,6 +14,7 @@ import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { CliFlags, CliFlagValue } from "../../backend/request.js";
 import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import { maskSecretArguments } from "../../catalog/arguments/secret-arguments.js";
 import { formatOperationAddress } from "../../catalog/operation.js";
 import type { AuthContext } from "../../policy/auth-context.js";
 import type {
@@ -54,7 +55,7 @@ const INVISIBLE_CHARACTERS =
 const ESCAPE_DIGITS = 4;
 /** The radix of a `\uXXXX` escape. */
 const HEX_RADIX = 16;
-/** Said under the arguments when the redactor hid a value. */
+/** Said under the arguments when a secret value was hidden. */
 const HIDDEN_VALUES_LINE = "Some values that look like secrets are hidden above.";
 
 /** The form the person fills in: one yes-or-no box. */
@@ -175,8 +176,10 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
  * hide text or pass for another argument; flags come in name order, switches first.
  *
  * The question and the `Command`, `Target` and `Class` lines are the server's own words and names:
- * no redaction ever reads them, so nothing a caller sends can blank them. A command whose argument
- * lines the strict redactor would change is never put to the person. A runtime method's parameters are shown
+ * no redaction ever reads them, so nothing a caller sends can blank them. A command's arguments are
+ * shown with the secret part of each value of a flag the catalog marks secret replaced, read as
+ * Orca's parser reads them; a command whose other argument lines the strict redactor would change
+ * is never put to the person. A runtime method's parameters are shown
  * with each secret replaced at its own path only (a parameter the reach table marks as a secret, or
  * a credential-named key); any other value the strict redactor would change means the call cannot
  * be shown in full, so it is never put to the person. When a value was hidden, the prompt says so,
@@ -185,7 +188,8 @@ export function confirmationSubject(call: ConfirmationCall, prompt: Confirmation
  * @param call - The call as it will run.
  * @param prompt - What the gate asks to confirm.
  * @returns The prompt's message, or undefined when a prompt cannot show the call in full: more
- *   arguments or a longer value than a prompt shows, a command argument that looks like a secret,
+ *   arguments or a longer value than a prompt shows (counted before secrets are hidden), a command
+ *   argument outside a secret flag's value that looks like a secret,
  *   or a parameter value outside a secret's own path that looks like one. Such a call is never put
  *   to the person.
  */
@@ -195,7 +199,7 @@ export function promptMessage(
 ): string | undefined {
   const argumentLines =
     call.params === undefined
-      ? commandArgumentLines(call)
+      ? commandArgumentLines(call, prompt.operation.name)
       : parameterLines(call.params, prompt.operation.name);
   if (argumentLines === undefined) {
     return undefined;
@@ -211,17 +215,24 @@ export function promptMessage(
 }
 
 /**
- * A command's argument lines, or undefined when the strict redactor would change one. A command
- * has no secret argument the gate knows of (no destructive command takes a credential flag at the
- * pin), so a value that looks like one could be the very selector the person must see: such a call
- * is never put to them.
+ * A command's argument lines, with the secret part of each value of a flag the catalog marks
+ * secret (`SECRET_FLAGS`) replaced and a notice when one was, or undefined when the call has more
+ * arguments or a longer value than a prompt shows, or when the strict redactor would change a line
+ * after that. A value that looks like a secret outside a secret flag could be the very selector the
+ * person must see, so such a call is never put to them. The confirmation's digest still covers the
+ * real values.
  */
-function commandArgumentLines(call: ConfirmationCall): string[] | undefined {
-  const lines = argumentLinesOf(call);
-  if (lines === undefined || lines.some((line) => redactText(line) !== line)) {
+function commandArgumentLines(call: ConfirmationCall, command: string): string[] | undefined {
+  if (hasMoreThanAPromptShows(call)) {
     return undefined;
   }
-  return lines;
+  const lines = argumentLinesOf(call);
+  const shown = argumentLinesOf(maskSecretArguments({ command, args: call }, REDACTED));
+  if (shown.some((line) => redactText(line) !== line)) {
+    return undefined;
+  }
+  const isHidden = shown.some((line, index) => line !== lines[index]);
+  return isHidden ? [...shown, HIDDEN_VALUES_LINE] : shown;
 }
 
 /**
@@ -275,16 +286,19 @@ function escapeInvisible(text: string): string {
   return text.replace(INVISIBLE_CHARACTERS, escapedCodePoint);
 }
 
-/** The argument lines, or undefined when a prompt cannot show every argument in full. */
-function argumentLinesOf(call: ConfirmationCall): string[] | undefined {
+/** True when a call has more arguments, or a longer value, than a prompt shows. */
+function hasMoreThanAPromptShows(call: ConfirmationCall): boolean {
   const values = [...call.positionals, ...Object.values(call.flags).flat()];
-  if (values.some((value) => typeof value === "string" && value.length > MAX_PROMPT_VALUE_LENGTH)) {
-    return undefined;
-  }
+  const wordCount = call.positionals.length + flagWordsInOrder(call.flags).length;
+  return (
+    wordCount > MAX_PROMPT_ARGUMENTS ||
+    values.some((value) => typeof value === "string" && value.length > MAX_PROMPT_VALUE_LENGTH)
+  );
+}
+
+/** The argument lines: each positional, then each flag, one per line. */
+function argumentLinesOf(call: Pick<ConfirmationCall, "positionals" | "flags">): string[] {
   const words = [...call.positionals.map(quoted), ...flagWordsInOrder(call.flags)];
-  if (words.length > MAX_PROMPT_ARGUMENTS) {
-    return undefined;
-  }
   return words.length === 0
     ? ["Arguments: none"]
     : ["Arguments:", ...words.map((word) => `  ${word}`)];

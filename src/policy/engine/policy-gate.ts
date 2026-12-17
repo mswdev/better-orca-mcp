@@ -16,10 +16,15 @@ import { isRuntimeChangedNotice } from "../../backend/native/backend/native-subs
 import type { OrcaAccess } from "../../backend/orca-access.js";
 import type { BackendArgs, RpcArgs } from "../../backend/request.js";
 import { assertArgsMatchOperation } from "../../backend/request.js";
+import { maskSecretArguments } from "../../catalog/arguments/secret-arguments.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
-import { formatOperationAddress, isValidOperationAddress } from "../../catalog/operation.js";
-import { redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
+import {
+  formatOperationAddress,
+  isValidOperationAddress,
+  type OperationAddress,
+} from "../../catalog/operation.js";
+import { REDACTED, redactLiteralValues, redactLiteralValuesIn } from "../../redaction.js";
 import type {
   AuditEvent,
   AuditedCall,
@@ -387,13 +392,14 @@ export class AuditedPolicyGate implements PolicyGate {
 
   /**
    * Routes and runs the call, turning every failure into a client-safe error. The secret values
-   * an `rpc:` call sends are removed from its answer and its error (`findCallSecrets`), and so are
-   * the credentials its method's answer holds under ordinary keys (`removeAnswerSecrets`). Removing
+   * a call sends (an `rpc:` call's secret parameters, a `cli:` call's secret flags) are removed from
+   * its answer and its error (`findCallSecrets`), and so are the credentials a method's answer
+   * holds under ordinary keys (`removeAnswerSecrets`). Removing
    * sent values walks every string of the answer, so it waits for the call's turn
    * (`options.answerRun`); removing the method's credentials copies only along fixed paths.
    */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
-    const secrets = findCallSecrets(call.operation.name, call.args);
+    const secrets = findCallSecrets(call.operation, call.args);
     try {
       const backend = await this.options.router.route(call.target, call.operation);
       const result = await backend.call({
@@ -435,7 +441,7 @@ export class AuditedPolicyGate implements PolicyGate {
     args: BackendArgs | undefined,
   ): AuditEvent {
     const event = { kind: "decision", time: this.clock(), call: audited, decision } as const;
-    return args === undefined ? event : { ...event, args: auditedArgs(args) };
+    return args === undefined ? event : { ...event, args: auditedArgs(audited.operation, args) };
   }
 
   /**
@@ -623,12 +629,17 @@ function invalidArguments(call: PolicyCall, message: string): OrcaBackendError {
 export const RPC_VALUE_NOT_RECORDED = "(not recorded)";
 
 /**
- * The arguments as the audit record holds them. A CLI call's are kept (the audit log redacts them
- * at the strict level); an `rpc:` call's are reduced to its top-level parameter names, because a
- * parameter's value can be a secret no redactor knows.
+ * The arguments as the audit record holds them. A CLI call's are kept, with the secret part of
+ * every value of a flag the catalog marks secret replaced by the redaction marker, read as Orca's
+ * parser reads them (`maskSecretArguments`); the audit log redacts the rest at the strict level.
+ * An `rpc:` call's are reduced to its top-level parameter names, because a parameter's value can
+ * be a secret no redactor knows.
  */
-function auditedArgs(args: BackendArgs): BackendArgs {
-  if (args.kind !== "rpc" || args.params === undefined) {
+function auditedArgs(operation: OperationAddress, args: BackendArgs): BackendArgs {
+  if (args.kind === "cli") {
+    return maskSecretArguments({ command: operation.name, args }, REDACTED);
+  }
+  if (args.params === undefined) {
     return args;
   }
   const names = Object.keys(args.params).map((name) => [name, RPC_VALUE_NOT_RECORDED]);

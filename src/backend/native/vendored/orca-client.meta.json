@@ -471,6 +471,72 @@
       "dependent": "src/backend/native/paired-channel.ts",
       "note": "the staging threshold, 4 MiB of UTF-8: a lower one lets an honest part's frame pass STAGED_PART_ENVELOPE_ALLOWANCE, which reservationFor rests on",
       "sha256": "10c5cbd1c5dd33ebc066e9d1020a16a62cf0d8e5d4324ed6dec9813cd99010b0"
+    },
+    {
+      "module": "src/cli/arguments/args.ts",
+      "dependent": "src/catalog/arguments/secret-arguments.ts",
+      "note": "how Orca's parser reads --name=value, a bare --name and its next argument, and repeated flags, which the secret-flag masker mirrors",
+      "sha256": "c55450964e698e8220c56e3bca1f6ac335648c953b3c16f039afe6b194c6bbf0"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/connector-act.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "connector.act's answer: check result.download.ticket, result.download.url and result.upload.url, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "13fed06525b83cd4e6a8f7d36bf313731f9c05b0f0cb231f3ef9c5ef98de01c9"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/terminal/terminal-lifecycle-methods.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "terminal.create's answer: check terminal.launchToken, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "a58e1a3e083ddfcae417c7e01edbb074190032f89322059a6308bcf77abb9558"
+    },
+    {
+      "module": "src/main/runtime/terminal/launch/terminal-launch-result.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "the result terminal.create answers: check terminal.launchToken, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "2b3c5806d0b3a96421c6274a13c8874152e043d14b2a81a0963b5a3e8bbdfcb5"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/terminal/terminal-query-methods.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "terminal.recoverPane's answer: check terminal.launchToken, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "08c7a16d316878bb5b0e5e9d8ed69a18375f0a580865acaa64560b397ec4a85d"
+    },
+    {
+      "module": "src/main/runtime/terminal/recovery/recover-terminal-pane.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "the launch facts terminal.recoverPane answers: check terminal.launchToken, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "5dbc4220014edfd59bdf9e607ea4e35b338c10ec43b98829ebbb5ec2d873236b"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/accounts/accounts.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "accounts.hostSignInCancel's answer: check prompt.url and prompt.userCode, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "0b22e2a2ec9355a03da84723c2b9c7f52405fe222a17976c2b3ea168242f8396"
+    },
+    {
+      "module": "src/main/runtime/caller-owned-sign-in-flows.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "the flow state both sign-in cancels answer: check each prompt field RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "267922f68088762371008a22e0a6740fa1ac98654ebc57f0413d0f29090a6498"
+    },
+    {
+      "module": "src/shared/agent-accounts/host-account-sign-in-types.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "accounts.hostSignInCancel's prompt: check prompt.url and prompt.userCode, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "e6759863aec1df7f7e38df1d6e8cd6fb77131cd32a250d1817f3a7888b4fccfd"
+    },
+    {
+      "module": "src/main/runtime/rpc/methods/orca-account.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "orcaAccount.signIn.cancel's answer: check each prompt field RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "ac6bdfdea3b0b288691e4e89768819c8bf96bb4681b446a90e3270ec502b20c8"
+    },
+    {
+      "module": "src/shared/orca-account-server-sign-in.ts",
+      "dependent": "src/policy/engine/rpc-check.ts",
+      "note": "orcaAccount.signIn.cancel's prompt: check verificationUrl, userCode, state and nonce, which RPC_ANSWER_SECRET_PATHS (src/catalog/_shared/rpc-backend-handling.ts) removes",
+      "sha256": "c44ebb92e2cd081ea42aa43e88e9012e258baf72abbb620c0fa48e312bb40989"
     }
   ],
   "externals": [

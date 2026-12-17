@@ -2,6 +2,8 @@ import type { ServerContext } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
 import { findParameterReach } from "../../catalog/_shared/rpc-parameters/parameter-reach.js";
+import { SECRET_FLAGS } from "../../catalog/arguments/secret-flags.js";
+import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { CLASSIFICATION_TABLE } from "../../catalog/classification-table.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
 import { parseTargetName } from "../../fleet/target.js";
@@ -142,6 +144,76 @@ describe("promptMessage", () => {
     ["a flag value shaped like a bearer token", { flags: { worktree: "Bearer abcdefgh" } }],
   ])("never asks about a command with %s, which hiding would keep from the person", (_l, args) => {
     expect(promptMessage(callWith(args), PROMPT)).toBeUndefined();
+  });
+});
+
+describe("the prompt for a command with a secret flag", () => {
+  const cookieSet: ConfirmationPrompt = {
+    ...PROMPT,
+    operation: parseOperationAddress("cli:cookie set"),
+    summary: "Run the destructive operation cli:cookie set on target local",
+  };
+  /** A cookie value shaped like a JWT, which the strict redactor removes. Fake. */
+  const JWT_VALUE = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.RkFLRS1zaWduYXR1cmUtdmFsdWU";
+
+  it("is reached only by cookie set, whose hidden value never says where the call acts", () => {
+    const lookup = getClassificationLookup();
+    const addresses = SECRET_FLAGS.map((row) => parseOperationAddress(`cli:${row.command}`));
+
+    const prompted = addresses.filter((address) => lookup.lookup(address) === "destructive");
+
+    expect(prompted.map((address) => address.name)).toEqual(["cookie set"]);
+    expect(addresses.filter((address) => lookup.argumentRule(address) !== undefined)).toEqual([]);
+  });
+
+  it("hides the value, keeps the flag's name and every other argument, and says so", () => {
+    const call = callWith({ flags: { name: "sid", value: "FAKE-cookie-value" } });
+
+    const lines = promptMessage(call, cookieSet)?.split("\n");
+
+    expect(lines?.slice(4)).toEqual([
+      "Arguments:",
+      '  --name="sid"',
+      '  --value="[redacted]"',
+      "Some values that look like secrets are hidden above.",
+    ]);
+  });
+
+  it("asks about a cookie whose value looks like a secret, which it refused to before", () => {
+    const call = callWith({ flags: { name: "sid", value: JWT_VALUE } });
+
+    const message = promptMessage(call, cookieSet);
+
+    expect(message).toContain('--value="[redacted]"');
+    expect(message).not.toContain(JWT_VALUE);
+  });
+
+  it("still never asks when a value outside the secret flag looks like a secret", () => {
+    const call = callWith({ flags: { name: JWT_VALUE, value: "FAKE-cookie-value" } });
+
+    expect(promptMessage(call, cookieSet)).toBeUndefined();
+  });
+
+  it("hides the value a positional --value= carries", () => {
+    const call = callWith({ positionals: ["--value=FAKE-cookie-value"] });
+
+    const lines = promptMessage(call, cookieSet)?.split("\n");
+
+    expect(lines?.slice(5, 6)).toEqual(['  "--value=[redacted]"']);
+  });
+
+  it("counts a secret value's real length against the limit", () => {
+    const call = callWith({ flags: { value: "v".repeat(MAX_PROMPT_VALUE_LENGTH + 1) } });
+
+    expect(promptMessage(call, cookieSet)).toBeUndefined();
+  });
+
+  it("is confirmed for the real value, which the prompt hides", () => {
+    const first = callWith({ flags: { value: "FAKE-cookie-one" } });
+    const second = callWith({ flags: { value: "FAKE-cookie-two" } });
+
+    expect(promptMessage(first, cookieSet)).toBe(promptMessage(second, cookieSet));
+    expect(confirmationSubject(first, cookieSet)).not.toBe(confirmationSubject(second, cookieSet));
   });
 });
 

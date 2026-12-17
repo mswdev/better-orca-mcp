@@ -230,8 +230,9 @@ export const BOT_ROWS: readonly ClassificationEntry[] = [
     source: "src/cli/specs/bot.ts:203; src/cli/bots/bot-tools.ts",
   }),
   entry("cli:bot tools connect", "admin", {
-    reason: "Signs one of a bot's tools in to its service (bots.tools.signIn.start).",
-    source: "src/cli/specs/bot.ts:221; src/cli/bots/bot-tools.ts",
+    reason:
+      "Signs one of a bot's tools in to its service (bots.tools.connect; with --finish, bots.tools.finishSignIn; for a paired server that signs in itself, bots.tools.signIn.start and bots.tools.signIn.finish).",
+    source: "src/cli/specs/bot.ts:221; src/cli/bots/bot-tools.ts:97-140,226-264",
   }),
   entry("cli:bot tools rm", "destructive", {
     reason:
