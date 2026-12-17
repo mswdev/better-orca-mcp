@@ -5,7 +5,8 @@
  * call's run closes, however the call ends.
  *
  * - **Size.** One sixteenth of the heap the process really has (`heap_size_limit`), and never
- *   less than twice the largest answer this server reads ({@link budgetForHeap}).
+ *   less than twice the most one answer holds ({@link MIN_BUDGET_CHARACTERS},
+ *   {@link budgetForHeap}).
  * - **Small answers.** Text of at most {@link NEVER_REFUSED_CHARACTERS} is counted and never
  *   refused, so a fleet of small calls goes on as it would without a budget.
  * - **Fairness.** One target holds at most half the budget. With the floor, that half always
@@ -41,10 +42,39 @@ export const HEAP_TO_BUDGET_RATIO = 16;
 export const NEVER_REFUSED_CHARACTERS = 256 * 1024;
 
 /**
- * The smallest budget: twice the largest answer, so one target's half always holds one. An
- * answer's characters never outnumber its UTF-8 bytes.
+ * Room for the envelope of one staged part's frame: a staged answer reserves its length and this,
+ * so every honest part's frame fits the reservation.
+ *
+ * At the pinned commit, Orca's runtime stages a reply whose JSON text is over 4 MiB of UTF-8
+ * (`limitRuntimeRpcReplySize`, `src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts`),
+ * and the handle names that text's length in UTF-16 units. A part is at most
+ * `RUNTIME_RPC_STAGED_REPLY_PART_CHARS` (1,048,576) units of the text
+ * (`src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts`), sent as the JSON of
+ * `{ id, ok, result: { text }, _meta: { runtimeId } }`
+ * (`src/main/runtime/rpc/server/runtime-rpc-staged-replies.ts`): 137 characters besides the part,
+ * with Orca's UUID request and runtime ids.
+ *
+ * Escaping can double a part (only quotes and backslashes expand, to two each), so a part's frame
+ * can be longer than the shortest staged answer (1,398,102), but not longer than its own answer
+ * by as much as its envelope. Each escaped unit is one UTF-8 byte and any other at most three, so
+ * an answer of length L whose part holds q escaped units is staged only if 3L - 2q > 4 MiB, and
+ * the frame passes L by less than the envelope + 4/3 x 1,048,576 - 4 MiB / 3, which is the
+ * envelope. In Orca's envelope, a reply of 524,255 backslashes and then 1,048,556 three-byte
+ * characters (4 MiB and 2 bytes) is 2,097,194 long, and its first part's frame 2,097,232: 38 over.
+ *
+ * `npm run vendor:check` watches those three files. The envelope's other inputs are not watched,
+ * because their files change most weeks for other reasons: `successResponse`'s fields
+ * (`src/main/runtime/rpc/responses/rpc-response.ts`) and the UUID runtime id
+ * (`src/main/runtime/construction/runtime-identity-state.ts`).
  */
-export const MIN_BUDGET_CHARACTERS = 2 * MAX_ANSWER_BYTES;
+export const STAGED_PART_ENVELOPE_ALLOWANCE = 1024;
+
+/**
+ * The smallest budget: twice the most one answer holds, the largest answer staged with its
+ * allowance, so one target's half always holds one. An answer's characters never outnumber its
+ * UTF-8 bytes.
+ */
+export const MIN_BUDGET_CHARACTERS = 2 * (MAX_ANSWER_BYTES + STAGED_PART_ENVELOPE_ALLOWANCE);
 
 /**
  * The budget for a heap of this size.
@@ -163,13 +193,24 @@ export class AnswerBudget {
 }
 
 /**
- * What one call's run holds of the budget: its latest frame or line, or a staged answer's whole
- * length once reserved. A later frame replaces the earlier one's charge, because Orca's client
- * and the local reader drop a frame once it is read (a keep-alive, a protocol check's answer):
- * only the last, the answer, is kept. Closing gives everything back, once.
+ * What one call's run holds of the budget. It stores one amount, which every charge, reservation
+ * and close moves in the budget, so the server's total is always the sum of its accounts'.
+ *
+ * - **Frames and lines.** A frame or line is charged in place of the one before it, because
+ *   Orca's client and the local reader drop a frame once it is read (a keep-alive, a protocol
+ *   check's answer): only the last, the answer, is kept.
+ * - **A staged answer.** It is reserved before any part is read, and while the reservation stands
+ *   the account holds the larger of it and the frame being charged. An honest part's frame fits
+ *   the reservation ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), so an honest staged answer, once
+ *   reserved, is never refused; a frame past the reservation is charged, and refused when the
+ *   budget cannot hold it. Not counted: the first reply of a two-part batch while the second
+ *   arrives, whose charge the second's replaces, so at most one frame for each staged read.
+ * - **Closing** gives everything back, once.
  */
 export class AnswerAccount {
-  private frame = 0;
+  /** What the account holds now: the one amount it stores. */
+  private held = 0;
+  /** A staged answer's reservation, the least it holds while it stands; 0 before any. */
   private reserved = 0;
   private closed = false;
   private refused = false;
@@ -195,7 +236,8 @@ export class AnswerAccount {
 
   /**
    * Charges one frame's or line's text, before it is parsed, in place of the previous one's.
-   * Covered without a charge once a staged answer is reserved: its parts are that answer.
+   * While a staged answer's reservation stands, the account holds the larger of the two, so a
+   * part's frame within the reservation takes nothing more, and one past it takes the excess.
    *
    * @param characters - The text's length.
    * @returns True to parse it; false when it is refused, or the run has closed.
@@ -204,37 +246,25 @@ export class AnswerAccount {
     if (this.closed) {
       return false;
     }
-    if (this.reserved > 0) {
-      return true;
-    }
-    if (!this.budget.move(this.target, { from: this.frame, to: characters })) {
-      this.refused = true;
-      return false;
-    }
-    this.frame = characters;
-    return true;
+    return this.holdNow(Math.max(this.reserved, characters));
   }
 
   /**
-   * Reserves a staged answer's whole length before any part is read, in place of everything the
-   * account holds: the frame that named it is read and dropped by then. Once reserved, the parts
-   * and the joined text take nothing more and are never refused: Orca's reader keeps no part that
+   * Reserves a staged answer before any part is read, in place of everything the account holds:
+   * the frame that named it is read and dropped by then. The channel reserves the answer's length
+   * and {@link STAGED_PART_ENVELOPE_ALLOWANCE}, which every honest part's frame fits, so this is
+   * the one point where an honest staged answer can be refused. Orca's reader keeps no part that
    * would take the parts past the length (`readRuntimeRpcStagedReply` in Orca's
-   * `src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts`). A refused reservation
-   * leaves the account as it was.
+   * `src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts`), and joins them into
+   * text of that length. A refused reservation leaves the account as it was.
    *
-   * @param characters - The length the staged answer's handle names.
+   * @param characters - The reservation: the length the handle names, and the allowance.
    * @returns True to read it; false when it is refused, or the run has closed.
    */
   reserve(characters: number): boolean {
-    if (this.closed) {
+    if (this.closed || !this.holdNow(characters)) {
       return false;
     }
-    if (!this.budget.move(this.target, { from: this.frame + this.reserved, to: characters })) {
-      this.refused = true;
-      return false;
-    }
-    this.frame = 0;
     this.reserved = characters;
     return true;
   }
@@ -245,9 +275,18 @@ export class AnswerAccount {
       return;
     }
     this.closed = true;
-    this.budget.move(this.target, { from: this.frame + this.reserved, to: 0 });
-    this.frame = 0;
+    this.holdNow(0);
     this.reserved = 0;
+  }
+
+  /** Moves what the account holds in the budget, and stores it; a refusal is remembered. */
+  private holdNow(characters: number): boolean {
+    if (!this.budget.move(this.target, { from: this.held, to: characters })) {
+      this.refused = true;
+      return false;
+    }
+    this.held = characters;
+    return true;
   }
 }
 

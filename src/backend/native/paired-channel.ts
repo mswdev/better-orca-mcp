@@ -1,5 +1,9 @@
 import type { TargetName } from "../../fleet/target.js";
-import { type AnswerAccount, callAccounts } from "../_shared/answer-budget.js";
+import {
+  type AnswerAccount,
+  callAccounts,
+  STAGED_PART_ENVELOPE_ALLOWANCE,
+} from "../_shared/answer-budget.js";
 import { PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { AnswerSlots } from "../_shared/answer-slots.js";
 import type { AnswerRun } from "../_shared/answer-turns.js";
@@ -94,7 +98,8 @@ export interface PairedChannelOptions {
   /**
    * The run's account in the server's budget for answer text. Every request is dialled inside
    * it, so each frame its socket carries is charged to it before Orca's router parses it; a
-   * staged answer reserves its whole length in it before any part is read.
+   * staged answer reserves its length and room for one part's envelope in it before any part is
+   * read ({@link reservationFor}).
    */
   readonly account: AnswerAccount;
 }
@@ -154,7 +159,7 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     const { run, account } = this.options;
     run.keep(await stagedReplies.hold(target, deadline.signal));
     run.markHeavy();
-    if (!account.reserve(length)) {
+    if (!account.reserve(reservationFor(length))) {
       throw deadline.answerFailed(new AnswerMemoryFullError());
     }
     return read();
@@ -278,6 +283,15 @@ function handleLength(handle: unknown): number {
   }
   const { length } = handle as { readonly length?: unknown };
   return Number.isSafeInteger(length) && (length as number) > 0 ? (length as number) : 0;
+}
+
+/**
+ * What a staged answer reserves: its length and room for one part's envelope
+ * ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), which every honest part's frame fits; nothing for a
+ * handle that names no length, which Orca's reader refuses before it reads any part.
+ */
+function reservationFor(length: number): number {
+  return length === 0 ? 0 : length + STAGED_PART_ENVELOPE_ALLOWANCE;
 }
 
 /**

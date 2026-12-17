@@ -429,6 +429,24 @@
       "dependent": "src/backend/native/socket/counted-request-frames.ts",
       "note": "parseRemoteRuntimeJsonText, which the counted parse wraps and hands each frame's text unchanged",
       "sha256": "0d05ea0ea51d2f41bfa6fe5f20011768e456c51233744b2806c74876709c396a"
+    },
+    {
+      "module": "src/main/runtime/rpc/server/runtime-rpc-staged-replies.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "cuts parts and sends each as {id, ok, result: {text}, _meta: {runtimeId}}: reservationFor's allowance (STAGED_PART_ENVELOPE_ALLOWANCE) rests on that envelope",
+      "sha256": "eaba34e43362f64282874858ad55406bb946343a7734000947745e60ba38fe74"
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "RUNTIME_RPC_STAGED_REPLY_PART_CHARS (1,048,576), the most a part holds: reservationFor's allowance (STAGED_PART_ENVELOPE_ALLOWANCE) rests on it",
+      "sha256": "e9532ae419330f9c5eed5aa64aeadcec18b7ecf6b3c8830a568fc6516cff1ceb"
+    },
+    {
+      "module": "src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "staged only past 4 MiB of UTF-8, so an honest part's frame passes its answer's length by less than its envelope: reservationFor's allowance rests on it",
+      "sha256": "eaa75646fd94c2570ab385e1b33652663bd397a5d698cf0548be21950b32f71d"
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { getHeapStatistics } from "node:v8";
 import { describe, expect, it } from "vitest";
+import { WatchedBudget } from "../../test-support/answers/watched-budget.js";
 import {
   type AccountedRun,
   AnswerBudget,
@@ -7,6 +8,7 @@ import {
   HEAP_TO_BUDGET_RATIO,
   MIN_BUDGET_CHARACTERS,
   NEVER_REFUSED_CHARACTERS,
+  STAGED_PART_ENVELOPE_ALLOWANCE,
 } from "./answer-budget.js";
 import { MAX_ANSWER_BYTES } from "./answer-limits.js";
 
@@ -24,6 +26,20 @@ const LARGE = 1 * MIB;
 const ALPHA = "alpha";
 const BETA = "beta";
 const GAMMA = "gamma";
+
+/**
+ * Orca's staged parts at the pinned commit: a reply is staged past 4 MiB of UTF-8, and a part is
+ * at most 1,048,576 UTF-16 units of its JSON text (`RUNTIME_RPC_STAGED_REPLY_PART_CHARS`).
+ */
+const ORCA_STAGING_BYTES = 4 * MIB;
+const ORCA_PART_CHARACTERS = 1024 * 1024;
+/** A UUID, the form of Orca's request ids and runtime ids. */
+const ORCA_ID = "00000000-0000-0000-0000-000000000000";
+
+/** The JSON of a result in Orca's reply envelope, as its runtime sends it. */
+function inOrcaEnvelope(result: unknown): string {
+  return JSON.stringify({ id: ORCA_ID, ok: true, result, _meta: { runtimeId: ORCA_ID } });
+}
 
 /** A run that keeps its releases until the test closes it. */
 class FakeRun implements AccountedRun {
@@ -53,13 +69,13 @@ describe("budgetForHeap", () => {
     expect(budgetForHeap(heap)).toBe(expected);
   });
 
-  it("is never less than twice the largest answer, so half the budget holds one", () => {
+  it("is never less than twice the largest staged answer's reservation, so half holds one", () => {
     const tinyHeap = 64 * MIB;
 
     const budget = budgetForHeap(tinyHeap);
 
     expect(budget).toBe(MIN_BUDGET_CHARACTERS);
-    expect(budget / 2).toBeGreaterThanOrEqual(MAX_ANSWER_BYTES);
+    expect(budget / 2).toBeGreaterThanOrEqual(MAX_ANSWER_BYTES + STAGED_PART_ENVELOPE_ALLOWANCE);
   });
 
   it("is the process's own heap by default", () => {
@@ -176,14 +192,14 @@ describe("AnswerAccount", () => {
     });
   });
 
-  it("reserves a staged answer's length in place of its handle, then takes nothing for its parts", () => {
+  it("reserves a staged answer in place of its handle; parts' frames within it take nothing more", () => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { account } = accountOn(budget, ALPHA);
     const handle = 200;
     account.charge(handle);
 
     const reserved = account.reserve(LARGE);
-    const parts = [account.charge(LARGE), account.charge(LARGE)];
+    const parts = [account.charge(LARGE), account.charge(LARGE / 2)];
 
     expect({ reserved, parts, held: budget.heldCharacters }).toEqual({
       reserved: true,
@@ -238,13 +254,14 @@ describe("AnswerAccount", () => {
   it("reserves the largest staged answer on an idle server at the smallest budget", () => {
     const budget = new AnswerBudget(MIN_BUDGET_CHARACTERS);
     const { account } = accountOn(budget, ALPHA);
+    const reservation = MAX_ANSWER_BYTES + STAGED_PART_ENVELOPE_ALLOWANCE;
     account.charge(200);
 
-    expect(account.reserve(MAX_ANSWER_BYTES)).toBe(true);
-    expect(budget.heldCharacters).toBe(MAX_ANSWER_BYTES);
+    expect(account.reserve(reservation)).toBe(true);
+    expect(budget.heldCharacters).toBe(reservation);
   });
 
-  it("never refuses an answer it has counted, however full the budget is after", () => {
+  it("never refuses a part's frame within the reservation, however full the budget is after", () => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { account } = accountOn(budget, ALPHA);
     account.reserve(LARGE);
@@ -287,5 +304,113 @@ describe("AnswerAccount", () => {
       heldBeforeClose: LARGE,
       heldAfter: 0,
     });
+  });
+});
+
+describe("AnswerAccount: a staged part's frame past the reservation", () => {
+  /** An account of one target that has reserved {@link LARGE}, on a watched budget. */
+  function reservedOn(budget: WatchedBudget) {
+    const { run, account } = accountOn(budget, ALPHA);
+    account.reserve(LARGE);
+    return { run, account };
+  }
+
+  /** Fills the budget with other targets' answers, to exactly its capacity. */
+  function fillTheRest(budget: AnswerBudget): void {
+    const beta = accountOn(budget, BETA).account;
+    beta.charge(budget.targetCapacity);
+    accountOn(budget, GAMMA).account.charge(budget.capacity - budget.heldCharacters);
+    expect(budget.heldCharacters).toBe(budget.capacity);
+  }
+
+  it("is admitted while the budget has room, held at its length, and given back at close", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { run, account } = reservedOn(budget);
+    const frame = LARGE + LARGE / 2;
+
+    const admitted = account.charge(frame);
+    const heldInRun = budget.heldBy(ALPHA);
+    run.close();
+
+    expect({ admitted, heldInRun, after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      admitted: true,
+      heldInRun: frame,
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("is refused when the budget is full, and the reservation stays until the run closes", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { run, account } = reservedOn(budget);
+    fillTheRest(budget);
+
+    const admitted = account.charge(LARGE + 1);
+    const heldInRun = budget.heldBy(ALPHA);
+    run.close();
+
+    expect({ admitted, refused: account.isRefused, heldInRun }).toEqual({
+      admitted: false,
+      refused: true,
+      heldInRun: LARGE,
+    });
+    expect(budget.heldBy(ALPHA)).toBe(0);
+    expect(budget.lowest).toBe(0);
+  });
+
+  it("holds only the later of two parts read at once, and the reservation again after them", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { run, account } = reservedOn(budget);
+    const first = LARGE + 100;
+    const second = LARGE + 200;
+
+    const admitted = [account.charge(first), account.charge(second)];
+    const heldAfterBoth = budget.heldBy(ALPHA);
+    account.charge(LARGE / 2);
+    const heldAfterSmaller = budget.heldBy(ALPHA);
+    run.close();
+
+    expect({ admitted, heldAfterBoth, heldAfterSmaller }).toEqual({
+      admitted: [true, true],
+      heldAfterBoth: second,
+      heldAfterSmaller: LARGE,
+    });
+    expect({ after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("admits an honest part past its answer's length on a full budget: the allowance holds it", () => {
+    const answer = inOrcaEnvelope("\\".repeat(524_255) + "一".repeat(1_048_556));
+    const firstPart = inOrcaEnvelope({ text: answer.slice(0, ORCA_PART_CHARACTERS) });
+    const reservation = answer.length + STAGED_PART_ENVELOPE_ALLOWANCE;
+    const budget = new WatchedBudget(2 * reservation);
+    const { run, account } = accountOn(budget, ALPHA);
+    account.reserve(reservation);
+    fillTheRest(budget);
+
+    const admitted = account.charge(firstPart.length);
+    const heldInRun = budget.heldBy(ALPHA);
+    run.close();
+
+    expect(Buffer.byteLength(answer, "utf8")).toBeGreaterThan(ORCA_STAGING_BYTES);
+    expect(firstPart.length - answer.length).toBe(38);
+    expect({ admitted, heldInRun, refused: account.isRefused }).toEqual({
+      admitted: true,
+      heldInRun: reservation,
+      refused: false,
+    });
+    expect(budget.lowest).toBe(0);
+  });
+
+  it("refuses a frame one character past the reservation on a full budget", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { account } = reservedOn(budget);
+    fillTheRest(budget);
+
+    expect(account.charge(LARGE)).toBe(true);
+    expect(account.charge(LARGE + 1)).toBe(false);
+    expect(account.isRefused).toBe(true);
   });
 });

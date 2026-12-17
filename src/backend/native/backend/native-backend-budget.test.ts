@@ -6,6 +6,7 @@ import {
   type Target,
 } from "../../../fleet/target.js";
 import { clearSecretValues } from "../../../redaction.js";
+import { WatchedBudget } from "../../../test-support/answers/watched-budget.js";
 import { FakeOrcaClient, type SentRequest } from "../../../test-support/native/fake-orca-client.js";
 import {
   compatibleStatus,
@@ -17,6 +18,7 @@ import {
   AnswerBudget,
   callAccounts,
   NEVER_REFUSED_CHARACTERS,
+  STAGED_PART_ENVELOPE_ALLOWANCE,
 } from "../../_shared/answer-budget.js";
 import { ANSWER_MEMORY_FULL_MESSAGE } from "../../_shared/answer-limits.js";
 import type { BackendCallOptions, BackendRequest } from "../../request.js";
@@ -48,19 +50,6 @@ const FLEET_TARGETS = 24;
 const CALLS_PER_TARGET = 4;
 
 afterEach(() => clearSecretValues());
-
-/** A budget that remembers the most it held, and the least. */
-class WatchedBudget extends AnswerBudget {
-  peak = 0;
-  lowest = 0;
-
-  override move(target: string, holding: { from: number; to: number }): boolean {
-    const moved = super.move(target, holding);
-    this.peak = Math.max(this.peak, this.heldCharacters);
-    this.lowest = Math.min(this.lowest, this.heldCharacters);
-    return moved;
-  }
-}
 
 /** A backend over a fake client, charging this budget. */
 function backendWith(client: FakeOrcaClient, answerBudget: AnswerBudget): NativeBackend {
@@ -131,7 +120,18 @@ function chargedThenThrown(error: Error): WayOut["respond"] {
 }
 
 const staged = new StagedReplyServer(okReply({ text: "x".repeat(3_000) }), 3);
+/**
+ * A staged answer of backslashes in one part: its text (about 220,000 characters) and the
+ * allowance fit the never-refused size, and its part's frame, every backslash escaped again, is
+ * about twice that, past the reservation and past a small budget's half for one target.
+ */
+const ESCAPED_ANSWER = okReply({ text: "\\".repeat(110_000) });
 const cancelling = new AbortController();
+
+/** Answers the call's own request with this staged answer, and each part read with its part. */
+function stagedFrom(server: StagedReplyServer): WayOut["respond"] {
+  return (request) => server.answerPart(request.method, request.params) ?? server.stagedAnswer();
+}
 
 const WAYS_OUT: Record<string, WayOut> = {
   success: { respond: () => okReply({ worktrees: [] }), ending: { ok: true } },
@@ -161,10 +161,20 @@ const WAYS_OUT: Record<string, WayOut> = {
     respond: chargedThenThrown(new RemoteRuntimeClientError("remote_runtime_unavailable", "gone")),
     ending: { code: "target_unreachable" },
   },
-  staged: {
-    respond: (request) =>
-      staged.answerPart(request.method, request.params) ?? staged.stagedAnswer(),
+  staged: { respond: stagedFrom(staged), ending: { ok: true } },
+  "a staged part past its reservation": {
+    respond: stagedFrom(new StagedReplyServer(ESCAPED_ANSWER, 1)),
     ending: { ok: true },
+  },
+  "a staged part past its reservation, refused": {
+    respond: stagedFrom(new StagedReplyServer(ESCAPED_ANSWER, 1)),
+    budget: SMALL_BUDGET,
+    ending: {
+      code: "internal",
+      orcaCode: "reply_too_large",
+      message: ANSWER_MEMORY_FULL_MESSAGE,
+      retryable: false,
+    },
   },
   local: { respond: () => okReply({ worktrees: [] }), target: LOCAL, ending: { ok: true } },
 };
@@ -186,6 +196,27 @@ describe("NativeBackend: every way a call ends gives back what it took, once", (
       after: 0,
       lowest: 0,
     });
+  });
+});
+
+describe("NativeBackend: a staged part's frame past its reservation", () => {
+  it("is refused before it is admitted, as dropped, never as not started", async () => {
+    const way = WAYS_OUT["a staged part past its reservation, refused"] as WayOut;
+    const budget = new WatchedBudget(way.budget);
+    const answerText = JSON.stringify(ESCAPED_ANSWER);
+    const reservation = answerText.length + STAGED_PART_ENVELOPE_ALLOWANCE;
+    const partFrame = JSON.stringify(okReply({ text: answerText })).length;
+
+    const failure = await backendWith(clientFor(way), budget)
+      .call(rpc("worktree.list"))
+      .catch((error: unknown) => error);
+    await runsClosed();
+
+    expect(failure).toMatchObject({ code: "internal", retryable: false });
+    expect((failure as { serverNeverStarted?: true }).serverNeverStarted).toBeUndefined();
+    expect(reservation).toBeLessThanOrEqual(NEVER_REFUSED_CHARACTERS);
+    expect(budget.peak).toBeGreaterThanOrEqual(reservation);
+    expect(budget.peak).toBeLessThan(partFrame);
   });
 });
 

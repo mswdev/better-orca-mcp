@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { parseTargetName, type TargetName } from "../../fleet/target.js";
+import { WatchedBudget } from "../../test-support/answers/watched-budget.js";
 import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake-orca-client.js";
 import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
 import {
   AnswerBudget,
   MIN_BUDGET_CHARACTERS,
   NEVER_REFUSED_CHARACTERS,
+  STAGED_PART_ENVELOPE_ALLOWANCE,
 } from "../_shared/answer-budget.js";
 import { MAX_ANSWER_BYTES, PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { LARGE_ANSWER_SLOTS, LARGE_ANSWERS_PER_TARGET } from "../_shared/answer-slots.js";
@@ -549,6 +551,15 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
   /** Parts a staged answer is cut into. */
   const PARTS = 3;
 
+  /**
+   * An answer of backslashes: its JSON (about 200,000 characters) and the allowance fit the
+   * never-refused size, and one part holding all of it, every backslash escaped again, is a frame
+   * of about twice that, past the reservation and past the small budget's half for one target.
+   */
+  function backslashAnswer(): RuntimeRpcSuccess<unknown> {
+    return okReply({ text: "\\".repeat(100_000) });
+  }
+
   /** A client that stages this answer in parts. */
   function stagingClient(whole: RuntimeRpcSuccess<unknown>, parts = PARTS): FakeOrcaClient {
     const client = new FakeOrcaClient();
@@ -624,17 +635,68 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     expect(outcome).toEqual({ error: invalid, endedByDeadline: true });
   });
 
-  it("reserves a staged answer's length in place of its handle, and charges its parts nothing", async () => {
-    const budget = new AnswerBudget();
+  it("reserves a staged answer's length and the allowance in place of its handle", async () => {
+    const budget = new WatchedBudget();
     const whole = answerOfLength(3_000);
+    const reservation = JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE;
 
     const { reply, heldInRun } = await sendHeld(stagingClient(whole), { budget });
 
     expect(reply).toEqual(whole);
-    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
-      heldInRun: JSON.stringify(whole).length,
+    expect({ heldInRun, peak: budget.peak, after: budget.heldCharacters }).toEqual({
+      heldInRun: reservation,
+      peak: reservation,
       after: 0,
     });
+  });
+
+  it("holds the reservation alone while it reads two parts at once", async () => {
+    const budget = new WatchedBudget();
+    const whole = answerOfLength(4_000);
+    const client = stagingClient(whole, 5);
+
+    const { reply } = await sendHeld(client, { budget });
+
+    expect(reply).toEqual(whole);
+    expect(budget.peak).toBe(JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE);
+    expect({ after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("charges a part's frame past the reservation at its length while the budget has room", async () => {
+    const budget = new WatchedBudget();
+    const whole = backslashAnswer();
+    const partFrame = JSON.stringify(okReply({ text: JSON.stringify(whole) })).length;
+
+    const { reply, heldInRun } = await sendHeld(stagingClient(whole, 1), { budget });
+
+    expect(reply).toEqual(whole);
+    expect(partFrame).toBeGreaterThan(
+      JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE,
+    );
+    expect({ heldInRun, after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      heldInRun: partFrame,
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("fails as dropped when a part's frame past the reservation finds the budget full", async () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    budget.accountFor({ keep: () => undefined }, "filler").charge(budget.targetCapacity);
+    const client = stagingClient(backslashAnswer(), 1);
+
+    const outcome = await failureAfterCancel(client, { budget });
+
+    expect(outcome.error).toBeInstanceOf(AnswerMemoryFullError);
+    expect(outcome.endedByDeadline).toBe(false);
+    expect(client.requests.map((request) => request.method)).toEqual([
+      "files.list",
+      RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
+    ]);
+    expect(budget.lowest).toBe(0);
   });
 
   it.each([
@@ -690,6 +752,6 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     );
 
     expect(reply).toEqual(whole);
-    expect(heldInRun).toBe(MAX_STAGED_REPLY_LENGTH);
+    expect(heldInRun).toBe(MAX_STAGED_REPLY_LENGTH + STAGED_PART_ENVELOPE_ALLOWANCE);
   });
 });
