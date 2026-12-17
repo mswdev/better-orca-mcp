@@ -274,7 +274,7 @@ export function fitReadOutput(parts: ReadParts, fit: OutputFit): Output {
   let prompts = parts.prompts;
   let fitted = fitContent({ ...parts.head, ...prompts }, parts.content, fit);
   let fewer = withoutLastPrompt(prompts);
-  while (!fitted.fits && fewer !== undefined) {
+  while (!fitted.isWithinLimit && fewer !== undefined) {
     prompts = fewer;
     fitted = fitContent({ ...parts.head, ...prompts }, parts.content, fit);
     fewer = withoutLastPrompt(prompts);
@@ -285,7 +285,7 @@ export function fitReadOutput(parts: ReadParts, fit: OutputFit): Output {
 /** An output, and whether its result is within the limit. */
 interface FittedOutput {
   readonly output: Output;
-  readonly fits: boolean;
+  readonly isWithinLimit: boolean;
 }
 
 /**
@@ -301,19 +301,19 @@ function fitContent(
 ): FittedOutput {
   const measure = fit.measure ?? measureResult;
   const fitsWith = (candidate: ReadContent) => measure({ ...head, ...candidate }) <= fit.limitBytes;
-  const fitsWhole = fitsWith(content);
+  const isWholeWithinLimit = fitsWith(content);
   const total = elementCount(content);
-  if (fitsWhole || total === 0) {
-    return { output: { ...head, ...content }, fits: fitsWhole };
+  if (isWholeWithinLimit || total === 0) {
+    return { output: { ...head, ...content }, isWithinLimit: isWholeWithinLimit };
   }
   const none = keepNewest(content, 0);
   if (!fitsWith(none)) {
-    return { output: { ...head, ...none }, fits: false };
+    return { output: { ...head, ...none }, isWithinLimit: false };
   }
   const kept = largestFittingCount({ least: 0, most: total - 1 }, (count) =>
     fitsWith(keepNewest(content, count)),
   );
-  return { output: { ...head, ...keepNewest(content, kept) }, fits: true };
+  return { output: { ...head, ...keepNewest(content, kept) }, isWithinLimit: true };
 }
 
 /** How many entries or lines there are to leave out. */
