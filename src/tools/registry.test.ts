@@ -9,6 +9,7 @@ import * as z from "zod";
 import { AnswerTurns } from "../backend/_shared/answer-turns.js";
 import { loadEnv } from "../config/env.js";
 import type { TargetRegistry } from "../fleet/target-registry.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../policy/access/untrusted-text.js";
 import type { PolicyGate } from "../policy/gate.js";
 import { isCredentialKey } from "../redaction.js";
 import {
@@ -28,6 +29,7 @@ const REQUIRED_ANNOTATIONS = [
 
 /** The parts of a tool's registration the audit reads. */
 interface ToolConfig {
+  readonly description?: string;
   readonly inputSchema?: unknown;
   readonly outputSchema?: unknown;
   readonly annotations?: ToolAnnotations;
@@ -166,6 +168,30 @@ function findCredentialKeyProblems(tools: readonly RecordedTool[]): string[] {
           "would remove the reason from every argument error that names it",
       ),
   );
+}
+
+/** A recorded output schema as `tools/list` sends it. */
+function outputJsonSchema(config: ToolConfig): unknown {
+  const schema = config.outputSchema as StandardSchemaWithJSON;
+  return schema["~standard"].jsonSchema.output({ target: JSON_SCHEMA_TARGET });
+}
+
+/** The key every piece of text from a target sits under in a tool's output. */
+const UNTRUSTED_KEY = "untrusted";
+
+/**
+ * Every recorded tool that declares a key named `untrusted` in its output, at any depth, but
+ * whose description does not end with {@link UNTRUSTED_CONTENT_NOTE}, one line each. Step 1 of
+ * `defineTool`'s note requires that sentence of a tool that returns a target's text. An output
+ * declared as an open object (`orca_events_since`'s events) shows only the keys it names.
+ */
+function findUntrustedNoteProblems(tools: readonly RecordedTool[]): string[] {
+  return tools
+    .filter(({ config }) =>
+      propertyPaths(outputJsonSchema(config)).some((path) => path.at(-1) === UNTRUSTED_KEY),
+    )
+    .filter(({ config }) => !(config.description ?? "").endsWith(UNTRUSTED_CONTENT_NOTE))
+    .map(({ name }) => `${name}: returns \`untrusted\` text but its description lacks the note`);
 }
 
 const COMPLETE_ANNOTATIONS: ToolAnnotations = {
@@ -354,5 +380,42 @@ describe("the input keys of every tool", () => {
       expect.stringMatching(/^test_tool: input key list\.password is a credential key, so /),
       expect.stringMatching(/^test_tool: input key choice\.clientSecret is a credential key, so /),
     ]);
+  });
+});
+
+describe("the description of every tool that returns a target's text", () => {
+  it("ends with the untrusted-content note", () => {
+    const tools = recordToolConfigs(TOOL_REGISTRATIONS);
+
+    expect(findUntrustedNoteProblems(tools)).toEqual([]);
+  });
+
+  it("fails a tool with an `untrusted` key in an array's items and no note", () => {
+    const outputSchema = z.object({
+      items: z.array(z.object({ untrusted: z.object({ title: z.string() }) })),
+    });
+
+    const tools = recordToolConfigs([
+      testTool({ ...COMPLETE_CONFIG, outputSchema, description: "Lists items." }),
+    ]);
+
+    expect(findUntrustedNoteProblems(tools)).toEqual([
+      "test_tool: returns `untrusted` text but its description lacks the note",
+    ]);
+  });
+
+  it("passes a tool with an `untrusted` key whose description ends with the note", () => {
+    const outputSchema = z.object({ error: z.object({ untrusted: z.object({}) }).optional() });
+    const description = `Lists items. ${UNTRUSTED_CONTENT_NOTE}`;
+
+    const tools = recordToolConfigs([testTool({ ...COMPLETE_CONFIG, outputSchema, description })]);
+
+    expect(findUntrustedNoteProblems(tools)).toEqual([]);
+  });
+
+  it("passes a tool with no `untrusted` key and no note", () => {
+    const tools = recordToolConfigs([testTool({ ...COMPLETE_CONFIG, description: "Counts." })]);
+
+    expect(findUntrustedNoteProblems(tools)).toEqual([]);
   });
 });
