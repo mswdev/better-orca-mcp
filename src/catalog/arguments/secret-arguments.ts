@@ -10,11 +10,12 @@ import { findSecretFlags, type SecretPart } from "./secret-flags.js";
  * keep them out of the audit record, the confirmation prompt and the call's own answer. Where this
  * reading and Orca's could differ, it takes more as secret, never less:
  *
- * - the secret flags are those of every command the call could run: the one it names, and each
- *   one its words extend that into (Orca reads every argument that does not start with `--` as a
- *   command word or a positional, except one a bare flag before it takes as its value, so the
- *   words are read both with and without those), so `cli:set` with the positional `credentials`
- *   has `--pass`;
+ * - the secret flags are those of every command the call could run: each known command that a
+ *   prefix of its name is (Orca dispatches the longest and reads the name's other words as
+ *   positionals, so `cli:bot tools connect github` has `--finish`), and each one its words extend
+ *   that into (Orca reads every argument that does not start with `--` as a command word or a
+ *   positional, except one a bare flag before it takes as its value, so the words are read both
+ *   with and without those), so `cli:set` with the positional `credentials` has `--pass`;
  * - a flag's value is read whole or item by item when it is a list (a repeated flag);
  * - a positional fills a flag by its place (Orca maps positionals to flags in order);
  * - a positional that starts with `--`, which the gate refuses but may record, is read as Orca
@@ -42,10 +43,17 @@ export interface SecretArgumentCall<Args extends CatalogCliArguments> {
 /** Gives the text to put in place of one secret part. */
 type SecretReplacer = (secret: string) => string;
 
-/** One command the call could run, and the places of the words after its path: its positionals. */
+/** A word Orca could read as part of the command path: one of the name's, or a positional. */
+interface CommandWord {
+  readonly text: string;
+  /** The positional's place; none for a word of the operation's name, which no reader rewrites. */
+  readonly place?: number;
+}
+
+/** One command the call could run, and the words after its path: its positionals. */
 interface CandidateCommand {
   readonly command: CliCommandEntry;
-  readonly rest: readonly number[];
+  readonly rest: readonly CommandWord[];
 }
 
 /** What one call holds in secret: the secret flags by name, and positionals that are values. */
@@ -142,32 +150,37 @@ function isFlag(token: string): boolean {
   return token.startsWith(FLAG_PREFIX);
 }
 
-/** Every catalog command the named command extended by a prefix of the command words is. */
+/**
+ * Every catalog command that a prefix of the name's words followed by the command words is. Orca
+ * dispatches the longest such prefix (the rule of the backend's `dispatchedCommandOf`), so
+ * `cli:bot tools connect github` runs `bot tools connect` with `github` as its first positional;
+ * every known prefix is read, so a reading that differs from Orca's takes more, never less.
+ */
 function candidateCommands(
   call: SecretArgumentCall<CatalogCliArguments>,
-  words: readonly number[],
+  places: readonly number[],
   catalog: CliCatalog,
 ): CandidateCommand[] {
-  // No command is longer than the catalog's longest name, so words past it never name one: the
+  const words: CommandWord[] = [
+    ...call.command.split(COMMAND_WORD_SEPARATOR).map((text) => ({ text })),
+    ...places.map((place) => ({ text: call.args.positionals[place], place })),
+  ];
+  // No command is longer than the catalog's longest name, so longer prefixes never name one: the
   // reading stops there, and a call with many positionals costs no more than one with a few.
-  const room = longestCommandWordCount(catalog) - wordCountOf(call.command);
-  const extensions = Math.min(words.length, Math.max(0, room));
-  const commandWords = words.slice(0, extensions).map((place) => call.args.positionals[place]);
-  return Array.from({ length: extensions + 1 }, (_, taken) => taken).flatMap((taken) => {
-    const path = [call.command, ...commandWords.slice(0, taken)].join(COMMAND_WORD_SEPARATOR);
-    const command = catalog.findCommand(path);
+  const lengths = Math.min(words.length, longestCommandWordCount(catalog));
+  return Array.from({ length: lengths }, (_, index) => index + 1).flatMap((taken) => {
+    const path = words.slice(0, taken).map((word) => word.text);
+    const command = catalog.findCommand(path.join(COMMAND_WORD_SEPARATOR));
     return command === undefined ? [] : [{ command, rest: words.slice(taken) }];
   });
 }
 
 /** The most words any command name or alias in the catalog has. */
 function longestCommandWordCount(catalog: CliCatalog): number {
-  return catalog.names.reduce((longest, name) => Math.max(longest, wordCountOf(name)), 0);
-}
-
-/** How many words a command name has. */
-function wordCountOf(name: string): number {
-  return name.split(COMMAND_WORD_SEPARATOR).length;
+  return catalog.names.reduce(
+    (longest, name) => Math.max(longest, name.split(COMMAND_WORD_SEPARATOR).length),
+    0,
+  );
 }
 
 /** The secret flags of every candidate, by name; `whole` where two disagree. */
@@ -183,7 +196,10 @@ function filledPlaces(
   return candidates.flatMap(({ command, rest }) =>
     positionalFlagNames(command, rest.length).flatMap((name, index) => {
       const part = secrets.get(name);
-      return part === undefined ? [] : [[rest[index], part] as [number, SecretPart]];
+      const place = rest[index].place;
+      return part === undefined || place === undefined
+        ? []
+        : [[place, part] as [number, SecretPart]];
     }),
   );
 }

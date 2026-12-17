@@ -94,6 +94,14 @@ describe("toExecuteCall", () => {
       ]);
     });
 
+    it("reads a known prefix of a name that carries a positional, as the audit record does", () => {
+      const args = { flags: { bot: "b-1", finish: PASS } };
+
+      const reported = runOf(["alpha", "cli:bot tools connect github", args]);
+
+      expect(reported?.[2]).toEqual({ flags: { bot: "b-1", finish: "[redacted]" } });
+    });
+
     it("reads command words given as positionals, as the audit record does", () => {
       const reported = runOf([
         "alpha",
