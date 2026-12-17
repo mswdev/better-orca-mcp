@@ -20,8 +20,6 @@ export interface BackendResultMeta {
   readonly runtimeId?: string;
   /** True when output was cut at the output limit. */
   readonly truncated: boolean;
-  /** Pass as `options.cursor` to fetch the rest of a truncated result. */
-  readonly nextCursor?: string;
 }
 
 /** A normalised successful result. */

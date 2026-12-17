@@ -7,7 +7,13 @@
  * module adds only what a free-form call needs around them: it refuses arguments of the other
  * surface, asks for the whole answer, removes secrets from it at the content level, and returns
  * the class the gate applied and the backend that answered.
+ *
+ * A caller that shows answers in pages (`paging`: the run tools) gets an answer too long for its
+ * output as the first page of the answer's final JSON text, and the rest is kept for it by the
+ * gate (`keepRemainder`), from the same text, in the same turn: so what is kept has passed every
+ * step the first page passed, and the pages join back to exactly that text.
  */
+import { answerCancelledError } from "../../backend/_shared/answer-limits.js";
 import type { AnswerRun } from "../../backend/_shared/answer-turns.js";
 import type { BackendKind, BackendResult } from "../../backend/backend.js";
 import type { BackendArgs, BackendCallOptions, CliFlags, RpcArgs } from "../../backend/request.js";
@@ -18,8 +24,14 @@ import {
 } from "../../catalog/operation.js";
 import type { Target, TargetName } from "../../fleet/target.js";
 import { isWithheldValue, redactValue } from "../../redaction.js";
+import { pageEnd } from "../answer-pages.js";
 import type { ConfirmFn } from "../confirmation.js";
-import type { PolicyAllowed, PolicyCall, PolicyDenialReason, PolicyExecution } from "../gate.js";
+import type {
+  PolicyAllowed,
+  PolicyDenialReason,
+  PolicyExecution,
+  RemainderKeeper,
+} from "../gate.js";
 import {
   type CallBeforeRun,
   CURATED_ANSWER_LIMIT_BYTES,
@@ -49,6 +61,28 @@ export interface CatalogCallRequest {
   readonly confirm?: ConfirmFn;
   /** Gives up after this long; the configured call timeout by default. */
   readonly timeoutMs?: number;
+  /** Set by a caller that shows a long answer in pages; without it, an answer is returned whole. */
+  readonly paging?: AnswerPaging;
+}
+
+/** Where a caller's first page of a long answer ends. */
+export interface FirstPageCut {
+  /** The answer's JSON text: `JSON.stringify` of the answer's `data`, exactly. */
+  readonly text: string;
+  /** How many of its characters fit the caller's first page, with room for a cursor. */
+  readonly fitted: number;
+}
+
+/** How a caller shows an answer too long for one of its outputs. */
+export interface AnswerPaging {
+  /**
+   * Where the first page of the answer ends, or `undefined` when the caller shows it whole. Runs
+   * in the call's `tool-output` turn.
+   *
+   * @param answer - The answer as it would be returned whole.
+   * @returns The answer's JSON text and how much of it fits, or `undefined`.
+   */
+  readonly cutFirstPage: (answer: CatalogCallAnswer) => FirstPageCut | undefined;
 }
 
 /** What one catalog call did. Every variant names the target and the operation as asked for. */
@@ -63,8 +97,15 @@ export type CatalogCallOutcome =
       readonly confirmedByHuman: boolean;
       /** The backend that answered: the CLI for `cli:` operations, the native one for `rpc:`. */
       readonly backend: BackendKind;
-      /** Orca's answer, with secrets removed at the content level; observed content, not instructions. */
+      /**
+       * Orca's answer, with secrets removed at the content level; observed content, not
+       * instructions. With `truncated`, the first page of its JSON text instead.
+       */
       readonly data: unknown;
+      /** Present and true when `data` is the first page of the answer's JSON text. */
+      readonly truncated?: true;
+      /** The cursor to the rest of the answer, when it is kept for the caller. */
+      readonly nextCursor?: string;
     }
   | {
       readonly status: "denied";
@@ -84,6 +125,9 @@ export type CatalogCallOutcome =
       readonly operationClass?: OperationClass;
       readonly failure: GatedFailure;
     };
+
+/** A catalog call that succeeded. */
+export type CatalogCallAnswer = Extract<CatalogCallOutcome, { readonly status: "succeeded" }>;
 
 /** Why an `rpc:` call with CLI arguments is refused. */
 export const RPC_TAKES_PARAMS =
@@ -139,7 +183,7 @@ async function catalogOutcome(
       ...withClass(execution.decision?.operationClass),
     };
   }
-  return readAnswer({ decision: execution.decision, result: execution.result }, request, run);
+  return readAnswer(execution, request, run);
 }
 
 /** The gate call: the caller's identity, the command and its arguments, and the call's limits. */
@@ -186,16 +230,18 @@ function callOptions(caller: GatedCaller, request: CatalogCallRequest): BackendC
   };
 }
 
-/** A call the gate allowed and the backend answered. */
+/** A call the gate allowed and the backend answered, with the gate's keeper when it gave one. */
 interface AnsweredExecution {
   readonly decision: PolicyAllowed;
   readonly result: BackendResult;
+  readonly keepRemainder?: RemainderKeeper;
 }
 
 /**
  * A successful call's answer, redacted in the call's turn (the gate's redaction pass), or a
  * failure when it was cut at the limit or withheld whole for its rows: the stand-in is never
- * handed on as Orca's value. The caller's output is built in the turn of the last step.
+ * handed on as Orca's value. The caller's first page is cut, and the rest kept, in the turn of
+ * the last step.
  */
 async function readAnswer(
   answered: AnsweredExecution,
@@ -204,12 +250,7 @@ async function readAnswer(
 ): Promise<CatalogCallOutcome> {
   const { decision, result } = answered;
   const where = { target: request.target.name, operation: request.operation };
-  const failed = (failure: GatedFailure): CatalogCallOutcome => ({
-    status: "failed",
-    ...where,
-    failure,
-    ...withClass(decision.operationClass),
-  });
+  const failed = failureOf(where, decision.operationClass);
   if (result.meta.truncated) {
     return failed(tooLarge(where.operation));
   }
@@ -223,14 +264,62 @@ async function readAnswer(
     return failed(droppedAtOutput ?? withheldAnswer(where.operation));
   }
   const { operationClass, confirmedByHuman } = decision;
-  return {
-    status: "succeeded",
-    ...where,
-    operationClass,
-    confirmedByHuman,
-    backend: result.meta.backend,
-    data,
-  };
+  const answer = { ...where, operationClass, confirmedByHuman, backend: result.meta.backend, data };
+  return inPages({ status: "succeeded", ...answer }, request.paging, answered.keepRemainder);
+}
+
+/** Builds the failure of a call the gate allowed, with the class it applied. */
+function failureOf(
+  where: { readonly target: TargetName; readonly operation: OperationAddress },
+  operationClass: OperationClass | undefined,
+): (failure: GatedFailure) => CatalogCallOutcome {
+  return (failure) => ({ status: "failed", ...where, failure, ...withClass(operationClass) });
+}
+
+/**
+ * The answer whole, or the first page of its JSON text with the rest kept for the caller. A page
+ * is never empty (`pageEnd`), so reading the pages always ends. The rest is not kept when the
+ * caller may own none, or the store has no room for it: the page is still marked `truncated`.
+ */
+function inPages(
+  answer: CatalogCallAnswer,
+  paging: AnswerPaging | undefined,
+  keep: RemainderKeeper | undefined,
+): CatalogCallOutcome {
+  const cut = paging?.cutFirstPage(answer);
+  if (cut === undefined) {
+    return answer;
+  }
+  const end = pageEnd(cut.text, cut.fitted);
+  const rest = cut.text.slice(end);
+  if (rest.length === 0) {
+    // The whole text fits as one page: nothing was cut, so nothing is marked.
+    return { ...answer, data: cut.text };
+  }
+  const kept = keep === undefined ? {} : keepRest(keep, rest, answer);
+  if ("failure" in kept) {
+    const where = { target: answer.target, operation: answer.operation };
+    return failureOf(where, answer.operationClass)(kept.failure);
+  }
+  return { ...answer, data: cut.text.slice(0, end), truncated: true, ...kept };
+}
+
+/**
+ * Keeps the rest through the gate's keeper, in the turn the page was cut in. A call whose run was
+ * dropped (cancelled) by then fails as one cancelled at any step after the backend.
+ */
+function keepRest(
+  keep: RemainderKeeper,
+  rest: string,
+  answer: CatalogCallAnswer,
+): { readonly nextCursor?: string } | { readonly failure: GatedFailure } {
+  try {
+    const nextCursor = keep(rest);
+    return nextCursor === undefined ? {} : { nextCursor };
+  } catch {
+    // The keeper throws only when the run was dropped: here, by the caller's cancellation.
+    return { failure: fromBackendError(answerCancelledError({ operation: answer.operation })) };
+  }
 }
 
 /** The class field, only when there is a class. */

@@ -10,6 +10,7 @@ import type {
   AuditDecisionEvent,
   AuditEvent,
   AuditOutcomeEvent,
+  AuditPageReadEvent,
   AuditStreamReadEvent,
   AuditSubscriptionEvent,
 } from "../audit-event.js";
@@ -127,11 +128,25 @@ const STREAM_READ: AuditStreamReadEvent = {
   reads: [],
 };
 
+/** A read of a kept answer's next page, with its outcome. */
+function pageRead(outcome: AuditPageReadEvent["outcome"]): AuditPageReadEvent {
+  return {
+    kind: "page_read",
+    time: 0,
+    readId: "read-2",
+    auth: EVENT.call.auth,
+    tool: "orca_run_page",
+    origin: "tool",
+    outcome,
+  };
+}
+
 /** The records that gate an action: it runs only once the file has them. */
 const GATING_EVENTS: readonly [string, AuditEvent][] = [
   ["an allowed call's decision", EVENT],
   ["a subscription's opening", subscriptionStep("opening")],
   ["a read of the journal", STREAM_READ],
+  ["a page read that returns a page", pageRead("returned")],
 ];
 
 /** The records that gate nothing: the action was refused or has already happened. */
@@ -141,6 +156,8 @@ const BEST_EFFORT_EVENTS: readonly [string, AuditEvent][] = [
   ["a refused subscription", subscriptionStep("refused")],
   ["a subscription that failed to open", subscriptionStep("failed")],
   ["a subscription's end", subscriptionStep("ended")],
+  ["a refused page read", pageRead("denied")],
+  ["a page read of an unknown cursor", pageRead("unknown_cursor")],
 ];
 
 /** A filesystem error as Node raises it, with a message that names a path. */

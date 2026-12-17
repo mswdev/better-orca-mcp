@@ -1,7 +1,7 @@
 /**
  * TEST SUPPORT ONLY: removes the worktrees a test file created, so repeated runs on one harness
  * server do not pile up workspaces. Other suites list every worktree, and a long list changes
- * their answers (the product's CLI backend pages a large result).
+ * their answers (the run tools cut a long answer into pages).
  */
 import { onHarness } from "./harness-client.js";
 

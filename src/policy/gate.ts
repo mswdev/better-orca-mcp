@@ -1,5 +1,6 @@
 import type { AnswerRun, AnswerTurns } from "../backend/_shared/answer-turns.js";
 import type {
+  BackendKind,
   BackendResult,
   BackendSubscription,
   BackendSubscriptionEvent,
@@ -8,6 +9,7 @@ import type { OrcaBackendError } from "../backend/errors.js";
 import type { BackendArgs, BackendCallOptions } from "../backend/request.js";
 import type { OperationAddress, OperationClass } from "../catalog/operation.js";
 import type { Target, TargetName } from "../fleet/target.js";
+import type { RemainderWindow } from "./answer-pages.js";
 import type { AuthContext } from "./auth-context.js";
 import type { ConfirmFn } from "./confirmation.js";
 import type { TransportMode } from "./tier.js";
@@ -288,6 +290,20 @@ export interface StreamReadRecord {
   readonly reads: readonly StreamReadCount[];
 }
 
+/**
+ * Keeps the rest of a long answer for the client that made the call, so it can read on in pages
+ * ({@link PolicyGate.readPage}). The gate puts one on a call that succeeded for a caller that may
+ * own a remainder (`clientKeyOf`). Only `callCatalogOperation` calls it, in the call's
+ * `tool-output` turn, with the rest of the answer's final text after the first page it cut in
+ * that turn. It is usable once, and only while the call's run is open: once the run was closed or
+ * cancelled, it throws.
+ *
+ * @param text - The rest of the answer's JSON text after the first page; not empty.
+ * @returns The cursor to the rest, or `undefined` when it is not kept (too large, no room).
+ * @throws AnswerTurnDroppedError when the run was closed or cancelled, or the keeper was used.
+ */
+export type RemainderKeeper = (text: string) => string | undefined;
+
 /** What happened to a call that went through the gate. */
 export type PolicyExecution =
   | { readonly status: "denied"; readonly decision: PolicyDenied }
@@ -295,6 +311,8 @@ export type PolicyExecution =
       readonly status: "succeeded";
       readonly decision: PolicyAllowed;
       readonly result: BackendResult;
+      /** Keeps the rest of a long answer for the caller; absent when nothing may be kept. */
+      readonly keepRemainder?: RemainderKeeper;
     }
   | {
       readonly status: "failed";
@@ -305,6 +323,72 @@ export type PolicyExecution =
       readonly decision?: PolicyAllowed;
       readonly error: OrcaBackendError;
     };
+
+/** A client's read of the next page of a long answer kept for it. */
+export interface PageReadQuery {
+  /** The reader, as the transport established it, with its tier now. */
+  readonly auth: AuthContext;
+  /** The transport the read came by. */
+  readonly mode: TransportMode;
+  /** The MCP tool the read was made for. */
+  readonly tool: string;
+  /** Which part of the server asked. */
+  readonly origin: RequestOrigin;
+  /** The target the client names: the one the call ran on. Never resolved or recorded as typed. */
+  readonly target: string;
+  /** The operation the client names, as the call asked for it. */
+  readonly operation: OperationAddress;
+  /** The cursor the client was given: never recorded, logged or put in an error. */
+  readonly cursor: string;
+  /** The most UTF-8 bytes of the answer one page may show; at least 4. */
+  readonly limitBytes: number;
+  /**
+   * How many characters of a window of the answer fit the reader's page, its output built around
+   * them for the call the page comes from. Runs in the read's `tool-output` turn.
+   */
+  readonly fitPage: (window: RemainderWindow, call: PagedCall) => number;
+  /** The reader's cancellation. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** What a page says of the call whose answer it shows. */
+export interface PagedCall {
+  /** The target the call ran on. */
+  readonly target: TargetName;
+  /** The operation as the call asked for it. */
+  readonly operation: OperationAddress;
+  /** The class the gate applied to the call; undefined when it had none. */
+  readonly operationClass: OperationClass | undefined;
+  /** True when a person confirmed the call; a page read asks no one. */
+  readonly confirmedByHuman: boolean;
+  /** The backend that answered the call. */
+  readonly backend: BackendKind;
+}
+
+/** One page of a long answer, with what the call that produced it was. */
+export interface AnswerPage extends PagedCall {
+  /** The page: the next slice of the answer's JSON text, never empty. */
+  readonly text: string;
+  /** True when more of the answer follows this page, kept or not. */
+  readonly hasMore: boolean;
+  /** The cursor to the next page, when more follows and is still kept. */
+  readonly nextCursor?: string;
+}
+
+/**
+ * What a page read came to:
+ * - `read`: the page;
+ * - `unknown`: no remainder is kept for this client under that cursor, target and operation (it
+ *   never was, it was read, it expired or was pushed out, or it is another client's): all look
+ *   the same, and the read changed nothing;
+ * - `denied`: the policy as it stands now refuses the read, and the remainder is as it was;
+ * - `failed`: cancelled, or the audit log could not record it; the remainder is as it was.
+ */
+export type PageReadResult =
+  | { readonly status: "read"; readonly page: AnswerPage }
+  | { readonly status: "unknown" }
+  | { readonly status: "denied"; readonly call: PagedCall; readonly decision: PolicyDenied }
+  | { readonly status: "failed"; readonly call: PagedCall; readonly error: OrcaBackendError };
 
 /**
  * The single entry to every backend. Tools, resources, prompts and sandbox scripts reach Orca
@@ -376,4 +460,18 @@ export interface PolicyGate {
    *   no event, status or notification, and no cursor.
    */
   recordStreamRead(record: StreamReadRecord): Promise<void>;
+
+  /**
+   * Reads the next page of a long answer kept for the caller ({@link RemainderKeeper}). Runs
+   * nothing in Orca and asks no one to confirm anything. The read is decided on the policy as it
+   * stands now (`decidePageRead`: target allow-list, deny patterns, tier against the call's
+   * class) and recorded in the audit log, never with the cursor; an allowed read returns nothing
+   * until its record is written. A remainder is bound to the client, target and operation of its
+   * call: presented by anyone else, its cursor is `unknown` and the read changes nothing. Each
+   * cursor is good for one page. Never rejects.
+   *
+   * @param query - The reader, the target and operation it names, the cursor and the page size.
+   * @returns The page, `unknown`, `denied` or `failed`.
+   */
+  readPage(query: PageReadQuery): Promise<PageReadResult>;
 }

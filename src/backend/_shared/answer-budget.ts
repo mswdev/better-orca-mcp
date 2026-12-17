@@ -110,6 +110,12 @@ interface Holding {
   readonly to: number;
 }
 
+/** Text the budget holds outside any call's run, until it is given back. */
+export interface KeptHolding {
+  /** Gives the holding back to the budget; a later call does nothing. */
+  release(): void;
+}
+
 /**
  * The server's budget for answer text. Made once, beside the answer slots and turns, and shared
  * by every backend.
@@ -163,6 +169,33 @@ export class AnswerBudget {
     this.accounts.set(run, account);
     run.keep(() => account.close());
     return account;
+  }
+
+  /**
+   * Holds text the server keeps after its call has finished: the rest of a long answer, kept for
+   * the client that asked (`AnswerPageStore`), for as long as it is kept. It counts toward the
+   * server's total, so while it is held a live answer has that much less room; it counts toward
+   * no target's half, so a target's own answers keep their half. It is admitted only when the
+   * whole of it fits the total: unlike a live answer, no small holding is always admitted.
+   *
+   * @param characters - What the kept text holds: its UTF-8 bytes, never fewer than its characters.
+   * @returns The holding, or `undefined` when it does not fit or is not a length.
+   */
+  holdKept(characters: number): KeptHolding | undefined {
+    if (!isLength(characters) || this.held + characters > this.capacity) {
+      return undefined;
+    }
+    this.held += characters;
+    let isHeld = true;
+    return {
+      release: () => {
+        if (!isHeld) {
+          return;
+        }
+        isHeld = false;
+        this.held -= characters;
+      },
+    };
   }
 
   /**

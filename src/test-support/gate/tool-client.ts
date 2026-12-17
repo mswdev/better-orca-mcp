@@ -9,6 +9,7 @@ import { type Logger, pino } from "pino";
 import { type Env, loadEnv } from "../../config/env.js";
 import type { EventJournal } from "../../events/event-journal.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
+import type { AuthContext } from "../../policy/auth-context.js";
 import type { PolicyGate } from "../../policy/gate.js";
 import type { Tier, TransportMode } from "../../policy/tier.js";
 import { buildServer, type ProtocolEra, type ServerCaller } from "../../server.js";
@@ -51,6 +52,11 @@ export interface ToolServerSetup {
   readonly elicitation?: ElicitationAnswer;
   /** The live-event journal the server reads; none by default. */
   readonly journal?: EventJournal;
+  /**
+   * When set, the server's caller is this client, whatever the mode: a test of two clients gives
+   * each its own identity (an OAuth grant, the bearer principal).
+   */
+  readonly auth?: AuthContext;
 }
 
 /** How a test client answers a prompt: from its message. */
@@ -66,6 +72,12 @@ function callerInMode(caller: ServerCaller, mode: TransportMode | undefined): Se
     mode: "http",
     auth: { scheme: "bearer", clientId: "bearer", tier: caller.auth.tier },
   };
+}
+
+/** The caller for a setup: its mode's, with the setup's own client when it names one. */
+function callerFor(caller: ServerCaller, setup: ToolServerSetup): ServerCaller {
+  const inMode = callerInMode(caller, setup.mode);
+  return setup.auth === undefined ? inMode : { ...inMode, auth: setup.auth };
 }
 
 /** A connected client and how to close it. */
@@ -105,7 +117,7 @@ export async function connectToolClient(setup: ToolServerSetup): Promise<ToolCli
   const handle = startStdioTransport({
     serverTier: setup.tier ?? "full",
     createServer: (caller) =>
-      buildServer(dependencies, callerInMode(caller, setup.mode), { tools: setup.tools }),
+      buildServer(dependencies, callerFor(caller, setup), { tools: setup.tools }),
     bus: events.bus,
     logger,
     connection: serverSide,

@@ -4,7 +4,6 @@ import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import { AnswerBudget } from "./_shared/answer-budget.js";
 import { AnswerSlots } from "./_shared/answer-slots.js";
 import { AnswerTurns } from "./_shared/answer-turns.js";
-import { OutputPageStore } from "./_shared/output-pages.js";
 import { type CliInvoker, createCliInvoker } from "./cli/cli-invocation.js";
 import { MachineCli } from "./cli/machine/machine-cli.js";
 import { CliBackend } from "./cli/routed/cli-backend.js";
@@ -47,6 +46,11 @@ export interface OrcaAccess {
    * whose callers take turns for the gate's own steps with it.
    */
   readonly turns: AnswerTurns;
+  /**
+   * The server's one budget for answer text, shared by both backends and handed to the policy
+   * gate, which charges the pages of long answers it keeps to it.
+   */
+  readonly answerBudget: AnswerBudget;
 }
 
 /**
@@ -66,13 +70,12 @@ export interface OrcaAccess {
  * const targets = await access.registry.list();
  */
 export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
-  // One budget for answer text, one set of slots for large answers, one page store and one queue
-  // of answer steps, shared by both backends, so the limits on what answers hold in memory, and on
+  // One budget for answer text, one set of slots for large answers and one queue of answer steps,
+  // shared by both backends, so the limits on what answers hold in memory, and on
   // how long reading them holds the event loop, are the server's, not each backend's.
   const shared: SharedAnswerLimits = {
     answerBudget: new AnswerBudget(),
     answerSlots: new AnswerSlots(),
-    pages: new OutputPageStore(),
     turns: new AnswerTurns(),
   };
   const runner = createRunner(env, shared);
@@ -85,7 +88,14 @@ export function createOrcaAccess(env: OrcaAccessEnv): OrcaAccess {
   });
   const backend = createCliBackend(env, { runner, registry, includeLocal, shared });
   const native = createNativeBackend(env, shared);
-  return { pairings, registry, backend, native, turns: shared.turns };
+  return {
+    pairings,
+    registry,
+    backend,
+    native,
+    turns: shared.turns,
+    answerBudget: shared.answerBudget,
+  };
 }
 
 /** The CLI invoker both the machine CLI and the CLI backend run through. */
@@ -105,7 +115,6 @@ function createRunner(env: OrcaAccessEnv, shared: SharedAnswerLimits): CliInvoke
 interface SharedAnswerLimits {
   readonly answerBudget: AnswerBudget;
   readonly answerSlots: AnswerSlots;
-  readonly pages: OutputPageStore;
   readonly turns: AnswerTurns;
 }
 
@@ -121,7 +130,6 @@ interface CliBackendParts {
 function createCliBackend(env: OrcaAccessEnv, parts: CliBackendParts): CliBackend {
   return new CliBackend({
     runner: parts.runner,
-    pages: parts.shared.pages,
     turns: parts.shared.turns,
     actsOnThisMachine: isSelfOperation,
     defaults: {

@@ -79,10 +79,11 @@ export interface BackendCallOptions {
   readonly timeoutMs?: number;
   /** Abort the call, with a `cancelled` error. */
   readonly signal?: AbortSignal;
-  /** Return at most this many bytes of output; the rest is reachable through `nextCursor`. */
+  /**
+   * Return at most this many bytes of output: a longer result is cut to the start of its JSON
+   * text and marked `truncated`, and the rest is dropped. No backend keeps a remainder.
+   */
   readonly outputLimitBytes?: number;
-  /** Continue a truncated result from the cursor a previous call returned. */
-  readonly cursor?: string;
   /**
    * The call's turns for the heavy steps of reading its answer, opened by the caller from the
    * server's `AnswerTurns` and closed by it once the answer's last step has run. A backend called

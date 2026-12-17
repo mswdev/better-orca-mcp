@@ -16,6 +16,8 @@ import { type PairedTarget, parseTargetName, type Target } from "../../fleet/tar
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { AuthContext } from "../../policy/auth-context.js";
 import type {
+  PageReadQuery,
+  PageReadResult,
   PolicyCall,
   PolicyDecision,
   PolicyDenialReason,
@@ -140,6 +142,16 @@ export class FakePolicyGate implements PolicyGate {
 
   /** Records nothing. */
   async recordStreamRead(_record: StreamReadRecord): Promise<void> {}
+
+  /** Every page read asked for, in order. */
+  readonly pageReads: PageReadQuery[] = [];
+  /** Answers each page read; no cursor is known by default. */
+  answerPage: (query: PageReadQuery) => PageReadResult = () => ({ status: "unknown" });
+
+  async readPage(query: PageReadQuery): Promise<PageReadResult> {
+    this.pageReads.push(query);
+    return this.answerPage(query);
+  }
 }
 
 /**

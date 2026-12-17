@@ -1,22 +1,25 @@
+import type { OperationAddress } from "../../../catalog/operation.js";
+import type { TargetName } from "../../../fleet/target.js";
 import { redactValue } from "../../../redaction.js";
 import { countAnswer, measureAnswer } from "../../_shared/answer-limits.js";
 import { FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import type { AnswerRun } from "../../_shared/answer-turns.js";
-import { callError } from "../../_shared/error-shaping.js";
-import type { OutputPage, OutputPageStore, PageOwner } from "../../_shared/output-pages.js";
+import { splitAtByteLimit } from "../../_shared/output-cut.js";
 import type { BackendResult, BackendResultMeta } from "../../backend.js";
 
 /** One call in progress, for building its result. */
 export interface CallInProgress {
-  readonly owner: PageOwner;
+  /** The call's target and operation. */
+  readonly owner: { readonly target: TargetName; readonly operation: OperationAddress };
   readonly limitBytes: number;
   readonly startedAt: number;
 }
 
 /**
  * Builds the native backend's results: Orca's result redacted at the content level (ids and
- * cursors survive, secrets do not), whole when it fits the output limit, else cut into pages
- * kept in the shared page store, exactly as the CLI backend pages.
+ * cursors survive, secrets do not), whole when it fits the call's output limit, else the start of
+ * its JSON text cut at the limit and marked `truncated`, exactly as the CLI backend cuts; the rest
+ * is dropped.
  *
  * Orca's client has parsed the answer already, so it is counted as JSON before it is redacted, as
  * the CLI backend counts its output: one over `MAX_ANSWER_BYTES` (`measureAnswer`) or over
@@ -30,17 +33,12 @@ export interface CallInProgress {
  */
 export class CallResults {
   /**
-   * @param pages - Where remainders of long results wait to be read.
-   */
-  constructor(private readonly pages: OutputPageStore) {}
-
-  /**
    * The result of a call that Orca answered.
    *
    * @param value - Orca's `result`.
    * @param call - The call.
    * @param runtimeId - The answering runtime's id.
-   * @returns The whole redacted result, or its first page.
+   * @returns The whole redacted result, or the start of its text.
    * @throws OrcaBackendError (`answerTooLargeError`) when the result is over `MAX_ANSWER_BYTES` or
    *   `ANSWER_TEXT_LIMITS`, before or after redaction.
    */
@@ -61,54 +59,21 @@ export class CallResults {
     await run.turn("result");
     const text = JSON.stringify(redacted) ?? "null";
     if (measureAnswer(text, call.owner) <= call.limitBytes) {
-      return { data: redacted, meta: meta(call, { truncated: false }, runtimeId) };
+      return { data: redacted, meta: meta(call, false, runtimeId) };
     }
-    return pageResult(this.pages.firstPage(text, call.limitBytes, call.owner), call, runtimeId);
+    const { head } = splitAtByteLimit(text, call.limitBytes);
+    return { data: head, meta: meta(call, true, runtimeId) };
   }
-
-  /**
-   * The next page of an earlier result; never contacts Orca.
-   *
-   * @param cursor - The cursor from the previous page.
-   * @param call - The call.
-   * @returns The page.
-   * @throws OrcaBackendError `invalid_arguments` when the cursor is unknown, expired or another
-   *   call's.
-   */
-  storedPage(cursor: string, call: CallInProgress): BackendResult {
-    const page = this.pages.nextPage(cursor, call.limitBytes, call.owner);
-    if (page === undefined) {
-      throw callError(call.owner, "invalid_arguments", "The cursor is unknown or has expired.");
-    }
-    return pageResult(page, call, undefined);
-  }
-}
-
-/** One page of a long result, with the cursor to the next page when kept. */
-function pageResult(
-  page: OutputPage,
-  call: CallInProgress,
-  runtimeId: string | undefined,
-): BackendResult {
-  const paging = {
-    truncated: page.truncated,
-    ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-  };
-  return { data: page.text, meta: meta(call, paging, runtimeId) };
 }
 
 /** Builds a result's meta. */
-function meta(
-  call: CallInProgress,
-  paging: Pick<BackendResultMeta, "truncated" | "nextCursor">,
-  runtimeId: string | undefined,
-): BackendResultMeta {
+function meta(call: CallInProgress, truncated: boolean, runtimeId: string): BackendResultMeta {
   return {
     target: call.owner.target,
     operation: call.owner.operation,
     backend: "native",
     durationMs: Math.round(performance.now() - call.startedAt),
-    ...paging,
-    ...(runtimeId === undefined ? {} : { runtimeId }),
+    truncated,
+    runtimeId,
   };
 }

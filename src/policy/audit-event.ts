@@ -3,7 +3,7 @@ import type { BackendArgs } from "../backend/request.js";
 import type { OperationAddress, OperationClass } from "../catalog/operation.js";
 import type { TargetName } from "../fleet/target.js";
 import type { AuthContext } from "./auth-context.js";
-import type { PolicyDecision, RequestOrigin, StreamReadCount } from "./gate.js";
+import type { PolicyDecision, PolicyDenialReason, RequestOrigin, StreamReadCount } from "./gate.js";
 
 /**
  * What the policy gate tells the audit log. The gate reports events as they happen; the audit
@@ -107,12 +107,53 @@ export interface AuditStreamReadEvent {
   readonly reads: readonly StreamReadCount[];
 }
 
-/** One event for the audit log: a call's, a server subscription's, or a read of the journal. */
+/**
+ * What a page read came to: `returned` (a page was shown), `denied` (the policy refused it) or
+ * `unknown_cursor` (nothing is kept for this client under that cursor, target and operation).
+ */
+export type PageReadOutcome = "returned" | "denied" | "unknown_cursor";
+
+/**
+ * A caller read, or tried to read, the next page of a long answer kept for it. Never holds the
+ * cursor or the page's text. A read of an unknown cursor names neither the target nor the
+ * operation: they are only what the caller typed, and name no call.
+ */
+export interface AuditPageReadEvent {
+  readonly kind: "page_read";
+  /** When the read was answered, in milliseconds since the epoch. */
+  readonly time: number;
+  /** Identifies this read. */
+  readonly readId: string;
+  /** The caller, as the transport established it. */
+  readonly auth: AuthContext;
+  /** The MCP tool the read was made for. */
+  readonly tool: string;
+  /** Which part of the server asked. */
+  readonly origin: RequestOrigin;
+  readonly outcome: PageReadOutcome;
+  /** The call whose answer the page shows, for a read of a kept remainder. */
+  readonly call?: {
+    /** The call's id, as its decision and outcome records give it. */
+    readonly callId: string;
+    readonly target: TargetName;
+    readonly operation: OperationAddress;
+    readonly operationClass: OperationClass | undefined;
+  };
+  /** For `denied`: why. */
+  readonly reason?: PolicyDenialReason;
+  /** For `returned`: the page's UTF-8 bytes of the answer. */
+  readonly pageBytes?: number;
+  /** For `returned`: true when no more of the answer is kept. */
+  readonly isLast?: boolean;
+}
+
+/** One event for the audit log: a call's, a server subscription's, or a read of the journal or a page. */
 export type AuditEvent =
   | AuditDecisionEvent
   | AuditOutcomeEvent
   | AuditSubscriptionEvent
-  | AuditStreamReadEvent;
+  | AuditStreamReadEvent
+  | AuditPageReadEvent;
 
 /** One event of a call made for a client: its decision, or its outcome. */
 export type AuditCallEvent = AuditDecisionEvent | AuditOutcomeEvent;

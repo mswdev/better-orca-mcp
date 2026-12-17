@@ -59,6 +59,9 @@ const UNUSED_GATE: PolicyGate = {
   recordStreamRead: async () => {
     throw new Error("registration must not record a read");
   },
+  readPage: async () => {
+    throw new Error("registration must not read a page");
+  },
 };
 
 /** A target registry with no targets. */
@@ -243,6 +246,7 @@ const PRODUCT_TOOL_NAMES = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_run_page",
   "orca_execute",
 ];
 
@@ -346,6 +350,14 @@ describe("registerTools", () => {
     );
 
     expect(tool?.config.annotations).toEqual({ ...COMPLETE_ANNOTATIONS, openWorldHint: true });
+  });
+
+  it("declares orca_run_page read-only, non-destructive, not idempotent and closed-world", () => {
+    const tool = recordToolConfigs(TOOL_REGISTRATIONS).find(
+      (each) => each.name === "orca_run_page",
+    );
+
+    expect(tool?.config.annotations).toEqual({ ...COMPLETE_ANNOTATIONS, idempotentHint: false });
   });
 
   it.each(["orca_run_write", "orca_execute"])(

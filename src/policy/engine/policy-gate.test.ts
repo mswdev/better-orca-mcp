@@ -161,6 +161,7 @@ describe("AuditedPolicyGate.execute: an allowed call", () => {
       status: "succeeded",
       decision: { allowed: true, operationClass: "read", confirmedByHuman: false },
       result: RESULT,
+      keepRemainder: expect.any(Function),
     });
     expect(router.routes).toEqual([{ target: LOCAL, operation: OPERATION }]);
     expect(backend.requests).toEqual([

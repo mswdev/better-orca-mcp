@@ -387,6 +387,9 @@ const UNUSED_GATE: PolicyGate = {
   recordStreamRead: async () => {
     throw new Error("registration must not record a read");
   },
+  readPage: async () => {
+    throw new Error("registration must not read a page");
+  },
 };
 
 /** The name of every tool the server registers, with every optional tool turned on. */

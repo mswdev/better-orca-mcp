@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnswerSlots, FREE_ANSWER_BYTES } from "../../backend/_shared/answer-slots.js";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
-import { OutputPageStore } from "../../backend/_shared/output-pages.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { createCliInvoker } from "../../backend/cli/cli-invocation.js";
 import { CliBackend } from "../../backend/cli/routed/cli-backend.js";
@@ -217,7 +216,7 @@ describe("the work of each answer step runs in the iteration of its grant", () =
         ? okReply(compatibleStatus())
         : okReply({ rows: "r".repeat(FREE_ANSWER_BYTES + 1) });
     const turns = new AnswerTurns();
-    const shared = { answerSlots: new AnswerSlots(), pages: new OutputPageStore(), turns };
+    const shared = { answerSlots: new AnswerSlots(), turns };
     const defaults = { timeoutMs: 30_000, outputLimitBytes: 65_536 };
     const native = new NativeBackend({
       ...shared,

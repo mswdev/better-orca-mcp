@@ -479,3 +479,53 @@ describe("AnswerAccount: a staged part's frame past the reservation", () => {
     expect(account.isRefused).toBe(true);
   });
 });
+
+describe("AnswerBudget: text kept after its call", () => {
+  it("counts toward the total and gives it back once", () => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+
+    const holding = budget.holdKept(LARGE);
+    const held = budget.heldCharacters;
+    holding?.release();
+    holding?.release();
+
+    expect(held).toBe(LARGE);
+    expect(budget.heldCharacters).toBe(0);
+  });
+
+  it("takes no target's half, so a target still holds its half beside it", () => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    budget.holdKept(LARGE);
+    const charges = [accountOn(budget, ALPHA), accountOn(budget, ALPHA)];
+
+    const admitted = charges.map(({ account }) => account.charge(LARGE));
+
+    expect(admitted).toEqual([true, true]);
+    expect(budget.heldBy(ALPHA)).toBe(budget.targetCapacity);
+  });
+
+  it("leaves a live answer that much less room in the total", () => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    budget.holdKept(2 * LARGE);
+    for (const target of [ALPHA, BETA]) {
+      accountOn(budget, target).account.charge(LARGE);
+    }
+
+    expect(accountOn(budget, GAMMA).account.charge(LARGE)).toBe(false);
+  });
+
+  it("is refused when the whole of it does not fit, however small", () => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    budget.holdKept(SMALL_BUDGET);
+
+    expect(budget.holdKept(1)).toBeUndefined();
+    expect(budget.heldCharacters).toBe(SMALL_BUDGET);
+  });
+
+  it.each([-1, 1.5, Number.NaN])("refuses %s, which is not a length", (characters) => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+
+    expect(budget.holdKept(characters)).toBeUndefined();
+    expect(budget.heldCharacters).toBe(0);
+  });
+});

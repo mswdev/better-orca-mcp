@@ -164,7 +164,7 @@ describe("NativeBackend.call", () => {
     expect(client.requests[1]?.params).toEqual(params);
   });
 
-  it("pages a long result and serves the next page without calling Orca", async () => {
+  it("cuts a long result at the call's output limit and keeps no rest", async () => {
     const client = new FakeOrcaClient();
     client.responder = (request) =>
       request.method === "status.get"
@@ -172,16 +172,11 @@ describe("NativeBackend.call", () => {
         : okReply({ text: "x".repeat(100) });
     const backend = backendWith(client);
 
-    const first = await backend.call(rpc("files.read", undefined, { outputLimitBytes: 40 }));
-    const second = await backend.call(
-      rpc("files.read", undefined, {
-        outputLimitBytes: 40,
-        cursor: first.meta.nextCursor as string,
-      }),
-    );
+    const result = await backend.call(rpc("files.read", undefined, { outputLimitBytes: 40 }));
 
-    expect(first.meta.truncated).toBe(true);
-    expect(typeof second.data).toBe("string");
+    expect(result.meta.truncated).toBe(true);
+    expect(result.meta).not.toHaveProperty("nextCursor");
+    expect(result.data).toBe(JSON.stringify({ text: "x".repeat(100) }).slice(0, 40));
     expect(methodsSent(client)).toEqual(["status.get", "files.read"]);
   });
 
@@ -207,7 +202,7 @@ describe("NativeBackend.call", () => {
     expect(methodsSent(client)).toEqual(["status.get", "files.list"]);
   });
 
-  it("reads a staged answer many times the output limit, and pages it", async () => {
+  it("reads a staged answer many times the output limit, and cuts it", async () => {
     const client = new FakeOrcaClient();
     const text = "x".repeat(100 * DEFAULTS.outputLimitBytes);
     const staged = new StagedReplyServer(okReply({ text }), 3);
@@ -219,7 +214,6 @@ describe("NativeBackend.call", () => {
     const result = await backendWith(client).call(rpc("files.list"));
 
     expect(result.meta.truncated).toBe(true);
-    expect(result.meta.nextCursor).toEqual(expect.any(String));
     expect(staged.partsRead).toHaveLength(3);
   });
 

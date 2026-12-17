@@ -49,6 +49,7 @@ const TOOL_NAMES = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_run_page",
   "orca_execute",
 ];
 /** The tools that act; each declares its worst case. */
@@ -61,6 +62,8 @@ const ACTING_TOOL_NAMES = new Set([
 ]);
 /** The tools that run any catalogued command, some of which reach services outside Orca. */
 const OPEN_WORLD_TOOL_NAMES = new Set(["orca_run_read", "orca_run_write", "orca_execute"]);
+/** The tools that only read but are not idempotent: a cursor works once. */
+const SINGLE_USE_TOOL_NAMES = new Set(["orca_run_page"]);
 const ACTING_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
@@ -155,6 +158,7 @@ async function expectBothToolsListed(client: Client): Promise<void> {
       : READ_ONLY_ANNOTATIONS;
     expect(tool.annotations).toEqual({
       ...annotations,
+      ...(SINGLE_USE_TOOL_NAMES.has(tool.name) ? { idempotentHint: false } : {}),
       openWorldHint: OPEN_WORLD_TOOL_NAMES.has(tool.name),
     });
     expect(tool.inputSchema.type).toBe("object");

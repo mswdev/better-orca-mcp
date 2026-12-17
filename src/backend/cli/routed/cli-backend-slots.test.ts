@@ -18,7 +18,6 @@ import { FakeBackend, stdioAuth } from "../../../test-support/gate/gate-fakes.js
 import { type StandInOrca, writeStandInOrca } from "../../../test-support/gate/stand-in-orca.js";
 import { AnswerSlots } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
-import { OutputPageStore } from "../../_shared/output-pages.js";
 import { SurfaceBackendRouter } from "../../backend-router.js";
 import { createCliInvoker } from "../cli-invocation.js";
 import { CliBackend } from "./cli-backend.js";
@@ -58,7 +57,6 @@ function composition() {
   const runner = createCliInvoker({ cliPath: orca.path, concurrency: SETTING, turns, answerSlots });
   const cli = new CliBackend({
     runner,
-    pages: new OutputPageStore(),
     turns,
     actsOnThisMachine: () => false,
     defaults: { timeoutMs: TIMEOUT_MS, outputLimitBytes: 65_536 },

@@ -173,6 +173,7 @@ describe("the OAuth server", () => {
       clientId: LOCAL_CLIENT_ID,
       clientName: "Local client",
       tier: "message",
+      grantId: expect.any(String),
     });
   });
 

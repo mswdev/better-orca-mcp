@@ -4,7 +4,6 @@ import { EVERY_RUNTIME_SERVED, FakeCommandRunner } from "../../../test-support/c
 import { MAX_ANSWER_BYTES, REPLY_TOO_LARGE_CODE } from "../../_shared/answer-limits.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
 import { MAX_TIMEOUT_MS, MIN_PAGE_BYTES } from "../../_shared/call-limits.js";
-import { OutputPageStore } from "../../_shared/output-pages.js";
 import { OrcaBackendError } from "../../errors.js";
 import type { BackendRequest, CliFlags } from "../../request.js";
 import { CliBackend } from "./cli-backend.js";
@@ -13,13 +12,12 @@ const PAIRED = createPairedTarget({ name: "harness", environmentName: "harness" 
 const DEFAULTS = { timeoutMs: 30_000, outputLimitBytes: 64 };
 
 /** A backend over a fake runner; `environment list` acts on this machine. */
-function backendWith(runner: FakeCommandRunner, pages?: OutputPageStore): CliBackend {
+function backendWith(runner: FakeCommandRunner): CliBackend {
   return new CliBackend({
     runner,
     actsOnThisMachine: (operation) => operation.name.startsWith("environment"),
     defaults: DEFAULTS,
     served: EVERY_RUNTIME_SERVED,
-    ...(pages === undefined ? {} : { pages }),
   });
 }
 
@@ -102,35 +100,26 @@ describe("CliBackend", () => {
     expect(result.meta).not.toHaveProperty("runtimeId");
   });
 
-  it("cuts a long result into pages and serves the rest by cursor without running the CLI", async () => {
-    const tail = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+  it("cuts a long result at the output limit, never inside a character, and keeps no rest", async () => {
+    const tail = Array.from({ length: 20 }, (_, index) => `línea ${index} 😀`);
     const runner = new FakeCommandRunner().answer({ result: { tail }, runtimeId: "runtime-1" });
-    const backend = backendWith(runner);
 
-    const first = await backend.call(request());
-    const pages = [first.data as string];
-    let cursor = first.meta.nextCursor;
-    while (cursor !== undefined) {
-      const next = await backend.call(request({ options: { cursor } }));
-      pages.push(next.data as string);
-      cursor = next.meta.nextCursor;
-    }
+    const result = await backendWith(runner).call(request());
 
-    expect(first.meta).toMatchObject({ truncated: true, runtimeId: "runtime-1" });
-    expect(Buffer.byteLength(pages[0] ?? "")).toBeLessThanOrEqual(DEFAULTS.outputLimitBytes);
-    expect(JSON.parse(pages.join(""))).toEqual({ tail });
-    expect(runner.invocations).toHaveLength(1);
+    const text = result.data as string;
+    expect(result.meta).toMatchObject({ truncated: true, runtimeId: "runtime-1" });
+    expect(result.meta).not.toHaveProperty("nextCursor");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(DEFAULTS.outputLimitBytes);
+    expect(JSON.stringify({ tail }).startsWith(text)).toBe(true);
+    expect(text).not.toContain("\uFFFD");
   });
 
-  it("refuses a result over the answer limit once redacted, and keeps no page of it", async () => {
-    const cursors: string[] = [];
-    const pages = new OutputPageStore({ createCursor: () => `cursor-${cursors.push("kept")}` });
+  it("refuses a result over the answer limit once redacted", async () => {
     const runner = new FakeCommandRunner().answer({ result: "x".repeat(MAX_ANSWER_BYTES) });
 
-    const error = await failureOf(backendWith(runner, pages), request());
+    const error = await failureOf(backendWith(runner), request());
 
     expect(error).toMatchObject({ code: "internal", orcaCode: REPLY_TOO_LARGE_CODE });
-    expect(cursors).toEqual([]);
   });
 
   it("honours a request's output limit", async () => {
@@ -139,23 +128,6 @@ describe("CliBackend", () => {
     const result = await backendWith(runner).call(request({ options: { outputLimitBytes: 1000 } }));
 
     expect(result.meta.truncated).toBe(false);
-  });
-
-  it("refuses an unknown cursor and a cursor from another operation", async () => {
-    const runner = new FakeCommandRunner().answer({ result: "x".repeat(200) });
-    const backend = backendWith(runner, new OutputPageStore());
-    const first = await backend.call(request());
-    const otherOperation = request({
-      operation: { surface: "cli", name: "terminal list" },
-      options: { cursor: first.meta.nextCursor ?? "" },
-    });
-
-    const unknown = await failureOf(backend, request({ options: { cursor: "forged" } }));
-    const misused = await failureOf(backend, otherOperation);
-
-    expect(unknown.code).toBe("invalid_arguments");
-    expect(misused.code).toBe("invalid_arguments");
-    expect(runner.invocations).toHaveLength(1);
   });
 
   it.each([

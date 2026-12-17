@@ -107,6 +107,7 @@ function compose(logger: Logger = pino({ level: "silent" })) {
       openServerSubscription: unused,
       authorizeStreamRead: unused,
       recordStreamRead: unused,
+      readPage: unused,
     },
     targets: { list: unused, get: unused },
   };

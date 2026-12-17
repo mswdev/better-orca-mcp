@@ -6,7 +6,6 @@ import {
   MIN_PROCESS_SLOTS,
   ProcessSlots,
 } from "../../backend/_shared/concurrency-limiter.js";
-import { OutputPageStore } from "../../backend/_shared/output-pages.js";
 import type { OrcaBackend } from "../../backend/backend.js";
 import { SurfaceBackendRouter } from "../../backend/backend-router.js";
 import { CliInvoker } from "../../backend/cli/cli-invocation.js";
@@ -108,7 +107,6 @@ function silentNativeBackend(turns: AnswerTurns): NativeBackend {
     sendLocal: client.sendLocal,
     turns,
     answerSlots: new AnswerSlots(),
-    pages: new OutputPageStore(),
   });
 }
 

@@ -8,9 +8,11 @@ import {
   type OperationAddress,
   type OperationClass,
 } from "../../catalog/operation.js";
+import type { TargetName } from "../../fleet/target.js";
+import type { AuthContext } from "../auth-context.js";
 import type { ConfirmationOutcome, ConfirmationPrompt, ConfirmFn } from "../confirmation.js";
 import type { PolicyDecision, PolicyDenialReason, PolicyDenied, PolicyRequest } from "../gate.js";
-import { capTier } from "../tier.js";
+import { capTier, type TransportMode } from "../tier.js";
 import {
   type ArgumentCheck,
   type ArgumentRefusal,
@@ -54,6 +56,12 @@ export type AuthorizeRequest = PolicyRequest & { readonly args?: BackendArgs };
  */
 export type OperationAccess = "call" | "stream";
 
+/** An operation, with the call's arguments when they are known. */
+export interface CommandRequest {
+  readonly operation: OperationAddress;
+  readonly args?: BackendArgs;
+}
+
 /** Everything one decision needs once the class and the effective tier are known. */
 interface DecisionContext extends DenialContext {
   /** The class applied to this call, or `undefined` when the operation is unclassified. */
@@ -77,7 +85,10 @@ function callArgumentsOf(args: BackendArgs | undefined): CallArguments | undefin
  * that command, with the folded words before the call's own positionals, as Orca reads them. Any
  * other request is returned as it is.
  */
-function canonicalRequest(request: AuthorizeRequest, catalog: CliCatalog): AuthorizeRequest {
+function canonicalRequest<Request extends CommandRequest>(
+  request: Request,
+  catalog: CliCatalog,
+): Request {
   const folded = findFoldedCommand(request.operation, catalog);
   if (folded === undefined) {
     return request;
@@ -248,18 +259,80 @@ function findOperatorRefusal(
   if (!isTargetAllowed(config, request.target.name)) {
     return "target_not_allowed";
   }
+  if (isDeniedByPattern(config, listDenyPaths(request, catalog))) {
+    return "denied_by_pattern";
+  }
+  return undefined;
+}
+
+/**
+ * Every command path a call could run, in every spelling Orca accepts for it: those of the name
+ * as given and those of its canonical form (see {@link canonicalRequest}). The operator's deny
+ * patterns are matched against all of them; the policy gate keeps them with the rest of a long
+ * answer, so a later page read is matched against the same paths without the call's arguments.
+ *
+ * @param request - The call's operation, and its arguments when they are known.
+ * @param catalog - The pinned CLI catalog.
+ * @returns The paths; never empty.
+ */
+export function listDenyPaths(request: CommandRequest, catalog: CliCatalog): OperationAddress[] {
   const canonical = canonicalRequest(request, catalog);
-  const paths = withEverySpelling(
+  return withEverySpelling(
     [
       ...listCommandPaths(request.operation, request.args),
       ...listCommandPaths(canonical.operation, canonical.args),
     ],
     catalog,
   );
-  if (paths.some((path) => matchesDenyPattern(config.denyPatterns, path))) {
-    return "denied_by_pattern";
+}
+
+/** True when an operator's deny pattern matches any of the paths. */
+function isDeniedByPattern(config: PolicyConfig, paths: readonly OperationAddress[]): boolean {
+  return paths.some((path) => matchesDenyPattern(config.denyPatterns, path));
+}
+
+/** What a page read is decided on: who reads now, and what the gate kept of the call. */
+export interface PageReadRequest {
+  /** The reader, with its tier now. */
+  readonly auth: AuthContext;
+  /** The transport the read came by. */
+  readonly mode: TransportMode;
+  /** The target the call ran on. */
+  readonly target: TargetName;
+  /** The class the gate applied to the call; undefined when it had none. */
+  readonly operationClass: OperationClass | undefined;
+  /** Every command path the call could run ({@link listDenyPaths}). */
+  readonly commandPaths: readonly OperationAddress[];
+}
+
+/**
+ * Decides whether a client may read the next page of an answer kept for it. A page read runs
+ * nothing in Orca, but it hands on what the call returned, so it is decided again on the policy
+ * as it stands now: the operator's target allow-list, the deny patterns against every command
+ * path the call could run, and the tier matrix for the reader's effective tier and the class the
+ * call was given. A matrix rule that asks for a confirmation allows the read without asking: the
+ * call was confirmed when it ran, and a read never runs it again. Anything else the matrix says
+ * refuses it, with the reason and message a call would get.
+ *
+ * @param request - The reader and what was kept of the call.
+ * @param config - The operator's policy settings.
+ * @returns The decision; an allowance is never `confirmedByHuman`.
+ */
+export function decidePageRead(request: PageReadRequest, config: PolicyConfig): PolicyDecision {
+  const { operationClass } = request;
+  const context: DecisionContext = {
+    tier: capTier(request.auth.tier, config.serverTier),
+    column: operationClass ?? "unclassified",
+    operationClass,
+  };
+  if (!isTargetAllowed(config, request.target)) {
+    return deny("target_not_allowed", context);
   }
-  return undefined;
+  if (isDeniedByPattern(config, request.commandPaths)) {
+    return deny("denied_by_pattern", context);
+  }
+  const rule = TIER_MATRIX[request.mode][context.tier][context.column];
+  return decideByRule(rule === "confirm" ? "allow" : rule, context);
 }
 
 /** Turns a matrix rule that needs no confirmation into a decision. */

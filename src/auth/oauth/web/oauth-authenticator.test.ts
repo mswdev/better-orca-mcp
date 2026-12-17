@@ -42,6 +42,7 @@ describe("OAuthAuthenticator", () => {
         clientId: LIVE.clientId,
         clientName: "Example client",
         tier: "full-confirm",
+        grantId: LIVE.grantId,
       },
     });
   });
@@ -63,6 +64,7 @@ describe("OAuthAuthenticator", () => {
       scheme: "oauth",
       clientId: LIVE.clientId,
       tier: "full-confirm",
+      grantId: LIVE.grantId,
     });
   });
 

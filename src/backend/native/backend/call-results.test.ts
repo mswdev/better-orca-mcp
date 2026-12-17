@@ -8,7 +8,6 @@ import {
   REPLY_TOO_LARGE_CODE,
 } from "../../_shared/answer-limits.js";
 import { type AnswerRun, AnswerTurns } from "../../_shared/answer-turns.js";
-import { OutputPageStore } from "../../_shared/output-pages.js";
 import { type CallInProgress, CallResults } from "./call-results.js";
 
 const FAKE_SECRET = "fake-secret-in-a-result";
@@ -27,7 +26,7 @@ afterEach(() => clearSecretValues());
 describe("CallResults", () => {
   it("returns a result that fits whole, redacted at the content level, with native meta", async () => {
     registerSecretValues([FAKE_SECRET]);
-    const results = new CallResults(new OutputPageStore());
+    const results = new CallResults();
 
     const result = await results.result(
       { cursor: "abc", note: FAKE_SECRET },
@@ -44,45 +43,24 @@ describe("CallResults", () => {
       runtimeId: "runtime-a",
     });
     expect(result.meta.durationMs).toBeGreaterThanOrEqual(0);
-    expect(result.meta.nextCursor).toBeUndefined();
   });
 
   it("returns an empty result whole", async () => {
-    const result = await new CallResults(new OutputPageStore()).result(
-      undefined,
-      call(4),
-      "runtime-a",
-    );
+    const result = await new CallResults().result(undefined, call(4), "runtime-a");
 
     expect(result.data).toBeUndefined();
     expect(result.meta.truncated).toBe(false);
   });
 
-  it("pages a long result and serves the rest from the page store, without Orca", async () => {
-    const results = new CallResults(new OutputPageStore());
+  it("cuts a long result at the call's limit and keeps no rest", async () => {
+    const results = new CallResults();
     const value = { items: Array.from({ length: 20 }, (_, index) => `item-${index}`) };
-    const text = JSON.stringify(value);
 
-    const first = await results.result(value, call(64), "runtime-a");
-    const pages = [first.data as string];
-    let cursor = first.meta.nextCursor;
-    while (cursor !== undefined) {
-      const next = results.storedPage(cursor, call(64));
-      pages.push(next.data as string);
-      expect(next.meta.runtimeId).toBeUndefined();
-      cursor = next.meta.nextCursor;
-    }
+    const result = await results.result(value, call(64), "runtime-a");
 
-    expect(first.meta).toMatchObject({ truncated: true, runtimeId: "runtime-a" });
-    expect(pages.join("")).toBe(text);
-  });
-
-  it("refuses an unknown cursor", async () => {
-    const results = new CallResults(new OutputPageStore());
-
-    expect(() => results.storedPage("no-such-cursor", call(64))).toThrow(
-      expect.objectContaining({ code: "invalid_arguments", target: "harness" }),
-    );
+    expect(result.meta).toMatchObject({ truncated: true, runtimeId: "runtime-a" });
+    expect(result.meta).not.toHaveProperty("nextCursor");
+    expect(result.data).toBe(JSON.stringify(value).slice(0, 64));
   });
 });
 
@@ -107,7 +85,7 @@ describe("CallResults with an answer too large to read", () => {
       Array.from({ length: ANSWER_TEXT_LIMITS.maxTokens + 2 }, () => 0),
     ],
   ])("refuses one that %s, before redacting it", async (_label, value) => {
-    const results = new CallResults(new OutputPageStore());
+    const results = new CallResults();
 
     await expect(results.result(value, call(MAX_ANSWER_BYTES), "runtime-a")).rejects.toThrow(
       tooLarge,
@@ -116,7 +94,7 @@ describe("CallResults with an answer too large to read", () => {
 
   it("refuses one that redaction lengthens past the byte limit", async () => {
     const links = LINK_WITH_TOKEN.repeat(Math.floor(MAX_ANSWER_BYTES / LINK_WITH_TOKEN.length) - 1);
-    const results = new CallResults(new OutputPageStore());
+    const results = new CallResults();
 
     await expect(results.result(links, call(MAX_ANSWER_BYTES), "runtime-a")).rejects.toThrow(
       tooLarge,

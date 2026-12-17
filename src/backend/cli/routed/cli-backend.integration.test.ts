@@ -70,11 +70,8 @@ function call(target: Target, name: string, flags: CliFlags = {}): Promise<Backe
 }
 
 /** Reads a terminal in small pages, starting at `cursor` when given. */
-function readPage(handle: string, cursor?: string): Promise<BackendResult> {
-  const options = {
-    outputLimitBytes: SMALL_PAGE_BYTES,
-    ...(cursor === undefined ? {} : { cursor }),
-  };
+function readCut(handle: string): Promise<BackendResult> {
+  const options = { outputLimitBytes: SMALL_PAGE_BYTES };
   return backend.call({ ...request(HARNESS, "terminal read", { terminal: handle }), options });
 }
 
@@ -198,18 +195,12 @@ describe("terminals on the harness server through the CLI backend", () => {
     expect((await waitForLine(handle, text)).some((line) => line.includes(text))).toBe(true);
   });
 
-  it("pages a long result by cursor without running the CLI again", async () => {
-    const first = await readPage(handle);
-    const pages = [first.data as string];
-    let cursor = first.meta.nextCursor;
-    while (cursor !== undefined) {
-      const next = await readPage(handle, cursor);
-      pages.push(next.data as string);
-      cursor = next.meta.nextCursor;
-    }
+  it("cuts a long result to the start of its JSON text at the call's output limit", async () => {
+    const cut = await readCut(handle);
 
-    expect(first.meta.truncated).toBe(true);
-    expect(JSON.parse(pages.join(""))).toMatchObject({ terminal: { handle } });
+    expect(cut.meta.truncated).toBe(true);
+    expect(Buffer.byteLength(cut.data as string)).toBeLessThanOrEqual(SMALL_PAGE_BYTES);
+    expect(cut.data as string).toMatch(/^\{"terminal":/);
   });
 
   it("sends an orchestration message as the server and finds it in the inbox", async () => {
