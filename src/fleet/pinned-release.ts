@@ -18,16 +18,17 @@ export type ReleaseComparison = (typeof RELEASE_COMPARISONS)[number];
 
 /**
  * A release version, `major.minor.patch`. Each number has at most nine digits, so it converts to
- * a number exactly and two versions never compare equal when they are not.
+ * a number exactly and two versions never compare equal when they are not, and no leading zero, as
+ * semantic versioning requires: `01.4.302` is not a release version, so it is never the same.
  */
-const RELEASE_VERSION = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/;
+const RELEASE_VERSION = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
 /** What a difference means for a target, in one fixed sentence each way. */
 const TARGET_RELEASE_NOTES: Readonly<Record<Exclude<ReleaseComparison, "same">, string>> = {
   older:
-    'This target runs an older Orca than the release this server was built against: a method this server knows may be missing there, and a call to it fails with not_supported, "The target\'s Orca does not support this operation."',
+    'This target runs an older Orca than the release this server was built against: it may behave differently from what was tested, and a method this server knows may be missing there, so a call to it fails with not_supported, "The target\'s Orca does not support this operation."',
   newer:
-    "This target runs a newer Orca than the release this server was built against: commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.",
+    "This target runs a newer Orca than the release this server was built against: it may behave differently from what was tested, and commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.",
   unknown:
     "This target did not report a release version (major.minor.patch) this server can compare with the release it was built against, so whether it is older or newer is not known.",
 };

@@ -98,7 +98,7 @@ Run these with the same `ORCA_MCP_DATA_DIR` (or `ORCA_USER_DATA_PATH`) as the se
 
 ### When a target runs another Orca release
 
-This server is built and tested against one Orca release (`pinnedOrcaVersion`). `doctor`, [`orca://doctor`](#resources), [`orca_targets`](#orca_targets) and `orca://targets` report how each target's release compares with it, for every target whose status was read. `comparedWithPinnedRelease` is `same`, `older`, `newer`, or `unknown` when the target reports no `major.minor.patch` version, such as a prerelease or none at all; an unknown release is never taken to be the same. `pinnedReleaseNote` says what a difference means, and is absent for `same`:
+This server is built and tested against one Orca release (`pinnedOrcaVersion`). `doctor`, [`orca://doctor`](#resources), [`orca_targets`](#orca_targets) and `orca://targets` report how each target's release compares with it, for every target whose status was read. `comparedWithPinnedRelease` is `same`, `older`, `newer`, or `unknown` when the target reports no `major.minor.patch` version (numbers without leading zeros), such as a prerelease or none at all; an unknown release is never taken to be the same. `pinnedReleaseNote` says what a difference means, and is absent for `same`. Either way the target's Orca may behave differently from what was tested, and:
 
 - **Older:** a method this server knows may be missing there, and a call to it fails with `not_supported` ("The target's Orca does not support this operation.").
 - **Newer:** commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.

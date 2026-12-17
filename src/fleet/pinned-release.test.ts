@@ -25,6 +25,8 @@ describe("compareWithPinnedRelease", () => {
     "1.4.302+build.7",
     "dev",
     "1.4.1234567890",
+    "01.4.302",
+    "1.04.302",
   ])("reports %j as unknown, never as the same", (version) => {
     expect(compareWithPinnedRelease(version, PINNED)).toBe("unknown");
   });

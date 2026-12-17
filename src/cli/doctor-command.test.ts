@@ -67,7 +67,7 @@ describe("doctor", () => {
         "local: unhealthy, target_unreachable: The target's Orca runtime is not running.",
         "gone: unhealthy, target_unauthenticated: Refused.",
         "harness: healthy, Orca 1.5.0, newer than the pinned release, capabilities not reported",
-        "  This target runs a newer Orca than the release this server was built against: commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.",
+        "  This target runs a newer Orca than the release this server was built against: it may behave differently from what was tested, and commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.",
         "",
       ].join("\n"),
     );
