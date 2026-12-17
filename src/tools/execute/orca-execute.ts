@@ -17,7 +17,7 @@ import {
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
 import type { ToolRegistration } from "../_shared/tool-context.js";
 import { ExecuteHost } from "./execute-host.js";
-import { buildExecuteOutput, fitExecuteOutput, runLimitsFor } from "./execute-output.js";
+import { runLimitsFor, toExecuteOutput } from "./execute-output.js";
 import {
   type ExecuteInput,
   ExecuteInputSchema,
@@ -104,5 +104,5 @@ async function executeScript(
     callTimeoutMs: env.ORCA_MCP_CALL_TIMEOUT_MS,
   });
   const run = await engine.run(call.input.script, host, call.caller.signal);
-  return fitExecuteOutput(buildExecuteOutput(run), limitBytes);
+  return toExecuteOutput(run, { limitBytes });
 }

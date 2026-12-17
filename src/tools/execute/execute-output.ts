@@ -3,10 +3,12 @@
  * (`ORCA_MCP_OUTPUT_LIMIT_BYTES`), which bounds every tool result. The record of calls is the
  * truth of what the script did on other machines, so it is the last thing given up: console
  * output goes first, then the calls' arguments, then the result, and only then calls from the
- * end, while `callCounts` always counts every call.
+ * end, while `callCounts` always counts every call. Arguments too long to fit are left out before
+ * they are redacted (`argument-budget.ts`).
  */
 import { boundText, MAX_ERROR_MESSAGE_LENGTH } from "../../policy/access/untrusted-text.js";
 import { redactContentText, redactLines, redactValue } from "../../redaction.js";
+import type { HostCallRecord } from "../../sandbox/engine/call-ledger.js";
 import {
   failureWords,
   type SandboxFailureCode,
@@ -15,6 +17,7 @@ import {
 } from "../../sandbox/engine/run-result.js";
 import { MAX_OUTPUT_BYTES, MAX_RESULT_BYTES, type SandboxLimits } from "../../sandbox/limits.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
+import { callsWithinBudget, withoutCallArguments } from "./argument-budget.js";
 import { toExecuteCall } from "./call-report.js";
 import type { ExecuteCall, ExecuteOutput } from "./execute-schema.js";
 
@@ -44,15 +47,49 @@ export function runLimitsFor(
   };
 }
 
+/** Makes one call's report, redacting its arguments: `toExecuteCall`. */
+export type CallReporter = (record: HostCallRecord) => ExecuteCall;
+
+/** How a run's output is made to fit. */
+export interface ExecuteOutputFit {
+  /** The server's output limit. */
+  readonly limitBytes: number;
+  /** Makes each call's report; `toExecuteCall` unless a test counts what it redacts. */
+  readonly reportCall?: CallReporter;
+}
+
+/**
+ * The tool's output for a run, fitted into the output limit. The calls' arguments are redacted
+ * only when they are within the budget (`callsWithinBudget`); otherwise they are left out unread,
+ * with the console output, as the fit would leave them out.
+ *
+ * @param run - What the engine returned.
+ * @param fit - The output limit, and the call reporter.
+ * @returns The fitted output.
+ */
+export function toExecuteOutput(run: SandboxRunResult, fit: ExecuteOutputFit): ExecuteOutput {
+  const report = fit.reportCall ?? toExecuteCall;
+  const calls = callsWithinBudget(run.calls, fit.limitBytes);
+  if (calls !== undefined) {
+    return fitExecuteOutput(buildExecuteOutput({ ...run, calls }, report), fit.limitBytes);
+  }
+  const bare = buildExecuteOutput({ ...run, calls: run.calls.map(withoutCallArguments) }, report);
+  return fitExecuteOutput(withoutArguments(withoutConsoleOutput(bare)), fit.limitBytes);
+}
+
 /**
  * The tool's output for a run, before it is fitted.
  *
  * @param run - What the engine returned.
+ * @param reportCall - Makes each call's report; `toExecuteCall` by default.
  * @returns The output: the result, console lines and the script's error text under `untrusted`
  *   (secrets removed at the content level), every call, and how the run ended in fixed words.
  */
-export function buildExecuteOutput(run: SandboxRunResult): ExecuteOutput {
-  const calls = run.calls.map(toExecuteCall);
+export function buildExecuteOutput(
+  run: SandboxRunResult,
+  reportCall: CallReporter = toExecuteCall,
+): ExecuteOutput {
+  const calls = run.calls.map(reportCall);
   return {
     status: run.outcome.status,
     ...errorField(run.outcome),
@@ -121,19 +158,34 @@ function countCalls(calls: readonly ExecuteCall[]): ExecuteOutput["callCounts"] 
   return counts;
 }
 
-/** Each way of making an output smaller, applied in turn until it fits. */
-const REDUCTIONS: readonly ((output: ExecuteOutput) => ExecuteOutput)[] = [
-  (output) => ({
+/** The output without its console lines, marked as cut. */
+function withoutConsoleOutput(output: ExecuteOutput): ExecuteOutput {
+  return {
     ...output,
     untrusted: { ...output.untrusted, output: [] },
     outputTruncated: output.outputTruncated || output.untrusted.output.length > 0,
-  }),
-  (output) => ({
+  };
+}
+
+/** The output without the calls' arguments, marked as left out. */
+function withoutArguments(output: ExecuteOutput): ExecuteOutput {
+  return {
     ...output,
     calls: output.calls.map(({ untrusted: _arguments, ...call }) => call),
     argumentsOmitted: true,
-  }),
-  (output) => ({ ...output, untrusted: { output: [] }, resultOmitted: true }),
+  };
+}
+
+/** The output without the script's result, marked as left out. */
+function withoutResult(output: ExecuteOutput): ExecuteOutput {
+  return { ...output, untrusted: { output: [] }, resultOmitted: true };
+}
+
+/** Each way of making an output smaller, applied in turn until it fits. */
+const REDUCTIONS: readonly ((output: ExecuteOutput) => ExecuteOutput)[] = [
+  withoutConsoleOutput,
+  withoutArguments,
+  withoutResult,
 ];
 
 /**
