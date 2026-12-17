@@ -1,15 +1,17 @@
 /**
  * One host call as `orca_execute` reports it: the engine's record, with the facts the host noted
  * (target, operation, class, decision, reason, Orca's code) lifted out and checked, and the
- * script's arguments cleared of secrets at the strict level, as the audit log clears them, and a
- * runtime method's parameters reduced to their names, as the audit log keeps them. Times are whole
- * milliseconds.
+ * script's arguments cleared of secrets at the strict level, as the audit log clears them: a
+ * runtime method's parameters reduced to their names, and a command's secret flag values replaced
+ * by the marker, as the audit record keeps them. Times are whole milliseconds.
  */
+import type { CatalogCliArguments } from "../../catalog/arguments/argument-validation.js";
+import { maskSecretArguments } from "../../catalog/arguments/secret-arguments.js";
 import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
 import { type ErrorText, toErrorText } from "../../policy/access/untrusted-text.js";
 import { RPC_VALUE_NOT_RECORDED } from "../../policy/engine/policy-gate.js";
 import { POLICY_DENIAL_REASONS, type PolicyDenialReason } from "../../policy/gate.js";
-import { redactValue } from "../../redaction.js";
+import { REDACTED, redactValue } from "../../redaction.js";
 import type { HostCallRecord } from "../../sandbox/engine/call-ledger.js";
 import type { HostCallNote } from "../../sandbox/host.js";
 import type { JsonValue } from "../../sandbox/json-data.js";
@@ -17,8 +19,12 @@ import type { ExecuteCall } from "./execute-schema.js";
 
 /** The decisions a note may name. */
 const DECISIONS = ["allowed", "denied"] as const;
+/** Where `orca.run(target, operation, args)` holds its operation. */
+const RUN_OPERATION_INDEX = 1;
 /** Where `orca.run(target, operation, args)` holds its arguments object. */
 const RUN_ARGUMENTS_INDEX = 2;
+/** How a command's operation starts. */
+const CLI_OPERATION_PREFIX = "cli:";
 
 /** A note's text field, when it holds one. */
 function noteText(note: HostCallNote | undefined, key: string): string | undefined {
@@ -73,15 +79,65 @@ export function toExecuteCall(record: HostCallRecord): ExecuteCall {
   };
 }
 
-/** The script's arguments as the report shows them: redacted, with parameter values left out. */
+/**
+ * The script's arguments as the report shows them: redacted, with a command's secret flag values
+ * and a method's parameter values left out.
+ */
 function reportedArguments(record: HostCallRecord, args: readonly JsonValue[]): unknown[] {
-  const redacted = redactValue(args) as unknown[];
   if (record.function !== "run") {
-    return redacted;
+    return redactValue(args) as unknown[];
   }
-  return redacted.map((value, index) =>
+  const operation = args[RUN_OPERATION_INDEX];
+  const masked = args.map((value, index) =>
+    index === RUN_ARGUMENTS_INDEX ? withSecretFlagsMasked(operation, value) : value,
+  );
+  return (redactValue(masked) as unknown[]).map((value, index) =>
     index === RUN_ARGUMENTS_INDEX ? withParameterNamesOnly(value) : value,
   );
+}
+
+/**
+ * An `orca.run` arguments object for a command with the secret part of each secret flag's value
+ * replaced by the marker, by the masker the audit record uses. Positionals or flags that are not
+ * text (the call was refused before it ran) are replaced whole, since no reading can say which of
+ * their values is secret.
+ */
+function withSecretFlagsMasked(operation: JsonValue | undefined, value: JsonValue): JsonValue {
+  const isCommand = typeof operation === "string" && operation.startsWith(CLI_OPERATION_PREFIX);
+  if (!isCommand || !isObject(value)) {
+    return value;
+  }
+  const args = readCommandArguments(value);
+  const command = operation.slice(CLI_OPERATION_PREFIX.length);
+  const masked =
+    args === undefined
+      ? { positionals: REDACTED, flags: REDACTED }
+      : maskSecretArguments({ command, args }, REDACTED);
+  return {
+    ...value,
+    ...("positionals" in value ? { positionals: masked.positionals } : {}),
+    ...("flags" in value ? { flags: masked.flags } : {}),
+  } as JsonValue;
+}
+
+/** A command's positionals and flags, when every one is text of the shape a command takes. */
+function readCommandArguments(value: Record<string, JsonValue>): CatalogCliArguments | undefined {
+  const positionals = value.positionals ?? [];
+  const flags = value.flags ?? {};
+  if (!isTextList(positionals) || !isObject(flags) || !Object.values(flags).every(isFlagValue)) {
+    return undefined;
+  }
+  return { positionals, flags: flags as CatalogCliArguments["flags"] };
+}
+
+/** True for a flag's value: `true`, text, or a list of text. */
+function isFlagValue(value: JsonValue): boolean {
+  return value === true || typeof value === "string" || isTextList(value);
+}
+
+/** True for a list of text. */
+function isTextList(value: JsonValue): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 /** An `orca.run` arguments object with each parameter's value replaced by a marker. */
@@ -95,7 +151,7 @@ function withParameterNamesOnly(value: unknown): unknown {
 }
 
 /** True for a plain JSON object. */
-function isObject(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is Record<string, JsonValue> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

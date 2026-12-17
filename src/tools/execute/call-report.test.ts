@@ -71,6 +71,61 @@ describe("toExecuteCall", () => {
     expect(search.untrusted?.arguments[1]).toEqual({ params: { a: 1 } });
   });
 
+  describe("a command's secret flags", () => {
+    const PASS = "FAKE-pass-value";
+    const runOf = (args: HostCallRecord["arguments"]) =>
+      toExecuteCall({
+        sequence: 1,
+        function: "run",
+        arguments: args,
+        status: "running",
+        startedAfterMs: 0,
+      }).untrusted?.arguments;
+
+    it("reports each value as the marker, in every form, and every other argument as given", () => {
+      const args = { positionals: ["--pass", PASS], flags: { user: "ann", pass: [PASS] } };
+
+      const reported = runOf(["alpha", "cli:set credentials", args]);
+
+      expect(reported).toEqual([
+        "alpha",
+        "cli:set credentials",
+        { positionals: ["--pass", "[redacted]"], flags: { user: "ann", pass: ["[redacted]"] } },
+      ]);
+    });
+
+    it("reads command words given as positionals, as the audit record does", () => {
+      const reported = runOf([
+        "alpha",
+        "cli:set",
+        { positionals: ["credentials"], flags: { pass: PASS } },
+      ]);
+
+      expect(reported?.[2]).toEqual({
+        positionals: ["credentials"],
+        flags: { pass: "[redacted]" },
+      });
+    });
+
+    it("replaces whole the positionals and flags of arguments that do not read as a command's", () => {
+      const args = JSON.parse(
+        `{"positionals": ["--pass", "${PASS}", 1], "flags": {"__proto__": "x"}, "extra": 2}`,
+      );
+
+      const reported = runOf(["alpha", "cli:set credentials", args]);
+
+      expect(reported?.[2]).toEqual({ positionals: "[redacted]", flags: "[redacted]", extra: 2 });
+    });
+
+    it("leaves a command without secret flags, and arguments that are not an object, as given", () => {
+      const flags = { pass: PASS };
+
+      expect(runOf(["alpha", "cli:worktree list", { flags }])?.[2]).toEqual({ flags });
+      expect(runOf(["alpha", "cli:set credentials"])).toEqual(["alpha", "cli:set credentials"]);
+      expect(runOf(["alpha", "cli:set credentials", {}])?.[2]).toEqual({});
+    });
+  });
+
   it("drops noted values it does not know, and fields that are not text", () => {
     const record: HostCallRecord = {
       sequence: 1,

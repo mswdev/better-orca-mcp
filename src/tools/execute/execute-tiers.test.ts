@@ -176,3 +176,48 @@ describe("orca_execute with a runtime method", () => {
     TEST_TIMEOUT_MS,
   );
 });
+
+describe("orca_execute with a command's secret flag", () => {
+  /** A fake password the report must never return. */
+  const PASS = "FAKE-pass-value-41c7";
+  const script = `
+    try { await orca.run("alpha", "cli:set credentials", { flags: { user: "ann", pass: "${PASS}" } }); return "ran"; }
+    catch (error) { return error.code; }`;
+  const reported = ["alpha", "cli:set credentials", { flags: { user: "ann", pass: "[redacted]" } }];
+
+  it(
+    "reports an allowed call's secret flag as the marker, while the backend gets the value",
+    async () => {
+      const world = await connectExecuteWorld({ mode: "stdio", tier: "full" });
+      opened.push(world);
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.calls[0]).toMatchObject({
+        decision: "allowed",
+        untrusted: { arguments: reported },
+      });
+      expect(JSON.stringify(output)).not.toContain(PASS);
+      expect(JSON.stringify(world.backend.requests)).toContain(PASS);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "reports a refused call's secret flag as the marker",
+    async () => {
+      const world = await connectExecuteWorld({ mode: "stdio", tier: "observe" });
+      opened.push(world);
+
+      const { output } = await executeScript(world, script);
+
+      expect(output?.calls[0]).toMatchObject({
+        reason: "tier",
+        untrusted: { arguments: reported },
+      });
+      expect(JSON.stringify(output)).not.toContain(PASS);
+      expect(world.backend.requests).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
