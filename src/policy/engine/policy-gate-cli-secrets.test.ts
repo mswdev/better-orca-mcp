@@ -380,3 +380,25 @@ describe("AuditedPolicyGate: a cli: call's secret flag values in its own output"
     expect(other).toMatchObject({ status: "succeeded", result: { data: { text: SECRET } } });
   });
 });
+
+describe("AuditedPolicyGate: a cli: name that carries a positional", () => {
+  it("masks the dispatched command's secret flag in the record, allowed or refused, and the answer", async () => {
+    const audit = new RecordingAuditSink();
+    const { gate } = gateOver(audit, () => ({ echoed: SECRET }));
+    const args = { positionals: [], flags: { bot: "b-1", finish: SECRET } };
+    const recorded = { kind: "cli", positionals: [], flags: { bot: "b-1", finish: REDACTED } };
+
+    await gate.authorize(cliCall("bot tools connect github", args, "observe"));
+    const execution = await gate.execute(cliCall("bot tools connect github", args));
+
+    expect(audit.events.filter((event) => event.kind === "decision")).toMatchObject([
+      { decision: { allowed: false }, args: recorded },
+      { decision: { allowed: true }, args: recorded },
+    ]);
+    expect(execution).toMatchObject({
+      status: "succeeded",
+      result: { data: { echoed: REDACTED } },
+    });
+    expect(JSON.stringify(audit.events)).not.toContain(SECRET);
+  });
+});

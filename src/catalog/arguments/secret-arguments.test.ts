@@ -138,6 +138,31 @@ describe("maskSecretArguments", () => {
     expect(maskSecretArguments({ command: "no such command", args: call }, MARKER)).toBe(call);
   });
 
+  it("reads the longest known prefix of the name as the command, as Orca dispatches it", () => {
+    const call = args({ bot: "b-1", finish: PASS }, [`--finish=${PASS}`]);
+
+    const masked = maskSecretArguments({ command: "bot tools connect github", args: call }, MARKER);
+
+    expect(masked).toEqual(args({ bot: "b-1", finish: MARKER }, ["--finish=[M]"]));
+  });
+
+  it("counts the name's other words before the positionals when they fill flags by place", () => {
+    const fake = catalogWithPositionals("cookie set", ["name", "value"]);
+    const call = args({}, [PASS]);
+
+    const masked = maskSecretArguments({ command: "cookie set session", args: call }, MARKER, fake);
+
+    expect(masked.positionals).toEqual([MARKER]);
+  });
+
+  it("leaves a name with no known prefix as it is", () => {
+    const call = args({ finish: PASS }, ["--finish", PASS]);
+
+    const masked = maskSecretArguments({ command: "nosuch tools connect", args: call }, MARKER);
+
+    expect(masked).toBe(call);
+  });
+
   it("keeps a flag named like an object property an own field", () => {
     const flags = JSON.parse(`{"__proto__":"x","pass":"${PASS}"}`) as CatalogCliArguments["flags"];
 
@@ -157,6 +182,14 @@ describe("maskSecretArguments", () => {
 });
 
 describe("findSecretArgumentValues", () => {
+  it("lists the values of a command a prefix of the name is", () => {
+    const call = args({ finish: PASS });
+
+    const values = findSecretArgumentValues({ command: "bot tools connect github", args: call });
+
+    expect(values).toEqual([PASS]);
+  });
+
   it("lists every secret part, positionals first, then flags in order", () => {
     const call = args({ user: "ann", pass: ["FAKE-one", "FAKE-two"] }, ["--pass=FAKE-three"]);
 
