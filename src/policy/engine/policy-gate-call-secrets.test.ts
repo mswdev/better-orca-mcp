@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
+import { OrcaBackendError } from "../../backend/errors.js";
 import type { BackendArgs } from "../../backend/request.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { parseOperationAddress } from "../../catalog/operation.js";
@@ -178,5 +179,74 @@ describe("AuditedPolicyGate: a call that sends too many secret values", () => {
 
     expect(seen.execution.status).toBe("denied");
     expect(seen.backendCalls).toBe(0);
+  });
+});
+
+describe("AuditedPolicyGate: a failed call's secret values", () => {
+  const failing = () => {
+    throw new OrcaBackendError({
+      code: "orca_error",
+      orcaMessage: `refused ${SENTINEL}`,
+      orcaCode: "bad_value",
+      orcaData: { field: SENTINEL, rows: [`x ${SENTINEL} y`] },
+    });
+  };
+  const secretCall: BackendArgs = { kind: "rpc", params: { user: "u", pass: SENTINEL } };
+
+  it("are removed from the error in the call's own turn", async () => {
+    const seen = await runCall("rpc:browser.setCredentials", secretCall, { answer: failing });
+
+    expect(seen.execution).toMatchObject({
+      status: "failed",
+      error: { code: "orca_error", orcaCode: "bad_value" },
+    });
+    expect(JSON.stringify(seen.execution)).not.toContain(SENTINEL);
+    expect(seen.steps).toEqual(["call-secrets"]);
+  });
+
+  it("leave only this server's words when the call is cancelled before that turn", async () => {
+    const controller = new AbortController();
+    const answer = () => {
+      controller.abort();
+      return failing();
+    };
+
+    const seen = await runCall("rpc:browser.setCredentials", secretCall, {
+      answer,
+      signal: controller.signal,
+    });
+
+    expect(seen.execution).toMatchObject({ status: "failed", error: { code: "orca_error" } });
+    const error = seen.execution.status === "failed" ? seen.execution.error : undefined;
+    expect([error?.orcaMessage, error?.orcaData, error?.orcaCode]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(seen.steps).toEqual([]);
+  });
+
+  it("keep that a call this server never started was not started, when cancelled", async () => {
+    const controller = new AbortController();
+    const answer = () => {
+      controller.abort();
+      throw new OrcaBackendError({
+        code: "target_unreachable",
+        orcaMessage: SENTINEL,
+        retryable: true,
+        serverNeverStarted: true,
+      });
+    };
+
+    const seen = await runCall("rpc:browser.setCredentials", secretCall, {
+      answer,
+      signal: controller.signal,
+    });
+
+    expect(seen.execution).toMatchObject({
+      status: "failed",
+      error: { code: "target_unreachable", retryable: true, serverNeverStarted: true },
+    });
+    expect(JSON.stringify(seen.execution)).not.toContain(SENTINEL);
   });
 });

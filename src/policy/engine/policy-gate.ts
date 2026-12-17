@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isAnswerCancelledError } from "../../backend/_shared/answer-limits.js";
 import type { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
@@ -420,7 +421,7 @@ export class AuditedPolicyGate implements PolicyGate {
    * a call sends (an `rpc:` call's secret parameters, a `cli:` call's secret flags) are removed from
    * its answer and its error (`findCallSecrets`), and so are the credentials a method's answer
    * holds under ordinary keys (`removeAnswerSecrets`). Removing
-   * sent values walks every string of the answer, so it waits for the call's turn
+   * sent values walks every string of the answer, or of the error, so it waits for the call's turn
    * (`options.answerRun`); removing the method's credentials copies only along fixed paths.
    */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
@@ -440,8 +441,7 @@ export class AuditedPolicyGate implements PolicyGate {
       }
       return { status: "succeeded", decision, result: withoutSecretsInResult(answer, secrets) };
     } catch (error) {
-      const backendError = withoutSecretsInError(toBackendError(error, call), secrets);
-      return { status: "failed", decision, error: backendError };
+      return { status: "failed", decision, error: await errorWithoutSecrets(call, error, secrets) };
     }
   }
 
@@ -725,6 +725,42 @@ function withoutSecretsInResult(result: BackendResult, secrets: readonly string[
 }
 
 /**
+ * A failed call's error with the call's secret values removed. The removal reads every string of
+ * the error, which can be as long as an answer, so it waits for the call's `call-secrets` turn
+ * first, as an answer's removal does. A call cancelled while it waits gets its error with only
+ * what this server wrote: its code, target, operation and whether it may be retried, and none of
+ * Orca's text, which was never read for the secrets. The cancellation of a call Orca answered
+ * (`AnswerCancelledError`) is this server's own sentence and passes as it is.
+ */
+async function errorWithoutSecrets(
+  call: PolicyCall,
+  error: unknown,
+  secrets: readonly string[],
+): Promise<OrcaBackendError> {
+  const backendError = toBackendError(error, call);
+  if (secrets.length === 0 || isAnswerCancelledError(backendError)) {
+    return backendError;
+  }
+  try {
+    await call.options.answerRun.turn("call-secrets");
+  } catch {
+    return withoutOrcaText(backendError);
+  }
+  return withoutSecretsInError(backendError, secrets);
+}
+
+/** An error with only what this server wrote of it: no message of its own, nothing of Orca's. */
+function withoutOrcaText(error: OrcaBackendError): OrcaBackendError {
+  return new OrcaBackendError({
+    code: error.code,
+    target: error.target,
+    operation: error.operation,
+    retryable: error.retryable,
+    ...(error.serverNeverStarted === true ? { serverNeverStarted: true } : {}),
+  });
+}
+
+/**
  * An error with one call's secret values removed from its message, Orca's message and Orca's data.
  * The error is rebuilt from a fixed list of fields on purpose: a field added to
  * `OrcaBackendError` later is dropped here until someone adds it to this list, with its secrets
@@ -734,9 +770,6 @@ function withoutSecretsInError(
   error: OrcaBackendError,
   secrets: readonly string[],
 ): OrcaBackendError {
-  if (secrets.length === 0) {
-    return error;
-  }
   const orcaData = redactLiteralValuesIn(error.orcaData, secrets) as ReadonlyJsonValue | undefined;
   const orcaMessage =
     error.orcaMessage === undefined ? undefined : redactLiteralValues(error.orcaMessage, secrets);
