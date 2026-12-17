@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Adapter } from "oidc-provider";
+import { type Adapter, errors } from "oidc-provider";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   addConsumedRefreshTokens,
@@ -7,7 +7,11 @@ import {
   countConsumedRefreshTokens,
   openMemoryOAuthDatabase,
 } from "../../test-support/oauth-storage.js";
-import { type ConsumedRefreshTokenLimits, createModelAdapterFactory } from "./model-adapter.js";
+import {
+  type ConsumedRefreshTokenLimits,
+  createModelAdapterFactory,
+  type ModelAdapterOptions,
+} from "./model-adapter.js";
 import { sweepOAuthRecords } from "./record-sweep.js";
 import { MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT, OAuthStorageLimitError } from "./storage-limits.js";
 
@@ -86,11 +90,13 @@ describe("refresh tokens in the store", () => {
   let database: DatabaseSync;
   let clock: FakeClock;
   let reached: string[];
+  let replayed: string[];
 
   beforeEach(() => {
     database = openMemoryOAuthDatabase();
     clock = new FakeClock();
     reached = [];
+    replayed = [];
   });
 
   afterEach(() => {
@@ -102,15 +108,31 @@ describe("refresh tokens in the store", () => {
 
   /** The adapter for a model, with the given bounds on used tokens. */
   function adapterFor(model: string, limits?: ConsumedRefreshTokenLimits): Adapter {
-    const options = {
+    const options: ModelAdapterOptions = {
       database,
       now: clock.now,
       onRefreshBoundReached: (grantId: string) => reached.push(grantId),
+      onRefreshTokenReplayed: (grantId: string) => replayed.push(grantId),
     };
     const factory = createModelAdapterFactory(
       limits === undefined ? options : { ...options, consumedRefreshTokenLimits: limits },
     );
     return factory(model);
+  }
+
+  /** Saves a code and an access token of a grant, as the library does. */
+  async function issueCodeAndAccessToken(grantId: string): Promise<void> {
+    const payload = { grantId, clientId: CLIENT_ID, accountId: ACCOUNT_ID };
+    await adapterFor("AuthorizationCode").upsert(`${grantId}-code`, payload, ONE_MINUTE_S);
+    await adapterFor("AccessToken").upsert(`${grantId}-access-token`, payload, ONE_HOUR_S);
+  }
+
+  /** How many records of any model belong to a grant, the grant's own row included. */
+  function recordsOf(grantId: string): number {
+    const row = database
+      .prepare("SELECT COUNT(*) AS count FROM oauth_record WHERE grant_id = ?1 OR record_key = ?1")
+      .get(grantId) as { count: number };
+    return row.count;
   }
 
   /** Saves a grant and its first refresh token, as approval and the code exchange do. */
@@ -281,16 +303,30 @@ describe("refresh tokens in the store", () => {
       expect((await tokens.find("gone-grant-token"))?.consumed).toEqual(expect.any(Number));
       expect(usedCount(database, GRANT)).toBe(0);
     });
+  });
 
-    it("changes nothing when a racing refresh already moved the token", async () => {
+  describe("two refreshes with one token at once", () => {
+    it("revokes the grant when the token was used up after this refresh found it live", async () => {
       const tokens = adapterFor("RefreshToken");
       await approve(GRANT);
-
+      await approve(OTHER_GRANT);
+      await issueCodeAndAccessToken(GRANT);
+      const first = await tokens.find(tokenOf(GRANT, 0));
+      const second = await tokens.find(tokenOf(GRANT, 0));
       await tokens.consume(tokenOf(GRANT, 0));
-      await tokens.consume(tokenOf(GRANT, 0));
 
-      expect(usedCount(database, GRANT)).toBe(1);
-      expect(liveRows(database)).toEqual([]);
+      const late = tokens.consume(tokenOf(GRANT, 0));
+
+      expect([first?.consumed, second?.consumed]).toEqual([undefined, undefined]);
+      await expect(late).rejects.toBeInstanceOf(errors.InvalidGrant);
+      await expect(late).rejects.toMatchObject({
+        error: "invalid_grant",
+        error_detail: "refresh token already used",
+      });
+      expect(recordsOf(GRANT)).toBe(0);
+      expect(usedCount(database, GRANT)).toBe(0);
+      expect(recordsOf(OTHER_GRANT)).toBe(2);
+      expect(replayed).toEqual([GRANT]);
     });
   });
 

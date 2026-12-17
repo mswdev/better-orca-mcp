@@ -210,7 +210,7 @@ function createProvider(
     urls,
     serverTier: options.serverTier,
     keys: options.keys,
-    adapter: options.adapter ?? storageAdapter(options),
+    adapter: options.adapter ?? createOAuthStorageAdapter(options),
     redirects,
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
@@ -223,16 +223,30 @@ function createProvider(
   return provider;
 }
 
-/** The storage adapter over the database, logging a grant revoked for using up its refreshes. */
-function storageAdapter(options: OAuthServerOptions): AdapterFactory {
+/** What the server's storage adapter is built from: part of {@link OAuthServerOptions}. */
+export type OAuthStorageOptions = Pick<OAuthServerOptions, "database" | "now" | "logger">;
+
+/**
+ * The storage adapter the server gives the library, unless a test gives its own: the model
+ * adapters over the database, logging a grant revoked for using up its refreshes or because two
+ * refreshes used one refresh token at once. The library logs every other revocation
+ * itself (`grant.revoked`, see {@link reportLibraryEvents}).
+ *
+ * @param options - The database, the clock and the logger.
+ * @returns The factory for the library's `adapter` option.
+ */
+export function createOAuthStorageAdapter(options: OAuthStorageOptions): AdapterFactory {
+  const { logger } = options;
   return createModelAdapterFactory({
     database: options.database,
     now: options.now,
     onRefreshBoundReached: (grantId) =>
-      options.logger.warn(
+      logger.warn(
         { grantId, refreshes: MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT },
         "OAuth grant used up its refreshes; revoking it, so its client must be approved again",
       ),
+    onRefreshTokenReplayed: (grantId) =>
+      logger.warn({ grantId }, "OAuth grant revoked: two refreshes used one refresh token at once"),
   });
 }
 

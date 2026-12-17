@@ -48,9 +48,10 @@ export const MAX_GRANTS = 200;
 export const MAX_ACCESS_TOKENS_PER_GRANT = 20;
 /**
  * Most live refresh tokens per grant; a new one beyond this removes the grant's oldest. A grant
- * normally holds one, since each refresh uses it up and issues the next; two refreshes racing
- * with the same token can leave two. A used token leaves this table for the table of used
- * tokens (see {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT}), so this never removes one.
+ * holds one: each refresh uses it up and issues the next, and two refreshes with the same token
+ * revoke the grant, whether one follows the other or both run at once (`consume` in
+ * `model-adapter.ts`). A used token leaves this table for the table of used tokens (see
+ * {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT}), so this never removes one.
  */
 export const MAX_REFRESH_TOKENS_PER_GRANT = 50;
 /**

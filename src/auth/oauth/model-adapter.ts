@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Adapter, AdapterFactory, AdapterPayload } from "oidc-provider";
+import { type Adapter, type AdapterFactory, type AdapterPayload, errors } from "oidc-provider";
 import { z } from "zod";
 import { inTransaction } from "./oauth-database.js";
+import { removeGrant } from "./record-sweep.js";
 import {
   isStoredModel,
   MAX_CONSUMED_REFRESH_TOKENS,
@@ -27,9 +28,9 @@ import {
  * one grant. How a record avoids writing a credential to disk is described in
  * `stored-record.ts`; how much is kept, in `storage-limits.ts`.
  *
- * Refresh tokens differ in one way: a used one leaves `oauth_record` for the compact table of
- * used tokens, `consumed_refresh_token`, which keeps it until its grant ends (see
- * {@link SqliteRefreshTokenAdapter}).
+ * Refresh tokens differ: a used one leaves `oauth_record` for the compact table of used tokens,
+ * `consumed_refresh_token`, which keeps it until its grant ends, and using one up is where a
+ * replay at the same moment is caught (see {@link SqliteRefreshTokenAdapter}).
  */
 
 const MILLISECONDS_PER_SECOND = 1000;
@@ -58,7 +59,15 @@ export interface ModelAdapterOptions {
    * looked up, so the server can log why the grant is about to be revoked.
    */
   readonly onRefreshBoundReached?: (grantId: string) => void;
+  /**
+   * Told the id of a grant revoked because two refreshes used one of its refresh tokens at once,
+   * so the server can log it: the library's own `grant.revoked` event is not sent for it.
+   */
+  readonly onRefreshTokenReplayed?: (grantId: string) => void;
 }
+
+/** Ignores what it is told. */
+const ignoreGrant = (_grantId: string): void => undefined;
 
 /** The bounds on used refresh tokens outside tests. */
 const CONSUMED_REFRESH_TOKEN_LIMITS: ConsumedRefreshTokenLimits = {
@@ -276,6 +285,12 @@ class SqliteModelAdapter implements Adapter {
   }
 }
 
+/** What using up a refresh token did, decided in one transaction. */
+type UseUpOutcome =
+  | { readonly kind: "moved" }
+  | { readonly kind: "notMovable" }
+  | { readonly kind: "replayed"; readonly grantId: string };
+
 /**
  * The adapter for refresh tokens. The library rotates them: each refresh marks the presented
  * token used (`consume`) and issues the next, and a used token presented again revokes the whole
@@ -290,16 +305,21 @@ class SqliteModelAdapter implements Adapter {
  * record the library takes into its replay branch. When a grant has used up its bound, `find`
  * gives its live token back marked used as well, so the library's same branch revokes the grant
  * at its next refresh instead of the store dropping its oldest used token.
+ *
+ * `consume` also catches what `find` cannot: two refreshes that both found the token live before
+ * either used it up (see {@link SqliteRefreshTokenAdapter.consume}).
  */
 class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
   private readonly consumedTokens: ConsumedRefreshTokens;
   private readonly onBoundReached: (grantId: string) => void;
+  private readonly onReplayed: (grantId: string) => void;
 
   constructor(options: ModelAdapterOptions, now: () => number) {
     super("RefreshToken", options.database, now);
     const limits = options.consumedRefreshTokenLimits ?? CONSUMED_REFRESH_TOKEN_LIMITS;
     this.consumedTokens = new ConsumedRefreshTokens(options.database, limits);
-    this.onBoundReached = options.onRefreshBoundReached ?? (() => undefined);
+    this.onBoundReached = options.onRefreshBoundReached ?? ignoreGrant;
+    this.onReplayed = options.onRefreshTokenReplayed ?? ignoreGrant;
   }
 
   /**
@@ -323,21 +343,33 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
   }
 
   /**
-   * Moves the token to the used tokens. One without an expiry or a grant, which the library
-   * never issues here, or whose grant has just been removed, is marked used in place, as the
-   * other models are; so is one already moved by a refresh racing with this one, which changes
-   * nothing.
+   * Uses the token up: moves it to the used tokens. The library calls this only for a token its
+   * `find` gave back live, so a token already among the used tokens here was used up by another
+   * refresh between this one's `find` and now: two refreshes with one token, the replay the
+   * library revokes for when they come one after the other. In one process the second one's
+   * `find` usually comes after the first one's `consume`, and the library revokes then; this
+   * catches the rest. The grant is removed with every token and code of it, in the same
+   * transaction, and the refresh fails with `invalid_grant`; tokens the other refresh saves
+   * after that belong to no grant and are refused (the bearer lookup and the library's grant
+   * check both need the grant). As the library advises for `consume`, the second use is
+   * rejected, not ignored.
    *
+   * A token without an expiry or a grant, which the library never issues here, or whose grant
+   * has just been removed, is marked used in place, as the other models are.
+   *
+   * @throws errors.InvalidGrant when the token was already used; the grant is gone.
    * @throws OAuthStorageLimitError when the grant or the store is at its bound; nothing changes,
    *   and the token stays live.
    */
   override async consume(id: string): Promise<void> {
     const key = recordKey(this.model, id);
     const now = this.now();
-    const isMoved = inTransaction(this.database, () =>
-      this.consumedTokens.moveFromRecords(key, now),
-    );
-    if (!isMoved) {
+    const outcome = inTransaction(this.database, () => this.useUp(key, now));
+    if (outcome.kind === "replayed") {
+      this.onReplayed(outcome.grantId);
+      throw new errors.InvalidGrant("refresh token already used");
+    }
+    if (outcome.kind === "notMovable") {
       await super.consume(id);
     }
   }
@@ -352,6 +384,29 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
   // ones. The library calls it with the grant kept when a client revokes its own access token
   // (`revokeGrantPolicy`, `lib/helpers/defaults.js`), and a used token presented afterwards must
   // still revoke that grant. The used tokens go when the grant's row does.
+
+  /**
+   * The work of {@link SqliteRefreshTokenAdapter.consume}, inside its transaction. A throw rolls
+   * it back; a replay is returned, not thrown, so that the grant's removal is kept.
+   */
+  private useUp(key: string, now: number): UseUpOutcome {
+    const live = this.consumedTokens.movableRow(key);
+    if (live === undefined) {
+      return this.revokeIfUsed(key, now);
+    }
+    this.consumedTokens.move(key, live, now);
+    return { kind: "moved" };
+  }
+
+  /** Removes the grant of a token that is already used; otherwise the token is not movable. */
+  private revokeIfUsed(key: string, now: number): UseUpOutcome {
+    const grantId = this.consumedTokens.grantOf(key);
+    if (grantId === undefined) {
+      return { kind: "notMovable" };
+    }
+    removeGrant(this.database, grantId, now);
+    return { kind: "replayed", grantId };
+  }
 }
 
 /** A used token as {@link ConsumedRefreshTokens.find} reads it, with its grant's payload. */
@@ -360,6 +415,12 @@ interface ConsumedTokenRow {
   expires_at: number;
   consumed_at: number;
   grant_payload: string;
+}
+
+/** A live refresh token that can move to the used tokens: its grant and expiry. */
+interface MovableRow {
+  grant_id: string;
+  expires_at: number;
 }
 
 /** The parts of a stored grant that a used token's record is built from. */
@@ -388,20 +449,34 @@ class ConsumedRefreshTokens {
   ) {}
 
   /**
-   * Moves a live token's row here. Call inside a transaction. A row moves only while its grant
-   * exists, so every row here has a grant whose deletion removes it.
+   * A refresh token's row in `oauth_record` with an expiry and a grant that still exists: one
+   * that {@link ConsumedRefreshTokens.move} can move.
    *
    * @param key - The token's record key (its SHA-256, hex).
+   */
+  movableRow(key: string): MovableRow | undefined {
+    return this.database
+      .prepare(
+        `SELECT token.grant_id, token.expires_at FROM oauth_record AS token
+         JOIN oauth_record AS grant_record
+           ON grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id
+         WHERE token.model = 'RefreshToken' AND token.record_key = ?
+           AND token.expires_at IS NOT NULL`,
+      )
+      .get(key) as MovableRow | undefined;
+  }
+
+  /**
+   * Moves a live token's row here. Call inside a transaction, with the row
+   * {@link ConsumedRefreshTokens.movableRow} just read, so every row here has a grant whose
+   * deletion removes it.
+   *
+   * @param key - The token's record key (its SHA-256, hex).
+   * @param row - Its grant and expiry.
    * @param now - The current time in milliseconds.
-   * @returns False when no row with a grant and an expiry has this key, or its grant is gone;
-   *   nothing moved.
    * @throws OAuthStorageLimitError when the grant or the table is at its bound.
    */
-  moveFromRecords(key: string, now: number): boolean {
-    const row = this.movableRow(key);
-    if (row === undefined) {
-      return false;
-    }
+  move(key: string, row: MovableRow, now: number): void {
     this.makeRoom(row.grant_id);
     this.database
       .prepare(
@@ -412,7 +487,18 @@ class ConsumedRefreshTokens {
     this.database
       .prepare("DELETE FROM oauth_record WHERE model = 'RefreshToken' AND record_key = ?")
       .run(key);
-    return true;
+  }
+
+  /**
+   * The grant of a used token, if it is one.
+   *
+   * @param key - The token's record key (its SHA-256, hex).
+   */
+  grantOf(key: string): string | undefined {
+    const row = this.database
+      .prepare("SELECT grant_id FROM consumed_refresh_token WHERE token_key = ?")
+      .get(tokenKey(key)) as { grant_id: string } | undefined;
+    return row?.grant_id;
   }
 
   /**
@@ -446,19 +532,6 @@ class ConsumedRefreshTokens {
     this.database
       .prepare("DELETE FROM consumed_refresh_token WHERE token_key = ?")
       .run(tokenKey(key));
-  }
-
-  /** A refresh token's row in `oauth_record` with an expiry and a grant that still exists. */
-  private movableRow(key: string): { grant_id: string; expires_at: number } | undefined {
-    return this.database
-      .prepare(
-        `SELECT token.grant_id, token.expires_at FROM oauth_record AS token
-         JOIN oauth_record AS grant_record
-           ON grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id
-         WHERE token.model = 'RefreshToken' AND token.record_key = ?
-           AND token.expires_at IS NOT NULL`,
-      )
-      .get(key) as { grant_id: string; expires_at: number } | undefined;
   }
 
   /**

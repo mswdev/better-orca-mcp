@@ -69,10 +69,11 @@ export function sweepOAuthRecords(database: DatabaseSync, now: number): SweepRes
 
 /**
  * Removes the grants that nothing can use any more, with every record of them and their used
- * refresh tokens, as revoking one does. Each counts toward the grant limit (`MAX_GRANTS`), past which approvals fail, so without
- * this the grants of clients that revoked their own tokens would fill it. A grant is kept for
- * `UNUSED_GRANT_RETENTION_MS` after its approval, and while any of its tokens or codes is live or
- * was used within that time (see the constant for why).
+ * refresh tokens, as revoking one does ({@link removeGrant}). Each counts toward the grant limit
+ * (`MAX_GRANTS`), past which approvals fail, so without this the grants of clients that revoked
+ * their own tokens would fill it. A grant is kept for `UNUSED_GRANT_RETENTION_MS` after its
+ * approval, and while any of its tokens or codes is live or was used within that time (see the
+ * constant for why).
  *
  * @param database - The open OAuth database, inside a transaction.
  * @param now - The current time in milliseconds.
@@ -85,15 +86,31 @@ function removeUnusedGrants(database: DatabaseSync, now: number): number {
     .all({ cutoff, cutoffSeconds: cutoff / MILLISECONDS_PER_SECOND, now }) as Array<{
     record_key: string;
   }>;
-  const removeRecords = database.prepare("DELETE FROM oauth_record WHERE grant_id = ?");
-  const removeGrant = database.prepare(
-    "DELETE FROM oauth_record WHERE model = 'Grant' AND record_key = ?",
-  );
   for (const { record_key: grantId } of unused) {
-    removeRecords.run(grantId);
-    removeGrant.run(grantId);
+    removeGrant(database, grantId, now);
   }
   return unused.length;
+}
+
+/**
+ * Removes one grant with every token, code and pending authorization of it, and its used refresh
+ * tokens with its row (a trigger, see `oauth-database.ts`): the one removal behind the operator's
+ * `grants revoke`, the sweep of unused grants, and a refresh token used by two refreshes at once
+ * (`model-adapter.ts`). Its registered client is first marked active, so it keeps its
+ * registration for `UNUSED_CLIENT_RETENTION_MS` and can ask for consent again.
+ *
+ * @param database - The open OAuth database, inside a transaction.
+ * @param grantId - The grant's id.
+ * @param now - The current time in milliseconds.
+ * @returns True when the grant existed.
+ */
+export function removeGrant(database: DatabaseSync, grantId: string, now: number): boolean {
+  markClientsActive(database, now, grantId);
+  database.prepare("DELETE FROM oauth_record WHERE grant_id = ?").run(grantId);
+  const removed = database
+    .prepare("DELETE FROM oauth_record WHERE model = 'Grant' AND record_key = ?")
+    .run(grantId);
+  return Number(removed.changes) > 0;
 }
 
 /**
