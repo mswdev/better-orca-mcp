@@ -4,7 +4,7 @@ import { getClassificationLookup } from "../../catalog/classification-lookup.js"
 import { createLocalTarget } from "../../fleet/target.js";
 import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
-import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
+import { AuditedPolicyGate, foldedNameMessage } from "../../policy/engine/policy-gate.js";
 import type { Tier } from "../../policy/tier.js";
 import { FakeBackend, FakeTargetRegistry } from "../../test-support/gate/gate-fakes.js";
 import {
@@ -17,7 +17,8 @@ import { ORCA_RUN_WRITE_TOOL } from "./orca-run-write.js";
 
 /*
  * `orca_run_read` and `orca_run_write` with an operation name that folds a positional into a
- * command (`cli:search flaky`), beside the same call spelled canonically.
+ * command (`cli:search flaky`), beside the same call spelled canonically. The gate refuses the
+ * folded spelling as `invalid_arguments`, so the caller's next step is to spell it properly.
  */
 
 /** The operator denies `search` by its exact name. */
@@ -62,7 +63,7 @@ function outcomeOf(result: ReceivedToolResult): unknown {
 }
 
 describe("a folded operation name through the run tools", () => {
-  it("passes an exact deny pattern on its command through orca_run_write", async () => {
+  it("is refused by orca_run_write, so an exact deny pattern cannot be passed by folding", async () => {
     const folded = await runTool(
       "orca_run_write",
       { operation: "cli:search flaky" },
@@ -74,21 +75,24 @@ describe("a folded operation name through the run tools", () => {
       { tier: "full", deny: DENY_SEARCH },
     );
 
-    expect([outcomeOf(folded.result), folded.backendCalls]).toEqual(["ran", 1]);
+    expect([outcomeOf(folded.result), folded.backendCalls]).toEqual(["invalid_arguments", 0]);
     expect(outcomeOf(canonical.result)).toEqual(["policy_denied", "denied_by_pattern"]);
   });
 
-  it("is refused by orca_run_read for its class limit, not for the deny pattern", async () => {
+  it("is refused by orca_run_read with the gate's sentence and no search hint", async () => {
     const folded = await runTool(
       "orca_run_read",
       { operation: "cli:search flaky" },
       { tier: "full", deny: DENY_SEARCH },
     );
 
-    expect(outcomeOf(folded.result)).toEqual(["policy_denied", "class_limit"]);
+    expect(errorOf(folded.result)).toMatchObject({
+      code: "invalid_arguments",
+      message: foldedNameMessage("search"),
+    });
   });
 
-  it("is refused unasked at full-confirm for a destructive command, being unclassified", async () => {
+  it("is refused unasked at full-confirm, where its destructive canonical form is asked", async () => {
     const folded = await runTool(
       "orca_run_write",
       { operation: "cli:automations remove auto-1" },
@@ -100,17 +104,30 @@ describe("a folded operation name through the run tools", () => {
       { tier: "full-confirm" },
     );
 
-    expect(outcomeOf(folded.result)).toEqual(["policy_denied", "unclassified"]);
+    expect(outcomeOf(folded.result)).toBe("invalid_arguments");
     expect(outcomeOf(canonical.result)).toEqual(["policy_denied", "confirmation_unavailable"]);
   });
 
-  it("runs a self command at full", async () => {
+  it("is refused for a self command, and recorded as a refusal before the decision", async () => {
     const folded = await runTool(
       "orca_run_write",
       { operation: "cli:artifacts delete art-1" },
       { tier: "full" },
     );
 
-    expect([outcomeOf(folded.result), folded.backendCalls]).toEqual(["ran", 1]);
+    expect([outcomeOf(folded.result), folded.backendCalls]).toEqual(["invalid_arguments", 0]);
+    expect(folded.events.map((event) => event.kind)).toEqual(["outcome"]);
+  });
+
+  it("refuses a name holding a flag-like word before the gate, recording nothing", async () => {
+    const flagged = await runTool(
+      "orca_run_write",
+      { operation: "cli:account add --answer=FAKE-answer-value" },
+      { tier: "full" },
+    );
+
+    expect(outcomeOf(flagged.result)).toBe("invalid_arguments");
+    expect(JSON.stringify(flagged.result)).not.toContain("FAKE-answer-value");
+    expect([flagged.events, flagged.backendCalls]).toEqual([[], 0]);
   });
 });

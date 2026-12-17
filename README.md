@@ -306,7 +306,7 @@ Set the server's tier with `ORCA_MCP_TIER`: a stdio or bearer-token client gets 
 ## Restricting targets and operations
 
 - **`ORCA_MCP_TARGETS`**: a comma-separated allow-list of target names, such as `local,build-server`. Any other target is hidden: it never appears in a result or an error, and naming it gets the same `unknown_target` error as a name that does not exist. Unset means every target.
-- **`ORCA_MCP_DENY`**: comma-separated operation patterns that are always refused, whatever the tier. A pattern is `cli:<command>` or `rpc:<method>`, matched whole, with `*` as the only wildcard: `cli:computer *` refuses every `computer` subcommand, `rpc:accounts.*` every `accounts` method.
+- **`ORCA_MCP_DENY`**: comma-separated operation patterns that are always refused, whatever the tier. A pattern is `cli:<command>` or `rpc:<method>`, matched whole, with `*` as the only wildcard: `cli:computer *` refuses every `computer` subcommand, `rpc:accounts.*` every `accounts` method. A pattern is matched against the command Orca would run, so it cannot be passed by spelling the call another way: a `cli:` operation names the command alone, and a name that adds words after a command (`cli:search flaky`) is refused as `invalid_arguments`; pass those words as `positionals`.
 
 An invalid entry in either variable stops the server at startup, before it accepts a client, with a message naming the entry's position.
 

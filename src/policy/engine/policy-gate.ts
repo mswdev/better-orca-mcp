@@ -19,6 +19,7 @@ import { assertArgsMatchOperation } from "../../backend/request.js";
 import { maskSecretArguments } from "../../catalog/arguments/secret-arguments.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
   formatOperationAddress,
   isValidOperationAddress,
@@ -51,12 +52,26 @@ import {
   type StreamReadRecord,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
-import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
+import { findFoldedCommand, hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import type { PolicyConfig } from "./policy-config.js";
 import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
 
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
+
+/**
+ * The client-safe message for an operation name that folds positionals into a command. It names
+ * the command from the catalog and quotes nothing else of the caller's words.
+ *
+ * @param command - The canonical command, from the catalog.
+ * @returns The message.
+ * @example foldedNameMessage("search") // "The operation name has words after the command cli:search; ..."
+ */
+export function foldedNameMessage(command: string): string {
+  const operation = `cli:${command}`;
+  return `The operation name has words after the command ${operation}; call ${operation} and pass those words as positional arguments.`;
+}
+
 /** The client-safe message for a positional argument Orca would read as a flag. */
 export const FLAG_LIKE_POSITIONAL_MESSAGE =
   'A positional argument may not start with "--", because Orca would read it as a flag; pass flags as flags.';
@@ -360,7 +375,7 @@ export class AuditedPolicyGate implements PolicyGate {
 
   /** Every step of one call, in order. */
   private async executeChecked(call: PolicyCall, audited: AuditedCall): Promise<PolicyExecution> {
-    const invalid = findInvalidCall(call, this.options.lookup);
+    const invalid = findInvalidCall(call, this.options);
     if (invalid !== undefined) {
       const failure = { status: "failed", error: invalid } as const;
       await this.recordQuietly(() => this.outcomeEvent(audited, failure, 0));
@@ -571,12 +586,12 @@ function toSubscriptionError(error: unknown, request: ServerSubscriptionRequest)
 
 /**
  * A malformed operation address, arguments of the wrong kind, a positional argument Orca would
- * read as a flag, or positional arguments that turn the operation into another known one stop a
- * call before the gate decides.
+ * read as a flag, an operation name that folds positionals into a command, or positional arguments
+ * that turn the operation into another known one stop a call before the gate decides.
  */
 function findInvalidCall(
   call: PolicyCall,
-  lookup: ClassificationLookup,
+  sources: Pick<AuthorizeDependencies, "lookup" | "catalog">,
 ): OrcaBackendError | undefined {
   if (!isValidOperationAddress(call.operation)) {
     return invalidArguments(call, INVALID_OPERATION_MESSAGE);
@@ -589,7 +604,24 @@ function findInvalidCall(
   if (hasFlagLikePositional(call.args)) {
     return invalidArguments(call, FLAG_LIKE_POSITIONAL_MESSAGE);
   }
-  return findCommandPathExtension(call, lookup);
+  return findFoldedName(call, sources) ?? findCommandPathExtension(call, sources.lookup);
+}
+
+/**
+ * Refuses an operation name that is not a command but of which a proper prefix is one
+ * (`cli:search flaky`): Orca would run that command with the name's other words as positionals,
+ * so the gate would decide on one name while Orca runs another. The caller names the command and
+ * passes the words as positionals instead. A name no prefix of which is a command is left to the
+ * tier matrix, where it is unclassified and needs the `full` tier.
+ */
+function findFoldedName(
+  call: PolicyCall,
+  sources: Pick<AuthorizeDependencies, "catalog">,
+): OrcaBackendError | undefined {
+  const folded = findFoldedCommand(call.operation, sources.catalog ?? getCliCatalog());
+  return folded === undefined
+    ? undefined
+    : invalidArguments(call, foldedNameMessage(folded.command.name));
 }
 
 /**

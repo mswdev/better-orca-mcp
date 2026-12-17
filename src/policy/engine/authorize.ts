@@ -18,7 +18,7 @@ import {
   classWithLocalPathFloor,
   joinRefusalSentences,
 } from "./argument-check.js";
-import { listCommandPaths, withEverySpelling } from "./command-paths.js";
+import { findFoldedCommand, listCommandPaths, withEverySpelling } from "./command-paths.js";
 import { type DenialContext, describeDenial } from "./denial-messages.js";
 import { matchesDenyPattern } from "./deny-patterns.js";
 import { isTargetAllowed, type PolicyConfig } from "./policy-config.js";
@@ -72,6 +72,25 @@ function callArgumentsOf(args: BackendArgs | undefined): CallArguments | undefin
   };
 }
 
+/**
+ * The request in its canonical form: a `cli:` name that folds positionals into a command becomes
+ * that command, with the folded words before the call's own positionals, as Orca reads them. Any
+ * other request is returned as it is.
+ */
+function canonicalRequest(request: AuthorizeRequest, catalog: CliCatalog): AuthorizeRequest {
+  const folded = findFoldedCommand(request.operation, catalog);
+  if (folded === undefined) {
+    return request;
+  }
+  const operation: OperationAddress = { surface: "cli", name: folded.command.name };
+  const { args } = request;
+  if (args?.kind !== "cli") {
+    return { ...request, operation };
+  }
+  const positionals = [...folded.positionals, ...args.positionals];
+  return { ...request, operation, args: { ...args, positionals } };
+}
+
 /** Every answer a confirm function may give. Anything else counts as `unavailable`. */
 const CONFIRMATION_OUTCOMES: readonly ConfirmationOutcome[] = [
   "confirmed",
@@ -108,6 +127,13 @@ const UNCONFIRMED_REASONS: Readonly<
  * check them, to match deny patterns against the command paths they could turn the operation into
  * (see `listCommandPaths`) and to find the class of the call.
  *
+ * A `cli:` name that folds positionals into a command (`cli:search flaky`, see
+ * `findFoldedCommand`) is decided as its canonical form: the command, with the folded words before
+ * the call's own positionals. Its arguments, its class and the operator's deny patterns are read
+ * that way; the deny patterns also see the name as given. The policy gate refuses such a name
+ * before it asks (`findInvalidCall`), so this holds for a direct question and for any later change
+ * that lets one through.
+ *
  * A `stream` access (see {@link OperationAccess}) is decided the same way, except that the
  * method's streaming is not refused.
  *
@@ -123,8 +149,9 @@ export async function authorize(
   access: OperationAccess = "call",
 ): Promise<PolicyDecision> {
   const catalog = dependencies.catalog ?? getCliCatalog();
-  const check = checkArguments(request, { lookup: dependencies.lookup, catalog }, access);
-  const operationClass = classOfCall(request, { ...dependencies, catalog }, check);
+  const canonical = canonicalRequest(request, catalog);
+  const check = checkArguments(canonical, { lookup: dependencies.lookup, catalog }, access);
+  const operationClass = classOfCall(canonical, { ...dependencies, catalog }, check);
   const context: DecisionContext = {
     tier: capTier(request.auth.tier, dependencies.config.serverTier),
     column: operationClass ?? "unclassified",
@@ -210,7 +237,8 @@ function findRefusal(
 
 /**
  * The operator's own refusals, which win over everything else. A deny pattern is matched against
- * every command path the call could run, in every spelling Orca accepts for it.
+ * every command path the call could run, in every spelling Orca accepts for it: those of the name
+ * as given and those of its canonical form (see {@link canonicalRequest}).
  */
 function findOperatorRefusal(
   request: AuthorizeRequest,
@@ -220,7 +248,14 @@ function findOperatorRefusal(
   if (!isTargetAllowed(config, request.target.name)) {
     return "target_not_allowed";
   }
-  const paths = withEverySpelling(listCommandPaths(request.operation, request.args), catalog);
+  const canonical = canonicalRequest(request, catalog);
+  const paths = withEverySpelling(
+    [
+      ...listCommandPaths(request.operation, request.args),
+      ...listCommandPaths(canonical.operation, canonical.args),
+    ],
+    catalog,
+  );
   if (paths.some((path) => matchesDenyPattern(config.denyPatterns, path))) {
     return "denied_by_pattern";
   }

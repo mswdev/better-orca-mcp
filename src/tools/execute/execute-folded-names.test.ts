@@ -2,8 +2,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
 import { createLocalTarget } from "../../fleet/target.js";
+import type { AuditEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig } from "../../policy/engine/policy-config.js";
-import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
+import { AuditedPolicyGate, foldedNameMessage } from "../../policy/engine/policy-gate.js";
 import type { Tier } from "../../policy/tier.js";
 import { FakeBackend, FakeTargetRegistry } from "../../test-support/gate/gate-fakes.js";
 import { connectToolClient, type ToolClient } from "../../test-support/gate/tool-client.js";
@@ -11,7 +12,8 @@ import { createOrcaExecuteTool } from "./orca-execute.js";
 
 /*
  * A script's `orca.run` with an operation name that folds a positional into a command
- * (`cli:search flaky`), beside the same call spelled canonically.
+ * (`cli:search flaky`), beside the same call spelled canonically. The gate refuses the folded
+ * spelling as `invalid_arguments` before it decides.
  */
 
 const TEST_TIMEOUT_MS = 30_000;
@@ -35,6 +37,7 @@ async function runScript(
   calls: readonly RunCall[],
   setting: { readonly tier: Tier; readonly deny?: string[] },
 ) {
+  const events: AuditEvent[] = [];
   const backend = new FakeBackend(() => ({ ok: true }));
   const gate = new AuditedPolicyGate({
     turns: new AnswerTurns(),
@@ -45,7 +48,7 @@ async function runScript(
       ORCA_MCP_DENY: setting.deny,
     }),
     router: backend,
-    audit: { record: async () => undefined },
+    audit: { record: async (event) => void events.push(event) },
   });
   const client = await connectToolClient({
     tools: [createOrcaExecuteTool()],
@@ -60,18 +63,19 @@ async function runScript(
     }`;
   const result = await client.client.callTool({ name: "orca_execute", arguments: { script } });
   const output = result.structuredContent as {
-    calls: { status: string; reason?: string; error?: { code: string } }[];
+    calls: { status: string; reason?: string; error?: { code: string; message: string } }[];
   };
   const outcomes: CallOutcome[] = output.calls.map((call) => [
     call.status,
     call.reason ?? call.error?.code,
   ]);
-  return { outcomes, backendCalls: backend.requests.length };
+  const messages = output.calls.map((call) => call.error?.message);
+  return { outcomes, messages, events, backendCalls: backend.requests.length };
 }
 
 describe("a folded operation name through a script's orca.run", () => {
   it(
-    "passes an exact deny pattern on its command",
+    "is refused, so an exact deny pattern on its command cannot be passed by folding",
     async () => {
       const seen = await runScript(
         [["cli:search flaky"], ["cli:search", { positionals: ["flaky"] }]],
@@ -79,16 +83,17 @@ describe("a folded operation name through a script's orca.run", () => {
       );
 
       expect(seen.outcomes).toEqual([
-        ["succeeded", undefined],
+        ["failed", "invalid_arguments"],
         ["refused", "denied_by_pattern"],
       ]);
-      expect(seen.backendCalls).toBe(1);
+      expect(seen.messages[0]).toBe(foldedNameMessage("search"));
+      expect(seen.backendCalls).toBe(0);
     },
     TEST_TIMEOUT_MS,
   );
 
   it(
-    "is refused at full-confirm as unclassified where its canonical form is a destructive one",
+    "is refused at full-confirm, as its destructive canonical form is",
     async () => {
       const seen = await runScript(
         [["cli:automations remove auto-1"], ["cli:automations remove", { positionals: ["a-1"] }]],
@@ -96,7 +101,7 @@ describe("a folded operation name through a script's orca.run", () => {
       );
 
       expect(seen.outcomes).toEqual([
-        ["refused", "unclassified"],
+        ["failed", "invalid_arguments"],
         ["refused", "sandbox_destructive"],
       ]);
     },
@@ -104,11 +109,25 @@ describe("a folded operation name through a script's orca.run", () => {
   );
 
   it(
-    "runs a self command at full",
+    "is refused for a self command at full",
     async () => {
       const seen = await runScript([["cli:artifacts delete art-1"]], { tier: "full" });
 
-      expect(seen.outcomes).toEqual([["succeeded", undefined]]);
+      expect(seen.outcomes).toEqual([["failed", "invalid_arguments"]]);
+      expect(seen.backendCalls).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses a name holding a flag-like word before the gate, recording nothing",
+    async () => {
+      const seen = await runScript([["cli:account add --answer=FAKE-answer-value"]], {
+        tier: "full",
+      });
+
+      expect(seen.outcomes).toEqual([["refused", "invalid_operation"]]);
+      expect([seen.events, seen.backendCalls]).toEqual([[], 0]);
     },
     TEST_TIMEOUT_MS,
   );

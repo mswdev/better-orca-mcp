@@ -7,6 +7,7 @@
 import { z } from "zod";
 import type { CliFlags, RpcArgs } from "../../backend/request.js";
 import { getRpcCatalog } from "../../catalog/_shared/rpc-catalog.js";
+import { resolveDispatchedCommand } from "../../catalog/arguments/positional-resolution.js";
 import { isBackendOwnedFlag, TARGET_SELECTION_FLAG_NAMES } from "../../catalog/backend-handling.js";
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
@@ -335,14 +336,18 @@ function retryability(outcome: Exclude<CatalogCallOutcome, { status: "succeeded"
   return isUnknown ? { retryable: false } : {};
 }
 
-/** True for a CLI command the catalog has neither as a command nor as an alias, or a method it lacks. */
+/**
+ * True for a method the catalog lacks, or a CLI name the catalog has neither as a command, an
+ * alias or an entry point, and no prefix of which is a command: the gate's refusal of a name that
+ * folds positionals into a command already names the command to call.
+ */
 function isUncatalogued(operation: OperationAddress): boolean {
   if (operation.surface === "rpc") {
     return getRpcCatalog().findMethod(operation.name) === undefined;
   }
   const catalog = getCliCatalog();
   return (
-    catalog.findCommand(operation.name) === undefined &&
-    catalog.findPreParserEntryPoint(operation.name) === undefined
+    catalog.findPreParserEntryPoint(operation.name) === undefined &&
+    resolveDispatchedCommand(operation.name.split(" "), catalog) === undefined
   );
 }
