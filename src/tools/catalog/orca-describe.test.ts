@@ -5,14 +5,20 @@ import {
   errorOf,
   type ToolServerSetup,
 } from "../../test-support/gate/tool-client.js";
-import { ORCA_DESCRIBE_TOOL } from "./orca-describe.js";
+import { fakeInstalledReader } from "../../test-support/installed-cli.js";
+import { createOrcaDescribeTool } from "./orca-describe.js";
 
-/** A server with only orca_describe; its gate is never called. */
+/**
+ * A server with only orca_describe, reading the installed CLI's list from the recorded one; its
+ * gate is never called.
+ */
 function setup(): ToolServerSetup & { gate: FakePolicyGate } {
   const gate = new FakePolicyGate(() => {
     throw new Error("orca_describe must not reach the gate");
   });
-  return { tools: [ORCA_DESCRIBE_TOOL], gate, targets: new FakeTargetRegistry([]) };
+  const reader = fakeInstalledReader();
+  const tool = createOrcaDescribeTool(() => reader.read);
+  return { tools: [tool], gate, targets: new FakeTargetRegistry([]) };
 }
 
 /** Describes one operation. */
