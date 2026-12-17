@@ -32,8 +32,9 @@ const CASES = ROW_BREAKS.flatMap((rowBreak) =>
 );
 
 /**
- * The breaks a quoted value may hold: all but those with a line feed, which ends a quoted value
- * (a JSON string cannot hold a raw line feed, and a value cut by one is not caught).
+ * The breaks a quoted value goes on past: all but those with a line feed, which ends a line (a
+ * JSON string cannot hold a raw line feed). A value a line feed cuts loses its row from the open
+ * quote on and the next row's first word, but not the rest of that row.
  */
 const BREAKS_INSIDE_QUOTES = ROW_BREAKS.filter((rowBreak) => !rowBreak.includes("\n"));
 

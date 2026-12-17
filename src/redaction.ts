@@ -82,6 +82,7 @@ import { findQrRows } from "./redaction/qr-rows.js";
 import {
   BREAKS_BESIDE_LINE_FEED,
   extendRemovalsAcrossRowBreaks,
+  LINE_FEED,
   type RowsOfText,
   rejoinRows,
   removeSecretsFromRows,
@@ -206,8 +207,22 @@ const CREDENTIAL_HEADER_PATTERN =
 /** A key that ends in a credential word, with its `:` or `=`, as a pattern's source. */
 const CREDENTIAL_KEY_SOURCE = String.raw`(?<![\w-])["']?[\w-]*(?:token|secret|password|passwd|passphrase|api[_-]?key|private[_-]?key|authorization|cookie|credential|pairing|pairing[_-]?code|pairing[_-]?url|pairing[_-]?link)["']?[ \t]*[:=][ \t]*`;
 
-/** A quoted value, as a pattern's source: it runs to its closing quote and never past a line feed. */
-const QUOTED_VALUE_SOURCE = String.raw`"[^"\n]*"|'[^'\n]*'`;
+/**
+ * A quoted value, as a pattern's source: it runs to its closing quote, or to the end of its row
+ * when the row holds none. It never holds a row break (`\n` and {@link BREAKS_BESIDE_LINE_FEED}:
+ * the redactor's one list), so an open quote never pairs with a quote in another row, where that
+ * quote may open or close something of that row's own. What an open value leaves in the rows after
+ * it goes in {@link removeOpenValues}.
+ */
+const QUOTED_VALUE_SOURCE = String.raw`"[^"\n${BREAKS_BESIDE_LINE_FEED}]*(?:"|$)|'[^'\n${BREAKS_BESIDE_LINE_FEED}]*(?:'|$)`;
+
+/**
+ * A quote that a credential's key stands right before, as the key-value rule reads one: the key
+ * may sit anywhere in the row, also inside what that rule took as an earlier key's value
+ * (`password=token="…`). Sticky, so it is tried only at the position it is given; the lookbehind
+ * reads back over the key's spaces and word run only, so one try is linear in the row.
+ */
+const OPENS_CREDENTIAL_VALUE_PATTERN = new RegExp(`(?<=${CREDENTIAL_KEY_SOURCE})["']`, "iy");
 
 /**
  * Key-value pairs whose key ends in a credential word: JSON members (`"deviceToken": "…"`),
@@ -219,19 +234,30 @@ const KEY_VALUE_PATTERN = new RegExp(
   "gi",
 );
 
-/**
- * The key-value pairs of {@link KEY_VALUE_PATTERN} whose quoted value holds a row break other than
- * a line feed, which it may since it stops only at its closing quote or a line feed. The value's
- * text before its first such break may hold none of them, so a value has only one way to match:
- * an open quote followed by a million breaks is read once, not once for each break.
- */
-const QUOTED_KEY_VALUE_ACROSS_ROWS_PATTERN = new RegExp(
-  String.raw`(${CREDENTIAL_KEY_SOURCE})("[^"\n${BREAKS_BESIDE_LINE_FEED}]*[${BREAKS_BESIDE_LINE_FEED}][^"\n]*"|'[^'\n${BREAKS_BESIDE_LINE_FEED}]*[${BREAKS_BESIDE_LINE_FEED}][^'\n]*')`,
-  "gi",
-);
-
 /** A bearer credential on its own, as in a header passed on a command line. */
 const BEARER_PATTERN = /(?<![\w-])(Bearer[ \t]+)[\w.~+/-]{8}[\w.~+/-]*=*/g;
+
+/**
+ * One rule of a row at the strict level: its pattern, and the stretch of each match that it
+ * replaces with the marker. What a match holds around that stretch (a key, a flag, a header's
+ * name, a value's quotes) stays. No pattern matches empty text.
+ */
+interface StrictRowRule {
+  readonly pattern: RegExp;
+  readonly removes: (match: RegExpExecArray) => Stretch;
+}
+
+/** The strict level's rules for one row, in the order they run; base64 runs are judged after. */
+const STRICT_ROW_RULES: readonly StrictRowRule[] = [
+  { pattern: ORCA_LINK_PATTERN, removes: wholeMatch },
+  { pattern: ENCODED_ORCA_LINK_PATTERN, removes: wholeMatch },
+  { pattern: URL_PARAMETER_PATTERN, removes: afterFirstGroup },
+  { pattern: LOOPBACK_DEBUGGING_TOKEN_PATTERN, removes: afterFirstGroup },
+  { pattern: SECRET_FLAG_PATTERN, removes: afterFirstGroup },
+  { pattern: CREDENTIAL_HEADER_PATTERN, removes: afterFirstGroup },
+  { pattern: KEY_VALUE_PATTERN, removes: credentialValue },
+  { pattern: BEARER_PATTERN, removes: afterFirstGroup },
+];
 
 /**
  * The most characters of one base64 JSON run the content level decodes: Orca's
@@ -607,10 +633,42 @@ function replaceStretches(segment: string, stretches: readonly Stretch[]): strin
   return pieces.join("");
 }
 
-/** Keeps a redacted value's quotes, so JSON text stays JSON. */
-function redactedLike(value: string): string {
-  const quote = value[0];
-  return quote === '"' || quote === "'" ? `${quote}${REDACTED}${quote}` : REDACTED;
+/** A rule's match, replaced whole. */
+function wholeMatch(match: RegExpExecArray): Stretch {
+  return { start: match.index, end: match.index + match[0].length };
+}
+
+/** A rule's match after its first group, which stays: a flag, a header's name, an address. */
+function afterFirstGroup(match: RegExpExecArray): Stretch {
+  return { start: match.index + match[1].length, end: match.index + match[0].length };
+}
+
+/**
+ * A credential's value, after its key. A quoted value keeps its quotes, so JSON text stays JSON.
+ * A value left open at its row's end keeps only its opening quote, so no quote is added that the
+ * text did not have.
+ */
+function credentialValue(match: RegExpExecArray): Stretch {
+  const [whole, key, value] = match;
+  const end = match.index + whole.length;
+  if (!isQuotedValue(value)) {
+    return { start: match.index + key.length, end };
+  }
+  return { start: match.index + key.length + 1, end: isOpenQuotedValue(value) ? end : end - 1 };
+}
+
+/** Whether a credential's value, as {@link KEY_VALUE_PATTERN} takes it, starts with a quote. */
+function isQuotedValue(value: string): boolean {
+  const quote = value.charAt(0);
+  return quote === '"' || quote === "'";
+}
+
+/**
+ * Whether a quoted value runs to the end of its row with no closing quote. The value holds no
+ * other quote of its kind, so one that ends in its quote, past the opening one, is closed.
+ */
+function isOpenQuotedValue(value: string): boolean {
+  return isQuotedValue(value) && (value.length === 1 || !value.endsWith(value.charAt(0)));
 }
 
 /**
@@ -709,9 +767,9 @@ function redactLinesWithinBudget(lines: readonly string[], level: RedactionLevel
 /**
  * {@link redactLinesWithinBudget}, telling pieces of a pairing code with `pieceTest`. The lines are
  * read as consecutive rows. The registered secrets in them go first, whole and cut by row breaks
- * alike; then, at the strict level, credentials' quoted values that hold a row break; then QR rows,
- * a pairing code wrapped over narrow rows, and each row's own patterns; and last, removals that
- * reach a row's edge are carried across the break.
+ * alike; then QR rows, a pairing code wrapped over narrow rows, and each row's own patterns; then,
+ * at the strict level, a credential's quoted value left open at a row's end, with what it holds in
+ * the rows after it; and last, removals that reach a row's edge are carried across the break.
  */
 function redactLinesWith(
   lines: readonly string[],
@@ -721,10 +779,11 @@ function redactLinesWith(
   const splitLines = lines.map(splitRows);
   const rows = splitLines.flatMap((line) => line.rows);
   const isQrRow = findQrRows(rows);
-  const withoutSecrets = removeSecretsFromRows(rows, secretsWithin(rows));
-  const read =
-    level === "strict" ? redactQuotedValuesAcrossRows(withoutSecrets, splitLines) : withoutSecrets;
-  const outputs = redactRows(hideQrRows(read, isQrRow), level, pieceTest);
+  const read = hideQrRows(removeSecretsFromRows(rows, secretsWithin(rows)), isQrRow);
+  const outputs =
+    level === "strict"
+      ? redactStrictRows(read, valueContinuations(splitLines), pieceTest)
+      : redactContentRows(read, pieceTest);
   // Measured against the rows before any rule ran, so a removal at a row's edge by any rule, a
   // registered secret's included, carries across the break.
   return rejoinLines(splitLines, extendRemovalsAcrossRowBreaks(hideQrRows(rows, isQrRow), outputs));
@@ -746,17 +805,38 @@ function rejoinLines(splitLines: readonly RowsOfText[], rows: readonly string[])
 }
 
 /**
- * Redacts consecutive rows that hold no registered secret any more: a pairing code wrapped over
- * rows too narrow to judge one at a time goes, then each row goes through its level's patterns.
+ * Redacts consecutive rows that hold no registered secret any more, at the content level: a
+ * pairing code wrapped over rows too narrow to judge one at a time goes, then each row goes
+ * through the level's patterns.
  */
-function redactRows(
+function redactContentRows(rows: readonly string[], pieceTest: PieceTest): string[] {
+  const judge = runJudgeFor("content", pieceTest);
+  return removePiecesAcrossNarrowRows(rows).map((row) => redactContentRow(row, judge));
+}
+
+/**
+ * Redacts consecutive rows that hold no registered secret any more, at the strict level: as
+ * {@link redactContentRows}, with the level's patterns, and then each credential's quoted value
+ * that a row leaves open at its end goes, with its rest in the rows after it. A row where such a
+ * value's rest ends is read in more than one way (see {@link readRowClosingValues}).
+ *
+ * @param rows - The rows, as each row's own rules read them.
+ * @param goesOn - For each row, whether an open value may go on into the next.
+ * @param pieceTest - Tells a piece of a pairing code.
+ * @returns The rows, redacted one for one.
+ */
+function redactStrictRows(
   rows: readonly string[],
-  level: RedactionLevel,
+  goesOn: readonly boolean[],
   pieceTest: PieceTest,
 ): string[] {
-  const judge = runJudgeFor(level, pieceTest);
-  const redactRow = level === "strict" ? redactStrictRow : redactContentRow;
-  return removePiecesAcrossNarrowRows(rows).map((row) => redactRow(row, judge));
+  const judge = runJudgeFor("strict", pieceTest);
+  const openValues = findOpenValues(rows, goesOn);
+  const closingQuotes = closingQuotesByRow(rows, openValues);
+  const outputs = removePiecesAcrossNarrowRows(rows).map((row, index) =>
+    readRowClosingValues(row, closingQuotes.get(index), judge),
+  );
+  return removeOpenValues(openValues, closingQuotes, outputs);
 }
 
 /** How one level judges a base64 run, telling pieces of a pairing code with `pieceTest`. */
@@ -781,63 +861,447 @@ function secretsWithin(rows: readonly string[]): readonly string[] {
 }
 
 /**
- * The rows with the quoted values of credential keys that hold a row break other than `\n`
- * removed, each line read whole. A quoted value runs to its closing quote and never past `\n`,
- * but it may hold another row break (JSON allows a raw U+2028 in a string: `"token": "a\u2028b"`),
- * and its closing quote would then sit in another row, where the row's own rules could not pair it
- * with its key. What is removed here is what those rules removed when only `\n` split rows. Every
- * other quoted value is left to the rows, so the order of the row's rules decides it as before.
- * The registered secrets are gone by now, so a quote inside one cannot end a value here. Each
- * value keeps its row breaks, so the rows stay one for one with the rows before.
+ * For each row, whether a quoted value left open in it may go on into the next row: the next row
+ * is in the same string, past a row break other than a line feed. A line feed ends a line
+ * everywhere, while the other breaks can sit inside one written line, in a JSON string (U+0085,
+ * U+2028, U+2029) or a terminal line a carriage return rewrites; so a value never goes on past a
+ * line feed or the end of its string.
  */
-function redactQuotedValuesAcrossRows(
+function valueContinuations(splitLines: readonly RowsOfText[]): boolean[] {
+  return splitLines.flatMap(({ breaks }) => [
+    ...breaks.map((rowBreak) => !rowBreak.includes(LINE_FEED)),
+    false,
+  ]);
+}
+
+/**
+ * Each credential's quoted value that a row leaves open at its end, in row order, with the row
+ * where its rest ends: the first later row that holds its kind of quote, reached before a line
+ * feed or the string's end (see {@link valueContinuations}), or -1. Found in the rows as read,
+ * before any rule runs. The work stays linear: a scan for a closing quote stops at the first
+ * later row that holds that kind of quote, and the next open value of that kind can start no
+ * earlier, since its own row holds one, so the scans of one kind never overlap. For the same
+ * reason a row ends the rest of at most one value of each kind.
+ */
+function findOpenValues(rows: readonly string[], goesOn: readonly boolean[]): FoundOpenValue[] {
+  return rows.flatMap((row, index) =>
+    openQuotesAtRowEnd(row).map((quote, order) => ({
+      row: index,
+      quote,
+      cutsRow: order === 0,
+      closing: findClosingRow(rows, goesOn, { row: index, quote }),
+    })),
+  );
+}
+
+/** An open value {@link findOpenValues} found. */
+interface FoundOpenValue extends OpenValue {
+  /** Whether its quote is the row's first open one, whose cut takes every later one with it. */
+  readonly cutsRow: boolean;
+  /** The row where its rest ends, or -1 when no closing quote is reached. */
+  readonly closing: number;
+}
+
+/**
+ * For each row where an open value's rest ends, the kinds of quote that end one there, in the
+ * order of their first quote in the row. A row ends the rest of at most one value of each kind (see
+ * {@link findOpenValues}), so a row has one kind or both. Read in the rows as read. The narrow-row
+ * pass removes only base64 runs, so the row the rules read holds the same quotes in the same order.
+ * The rules may then remove a quote but never add one, so in the redacted row the last kind's
+ * first quote is its closing one or a later one, and a cut there never takes less (see
+ * {@link removeBeforeFirstQuote}).
+ */
+function closingQuotesByRow(
   rows: readonly string[],
-  splitLines: readonly RowsOfText[],
+  openValues: readonly FoundOpenValue[],
+): Map<number, string[]> {
+  const byRow = new Map<number, string[]>();
+  for (const { closing, quote } of openValues) {
+    if (closing !== -1) {
+      byRow.set(closing, inFirstQuoteOrder(rows[closing], [...(byRow.get(closing) ?? []), quote]));
+    }
+  }
+  return byRow;
+}
+
+/** Kinds of quote in the order their first quote comes in `row`. */
+function inFirstQuoteOrder(row: string, quotes: string[]): string[] {
+  return quotes.sort((first, second) => row.indexOf(first) - row.indexOf(second));
+}
+
+/**
+ * A row read by its own rules; where an open value's rest ends in it, read in every way that
+ * counts, and losing everything any of those readings removes. The row's own rules may read a
+ * closing quote as opening a value of a key before it (`x_password="apiKey": …`), while the open
+ * value it closes reads it as its end, so what follows starts right after it (`apiKey": …` is then
+ * a key and its value). So the row is read whole, and from each closing quote on (the first quote
+ * of each kind that ends a value there), every reading on the row as given, so that no reading's
+ * markers hide a key from another. Each reading's removals are traced back to the row's own
+ * positions ({@link removalsReadingFrom}) and marked by position, and the row loses their union.
+ * The part before the last closing quote is a value's rest and goes later, in
+ * {@link removeBeforeFirstQuote}. The row is read three times at most, each reading linear in the
+ * row, and the marks are two arrays as long as the row, so the work and the memory stay linear.
+ *
+ * @param row - The row, as the rules read it.
+ * @param closingQuotes - The kinds of quote that end an open value's rest in the row, if any.
+ * @param judge - How the strict level judges a base64 run.
+ * @returns The row, redacted.
+ */
+function readRowClosingValues(
+  row: string,
+  closingQuotes: readonly string[] | undefined,
+  judge: RunJudge,
+): string {
+  if (closingQuotes === undefined) {
+    return redactStrictRow(row, judge);
+  }
+  const cuts: RowCuts = {
+    removed: new Uint8Array(row.length),
+    markerBefore: new Uint8Array(row.length + 1),
+  };
+  for (const start of [0, ...closingQuotes.map((quote) => row.indexOf(quote))]) {
+    for (const removal of removalsReadingFrom(row, start, judge)) {
+      markRemoval(cuts, removal);
+    }
+  }
+  return rowWithCuts(row, cuts);
+}
+
+/** What the readings of a row removed, marked by the row's positions. */
+interface RowCuts {
+  /** 1 for each character of the row that a reading removed. */
+  readonly removed: Uint8Array;
+  /** 1 where a reading put a marker right before a character, or the row's end, removing none. */
+  readonly markerBefore: Uint8Array;
+}
+
+/**
+ * A row's text from `start` on after some of the strict rules, with what they removed so far: each
+ * marker in the text, in order, as the stretch of the row it stands for (the row's characters it
+ * replaced, which may be none, and those of the markers it took in). Every other character of the
+ * text is the row's own, in order.
+ */
+interface TracedRow {
+  readonly text: string;
+  readonly start: number;
+  readonly removals: readonly Stretch[];
+}
+
+/**
+ * The stretches of a row that the strict rules remove when they read it from `start` on, as
+ * {@link redactStrictRow} reads a row, in the row's own positions and in order: each rule's
+ * removals are mapped back through the markers of the rules before it. Each rule and the base64
+ * runs map their removals once, beside the markers so far, so the work is linear in the row, and
+ * what a reading holds besides its text grows with its markers only.
+ */
+function removalsReadingFrom(row: string, start: number, judge: RunJudge): readonly Stretch[] {
+  let traced: TracedRow = { text: row.slice(start), start, removals: [] };
+  for (const rule of STRICT_ROW_RULES) {
+    traced = withStretchesReplaced(traced, findRuleStretches(traced.text, rule));
+  }
+  return withBase64RunsJudged(traced, judge).removals;
+}
+
+/** A traced text with each stretch, in order and apart, replaced by the marker. */
+function withStretchesReplaced(traced: TracedRow, stretches: readonly Stretch[]): TracedRow {
+  if (stretches.length === 0) {
+    return traced;
+  }
+  return {
+    text: replaceStretches(traced.text, stretches),
+    start: traced.start,
+    removals: removalsAfter(traced, stretches),
+  };
+}
+
+/** A traced text's removals once each stretch of its text, in order and apart, is a marker. */
+function removalsAfter(traced: TracedRow, stretches: readonly Stretch[]): Stretch[] {
+  const walk = new MarkerWalk(traced);
+  for (const stretch of stretches) {
+    walk.replace(stretch);
+  }
+  return walk.finish();
+}
+
+/**
+ * Walks the markers of a traced text in order, beside the stretches of the text that a rule
+ * replaces, and gives each stretch its place in the row. A stretch that covers a marker, or would
+ * start or end inside one, takes in the whole stretch of the row that marker stands for; the markers
+ * it does not touch stay as they are. Each marker is passed once, so a rule's walk is linear in its
+ * stretches and the markers so far.
+ */
+class MarkerWalk {
+  private readonly removals: Stretch[] = [];
+  private next = 0;
+  /** A position in the text minus its position in the row, between the markers passed and the next. */
+  private shift: number;
+
+  constructor(private readonly traced: TracedRow) {
+    this.shift = -traced.start;
+  }
+
+  /** Adds the removal of one stretch of the text, after those of the stretches before it. */
+  replace(stretch: Stretch): void {
+    while (this.nextMarkerStart() + REDACTED.length <= stretch.start) {
+      this.removals.push(this.passMarker());
+    }
+    // A stretch that started inside the next marker starts where that marker does in the row.
+    const start = Math.min(stretch.start, this.nextMarkerStart()) - this.shift;
+    this.removals.push({ start, end: this.takeMarkersBefore(stretch.end) });
+  }
+
+  /** The removals: those of the stretches, with the markers they did not touch. */
+  finish(): Stretch[] {
+    while (this.next < this.traced.removals.length) {
+      this.removals.push(this.passMarker());
+    }
+    return this.removals;
+  }
+
+  /**
+   * Takes in every marker that starts before the text's position `end`, and gives the row position
+   * that a stretch ending there ends at: never before the end of a marker it took in, so one that
+   * ended inside a marker ends where that marker does.
+   */
+  private takeMarkersBefore(end: number): number {
+    let takenEnd = 0;
+    while (this.nextMarkerStart() < end) {
+      takenEnd = this.passMarker().end;
+    }
+    return Math.max(end - this.shift, takenEnd);
+  }
+
+  /** Where the next marker starts in the text, or past any text when none is left. */
+  private nextMarkerStart(): number {
+    const marker = this.traced.removals.at(this.next);
+    return marker === undefined ? Number.POSITIVE_INFINITY : marker.start + this.shift;
+  }
+
+  /** Passes the next marker and returns the stretch of the row it stands for. */
+  private passMarker(): Stretch {
+    const marker = this.traced.removals[this.next];
+    this.shift += REDACTED.length - (marker.end - marker.start);
+    this.next += 1;
+    return marker;
+  }
+}
+
+/**
+ * A traced text with its base64 runs judged, as {@link redactStrictRow} judges them. At the strict
+ * level the judge keeps a run or replaces it with the marker, and it is asked about the runs in
+ * order, so the runs it replaced, in order, are known; {@link locateRemovedRuns} finds where.
+ */
+function withBase64RunsJudged(traced: TracedRow, judge: RunJudge): TracedRow {
+  const removedRuns: string[] = [];
+  const text = replaceBase64Runs(traced.text, (run, isEncodedJson) => {
+    const replacement = judge(run, isEncodedJson);
+    if (replacement !== run) {
+      removedRuns.push(run);
+    }
+    return replacement;
+  });
+  if (removedRuns.length === 0) {
+    return traced;
+  }
+  const stretches = locateRemovedRuns(traced.text, text, removedRuns);
+  return { text, start: traced.start, removals: removalsAfter(traced, stretches) };
+}
+
+/**
+ * Where each removed run sat in a text, from the text before and after its runs were judged. The
+ * two agree up to the next removed run, which starts with a base64 character where its marker
+ * starts with `[`, so the run starts at the first character from there on where they differ. Each
+ * character is compared once, so the work is linear in the text.
+ */
+function locateRemovedRuns(
+  before: string,
+  after: string,
+  removedRuns: readonly string[],
+): Stretch[] {
+  const stretches: Stretch[] = [];
+  let start = 0;
+  let shift = 0;
+  for (const run of removedRuns) {
+    while (before.charCodeAt(start) === after.charCodeAt(start + shift)) {
+      start += 1;
+    }
+    stretches.push({ start, end: start + run.length });
+    start += run.length;
+    shift += REDACTED.length - run.length;
+  }
+  return stretches;
+}
+
+/** Marks the row's characters from `start` up to `end`, or a marker before `start` if none. */
+function markRemoval(cuts: RowCuts, { start, end }: Stretch): void {
+  if (start === end) {
+    cuts.markerBefore[start] = 1;
+  } else {
+    cuts.removed.fill(1, start, end);
+  }
+}
+
+/**
+ * The row with what its readings removed replaced by markers: each run of removed characters, with
+ * any marker that touches it, becomes one marker, and a marker that touches none stays one.
+ */
+function rowWithCuts(row: string, cuts: RowCuts): string {
+  const pieces: string[] = [];
+  let kept = 0;
+  for (let index = 0; index <= row.length; index += 1) {
+    if (cuts.removed[index] === 1 || cuts.markerBefore[index] === 1) {
+      pieces.push(row.slice(kept, index), REDACTED);
+      kept = endOfRemoved(cuts.removed, index);
+      index = kept;
+    }
+  }
+  pieces.push(row.slice(kept));
+  return pieces.join("");
+}
+
+/** The first position at or after `index` whose character was not removed, or the row's end. */
+function endOfRemoved(removed: Uint8Array, index: number): number {
+  const end = removed.indexOf(0, index);
+  return end === -1 ? removed.length : end;
+}
+
+/**
+ * The rows with each open value removed: its own row from the open quote on, and its rest, the
+ * rows after it up to its closing quote when one is reached. A value whose closing quote is not
+ * reached loses only the first word after the break, as any removal at a row's edge does. What
+ * the rows' own rules removed stays removed.
+ *
+ * @param openValues - The open values, in row order, from {@link findOpenValues}.
+ * @param closingQuotes - For each row where a rest ends, the kinds of its closing quotes, in order.
+ * @param outputs - The rows after their own rules, one for one.
+ * @returns A copy of `outputs` with the open values removed.
+ */
+function removeOpenValues(
+  openValues: readonly FoundOpenValue[],
+  closingQuotes: ReadonlyMap<number, readonly string[]>,
+  outputs: readonly string[],
 ): string[] {
-  const result: string[] = [];
-  let next = 0;
-  for (const { breaks } of splitLines) {
-    const own = rows.slice(next, next + breaks.length + 1);
-    next += own.length;
-    const text = rejoinRows(own, breaks);
-    const redacted = redactQuotedCredentialValues(text);
-    appendAll(result, redacted === text ? own : splitRows(redacted).rows);
+  const result = [...outputs];
+  for (const open of openValues) {
+    if (open.cutsRow) {
+      result[open.row] = removeAfterLastQuote(result[open.row], open.quote);
+    }
+    removeRowsBetween(result, open.row, open.closing);
+  }
+  for (const [row, quotes] of closingQuotes) {
+    result[row] = removeBeforeFirstQuote(result[row], quotes[quotes.length - 1]);
   }
   return result;
 }
 
-/** One line with each credential's quoted value that holds a non-`\n` row break removed. */
-function redactQuotedCredentialValues(line: string): string {
-  return line.replace(
-    QUOTED_KEY_VALUE_ACROSS_ROWS_PATTERN,
-    (_match, key: string, value: string) => key + redactedKeepingRows(value),
+/**
+ * Replaces each row after `from` and before `to` with the marker: the middle of an open value's
+ * rest. An empty row stays empty. With no closing row (`to` is -1) there is no rest to remove.
+ */
+function removeRowsBetween(rows: string[], from: number, to: number): void {
+  for (let index = from + 1; index < to; index += 1) {
+    rows[index] = rows[index] === "" ? "" : REDACTED;
+  }
+}
+
+/** The two kinds of quote a credential's value may open with. */
+const VALUE_QUOTES = ['"', "'"] as const;
+
+/**
+ * The kinds of quote that open a credential's value left open at the row's end. A value open to
+ * the row's end holds no quote of its own kind after its opening one, so that quote is the last
+ * of its kind in the row: the row leaves a value of that kind open exactly when a credential's
+ * key stands right before that last quote. The key is looked for there wherever it sits, so one
+ * that the key-value rule took as part of an earlier key's value (`password=token="…`) or a
+ * header's (`Cookie: token="…`) still counts; a quote that closes a value ending in such a key's
+ * text (`"mytoken="`) counts too, which only removes more. Each kind is tried once, at one
+ * position, so the work is linear in the row however many keys and quotes it holds.
+ */
+function openQuotesAtRowEnd(row: string): string[] {
+  return VALUE_QUOTES.filter((quote) => isCredentialKeyBefore(row, row.lastIndexOf(quote))).sort(
+    (first, second) => row.lastIndexOf(first) - row.lastIndexOf(second),
   );
 }
 
+/** Whether a credential's key, with its `:` or `=`, stands right before position `at` of a row. */
+function isCredentialKeyBefore(row: string, at: number): boolean {
+  if (at === -1) {
+    return false;
+  }
+  OPENS_CREDENTIAL_VALUE_PATTERN.lastIndex = at;
+  return OPENS_CREDENTIAL_VALUE_PATTERN.test(row);
+}
+
 /**
- * A quoted value with the text of each of its rows replaced by the marker and its row breaks and
- * quotes kept. The value holds no `\n`, so no `\r\n` can form or part here, and the line keeps
- * as many rows as it had.
+ * A row with everything after its last `quote` replaced by the marker, or the marker alone when
+ * the row holds no such quote any more. The open value runs from its quote to the row's end. No
+ * rule adds a quote, so the row's last one is that quote or an earlier one, and the cut takes at
+ * least the value. A rule can take the open quote itself, inside a value it removed
+ * (`api_key='x_password="'…`) or in an earlier value's rest; with no quote left to cut at, the
+ * row goes whole. The key's own rule has usually removed the value already; this also covers a
+ * value whose key an earlier rule of the row took first (`Cookie: a=b; token="…`).
  */
-function redactedKeepingRows(value: string): string {
-  const quote = value.charAt(0);
-  const { rows, breaks } = splitRows(value.slice(1, -1));
-  const redacted = rows.map((row) => (row === "" ? "" : REDACTED));
-  return quote + rejoinRows(redacted, breaks) + quote;
+function removeAfterLastQuote(row: string, quote: string): string {
+  const at = row.lastIndexOf(quote);
+  if (at === -1) {
+    return REDACTED;
+  }
+  return row.slice(at + 1) === REDACTED ? row : row.slice(0, at + 1) + REDACTED;
+}
+
+/** Where a value is left open: its row, and its quote. */
+interface OpenValue {
+  readonly row: number;
+  readonly quote: string;
+}
+
+/**
+ * The row that holds an open value's closing quote: the first row after its own that holds its
+ * kind of quote, reached without passing a line feed or the end of a string; or -1.
+ */
+function findClosingRow(
+  rows: readonly string[],
+  goesOn: readonly boolean[],
+  open: OpenValue,
+): number {
+  for (let index = open.row; goesOn[index] === true; index += 1) {
+    if (rows[index + 1].includes(open.quote)) {
+      return index + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The row where an open value's rest ends, with everything before its first `quote` replaced by
+ * the marker: the rest's end. When the row no longer holds that quote (a rule's removal, an own
+ * open value's cut or a middle of another rest took it), the row goes whole.
+ */
+function removeBeforeFirstQuote(row: string, quote: string): string {
+  const end = row.indexOf(quote);
+  if (end === -1) {
+    return REDACTED;
+  }
+  return end === 0 ? row : REDACTED + row.slice(end);
 }
 
 /** One row at the strict level, its registered secrets already gone: see {@link redactText}. */
 function redactStrictRow(row: string, judge: RunJudge): string {
-  const redacted = row
-    .replace(ORCA_LINK_PATTERN, REDACTED)
-    .replace(ENCODED_ORCA_LINK_PATTERN, REDACTED)
-    .replace(URL_PARAMETER_PATTERN, `$1${REDACTED}`)
-    .replace(LOOPBACK_DEBUGGING_TOKEN_PATTERN, `$1${REDACTED}`)
-    .replace(SECRET_FLAG_PATTERN, `$1${REDACTED}`)
-    .replace(CREDENTIAL_HEADER_PATTERN, `$1${REDACTED}`)
-    .replace(KEY_VALUE_PATTERN, (_match, key: string, value: string) => key + redactedLike(value))
-    .replace(BEARER_PATTERN, `$1${REDACTED}`);
-  return replaceBase64Runs(redacted, judge);
+  let text = row;
+  for (const rule of STRICT_ROW_RULES) {
+    text = replaceStretches(text, findRuleStretches(text, rule));
+  }
+  return replaceBase64Runs(text, judge);
+}
+
+/** The stretches one strict rule removes from a text, in order and apart. */
+function findRuleStretches(text: string, rule: StrictRowRule): Stretch[] {
+  const stretches: Stretch[] = [];
+  rule.pattern.lastIndex = 0;
+  for (let match = rule.pattern.exec(text); match !== null; match = rule.pattern.exec(text)) {
+    stretches.push(rule.removes(match));
+  }
+  return stretches;
 }
 
 /** One row at the content level, its registered secrets gone: see {@link redactContentText}. */

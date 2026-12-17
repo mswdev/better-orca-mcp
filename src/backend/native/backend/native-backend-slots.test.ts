@@ -38,8 +38,14 @@ import { NativeBackend } from "./native-backend.js";
 
 /** Calls one target may have dialled at once. */
 const SETTING = 2;
-/** The deadline of a call; long enough for any call the test does not hold. */
-const TIMEOUT_MS = 300;
+/**
+ * The deadline of a call in a test that does not wait for one to pass: longer than any test runs.
+ * A worker that a loaded machine pauses for longer than a short deadline would otherwise see the
+ * calls it holds time out, which is the code doing its job, not the behaviour these tests check.
+ */
+const UNREACHED_TIMEOUT_MS = 600_000;
+/** The deadline of a call in a test that waits for it to pass. */
+const EXPIRING_TIMEOUT_MS = 300;
 /** A second target's device token, so the fake tells the targets' requests apart. */
 const OTHER_DEVICE_TOKEN = "other-device-token-0123456789";
 const HARNESS = createPairedTarget({ name: "harness", environmentName: "harness" });
@@ -48,8 +54,13 @@ const READ = parseOperationAddress("rpc:worktree.ps");
 
 afterEach(() => clearSecretValues());
 
-/** A gate over a native backend whose queue hops only when the test says. */
-function composition() {
+/**
+ * A gate over a native backend whose queue hops only when the test says.
+ *
+ * @param timeoutMs - Every call's deadline: {@link UNREACHED_TIMEOUT_MS} unless the test waits for
+ *   one to pass.
+ */
+function composition(timeoutMs = UNREACHED_TIMEOUT_MS) {
   const hops: (() => void)[] = [];
   const turns = new AnswerTurns({ hop: (callback) => hops.push(callback) });
   const client = new FakeOrcaClient();
@@ -63,7 +74,7 @@ function composition() {
     request.method === "status.get" ? okReply(compatibleStatus()) : okReply({ worktrees: [] });
   const native = new NativeBackend({
     orcaUserDataPath: "/path/to/data",
-    defaults: { timeoutMs: TIMEOUT_MS, outputLimitBytes: 65_536 },
+    defaults: { timeoutMs, outputLimitBytes: 65_536 },
     dialConcurrency: SETTING,
     client,
     sendLocal: client.sendLocal,
@@ -159,7 +170,7 @@ describe("a paired call keeps its target's slot until its run closes", () => {
   });
 
   it("times out a call still waiting for a slot as before: nothing was sent", async () => {
-    const world = composition();
+    const world = composition(EXPIRING_TIMEOUT_MS);
     await checkTargets(world);
     const before = readsOn(world.client.requests, FAKE_DEVICE_TOKEN);
 
@@ -197,7 +208,7 @@ describe("a paired call keeps its target's slot until its run closes", () => {
   });
 
   it("says a local call that waits out its time for a slot was not sent", async () => {
-    const world = composition();
+    const world = composition(EXPIRING_TIMEOUT_MS);
     const local = createLocalTarget();
     const warmUp = read(world.caller, local);
     await runHops(world.hops);
@@ -215,7 +226,7 @@ describe("a paired call keeps its target's slot until its run closes", () => {
   });
 
   it("keeps a call whose request was sent and then timed out as it was: it may have taken effect", async () => {
-    const world = composition();
+    const world = composition(EXPIRING_TIMEOUT_MS);
     await checkTargets(world);
     world.client.responder = (request) =>
       request.method === "status.get" ? okReply(compatibleStatus()) : new Promise(() => {});

@@ -258,6 +258,10 @@ export function strictShapes(): BoundsInput[] {
           () => openQuotedValueOverRowBreaks(quote),
         ] as const,
     ),
+    [
+      "rows that each end a credential's quoted value of each kind and open one of each",
+      () => quotedValuesEndedAndOpenedEveryRow(),
+    ],
   ];
   const within: BoundsInput[] = shapes.map(([name, build]) => ({
     name: `the strict budget: ${name}`,
@@ -344,8 +348,9 @@ function secretCutEveryCharacter(rowBreaks: readonly string[]): { note: string }
 
 /**
  * An object whose note opens a credential's quoted value and never closes it, then holds every row
- * break but a line feed in turn, as many rows as the budget allows. The strict level reads such a
- * value across rows before it splits them, and must read it once, not once for each break.
+ * break but a line feed in turn, as many rows as the budget allows. The strict level finds such a
+ * value at its row's end and scans the rows after it for a closing quote, and must scan them once,
+ * not once for each break.
  */
 function openQuotedValueOverRowBreaks(quote: string): { note: string } {
   const objectKeyAndFirstRows = 3;
@@ -355,6 +360,24 @@ function openQuotedValueOverRowBreaks(quote: string): { note: string } {
     (_unused, index) => rowBreaks[index % rowBreaks.length],
   );
   return { note: `token=${quote}${breaks.join("")}` };
+}
+
+/**
+ * An object whose note holds rows that each end a credential's quoted value of each kind and open
+ * one of each, each row ended by a row break other than a line feed, taken in turn, as many as the
+ * character budget allows. Every row is then one where a value's rest ends, which the strict level
+ * reads three times: whole, and from each kind's closing quote.
+ */
+function quotedValuesEndedAndOpenedEveryRow(): { note: string } {
+  const row = `a" b' token="c secret='d`;
+  const rowBreaks = OTHER_ROW_BREAKS.map(([, rowBreak]) => rowBreak);
+  const rows = Math.floor(STRICT_TEXT_LENGTH / (row.length + 1));
+  return {
+    note: Array.from(
+      { length: rows },
+      (_unused, index) => `${row}${rowBreaks[index % rowBreaks.length]}`,
+    ).join(""),
+  };
 }
 
 /** An object with as many one-row keys and values as the budget allows: two calls per entry. */
