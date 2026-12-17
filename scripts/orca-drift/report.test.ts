@@ -6,6 +6,7 @@ import {
   code,
   codeBlock,
   counted,
+  eachOf,
   fitToBudget,
   type ReportInput,
   type StepReport,
@@ -88,6 +89,15 @@ describe("codeBlock", () => {
   });
 });
 
+describe("eachOf", () => {
+  it("names one thing with the, and several with each of and their count", () => {
+    expect(eachOf(1, "changed declaration")).toBe("the changed declaration");
+    expect(eachOf(29, "changed watched Orca file")).toBe(
+      "each of the 29 changed watched Orca files",
+    );
+  });
+});
+
 describe("counted", () => {
   it("makes the noun plural unless the count is one", () => {
     expect(counted(1, "changed declaration")).toBe("1 changed declaration");
@@ -129,8 +139,8 @@ describe("buildReport", () => {
     expect(items).toHaveLength(6);
     expect(items[0]).toContain("Classify the 2 unclassified operations listed below");
     expect(items[1]).toContain("Remove the 1 classification row for operations Orca no longer has");
-    expect(items[2]).toContain("Compare each of the 1 changed watched Orca file below");
-    expect(items[3]).toContain("Compare each of the 1 changed declaration below");
+    expect(items[2]).toContain("Compare the changed watched Orca file below");
+    expect(items[3]).toContain("Compare the changed declaration below");
     expect(items[4]).toContain("Fix what `npm run vendor` failed on");
   });
 

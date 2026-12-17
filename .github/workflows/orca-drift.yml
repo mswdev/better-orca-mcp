@@ -276,7 +276,7 @@ jobs:
           cat > "$body" << 'EOF'
           > [!IMPORTANT]
           > Opened by the nightly Orca drift job (`.github/workflows/orca-drift.yml`). Before merging, a person:
-          > 1. classifies every operation the report lists as unclassified, in `src/catalog/classification-table.ts`, and removes the rows of operations Orca no longer has;
+          > 1. classifies every operation the report lists as unclassified (rows under `src/catalog/classification/` and `src/catalog/rpc-classification/`), and removes the rows of operations Orca no longer has;
           > 2. reads each changed watched Orca file against the file that depends on it, changes that file where needed, and only then records the new hashes in `scripts/vendor-orca-client/entries.json` and runs `npm run vendor`;
           > 3. sees `npm test`, `npm run vendor:check`, `npm run catalog:check` and every CI job pass.
           >

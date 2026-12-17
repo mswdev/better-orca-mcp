@@ -103,6 +103,17 @@ function codeCell(text: string): string {
 }
 
 /**
+ * "the" and a noun for one, or "each of the", the count and the plural for more.
+ *
+ * @param count - How many; at least one.
+ * @param noun - The singular noun, possibly with words before it.
+ * @returns Such as `the changed declaration` or `each of the 29 changed watched Orca files`.
+ */
+export function eachOf(count: number, noun: string): string {
+  return count === 1 ? `the ${noun}` : `each of the ${counted(count, noun)}`;
+}
+
+/**
  * A count and a noun, the noun made plural with an `s` unless the count is one.
  *
  * @param count - How many.
@@ -190,12 +201,12 @@ function vendorItems(vendor: VendorDrift | undefined): string[] {
   const items: string[] = [];
   if (vendor !== undefined && vendor.watched.length > 0) {
     items.push(
-      `Compare each of the ${counted(vendor.watched.length, "changed watched Orca file")} below with the file that depends on it, then record its new hash in ${code("scripts/vendor-orca-client/entries.json")}.`,
+      `Compare ${eachOf(vendor.watched.length, "changed watched Orca file")} below with the file that depends on it, then record its new hash in ${code("scripts/vendor-orca-client/entries.json")}.`,
     );
   }
   if (vendor !== undefined && vendor.declarations.length > 0) {
     items.push(
-      `Compare each of the ${counted(vendor.declarations.length, "changed declaration")} below with ${code("scripts/vendor-orca-client/orca-client.d.ts")}, then record its new fingerprint in ${code("entries.json")}.`,
+      `Compare ${eachOf(vendor.declarations.length, "changed declaration")} below with ${code("scripts/vendor-orca-client/orca-client.d.ts")}, then record its new fingerprint in ${code("entries.json")}.`,
     );
   }
   return items;
