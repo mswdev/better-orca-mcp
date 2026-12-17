@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { MAX_TARGET_NAME_LENGTH } from "../../fleet/target.js";
-import type { AgentInventory } from "../../policy/access/agents/agent-inventory.js";
+import type {
+  AgentInventory,
+  InventoryListing,
+} from "../../policy/access/agents/agent-inventory.js";
 import type { AgentRecord } from "../../policy/access/agents/agent-record.js";
 import { AGENT_STATES } from "../../policy/access/agents/agent-state.js";
 import type { GatedOutcome } from "../../policy/access/gated-call.js";
@@ -129,9 +132,11 @@ async function listAgents(call: ToolCall<Input>): Promise<Output> {
     worktreeId: input.worktreeId ?? null,
   };
   const start = readPageStart(input.cursor, query);
-  const outcomes = await readInventories(call, input.target);
+  const outcomes = await readInventories(call, input.target, (inventory) =>
+    matchingAgents(inventory, input),
+  );
   throwIfOnlyTargetRefused(outcomes, input.target);
-  const perTarget = outcomes.map((outcome) => matchingAgents(outcome, input));
+  const perTarget = outcomes.map(toTargetListing);
   const items = perTarget.flatMap((target) => target.items);
   const targets = perTarget.map((target) => target.listing);
   const render = (page: FittedPage<AgentItem>): Output => ({
@@ -145,7 +150,7 @@ async function listAgents(call: ToolCall<Input>): Promise<Output> {
 
 /** When the client named one target, its refusal is the tool's error, not a listing entry. */
 function throwIfOnlyTargetRefused(
-  outcomes: readonly GatedOutcome<AgentInventory>[],
+  outcomes: readonly GatedOutcome<unknown>[],
   target: string | undefined,
 ): void {
   const [only] = outcomes;
@@ -154,13 +159,18 @@ function throwIfOnlyTargetRefused(
   }
 }
 
-/** One target's listing and its agents that match the filters, in Orca's order. */
-function matchingAgents(
-  outcome: GatedOutcome<AgentInventory>,
-  input: Input,
-): { listing: TargetAgents; items: AgentItem[] } {
-  const records = outcome.status === "succeeded" ? outcome.answer.agents : [];
-  const items = records.filter((record) => matchesFilters(record, input)).map(toAgentItem);
+/** One target's inventory with only its agents that match the filters, as items, in Orca's order. */
+function matchingAgents(inventory: AgentInventory, input: Input): InventoryListing<AgentItem> {
+  const agents = inventory.agents.filter((record) => matchesFilters(record, input));
+  return { ...inventory, agents: agents.map(toAgentItem) };
+}
+
+/** One target's listing and its matching agents, shaped in its own fan-out task. */
+function toTargetListing(outcome: GatedOutcome<InventoryListing<AgentItem>>): {
+  listing: TargetAgents;
+  items: readonly AgentItem[];
+} {
+  const items = outcome.status === "succeeded" ? outcome.answer.agents : [];
   return { listing: toTargetAgents(outcome, items.length), items };
 }
 

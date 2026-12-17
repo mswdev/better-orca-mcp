@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentInventory } from "../../policy/access/agents/agent-inventory.js";
+import type { InventoryListing } from "../../policy/access/agents/agent-inventory.js";
 import type { AgentRecord } from "../../policy/access/agents/agent-record.js";
 import {
   AGENT_STATES,
@@ -178,12 +178,12 @@ export function toAgentItem(record: AgentRecord): AgentItem {
 /**
  * How one target's listing went, without its agents.
  *
- * @param outcome - The target's inventory outcome.
+ * @param outcome - The target's inventory outcome, its rows already shaped or not.
  * @param matchingCount - How many of its agents match, when it was listed.
  * @returns The listing.
  */
 export function toTargetAgents(
-  outcome: GatedOutcome<AgentInventory>,
+  outcome: GatedOutcome<InventoryListing<unknown>>,
   matchingCount: number,
 ): TargetAgents {
   const name = outcome.target;

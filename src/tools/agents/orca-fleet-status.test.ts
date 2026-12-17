@@ -5,7 +5,7 @@ import {
 } from "../../backend/_shared/answer-limits.js";
 import { fanOutBoundMs } from "../../fleet/fan-out.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
-import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
+import type { PolicyCall, PolicyExecution, PolicyGate } from "../../policy/gate.js";
 import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import {
   RECORDED_EPOCH_MS,
@@ -43,6 +43,8 @@ const THREE = new FakeTargetRegistry([
   pairedTarget("gamma"),
 ]);
 const CHATS = recordedAgentRows("agent-list-chat-failed");
+/** The shortest per-target timeout the configuration allows, in milliseconds. */
+const SHORTEST_TARGET_TIMEOUT = "1000";
 const opened: ToolClient[] = [];
 
 afterEach(async () => {
@@ -318,6 +320,72 @@ describe("orca_fleet_status", () => {
     expect(tools[0]?.description).toContain(
       `ceil(machines / machines at once) × (ORCA_MCP_TARGET_TIMEOUT_MS + ${stopSeconds} s)`,
     );
+  });
+
+  it("shows a machine that answered and one that timed out last, the same whether shaped early or late", async () => {
+    const neverAnswers = (call: PolicyCall) =>
+      new Promise<PolicyExecution>((resolve) => {
+        call.options.signal?.addEventListener("abort", () => resolve(failed("cancelled")));
+      });
+    const gate = agentGate({
+      alpha: { agents: CHATS },
+      beta: { overrides: { "agent list": neverAnswers, "worktree ps": neverAnswers } },
+    });
+    const twoMachines = new FakeTargetRegistry([pairedTarget("beta"), pairedTarget("alpha")]);
+
+    const result = await callStatus(
+      gate,
+      {},
+      { targets: twoMachines, variables: { ORCA_MCP_TARGET_TIMEOUT_MS: SHORTEST_TARGET_TIMEOUT } },
+    );
+
+    expect(outputOf(result)).toEqual({
+      cut: false,
+      machines: [
+        {
+          target: "beta",
+          reachable: false,
+          authenticated: false,
+          error: {
+            code: "timeout",
+            message: `The target did not answer within ${SHORTEST_TARGET_TIMEOUT} ms.`,
+            operation: "cli:agent list",
+            retryable: true,
+          },
+        },
+        {
+          target: "alpha",
+          reachable: true,
+          authenticated: true,
+          agentCounts: { working: 0, waiting_for_user: 2, done: 3, unknown: 0 },
+          listingComplete: true,
+          waitingOnUser: [
+            {
+              agent: "s.00000000-0000-4000-8000-000000000007",
+              kind: "chat",
+              agentType: "claude",
+              blockedOn: "permission",
+              untrusted: {
+                workspace: "chat-permission-00000003",
+                title: "please stub:permission",
+                lastLine: null,
+              },
+            },
+            {
+              agent: "s.00000000-0000-4000-8000-000000000009",
+              kind: "chat",
+              agentType: "claude",
+              blockedOn: "question",
+              untrusted: {
+                workspace: "chat-question-00000004",
+                title: "please stub:question",
+                lastLine: null,
+              },
+            },
+          ],
+        },
+      ],
+    });
   });
 
   it("shows a machine the policy refuses with the refusal only", async () => {

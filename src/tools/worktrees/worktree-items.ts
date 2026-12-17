@@ -100,31 +100,52 @@ export interface TargetWorktrees {
   readonly items: readonly WorktreeItem[];
 }
 
+/** One target's answer as the tool shows it: whether Orca listed every worktree, and the matches. */
+export interface MatchingWorktrees {
+  readonly complete: boolean;
+  readonly items: readonly WorktreeItem[];
+}
+
 /**
- * Reads one target's `worktree ps` outcome. Only the first `WORKTREE_PS_READ_LIMIT` rows are read,
- * the most this server asks for: an honest Orca never sends more (it cuts a page to the limit,
- * `selectHostBalancedPage` in `src/shared/execution-host/host-balanced-listing-page.ts` at the
- * pinned commit), and a listing cut here is reported as not complete.
+ * Shapes one target's `worktree ps` answer: its worktrees of the repository asked, as items. Only
+ * the first `WORKTREE_PS_READ_LIMIT` rows are read, the most this server asks for, before the
+ * repository filter and before any row is shaped: an honest Orca never sends more (it cuts a page
+ * to the limit, `selectHostBalancedPage` in
+ * `src/shared/execution-host/host-balanced-listing-page.ts` at the pinned commit), and a listing
+ * cut here is reported as not complete.
  *
- * @param outcome - The gated call's outcome for one target.
+ * @param answer - The target's answer.
+ * @param target - The target that gave it.
  * @param repository - Keep only worktrees of this repository (name or id, exactly).
+ * @returns Whether the listing is complete, and the matching worktrees in Orca's order.
+ */
+export function toMatchingWorktrees(
+  answer: WorktreePsAnswer,
+  target: TargetName,
+  repository: string | undefined,
+): MatchingWorktrees {
+  const { worktrees } = answer;
+  const received = worktrees.slice(0, WORKTREE_PS_READ_LIMIT);
+  const rows = received.filter((row) => isInRepository(row, repository));
+  const isCut = received.length < worktrees.length;
+  const complete = !isCut && isWorktreeListingComplete(answer);
+  const items = rows.map((row) => toWorktreeItem(target, row));
+  return { complete, items };
+}
+
+/**
+ * Reads one target's outcome, its answer already shaped by {@link toMatchingWorktrees}.
+ *
+ * @param outcome - The outcome for one target.
  * @returns The target's listing and its matching worktrees; none when the call was refused.
  */
-export function toTargetWorktrees(
-  outcome: GatedOutcome<WorktreePsAnswer>,
-  repository: string | undefined,
-): TargetWorktrees {
+export function toTargetWorktrees(outcome: GatedOutcome<MatchingWorktrees>): TargetWorktrees {
   const name = outcome.target;
   if (outcome.status !== "succeeded") {
     const { target: _target, ...error } = toolErrorFromRefusal(outcome).details;
     return { listing: { name, listed: false, error }, items: [] };
   }
-  const { worktrees } = outcome.answer;
-  const received = worktrees.slice(0, WORKTREE_PS_READ_LIMIT);
-  const rows = received.filter((row) => isInRepository(row, repository));
-  const isCut = received.length < worktrees.length;
-  const complete = !isCut && isWorktreeListingComplete(outcome.answer);
-  const items = rows.map((row) => toWorktreeItem(name, row));
+  const { complete, items } = outcome.answer;
   return { listing: { name, listed: true, complete, matchingCount: items.length }, items };
 }
 
