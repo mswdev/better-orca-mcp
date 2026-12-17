@@ -592,6 +592,29 @@ sh integration/run.sh image-test   # run it again in a stack `up` or `image` sta
 
 The image suite runs the production image built from this repository's `Dockerfile` on the same private network, three times: at the default tier, at `observe` and at `message`, each with its own `/data` volume and bearer token. Each container pairs with the harness server through its own `pair add`, reading the one-time link on standard input. The runner then drives them over HTTP with a real MCP client against the server's stub agents: reading, sending, waiting, answering prompts and starting work at the default tier, and the refusals each lower tier must give. The host checks the health probe, the modes and owner of everything under `/data`, the audit log, and that no token or pairing code appears in the containers' logs, the audit logs, `docker inspect`, `docker ps`, any result or the test output. The tokens and links stay in the driver's memory (`integration/image-suite/drive.ts`) and are masked on GitHub Actions.
 
+## How the Orca pin moves
+
+`orca-pin.json` names the one Orca release this server is built, vendored, catalogued and tested against. It is not edited by hand. The Orca drift workflow (`.github/workflows/orca-drift.yml`) runs `npm run orca-drift` against `develop` every night, and on request from the Actions tab:
+
+1. It finds Orca's latest release (a pre-release does not count) and stops if the pin already names it.
+2. It downloads both server tarballs, computes their SHA-256 and checks each against the checksum file Orca publishes and the digest GitHub records for the asset.
+3. It writes the new pin and regenerates the vendored client and the catalogs with `npm run vendor` and `npm run catalog`.
+4. It opens or updates one draft pull request into `develop`, on the branch `feature/orca-pin-bump`, with a report: commands and methods added, removed or changed, every operation that is now unclassified, every watched Orca file whose hash changed (with the file that depends on it), whether the vendored bundle changed, and what each script failed on.
+
+The job classifies nothing and records no hash in `scripts/vendor-orca-client/entries.json`, so after a bump the classification test and `npm run vendor:check` fail until a person has classified the new operations, read each changed watched file against the file that depends on it and recorded its hash, and seen CI pass. The pull request's first lines list these steps. A green CI on that pull request is not proof against a hostile release: CI runs the new release's code in the same jobs as its checks, so it shows that the generated files match Orca's source at the new pin only if that release is what it claims to be. Before starting CI, check the release on Orca's releases page (published by Orca's maintainers, the next version in sequence, nothing odd in its notes), and read the report's list of changed watched files first. Once a person pushes a commit to the branch, the job never overwrites it: delete the branch after its pull request is merged or closed, and the next run starts it again. The job never takes over a pull request from that branch that it did not open; while one is open, it pushes nothing.
+
+GitHub does not start CI for a pull request that a workflow's own token opened: approve the runs on the pull request, or close and reopen it, or push a commit. CI's image jobs on that pull request rebuild the container image from the new pin; the drift job publishes nothing. For the job to open its pull request, the repository must allow it under Settings → Actions → General → Workflow permissions ("Allow GitHub Actions to create and approve pull requests"). GitHub runs a scheduled workflow, and offers to run it from the Actions tab, only once the file is on the default branch.
+
+The job runs code built from an Orca release nobody here has reviewed, with the cache write access GitHub gives a scheduled run on the default branch, so no workflow in this repository restores or saves an Actions cache: each declares `cache-mode: none`, and a test fails if one gains a cache.
+
+To see what a release would change, or to move the pin in a checkout, run the script yourself. It builds and runs code from that Orca release, which nobody here has reviewed, as you: the scripts it starts get a scratch `HOME` in its temporary folder and no token, but they keep your proxy variables and can read anything your account can, so run it in a throwaway account, VM or container if that matters.
+
+```bash
+npm run orca-drift -- --dry-run                      # report on Orca's latest release; writes nothing outside a temporary folder
+npm run orca-drift -- --dry-run --release v1.4.312   # the same for a named release
+npm run orca-drift -- --report /path/to/report.md    # move the pin here, and write the report to a file
+```
+
 ## License
 
 [MIT](LICENSE)
