@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  ANSWER_MEMORY_FULL_MESSAGE,
+  REPLY_TOO_LARGE_CODE,
+} from "../../backend/_shared/answer-limits.js";
 import { fanOutBoundMs } from "../../fleet/fan-out.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import type { PolicyCall, PolicyGate } from "../../policy/gate.js";
@@ -200,6 +204,52 @@ describe("orca_fleet_status", () => {
       },
     });
     expect(machines[2]).toMatchObject({ target: "gamma", reachable: true, authenticated: false });
+  });
+
+  it("shows a machine whose answers this server dropped unread as reachable and authenticated, with the error", async () => {
+    const dropped = () =>
+      failed("internal", { message: ANSWER_MEMORY_FULL_MESSAGE, orcaCode: REPLY_TOO_LARGE_CODE });
+    const gate = agentGate({
+      alpha: { overrides: { "agent list": dropped, "worktree ps": dropped } },
+    });
+
+    const result = await callStatus(gate, { target: "alpha" });
+
+    expect(outputOf(result).machines).toEqual([
+      {
+        target: "alpha",
+        reachable: true,
+        authenticated: true,
+        error: {
+          code: "internal",
+          message: ANSWER_MEMORY_FULL_MESSAGE,
+          orcaCode: REPLY_TOO_LARGE_CODE,
+          retryable: false,
+        },
+      },
+    ]);
+  });
+
+  it("shows a machine that failed as internal with no Orca code as unreachable, as before", async () => {
+    const gate = agentGate({
+      alpha: {
+        overrides: {
+          "agent list": () => failed("internal"),
+          "worktree ps": () => failed("internal"),
+        },
+      },
+    });
+
+    const result = await callStatus(gate, { target: "alpha" });
+
+    expect(outputOf(result).machines).toEqual([
+      {
+        target: "alpha",
+        reachable: false,
+        authenticated: false,
+        error: expect.objectContaining({ code: "internal" }),
+      },
+    ]);
   });
 
   it("shows a machine whose listing never started, but that answered the details call, as reachable", async () => {

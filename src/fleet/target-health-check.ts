@@ -30,6 +30,14 @@ const ANSWERED_CODES: ReadonlySet<string> = new Set([
   "orca_error",
 ]);
 
+/**
+ * Orca's code for a reply a client will not read (`reply_too_large`). This server gives it, with
+ * the code `internal`, to an answer it dropped unread, for its size or because its memory for
+ * answers was full (`REPLY_TOO_LARGE_CODE` in `backend/_shared/answer-limits.ts`, which this layer
+ * cannot import; a test keeps the two equal). Such a failure shows that the target answered.
+ */
+export const DROPPED_ANSWER_ORCA_CODE = "reply_too_large";
+
 /** The error for a local runtime that is not running. */
 const RUNTIME_NOT_RUNNING: TargetHealthError = {
   code: "target_unreachable",
@@ -79,18 +87,27 @@ export function healthFromStatus(
  * @param target - The target checked.
  * @param failure - The client-safe error the call failed with.
  * @returns What the failure shows: an unreachable target, a refused pairing (reachable, not
- *   authenticated), an incompatible protocol (authenticated, not compatible), or another error.
+ *   authenticated), an incompatible protocol (authenticated, not compatible), an answer this
+ *   server dropped unread (reachable and authenticated: the target answered), or another error.
+ *   The error is the failure without Orca's code, which only decides whether the target answered.
  */
 export function healthFromFailure(target: TargetName, failure: TargetHealthError): TargetHealth {
-  const reachable = ANSWERED_CODES.has(failure.code);
+  const reachable = ANSWERED_CODES.has(failure.code) || isDroppedAnswer(failure);
   const authenticated = reachable && failure.code !== "target_unauthenticated";
+  // Readers show the error as they did before Orca's code was carried to this check.
+  const { orcaCode: _orcaCode, ...error } = failure;
   return {
     target,
     reachable,
     authenticated,
     ...(failure.code === "incompatible_protocol" ? { protocolCompatible: false } : {}),
-    error: failure,
+    error,
   };
+}
+
+/** Whether a failure is an answer this server dropped unread: Orca answered the call. */
+function isDroppedAnswer(failure: TargetHealthError): boolean {
+  return failure.code === "internal" && failure.orcaCode === DROPPED_ANSWER_ORCA_CODE;
 }
 
 /**

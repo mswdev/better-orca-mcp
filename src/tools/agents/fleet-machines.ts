@@ -84,11 +84,12 @@ export type Machine = z.infer<typeof MachineSchema>;
 
 /**
  * One machine's status from its inventory outcome. Health comes from that outcome: the two
- * inventory calls answering means reachable and authenticated; a failure is read as
- * `orca_targets` reads a failed status call. A refused read, and one this server never started,
- * show only their error, unless the machine answered the inventory's other call: then it is
- * reachable and authenticated, with the error of the listing that did not run. No other call is
- * made.
+ * inventory calls answering means reachable and authenticated; a failure is read by the rules
+ * `orca_targets` reads a failed status call with (`healthFromFailure`), with Orca's code, so an
+ * answer this server dropped unread shows the machine answered. A refused read, and one this
+ * server never started, show only their error, unless the machine answered the inventory's other
+ * call: then it is reachable and authenticated, with the error of the listing that did not run.
+ * No other call is made.
  *
  * @param outcome - The machine's inventory outcome.
  * @returns The machine, with at most {@link MAX_WAITING_LISTED_PER_MACHINE} waiting agents listed.
