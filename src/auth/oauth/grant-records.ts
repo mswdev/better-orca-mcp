@@ -7,7 +7,8 @@ import { markClientsActive } from "./record-sweep.js";
 /**
  * The grants the operator approved, as the `grants` commands list and revoke them. A grant is
  * oidc-provider's record of one consent (`lib/models/grant.js`); its tokens and codes carry its
- * id in the `grant_id` column, so revoking a grant removes them in the same transaction.
+ * id in the `grant_id` column, so revoking a grant removes them in the same transaction, and its
+ * used refresh tokens go with its row (a trigger, see `oauth-database.ts`).
  */
 
 /** One grant as the operator sees it. */

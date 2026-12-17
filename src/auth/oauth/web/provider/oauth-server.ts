@@ -13,6 +13,7 @@ import { findLiveAccessToken } from "../../access-token-lookup.js";
 import { clientHoldsGrant } from "../../grant-records.js";
 import { createModelAdapterFactory } from "../../model-adapter.js";
 import type { OAuthKeys } from "../../oauth-keys.js";
+import { MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT } from "../../storage-limits.js";
 import {
   type DocumentFetch,
   limitDocumentFetches,
@@ -209,9 +210,7 @@ function createProvider(
     urls,
     serverTier: options.serverTier,
     keys: options.keys,
-    adapter:
-      options.adapter ??
-      createModelAdapterFactory({ database: options.database, now: options.now }),
+    adapter: options.adapter ?? storageAdapter(options),
     redirects,
     clientMetadataHosts: options.clientMetadataHosts,
     dynamicRegistration: options.dynamicRegistration,
@@ -222,6 +221,19 @@ function createProvider(
   provider.proxy = true;
   reportLibraryEvents(provider, options.logger);
   return provider;
+}
+
+/** The storage adapter over the database, logging a grant revoked for using up its refreshes. */
+function storageAdapter(options: OAuthServerOptions): AdapterFactory {
+  return createModelAdapterFactory({
+    database: options.database,
+    now: options.now,
+    onRefreshBoundReached: (grantId) =>
+      options.logger.warn(
+        { grantId, refreshes: MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT },
+        "OAuth grant used up its refreshes; revoking it, so its client must be approved again",
+      ),
+  });
 }
 
 /**

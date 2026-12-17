@@ -1,6 +1,7 @@
 import type { Adapter } from "oidc-provider";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  countConsumedRefreshTokens,
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
 } from "../../test-support/oauth-storage.js";
@@ -91,6 +92,8 @@ describe("grant records", () => {
     expect(await adapterFor("AccessToken").find("grant-a-access")).toBeUndefined();
     expect(await adapterFor("RefreshToken").find("grant-a-new")).toBeUndefined();
     expect(await adapterFor("AuthorizationCode").find("grant-a-code")).toBeUndefined();
+    expect(countConsumedRefreshTokens(store.database, "grant-a")).toBe(0);
+    expect(countConsumedRefreshTokens(store.database, "grant-b")).toBe(1);
     expect(listGrants(store.database, START_MS).map((grant) => grant.grantId)).toEqual(["grant-b"]);
   });
 
@@ -150,6 +153,7 @@ describe("grant records", () => {
     expect(revoked).toBe(2);
     expect(listGrants(store.database, START_MS)).toEqual([]);
     expect(await adapterFor("AccessToken").find("grant-b-access")).toBeUndefined();
+    expect(countConsumedRefreshTokens(store.database)).toBe(0);
     expect(await adapterFor("Client").find("client-a")).toBeDefined();
   });
 });

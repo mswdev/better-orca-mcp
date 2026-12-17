@@ -10,7 +10,7 @@ import { DATA_FILE_MODE } from "../../config/data-layout.js";
  */
 
 /** The schema version this build writes, kept in SQLite's `user_version`. */
-export const OAUTH_SCHEMA_VERSION = 3;
+export const OAUTH_SCHEMA_VERSION = 4;
 
 /** How long a write waits for another process's write to finish before failing. */
 const BUSY_TIMEOUT_MS = 5000;
@@ -28,6 +28,9 @@ const COMPANION_FILE_SUFFIXES = ["-wal", "-shm"] as const;
  *   lock, so a lock survives a restart.
  * - `login_source`: the same for each source a wrong password came from (an IPv4 address or an
  *   IPv6 /64), bounded by the password check.
+ * - `consumed_refresh_token`: the refresh tokens each grant has used up, kept so that presenting
+ *   one again revokes its grant (see `model-adapter.ts`): the token's SHA-256 (32 bytes), its
+ *   grant, its expiry in milliseconds and when it was used, in seconds like `consumed_at`.
  */
 /** The per-source counts of wrong passwords (version 3). */
 const LOGIN_SOURCE_TABLE = `
@@ -37,6 +40,42 @@ CREATE TABLE login_source (
   window_started_at INTEGER,
   locked_until INTEGER
 ) STRICT;`;
+
+/**
+ * The used refresh tokens (version 4). Removing a grant's row removes its used tokens with it,
+ * however the grant goes: the operator's revocation, the library's, or the sweep of expired and
+ * unused grants. Otherwise only the adapter removes one: a used token the library destroys, and
+ * the tokens of expired grants when the table is full (see `model-adapter.ts`).
+ */
+const CONSUMED_REFRESH_TOKEN_TABLE = `
+CREATE TABLE consumed_refresh_token (
+  token_key BLOB PRIMARY KEY,
+  grant_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX consumed_refresh_token_by_grant ON consumed_refresh_token (grant_id);
+CREATE TRIGGER consumed_refresh_tokens_go_with_their_grant AFTER DELETE ON oauth_record
+WHEN old.model = 'Grant'
+BEGIN
+  DELETE FROM consumed_refresh_token WHERE grant_id = old.record_key;
+END;`;
+
+/**
+ * Moves the used refresh tokens an older build kept in `oauth_record` (at most 50 a grant) into
+ * `consumed_refresh_token`, so they still revoke their grant. One whose grant is gone has
+ * nothing left to revoke and is only removed.
+ */
+const MOVE_CONSUMED_REFRESH_TOKENS = `
+INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
+  SELECT unhex(token.record_key), token.grant_id, token.expires_at, token.consumed_at
+  FROM oauth_record AS token
+  WHERE token.model = 'RefreshToken' AND token.consumed_at IS NOT NULL
+    AND token.expires_at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM oauth_record AS grant_record
+      WHERE grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id);
+DELETE FROM oauth_record
+  WHERE model = 'RefreshToken' AND consumed_at IS NOT NULL AND expires_at IS NOT NULL;`;
 
 const SCHEMA = `
 CREATE TABLE oauth_record (
@@ -64,16 +103,19 @@ CREATE TABLE login_state (
   window_started_at INTEGER
 ) STRICT;
 ${LOGIN_SOURCE_TABLE}
+${CONSUMED_REFRESH_TOKEN_TABLE}
 `;
 
 /**
  * What each version adds to the one before, in order from version 1: version 2 the grant's
- * client name, version 3 the window of the server-wide count and the per-source counts. A
- * database is upgraded one step at a time, so `UPGRADES[n - 1]` upgrades version `n`.
+ * client name, version 3 the window of the server-wide count and the per-source counts, version
+ * 4 the used refresh tokens. A database is upgraded one step at a time, so `UPGRADES[n - 1]`
+ * upgrades version `n`.
  */
 const UPGRADES: readonly string[] = [
   "ALTER TABLE oauth_record ADD COLUMN client_name TEXT;",
   `ALTER TABLE login_state ADD COLUMN window_started_at INTEGER;${LOGIN_SOURCE_TABLE}`,
+  `${CONSUMED_REFRESH_TOKEN_TABLE}${MOVE_CONSUMED_REFRESH_TOKENS}`,
 ];
 
 /**
@@ -95,7 +137,7 @@ export function openOAuthDatabase(path: string): DatabaseSync {
   const database = new DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS });
   try {
     database.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;");
-    migrate(database);
+    migrateOAuthDatabase(database);
   } catch (error) {
     database.close();
     throw error;
@@ -144,10 +186,14 @@ function tightenCompanionFiles(path: string): void {
 }
 
 /**
- * Creates the schema in a new database and upgrades one written by an older build; refuses one
- * written by a newer build.
+ * Creates the schema in a new database and upgrades one written by an older build.
+ * {@link openOAuthDatabase} runs it on every connection it opens; tests also run it on an
+ * in-memory connection, which has no file to protect.
+ *
+ * @param database - An open connection.
+ * @throws Error when the database was written by a newer build.
  */
-function migrate(database: DatabaseSync): void {
+export function migrateOAuthDatabase(database: DatabaseSync): void {
   // The version is read inside the write transaction: two processes opening a new database at
   // once (the server and an operator command) then create the schema exactly once.
   inTransaction(database, () => {

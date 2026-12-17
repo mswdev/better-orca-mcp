@@ -1,6 +1,7 @@
 import type { KoaContextWithOIDC } from "oidc-provider";
 import { describe, expect, it } from "vitest";
 import {
+  FULL_CADENCE_REFRESHES_PER_GRANT,
   MAX_INTERACTIONS,
   MAX_REGISTERED_CLIENTS,
   UNUSED_GRANT_RETENTION_MS,
@@ -14,8 +15,10 @@ import {
 } from "../request-ceiling.js";
 import { renderLibraryError } from "./interaction-page.js";
 import {
+  ACCESS_TOKEN_TTL_SECONDS,
   AUTHORIZATION_CODE_TTL_SECONDS,
   createProviderConfiguration,
+  GRANT_TTL_SECONDS,
   INTERACTION_TTL_SECONDS,
   OPERATOR_ACCOUNT_ID,
 } from "./provider-configuration.js";
@@ -107,6 +110,12 @@ describe("the flood ceilings", () => {
     expect(MAX_NEW_REGISTRATIONS_PER_MINUTE * (windowsPerInteraction + 1)).toBeLessThan(
       MAX_REGISTERED_CLIENTS,
     );
+  });
+});
+
+describe("the store's bounds on used refresh tokens", () => {
+  it("count the refreshes of a client that refreshes each time its access token runs out", () => {
+    expect(FULL_CADENCE_REFRESHES_PER_GRANT).toBe(GRANT_TTL_SECONDS / ACCESS_TOKEN_TTL_SECONDS);
   });
 });
 

@@ -11,8 +11,12 @@
  *   sign-in, session or registration. Losing a session costs nothing lasting, because tokens do
  *   not end with the login session and the password is asked for on every authorization.
  * - **A client the operator approved:** tokens. Each grant keeps at most a fixed number of
- *   tokens of each kind, so one client refreshing in a loop removes only its own oldest tokens
- *   and never reaches the model-wide limit that other clients share.
+ *   live tokens of each kind, so one client refreshing in a loop removes only its own oldest
+ *   tokens and never reaches the model-wide limit that other clients share.
+ * - **The same client, as it refreshes:** used refresh tokens. Each one's hash is kept until its
+ *   grant ends, so presenting it again revokes the grant. Nothing ever removes one to make room:
+ *   a grant that has used {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT} is revoked at its next
+ *   refresh, and while {@link MAX_CONSUMED_REFRESH_TOKENS} are kept in all, refreshes are refused.
  * - **The operator:** grants (after consent) and authorization codes (each issued only after
  *   the password).
  *
@@ -43,11 +47,37 @@ export const MAX_GRANTS = 200;
 /** Most access tokens per grant; a new one beyond this removes the grant's oldest. */
 export const MAX_ACCESS_TOKENS_PER_GRANT = 20;
 /**
- * Most refresh tokens per grant, the live one included. Rotated (consumed) tokens are kept until
- * they expire so that a replayed one revokes its grant; beyond this many, the oldest go first,
- * and a replay of one of those is refused without revoking the grant.
+ * Most live refresh tokens per grant; a new one beyond this removes the grant's oldest. A grant
+ * normally holds one, since each refresh uses it up and issues the next; two refreshes racing
+ * with the same token can leave two. A used token leaves this table for the table of used
+ * tokens (see {@link MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT}), so this never removes one.
  */
 export const MAX_REFRESH_TOKENS_PER_GRANT = 50;
+/**
+ * How many refreshes a client makes in a grant's life when it refreshes each time its access
+ * token runs out: 30 days of 10-minute access tokens (`GRANT_TTL_SECONDS` over
+ * `ACCESS_TOKEN_TTL_SECONDS` in `web/provider/provider-configuration.ts`, whose test checks it).
+ */
+export const FULL_CADENCE_REFRESHES_PER_GRANT = 4_320;
+/**
+ * Most refresh tokens one grant may use up in its life. Each used token's hash is kept until the
+ * grant ends, so presenting it again revokes the grant however long ago it was used. A grant
+ * that has used this many is revoked at its next refresh, and its client must be approved again;
+ * no used token is ever dropped to make room. It is 4.6 times
+ * {@link FULL_CADENCE_REFRESHES_PER_GRANT}: a refresh every 2 minutes 10 seconds, day and night,
+ * for the grant's 30 days, which leaves room for clients that refresh early (one that refreshes
+ * at half its access token's life needs 8,640). At about 200 bytes a used token, a grant at this
+ * bound holds about 4 MB.
+ */
+export const MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT = 20_000;
+/**
+ * Most used refresh tokens kept in all: enough for {@link MAX_GRANTS} grants that each refresh
+ * at full cadence for their whole life, so honest clients never reach it. When it is reached,
+ * the refresh that would add one more is refused and its client keeps the token it presented;
+ * no other grant's used tokens are removed to make room. About 172 MB at about 200 bytes each
+ * (hash, grant id, two times and the index by grant).
+ */
+export const MAX_CONSUMED_REFRESH_TOKENS = MAX_GRANTS * FULL_CADENCE_REFRESHES_PER_GRANT;
 /**
  * The longest client id stored. A token's client id travels to the policy layer in the caller's
  * context, which refuses a longer one (`MAX_CLIENT_TEXT_LENGTH` in
@@ -169,8 +199,9 @@ export const MODEL_STORAGE_RULES = {
 export type StoredModelName = keyof typeof MODEL_STORAGE_RULES;
 
 /**
- * Most payload bytes the limits above allow in all: the database stays below this plus its
- * indexes. A test keeps the sum of every model's rows times its payload limit under it.
+ * Most payload bytes the model limits above allow in all: the models' records stay below this
+ * plus their indexes. A test keeps the sum of every model's rows times its payload limit under
+ * it. The used refresh tokens are bounded apart, by {@link MAX_CONSUMED_REFRESH_TOKENS}.
  */
 export const MAX_TOTAL_PAYLOAD_BYTES = 256 * BYTES_PER_KIBIBYTE * BYTES_PER_KIBIBYTE;
 

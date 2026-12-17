@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
-import { openOAuthDatabase } from "../auth/oauth/oauth-database.js";
+import { DatabaseSync } from "node:sqlite";
+import { migrateOAuthDatabase, openOAuthDatabase } from "../auth/oauth/oauth-database.js";
 
 /** The permission bits of a file mode. */
 const PERMISSION_BITS = 0o777;
@@ -80,4 +80,62 @@ export function findValuesInFiles(
  */
 export function permissionsOf(path: string): number {
   return statSync(path).mode & PERMISSION_BITS;
+}
+
+/**
+ * Opens an OAuth database in memory, with the current schema: for tests that write many rows and
+ * need no file.
+ *
+ * @returns The open connection; it is gone once closed.
+ */
+export function openMemoryOAuthDatabase(): DatabaseSync {
+  const database = new DatabaseSync(":memory:");
+  migrateOAuthDatabase(database);
+  return database;
+}
+
+/**
+ * Counts the used refresh tokens the store keeps.
+ *
+ * @param database - The open OAuth database.
+ * @param grantId - Only this grant's; every grant's when absent.
+ * @returns How many rows `consumed_refresh_token` holds.
+ */
+export function countConsumedRefreshTokens(database: DatabaseSync, grantId?: string): number {
+  const row = database
+    .prepare(
+      "SELECT COUNT(*) AS count FROM consumed_refresh_token WHERE ?1 IS NULL OR grant_id = ?1",
+    )
+    .get(grantId ?? null) as { count: number };
+  return row.count;
+}
+
+/** One grant's used refresh tokens to add directly, for tests of the bounds. */
+export interface ConsumedRefreshTokenFill {
+  /** The grant they belong to. */
+  readonly grantId: string;
+  /** How many to add, each with a random hash. */
+  readonly count: number;
+  /** Their expiry, in milliseconds since the epoch. */
+  readonly expiresAt: number;
+}
+
+/**
+ * Adds used refresh tokens to a grant directly, far faster than refreshing that many times.
+ *
+ * @param database - The open OAuth database.
+ * @param fill - The grant, how many, and their expiry.
+ */
+export function addConsumedRefreshTokens(
+  database: DatabaseSync,
+  fill: ConsumedRefreshTokenFill,
+): void {
+  database
+    .prepare(
+      `WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter
+         WHERE value < :count)
+       INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
+       SELECT randomblob(32), :grantId, :expiresAt, CAST(:expiresAt / 1000 AS INTEGER) FROM counter`,
+    )
+    .run({ count: fill.count, grantId: fill.grantId, expiresAt: fill.expiresAt });
 }

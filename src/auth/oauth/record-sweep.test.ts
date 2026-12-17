@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  countConsumedRefreshTokens,
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
 } from "../../test-support/oauth-storage.js";
@@ -100,6 +101,26 @@ describe("sweepOAuthRecords", () => {
     expect(later.unusedClients).toBe(1);
   });
 
+  it("removes an expired grant's used refresh tokens with it, and only then", async () => {
+    const { grants, refreshTokens } = adaptersAt(START_MS);
+    await grants.upsert("short", { clientId: "client" }, TEN_MINUTES_S);
+    await grants.upsert("long", { clientId: "client" }, THIRTY_DAYS_S);
+    for (const grantId of ["short", "long"]) {
+      await refreshTokens.upsert(`${grantId}-used`, { grantId }, THIRTY_DAYS_S);
+      await refreshTokens.consume(`${grantId}-used`);
+      await refreshTokens.upsert(`${grantId}-live`, { grantId }, THIRTY_DAYS_S);
+    }
+
+    const beforeExpiry = sweepOAuthRecords(store.database, START_MS + TEN_MINUTES_MS - 1);
+    const kept = countConsumedRefreshTokens(store.database);
+    sweepOAuthRecords(store.database, START_MS + TEN_MINUTES_MS);
+
+    expect(beforeExpiry.expiredRecords).toBe(0);
+    expect(kept).toBe(2);
+    expect(countConsumedRefreshTokens(store.database, "short")).toBe(0);
+    expect(countConsumedRefreshTokens(store.database, "long")).toBe(1);
+  });
+
   describe("grants that nothing can use any more", () => {
     it("keeps one just approved, whose code is not yet issued, until the margin has passed", async () => {
       await adaptersAt(START_MS).grants.upsert("grant", { clientId: "client" }, THIRTY_DAYS_S);
@@ -126,6 +147,7 @@ describe("sweepOAuthRecords", () => {
       expect(result).toEqual({ expiredRecords: 0, unusedClients: 0, unusedGrants: 1 });
       expect(keysOf("Grant")).toEqual([]);
       expect(keysOf("RefreshToken")).toEqual([]);
+      expect(countConsumedRefreshTokens(store.database)).toBe(0);
     });
 
     it("keeps one with a live refresh token and no access token", async () => {

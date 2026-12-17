@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  FULL_CADENCE_REFRESHES_PER_GRANT,
   isStoredModel,
   MAX_ACCESS_TOKENS_PER_GRANT,
+  MAX_CONSUMED_REFRESH_TOKENS,
+  MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT,
   MAX_GRANTS,
   MAX_REFRESH_TOKENS_PER_GRANT,
   MAX_TOTAL_PAYLOAD_BYTES,
@@ -47,6 +50,21 @@ describe("MODEL_STORAGE_RULES", () => {
       "RefreshToken",
       "Session",
     ]);
+  });
+});
+
+describe("the bounds on used refresh tokens", () => {
+  it("let a client that refreshes at half its access token's life keep its grant", () => {
+    const halfLifeRefreshes = 2 * FULL_CADENCE_REFRESHES_PER_GRANT;
+
+    expect(MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT).toBeGreaterThan(halfLifeRefreshes);
+  });
+
+  it("let every grant the store keeps refresh at full cadence for its whole life", () => {
+    expect(MAX_CONSUMED_REFRESH_TOKENS).toBeGreaterThanOrEqual(
+      MAX_GRANTS * FULL_CADENCE_REFRESHES_PER_GRANT,
+    );
+    expect(MAX_CONSUMED_REFRESH_TOKENS).toBeGreaterThan(MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT);
   });
 });
 

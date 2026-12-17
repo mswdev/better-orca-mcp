@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { permissionsOf } from "../../test-support/oauth-storage.js";
+import { countConsumedRefreshTokens, permissionsOf } from "../../test-support/oauth-storage.js";
+import { revokeGrant } from "./grant-records.js";
+import { createModelAdapterFactory } from "./model-adapter.js";
 import { inTransaction, OAUTH_SCHEMA_VERSION, openOAuthDatabase } from "./oauth-database.js";
+import { hashCredential } from "./stored-record.js";
 
 const WIDE_MODE = 0o644;
 const PRIVATE_MODE = 0o600;
@@ -21,6 +24,69 @@ CREATE TABLE login_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1), failures INTEGER NOT NULL,
   locked_until INTEGER
 ) STRICT;`;
+
+/** The tables a version 3 build created, as it created them. */
+const VERSION_3_SCHEMA = `
+CREATE TABLE oauth_record (
+  model TEXT NOT NULL, record_key TEXT NOT NULL, grant_id TEXT, client_id TEXT,
+  session_uid TEXT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER,
+  consumed_at INTEGER, active_at INTEGER, client_name TEXT, PRIMARY KEY (model, record_key)
+) STRICT;
+CREATE INDEX oauth_record_by_grant ON oauth_record (grant_id, model);
+CREATE INDEX oauth_record_by_client ON oauth_record (model, client_id);
+CREATE INDEX oauth_record_by_session_uid ON oauth_record (model, session_uid);
+CREATE INDEX oauth_record_by_expiry ON oauth_record (expires_at);
+CREATE TABLE login_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1), failures INTEGER NOT NULL,
+  locked_until INTEGER, window_started_at INTEGER
+) STRICT;
+CREATE TABLE login_source (
+  source TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_started_at INTEGER,
+  locked_until INTEGER
+) STRICT;`;
+
+const START_MS = 1_800_000_000_000;
+const ONE_DAY_MS = 86_400_000;
+const CLIENT_ID = "https://client.example.com/oauth/client.json";
+
+/** Writes a record into a version 3 database as that build's adapter did. */
+function writeVersion3Record(database: DatabaseSync, record: Record<string, unknown>): void {
+  database
+    .prepare(
+      `INSERT INTO oauth_record (model, record_key, grant_id, client_id, payload, created_at,
+         expires_at, consumed_at)
+       VALUES (:model, :key, :grantId, :clientId, :payload, :createdAt, :expiresAt, :consumedAt)`,
+    )
+    .run({ grantId: null, clientId: CLIENT_ID, createdAt: START_MS, consumedAt: null, ...record });
+}
+
+/**
+ * What a version 3 database holds here: one grant with a used and a live refresh token, and a
+ * used refresh token of a grant that is gone.
+ */
+function version3Records(): Array<Record<string, unknown>> {
+  const expiresAt = START_MS + ONE_DAY_MS;
+  const grant = { accountId: "operator", clientId: CLIENT_ID, resources: { r: "orca:observe " } };
+  const payload = JSON.stringify({ grantId: "grant-a", clientId: CLIENT_ID });
+  const token = { model: "RefreshToken", grantId: "grant-a", expiresAt, payload };
+  return [
+    { ...token, model: "Grant", key: "grant-a", grantId: null, payload: JSON.stringify(grant) },
+    { ...token, key: hashCredential("used-token"), consumedAt: START_MS / 1000 },
+    { ...token, key: hashCredential("live-token") },
+    { ...token, key: hashCredential("orphan-token"), grantId: "gone", consumedAt: 1 },
+  ];
+}
+
+/** Writes a version 3 database, with the schema and records that build wrote. */
+function writeVersion3Database(path: string): void {
+  const older = new DatabaseSync(path);
+  older.exec(VERSION_3_SCHEMA);
+  older.exec("PRAGMA user_version = 3");
+  for (const record of version3Records()) {
+    writeVersion3Record(older, record);
+  }
+  older.close();
+}
 
 describe("openOAuthDatabase", () => {
   const cleanups: Array<() => void> = [];
@@ -129,7 +195,9 @@ describe("openOAuthDatabase", () => {
 
     const database = open(path);
 
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({
+      user_version: OAUTH_SCHEMA_VERSION,
+    });
     expect(database.prepare("SELECT * FROM login_state").get()).toEqual({
       singleton: 1,
       failures: 2,
@@ -157,6 +225,43 @@ describe("openOAuthDatabase", () => {
       "INSERT INTO login_state (singleton, failures, window_started_at) VALUES (1, 1, 5)",
     );
     expect(database.prepare("SELECT client_name FROM oauth_record").all()).toEqual([]);
+  });
+
+  it("upgrades a version 3 database, keeping its used refresh tokens so they still revoke", async () => {
+    const path = databasePath();
+    writeVersion3Database(path);
+
+    const database = open(path);
+    const tokens = createModelAdapterFactory({ database, now: () => START_MS })("RefreshToken");
+    const used = await tokens.find("used-token");
+    const live = await tokens.find("live-token");
+    const orphan = await tokens.find("orphan-token");
+
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    expect(used).toMatchObject({
+      grantId: "grant-a",
+      clientId: CLIENT_ID,
+      consumed: START_MS / 1000,
+    });
+    expect(live).toMatchObject({ grantId: "grant-a" });
+    expect(live?.consumed).toBeUndefined();
+    expect(orphan).toBeUndefined();
+    expect(countConsumedRefreshTokens(database)).toBe(1);
+  });
+
+  it("works on as before after the upgrade: a refresh moves its token, revocation removes it", async () => {
+    const path = databasePath();
+    writeVersion3Database(path);
+    const database = open(path);
+    const tokens = createModelAdapterFactory({ database, now: () => START_MS })("RefreshToken");
+
+    await tokens.consume("live-token");
+    const afterRefresh = countConsumedRefreshTokens(database, "grant-a");
+    revokeGrant(database, "grant-a", START_MS);
+
+    expect(afterRefresh).toBe(2);
+    expect(countConsumedRefreshTokens(database)).toBe(0);
+    expect(await tokens.find("live-token")).toBeUndefined();
   });
 
   it("refuses a database written by a newer version", () => {

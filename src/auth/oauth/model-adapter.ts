@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Adapter, AdapterFactory, AdapterPayload } from "oidc-provider";
+import { z } from "zod";
 import { inTransaction } from "./oauth-database.js";
 import {
   isStoredModel,
+  MAX_CONSUMED_REFRESH_TOKENS,
+  MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT,
   MODEL_STORAGE_RULES,
   type ModelStorageRule,
   OAuthStorageLimitError,
@@ -23,9 +26,21 @@ import {
  * marks a record with the time in seconds, and `revokeByGrantId` removes a model's records of
  * one grant. How a record avoids writing a credential to disk is described in
  * `stored-record.ts`; how much is kept, in `storage-limits.ts`.
+ *
+ * Refresh tokens differ in one way: a used one leaves `oauth_record` for the compact table of
+ * used tokens, `consumed_refresh_token`, which keeps it until its grant ends (see
+ * {@link SqliteRefreshTokenAdapter}).
  */
 
 const MILLISECONDS_PER_SECOND = 1000;
+
+/** How many used refresh tokens are kept: for one grant, and in all. */
+export interface ConsumedRefreshTokenLimits {
+  /** Most for one grant; a grant that has this many is revoked at its next refresh. */
+  readonly perGrant: number;
+  /** Most in all; a refresh that would add one more is refused. */
+  readonly total: number;
+}
 
 /** What the adapters need. */
 export interface ModelAdapterOptions {
@@ -33,7 +48,23 @@ export interface ModelAdapterOptions {
   readonly database: DatabaseSync;
   /** The current time in milliseconds; `Date.now` outside tests. */
   readonly now?: () => number;
+  /**
+   * The bounds on used refresh tokens: `MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT` and
+   * `MAX_CONSUMED_REFRESH_TOKENS` when unset. Tests set smaller ones.
+   */
+  readonly consumedRefreshTokenLimits?: ConsumedRefreshTokenLimits;
+  /**
+   * Told the id of a grant that has used up its refresh tokens, when its next refresh token is
+   * looked up, so the server can log why the grant is about to be revoked.
+   */
+  readonly onRefreshBoundReached?: (grantId: string) => void;
 }
+
+/** The bounds on used refresh tokens outside tests. */
+const CONSUMED_REFRESH_TOKEN_LIMITS: ConsumedRefreshTokenLimits = {
+  perGrant: MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT,
+  total: MAX_CONSUMED_REFRESH_TOKENS,
+};
 
 /** One stored row as the reads below select it. */
 interface PayloadRow {
@@ -57,6 +88,9 @@ export function createModelAdapterFactory(options: ModelAdapterOptions): Adapter
     if (!isStoredModel(name)) {
       throw new Error(`The OAuth store does not keep ${name} records`);
     }
+    if (name === "RefreshToken") {
+      return new SqliteRefreshTokenAdapter(options, now);
+    }
     return new SqliteModelAdapter(name, options.database, now);
   };
 }
@@ -66,9 +100,9 @@ class SqliteModelAdapter implements Adapter {
   private readonly rule: ModelStorageRule;
 
   constructor(
-    private readonly model: StoredModelName,
-    private readonly database: DatabaseSync,
-    private readonly now: () => number,
+    protected readonly model: StoredModelName,
+    protected readonly database: DatabaseSync,
+    protected readonly now: () => number,
   ) {
     this.rule = MODEL_STORAGE_RULES[model];
   }
@@ -240,4 +274,278 @@ class SqliteModelAdapter implements Adapter {
         expiresAt,
       );
   }
+}
+
+/**
+ * The adapter for refresh tokens. The library rotates them: each refresh marks the presented
+ * token used (`consume`) and issues the next, and a used token presented again revokes the whole
+ * grant. It decides by what `find` returns (`lib/actions/grants/refresh_token.js` at 9.16.1):
+ * nothing means "not found" (lines 45-49), refused without revoking anything; a record marked
+ * `consumed` that passes the client, expiry, grant, scope and account checks reaches the replay
+ * branch (lines 101-107), which removes it and revokes the grant with every token of it.
+ *
+ * So no used token may ever be "not found" while its grant lives. `consume` moves the token's
+ * row to the table of used tokens ({@link ConsumedRefreshTokens}), which keeps only its hash,
+ * grant and times, and removes nothing until its grant ends; `find` gives a used token back as a
+ * record the library takes into its replay branch. When a grant has used up its bound, `find`
+ * gives its live token back marked used as well, so the library's same branch revokes the grant
+ * at its next refresh instead of the store dropping its oldest used token.
+ */
+class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
+  private readonly consumedTokens: ConsumedRefreshTokens;
+  private readonly onBoundReached: (grantId: string) => void;
+
+  constructor(options: ModelAdapterOptions, now: () => number) {
+    super("RefreshToken", options.database, now);
+    const limits = options.consumedRefreshTokenLimits ?? CONSUMED_REFRESH_TOKEN_LIMITS;
+    this.consumedTokens = new ConsumedRefreshTokens(options.database, limits);
+    this.onBoundReached = options.onRefreshBoundReached ?? (() => undefined);
+  }
+
+  /**
+   * Finds a live token, or a used one as a record marked used. A live token of a grant that has
+   * used up its bound is marked used too, so the library revokes the grant.
+   */
+  override async find(id: string): Promise<AdapterPayload | undefined> {
+    const live = await super.find(id);
+    if (live === undefined) {
+      return this.consumedTokens.find(id, this.now());
+    }
+    const grantId = live.grantId;
+    if (live.consumed !== undefined || grantId === undefined) {
+      return live;
+    }
+    if (!this.consumedTokens.hasReachedBound(grantId)) {
+      return live;
+    }
+    this.onBoundReached(grantId);
+    return { ...live, consumed: Math.floor(this.now() / MILLISECONDS_PER_SECOND) };
+  }
+
+  /**
+   * Moves the token to the used tokens. One without an expiry or a grant, which the library
+   * never issues here, or whose grant has just been removed, is marked used in place, as the
+   * other models are; so is one already moved by a refresh racing with this one, which changes
+   * nothing.
+   *
+   * @throws OAuthStorageLimitError when the grant or the store is at its bound; nothing changes,
+   *   and the token stays live.
+   */
+  override async consume(id: string): Promise<void> {
+    const key = recordKey(this.model, id);
+    const now = this.now();
+    const isMoved = inTransaction(this.database, () =>
+      this.consumedTokens.moveFromRecords(key, now),
+    );
+    if (!isMoved) {
+      await super.consume(id);
+    }
+  }
+
+  /** Removes a token, live or used. */
+  override async destroy(id: string): Promise<void> {
+    await super.destroy(id);
+    this.consumedTokens.remove(recordKey(this.model, id));
+  }
+
+  // `revokeByGrantId` is the base one: it removes the grant's live tokens and keeps its used
+  // ones. The library calls it with the grant kept when a client revokes its own access token
+  // (`revokeGrantPolicy`, `lib/helpers/defaults.js`), and a used token presented afterwards must
+  // still revoke that grant. The used tokens go when the grant's row does.
+}
+
+/** A used token as {@link ConsumedRefreshTokens.find} reads it, with its grant's payload. */
+interface ConsumedTokenRow {
+  grant_id: string;
+  expires_at: number;
+  consumed_at: number;
+  grant_payload: string;
+}
+
+/** The parts of a stored grant that a used token's record is built from. */
+const GrantPayloadSchema = z.object({
+  accountId: z.string(),
+  clientId: z.string(),
+  openid: z.object({ scope: z.string().optional() }).optional(),
+  resources: z.record(z.string(), z.string()).optional(),
+});
+
+/** A stored grant, as far as {@link GrantPayloadSchema} reads it. */
+type GrantPayload = z.infer<typeof GrantPayloadSchema>;
+
+/**
+ * The used refresh tokens (`consumed_refresh_token`): for each, its SHA-256, its grant, its
+ * expiry and when it was used. A grant's rows go with the grant's own row (a trigger removes them
+ * when it is deleted, see `oauth-database.ts`), one at a time when the library destroys a token
+ * it was shown, and, when the table is full, those of grants that have expired; never a live
+ * grant's to make room.
+ */
+class ConsumedRefreshTokens {
+  constructor(
+    private readonly database: DatabaseSync,
+    private readonly limits: ConsumedRefreshTokenLimits,
+  ) {}
+
+  /**
+   * Moves a live token's row here. Call inside a transaction. A row moves only while its grant
+   * exists, so every row here has a grant whose deletion removes it.
+   *
+   * @param key - The token's record key (its SHA-256, hex).
+   * @param now - The current time in milliseconds.
+   * @returns False when no row with a grant and an expiry has this key, or its grant is gone;
+   *   nothing moved.
+   * @throws OAuthStorageLimitError when the grant or the table is at its bound.
+   */
+  moveFromRecords(key: string, now: number): boolean {
+    const row = this.movableRow(key);
+    if (row === undefined) {
+      return false;
+    }
+    this.makeRoom(row.grant_id, now);
+    this.database
+      .prepare(
+        `INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(tokenKey(key), row.grant_id, row.expires_at, Math.floor(now / MILLISECONDS_PER_SECOND));
+    this.database
+      .prepare("DELETE FROM oauth_record WHERE model = 'RefreshToken' AND record_key = ?")
+      .run(key);
+    return true;
+  }
+
+  /**
+   * Finds a used token that has not expired and whose grant still exists.
+   *
+   * @param id - The token as presented.
+   * @param now - The current time in milliseconds.
+   * @returns Its record marked used, or `undefined`.
+   */
+  find(id: string, now: number): AdapterPayload | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT used.grant_id, used.expires_at, used.consumed_at,
+           grant_record.payload AS grant_payload
+         FROM consumed_refresh_token AS used
+         JOIN oauth_record AS grant_record
+           ON grant_record.model = 'Grant' AND grant_record.record_key = used.grant_id
+         WHERE used.token_key = ? AND used.expires_at > ?`,
+      )
+      .get(tokenKey(recordKey("RefreshToken", id)), now) as ConsumedTokenRow | undefined;
+    return row === undefined ? undefined : consumedTokenPayload(id, row);
+  }
+
+  /** True when a grant has used as many refresh tokens as it may. */
+  hasReachedBound(grantId: string): boolean {
+    return this.countForGrant(grantId) >= this.limits.perGrant;
+  }
+
+  /** Removes one used token by its record key. */
+  remove(key: string): void {
+    this.database
+      .prepare("DELETE FROM consumed_refresh_token WHERE token_key = ?")
+      .run(tokenKey(key));
+  }
+
+  /** A refresh token's row in `oauth_record` with an expiry and a grant that still exists. */
+  private movableRow(key: string): { grant_id: string; expires_at: number } | undefined {
+    return this.database
+      .prepare(
+        `SELECT token.grant_id, token.expires_at FROM oauth_record AS token
+         JOIN oauth_record AS grant_record
+           ON grant_record.model = 'Grant' AND grant_record.record_key = token.grant_id
+         WHERE token.model = 'RefreshToken' AND token.record_key = ?
+           AND token.expires_at IS NOT NULL`,
+      )
+      .get(key) as { grant_id: string; expires_at: number } | undefined;
+  }
+
+  /**
+   * Refuses a new row past either bound. Past the total, the rows of grants that have ended
+   * (expired and not yet swept, or gone) are removed first; no live grant's row ever is.
+   */
+  private makeRoom(grantId: string, now: number): void {
+    if (this.hasReachedBound(grantId)) {
+      throw new OAuthStorageLimitError(
+        `A grant already used the most refresh tokens the OAuth store keeps for one (${this.limits.perGrant})`,
+      );
+    }
+    if (this.countAll() < this.limits.total) {
+      return;
+    }
+    this.removeEndedGrants(now);
+    if (this.countAll() >= this.limits.total) {
+      throw new OAuthStorageLimitError(
+        `The OAuth store already holds the most used refresh tokens it keeps (${this.limits.total})`,
+      );
+    }
+  }
+
+  /** Removes the rows of grants that no longer exist or have expired. */
+  private removeEndedGrants(now: number): void {
+    this.database
+      .prepare(
+        `DELETE FROM consumed_refresh_token WHERE NOT EXISTS (
+           SELECT 1 FROM oauth_record AS grant_record WHERE grant_record.model = 'Grant'
+             AND grant_record.record_key = consumed_refresh_token.grant_id
+             AND (grant_record.expires_at IS NULL OR grant_record.expires_at > ?))`,
+      )
+      .run(now);
+  }
+
+  /** How many used tokens a grant has. */
+  private countForGrant(grantId: string): number {
+    const row = this.database
+      .prepare("SELECT COUNT(*) AS count FROM consumed_refresh_token WHERE grant_id = ?")
+      .get(grantId) as { count: number };
+    return row.count;
+  }
+
+  /** How many used tokens are kept in all. */
+  private countAll(): number {
+    const row = this.database
+      .prepare("SELECT COUNT(*) AS count FROM consumed_refresh_token")
+      .get() as { count: number };
+    return row.count;
+  }
+}
+
+/** A used token's key: its SHA-256 as 32 bytes, half the size of the hex record key. */
+function tokenKey(recordKeyHex: string): Buffer {
+  return Buffer.from(recordKeyHex, "hex");
+}
+
+/**
+ * The record of a used token, as the library needs it to reach its replay branch: the checks
+ * before it read the client, expiry, grant, account and scope, and `consumed` sends it in. The
+ * client, account and scope are the grant's. Every token of a grant carries the grant's client
+ * and account, and no more scope than the grant holds, so a replay that the token's own record
+ * would have taken into that branch, with or without a `scope` parameter, this one takes too.
+ *
+ * @returns The record, or `undefined` when the stored grant cannot be read.
+ */
+function consumedTokenPayload(id: string, row: ConsumedTokenRow): AdapterPayload | undefined {
+  const grant = GrantPayloadSchema.safeParse(
+    fromStoredPayload("Grant", row.grant_payload, undefined),
+  );
+  if (!grant.success) {
+    return undefined;
+  }
+  return {
+    jti: id,
+    kind: "RefreshToken",
+    grantId: row.grant_id,
+    clientId: grant.data.clientId,
+    accountId: grant.data.accountId,
+    scope: grantedScope(grant.data),
+    exp: Math.floor(row.expires_at / MILLISECONDS_PER_SECOND),
+    consumed: row.consumed_at,
+  };
+}
+
+/** Every scope a grant holds, for OpenID and for each resource, once each. */
+function grantedScope(grant: GrantPayload): string {
+  const scopes = [grant.openid?.scope ?? "", ...Object.values(grant.resources ?? {})];
+  const words = scopes.flatMap((scope) => scope.split(" ")).filter((word) => word.length > 0);
+  return [...new Set(words)].join(" ");
 }
