@@ -82,6 +82,7 @@ import { findQrRows } from "./redaction/qr-rows.js";
 import {
   BREAKS_BESIDE_LINE_FEED,
   extendRemovalsAcrossRowBreaks,
+  LINE_FEED,
   type RowsOfText,
   rejoinRows,
   removeSecretsFromRows,
@@ -206,8 +207,14 @@ const CREDENTIAL_HEADER_PATTERN =
 /** A key that ends in a credential word, with its `:` or `=`, as a pattern's source. */
 const CREDENTIAL_KEY_SOURCE = String.raw`(?<![\w-])["']?[\w-]*(?:token|secret|password|passwd|passphrase|api[_-]?key|private[_-]?key|authorization|cookie|credential|pairing|pairing[_-]?code|pairing[_-]?url|pairing[_-]?link)["']?[ \t]*[:=][ \t]*`;
 
-/** A quoted value, as a pattern's source: it runs to its closing quote and never past a line feed. */
-const QUOTED_VALUE_SOURCE = String.raw`"[^"\n]*"|'[^'\n]*'`;
+/**
+ * A quoted value, as a pattern's source: it runs to its closing quote, or to the end of its row
+ * when the row holds none. It never holds a row break (`\n` and {@link BREAKS_BESIDE_LINE_FEED}:
+ * the redactor's one list), so an open quote never pairs with a quote in another row, where that
+ * quote may open or close something of that row's own. What an open value leaves in the rows after
+ * it goes in {@link removeOpenValues}.
+ */
+const QUOTED_VALUE_SOURCE = String.raw`"[^"\n${BREAKS_BESIDE_LINE_FEED}]*(?:"|$)|'[^'\n${BREAKS_BESIDE_LINE_FEED}]*(?:'|$)`;
 
 /**
  * Key-value pairs whose key ends in a credential word: JSON members (`"deviceToken": "…"`),
@@ -216,17 +223,6 @@ const QUOTED_VALUE_SOURCE = String.raw`"[^"\n]*"|'[^'\n]*'`;
  */
 const KEY_VALUE_PATTERN = new RegExp(
   String.raw`(${CREDENTIAL_KEY_SOURCE})(${QUOTED_VALUE_SOURCE}|(?:(?:Bearer|Basic|Digest)[ \t]+)?[^\s,;&}"'[\]]+)`,
-  "gi",
-);
-
-/**
- * The key-value pairs of {@link KEY_VALUE_PATTERN} whose quoted value holds a row break other than
- * a line feed, which it may since it stops only at its closing quote or a line feed. The value's
- * text before its first such break may hold none of them, so a value has only one way to match:
- * an open quote followed by a million breaks is read once, not once for each break.
- */
-const QUOTED_KEY_VALUE_ACROSS_ROWS_PATTERN = new RegExp(
-  String.raw`(${CREDENTIAL_KEY_SOURCE})("[^"\n${BREAKS_BESIDE_LINE_FEED}]*[${BREAKS_BESIDE_LINE_FEED}][^"\n]*"|'[^'\n${BREAKS_BESIDE_LINE_FEED}]*[${BREAKS_BESIDE_LINE_FEED}][^'\n]*')`,
   "gi",
 );
 
@@ -607,10 +603,30 @@ function replaceStretches(segment: string, stretches: readonly Stretch[]): strin
   return pieces.join("");
 }
 
-/** Keeps a redacted value's quotes, so JSON text stays JSON. */
+/**
+ * Keeps a redacted value's quotes, so JSON text stays JSON. A value left open at its row's end
+ * keeps only its opening quote, so no quote is added that the text did not have.
+ */
 function redactedLike(value: string): string {
-  const quote = value[0];
-  return quote === '"' || quote === "'" ? `${quote}${REDACTED}${quote}` : REDACTED;
+  if (!isQuotedValue(value)) {
+    return REDACTED;
+  }
+  const quote = value.charAt(0);
+  return isOpenQuotedValue(value) ? `${quote}${REDACTED}` : `${quote}${REDACTED}${quote}`;
+}
+
+/** Whether a credential's value, as {@link KEY_VALUE_PATTERN} takes it, starts with a quote. */
+function isQuotedValue(value: string): boolean {
+  const quote = value.charAt(0);
+  return quote === '"' || quote === "'";
+}
+
+/**
+ * Whether a quoted value runs to the end of its row with no closing quote. The value holds no
+ * other quote of its kind, so one that ends in its quote, past the opening one, is closed.
+ */
+function isOpenQuotedValue(value: string): boolean {
+  return isQuotedValue(value) && (value.length === 1 || !value.endsWith(value.charAt(0)));
 }
 
 /**
@@ -709,9 +725,9 @@ function redactLinesWithinBudget(lines: readonly string[], level: RedactionLevel
 /**
  * {@link redactLinesWithinBudget}, telling pieces of a pairing code with `pieceTest`. The lines are
  * read as consecutive rows. The registered secrets in them go first, whole and cut by row breaks
- * alike; then, at the strict level, credentials' quoted values that hold a row break; then QR rows,
- * a pairing code wrapped over narrow rows, and each row's own patterns; and last, removals that
- * reach a row's edge are carried across the break.
+ * alike; then QR rows, a pairing code wrapped over narrow rows, and each row's own patterns; then,
+ * at the strict level, a credential's quoted value left open at a row's end, with what it holds in
+ * the rows after it; and last, removals that reach a row's edge are carried across the break.
  */
 function redactLinesWith(
   lines: readonly string[],
@@ -721,13 +737,16 @@ function redactLinesWith(
   const splitLines = lines.map(splitRows);
   const rows = splitLines.flatMap((line) => line.rows);
   const isQrRow = findQrRows(rows);
-  const withoutSecrets = removeSecretsFromRows(rows, secretsWithin(rows));
-  const read =
-    level === "strict" ? redactQuotedValuesAcrossRows(withoutSecrets, splitLines) : withoutSecrets;
-  const outputs = redactRows(hideQrRows(read, isQrRow), level, pieceTest);
+  const read = hideQrRows(removeSecretsFromRows(rows, secretsWithin(rows)), isQrRow);
+  const outputs = redactRows(read, level, pieceTest);
+  const withRests =
+    level === "strict" ? removeOpenValues(read, outputs, valueContinuations(splitLines)) : outputs;
   // Measured against the rows before any rule ran, so a removal at a row's edge by any rule, a
   // registered secret's included, carries across the break.
-  return rejoinLines(splitLines, extendRemovalsAcrossRowBreaks(hideQrRows(rows, isQrRow), outputs));
+  return rejoinLines(
+    splitLines,
+    extendRemovalsAcrossRowBreaks(hideQrRows(rows, isQrRow), withRests),
+  );
 }
 
 /** The rows with each QR row replaced whole by the marker. */
@@ -781,49 +800,127 @@ function secretsWithin(rows: readonly string[]): readonly string[] {
 }
 
 /**
- * The rows with the quoted values of credential keys that hold a row break other than `\n`
- * removed, each line read whole. A quoted value runs to its closing quote and never past `\n`,
- * but it may hold another row break (JSON allows a raw U+2028 in a string: `"token": "a\u2028b"`),
- * and its closing quote would then sit in another row, where the row's own rules could not pair it
- * with its key. What is removed here is what those rules removed when only `\n` split rows. Every
- * other quoted value is left to the rows, so the order of the row's rules decides it as before.
- * The registered secrets are gone by now, so a quote inside one cannot end a value here. Each
- * value keeps its row breaks, so the rows stay one for one with the rows before.
+ * For each row, whether a quoted value left open in it may go on into the next row: the next row
+ * is in the same string, past a row break other than a line feed. A line feed ends a line
+ * everywhere, while the other breaks can sit inside one written line, in a JSON string (U+0085,
+ * U+2028, U+2029) or a terminal line a carriage return rewrites; so a value never goes on past a
+ * line feed or the end of its string.
  */
-function redactQuotedValuesAcrossRows(
-  rows: readonly string[],
-  splitLines: readonly RowsOfText[],
+function valueContinuations(splitLines: readonly RowsOfText[]): boolean[] {
+  return splitLines.flatMap(({ breaks }) => [
+    ...breaks.map((rowBreak) => !rowBreak.includes(LINE_FEED)),
+    false,
+  ]);
+}
+
+/**
+ * The rows with each credential's quoted value that a row leaves open at its end removed: its
+ * row from the open quote on, and its rest, the rows after it up to its closing quote, when one
+ * is reached before a line feed or the string's end (see {@link valueContinuations}). Every row's
+ * own rules have already read it as it was, so a quote that opens or closes a value of a later
+ * row's own was never taken as this value's end: what those rules removed stays removed. A value
+ * whose closing quote is not reached loses only the first word after the break, as any removal at
+ * a row's edge does. The work stays linear: a scan for a closing quote stops at the first later
+ * row that holds that kind of quote, and the next open value of that kind can start no earlier,
+ * since its own row holds one, so the scans of one kind never overlap.
+ *
+ * @param inputs - The rows as each row's own rules read them.
+ * @param outputs - The same rows after those rules, one for one.
+ * @param goesOn - For each row, whether an open value may go on into the next.
+ * @returns A copy of `outputs` with the open values removed.
+ */
+function removeOpenValues(
+  inputs: readonly string[],
+  outputs: readonly string[],
+  goesOn: readonly boolean[],
 ): string[] {
-  const result: string[] = [];
-  let next = 0;
-  for (const { breaks } of splitLines) {
-    const own = rows.slice(next, next + breaks.length + 1);
-    next += own.length;
-    const text = rejoinRows(own, breaks);
-    const redacted = redactQuotedCredentialValues(text);
-    appendAll(result, redacted === text ? own : splitRows(redacted).rows);
+  const result = [...outputs];
+  for (let index = 0; index < inputs.length; index += 1) {
+    const quote = openQuoteAtRowEnd(inputs[index]);
+    if (quote === undefined) {
+      continue;
+    }
+    result[index] = removeAfterLastQuote(result[index], quote);
+    const closing = findClosingRow(inputs, goesOn, { row: index, quote });
+    if (closing !== -1) {
+      removeRest(result, { from: index + 1, to: closing, quote });
+    }
   }
   return result;
 }
 
-/** One line with each credential's quoted value that holds a non-`\n` row break removed. */
-function redactQuotedCredentialValues(line: string): string {
-  return line.replace(
-    QUOTED_KEY_VALUE_ACROSS_ROWS_PATTERN,
-    (_match, key: string, value: string) => key + redactedKeepingRows(value),
-  );
+/** The quote of a credential's value that a row's own rules leave open at its end, if any. */
+function openQuoteAtRowEnd(row: string): string | undefined {
+  if (!row.includes('"') && !row.includes("'")) {
+    return undefined;
+  }
+  let last: string | undefined;
+  for (const match of row.matchAll(KEY_VALUE_PATTERN)) {
+    last = match[2];
+  }
+  return last !== undefined && isOpenQuotedValue(last) ? last.charAt(0) : undefined;
 }
 
 /**
- * A quoted value with the text of each of its rows replaced by the marker and its row breaks and
- * quotes kept. The value holds no `\n`, so no `\r\n` can form or part here, and the line keeps
- * as many rows as it had.
+ * A row with everything after its last `quote` replaced by the marker. The open value runs from
+ * that quote to the row's end, and no rule adds a quote, so the last one is the open value's own.
+ * Its key's row rule has usually removed the value already; this also covers a value whose key an
+ * earlier rule of the row took first, such as a header's (`Cookie: a=b; token="…`).
  */
-function redactedKeepingRows(value: string): string {
-  const quote = value.charAt(0);
-  const { rows, breaks } = splitRows(value.slice(1, -1));
-  const redacted = rows.map((row) => (row === "" ? "" : REDACTED));
-  return quote + rejoinRows(redacted, breaks) + quote;
+function removeAfterLastQuote(row: string, quote: string): string {
+  const at = row.lastIndexOf(quote);
+  if (at === -1 || row.slice(at + 1) === REDACTED) {
+    return row;
+  }
+  return row.slice(0, at + 1) + REDACTED;
+}
+
+/** Where a value is left open: its row, and its quote. */
+interface OpenValue {
+  readonly row: number;
+  readonly quote: string;
+}
+
+/**
+ * The row that holds an open value's closing quote: the first row after its own that holds its
+ * kind of quote, reached without passing a line feed or the end of a string; or -1.
+ */
+function findClosingRow(
+  rows: readonly string[],
+  goesOn: readonly boolean[],
+  open: OpenValue,
+): number {
+  for (let index = open.row; goesOn[index] === true; index += 1) {
+    if (rows[index + 1].includes(open.quote)) {
+      return index + 1;
+    }
+  }
+  return -1;
+}
+
+/** Where an open value's rest lies: the rows from `from` up to its closing quote in row `to`. */
+interface OpenValueRest {
+  readonly from: number;
+  readonly to: number;
+  readonly quote: string;
+}
+
+/**
+ * Replaces an open value's rest with the marker: each row before the closing quote's row whole,
+ * and that row up to the quote. When the row no longer holds the quote (a row rule's removal or
+ * an earlier rest took it), the row goes whole.
+ */
+function removeRest(rows: string[], rest: OpenValueRest): void {
+  for (let index = rest.from; index < rest.to; index += 1) {
+    rows[index] = rows[index] === "" ? "" : REDACTED;
+  }
+  const row = rows[rest.to];
+  const end = row.indexOf(rest.quote);
+  if (end === -1) {
+    rows[rest.to] = REDACTED;
+  } else if (end > 0) {
+    rows[rest.to] = REDACTED + row.slice(end);
+  }
 }
 
 /** One row at the strict level, its registered secrets already gone: see {@link redactText}. */
