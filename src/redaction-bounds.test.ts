@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  */
 
 /**
- * The heap of the image's Node in a container limited to 1 GB: `docker run -m 1g` with the
+ * The heap of the image's Node in a container limited to 1 GiB: `docker run -m 1g` with the
  * image's `node:24-bookworm-slim` reports a `heap_size_limit` of 560 MiB, and `--max-heap-size`
  * sets that same limit on any machine.
  */

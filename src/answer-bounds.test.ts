@@ -7,7 +7,7 @@ import { ANSWER_PATH_NAMES } from "./test-support/answers/answer-paths.js";
 import { ANSWER_SHAPES } from "./test-support/answers/answer-shapes.js";
 
 /**
- * No answer this server accepts ends the process: a child process with the heap of a 1 GB
+ * No answer this server accepts ends the process: a child process with the heap of a 1 GiB
  * container sends every shape of answer, at each path's cap, through the real path from the
  * answer's bytes to `orca_run_read`'s result, behind the real gate and audit log
  * (`test-support/answers/bounds-child.ts`). Each call must end in a value or a refusal, and the
@@ -15,7 +15,7 @@ import { ANSWER_SHAPES } from "./test-support/answers/answer-shapes.js";
  */
 
 /**
- * The heap of the image's Node in a container limited to 1 GB: `docker run -m 1g` with the
+ * The heap of the image's Node in a container limited to 1 GiB: `docker run -m 1g` with the
  * image's `node:24-bookworm-slim` reports a `heap_size_limit` of 560 MiB, and `--max-heap-size`
  * sets that same limit on any machine.
  */

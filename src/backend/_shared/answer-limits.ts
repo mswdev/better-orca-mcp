@@ -12,7 +12,7 @@ import { findJsonTextExcess, type JsonTextLimits } from "./json-text-count.js";
  * The most UTF-8 bytes of one answer either backend reads: the CLI's printed envelope, or a native
  * answer's result as JSON. Every later copy of an answer is a multiple of its length: on the way
  * to `orca_run_read`'s result one answer is held about ten times over, and a single character
- * outside Latin-1 doubles every copy, so a 64 MiB answer did not fit a 1 GB container. The
+ * outside Latin-1 doubles every copy, so a 64 MiB answer did not fit a 1 GiB container. The
  * redactor's share alone, for one string dense in what it removes, reaches about 300 MiB of
  * resident memory at 16 MiB. It equals the largest configurable output limit and the longest
  * staged answer the native backend reads (16 Mi characters). Orca keeps the content of an answer
