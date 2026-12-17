@@ -47,6 +47,23 @@ export const MAX_PROMPT_OPTIONS_SHOWN = 16;
 /** The longest prompt reference a client may send: a revision, a colon and an item id. */
 export const MAX_PROMPT_REFERENCE_LENGTH = 600;
 
+/**
+ * The longest Orca item id a prompt reference shows, in characters. At the pinned commit a Claude
+ * prompt's id is `orca:claude-prompt%3A<session id>%3A<request id>`, 96 characters with two UUIDs
+ * (`claudePromptIdentity`, `src/main/claude/structured/journal/claude-structured-prompt-items.ts:37-46`).
+ * A Codex prompt's is `orca:codex-prompt%3A<thread id>%3A<prompt key>`, and `%3A<question id>`
+ * for a question (`codexPromptIdentity`,
+ * `src/main/codex/structured/prompts/codex-structured-prompt-items.ts:228-240`): about 90
+ * characters with a UUID thread and a tool-call id, before its question id. 192 admits both, with
+ * a question id of up to about 100 characters. A longer id is left out: a Codex part near Orca's
+ * own 256-byte cut, or one Orca shortened (`%FF`, refused by the pattern too).
+ */
+export const MAX_PROMPT_ITEM_ID_LENGTH = 192;
+
+/** What a prompt shows instead of its reference when this server does not pass on Orca's id. */
+export const PROMPT_REFERENCE_LEFT_OUT =
+  "This server does not pass on Orca's id for this prompt, so it cannot be answered here: answer it in Orca.";
+
 /** Orca's id of a single question that names none (`SINGLE_QUESTION_ID`). */
 export const SINGLE_QUESTION_ID = "q1";
 
@@ -107,6 +124,18 @@ const EMOJI_PRESENTATION_SELECTOR = String.fromCodePoint(0xfe0f);
 /** A prompt reference: the revision read, a colon, Orca's item id. */
 const PROMPT_REFERENCE_PATTERN = /^([1-9]\d{0,14}):(.+)$/s;
 
+/**
+ * Orca's item id for a prompt, as `agentJournalItemKey` writes it at the pinned commit
+ * (`src/shared/agent-session/journal/agent-session-journal-item-key.ts:93-118`): one of its four
+ * provider words, then parts joined by `:`, each passed through `encodeURIComponent` (`encodePart`,
+ * `:76-84`), so a prompt's own parts are joined by an escaped colon, `%3A`. Only letters, digits,
+ * `_`, `.`, `~`, `-`, `:` and `%3A` are shown: every other escape could spell text (`%20` is a
+ * space, `%23` a `#`, `%FF` Orca's tag for a shortened part), and so could the other marks
+ * `encodeURIComponent` leaves (`!*'()`). What an id can still spell is words joined by `_`, `-`,
+ * `.` or `~`, within {@link MAX_PROMPT_ITEM_ID_LENGTH}.
+ */
+const PROMPT_ITEM_ID_PATTERN = /^(?:orca|claude|codex|legacy)(?::(?:[A-Za-z0-9_.~-]|%3A)+)+$/;
+
 /** Why this server refuses to allow an approval; refusing it still works. */
 export const ALLOW_REFUSALS = ["person_only", "not_shown_whole", "unknown_subject"] as const;
 
@@ -143,11 +172,19 @@ const PromptReferenceSchema = z
   .string()
   .optional()
   .describe(
-    "Pass it to orca_agent_respond as `prompt`; it names this prompt as read now. Absent when Orca's id holds text this server does not pass on: answer it in Orca.",
+    "Pass it to orca_agent_respond as `prompt`; it names this prompt as read now. Absent when this server does not pass on Orca's id for the prompt: then `answerInOrca` says so.",
+  );
+
+const AnswerInOrcaSchema = z
+  .string()
+  .optional()
+  .describe(
+    "Present instead of `prompt` when this server does not pass on Orca's id for the prompt: it cannot be answered here, only in Orca.",
   );
 
 const ApprovalViewSchema = z.object({
   prompt: PromptReferenceSchema,
+  answerInOrca: AnswerInOrcaSchema,
   kind: z.literal("approval"),
   personOnly: z
     .boolean()
@@ -177,6 +214,7 @@ const ApprovalViewSchema = z.object({
 
 const QuestionViewSchema = z.object({
   prompt: PromptReferenceSchema,
+  answerInOrca: AnswerInOrcaSchema,
   kind: z.literal("question"),
   questions: z.array(
     z.object({
@@ -223,14 +261,15 @@ type OptionView = z.infer<typeof OptionViewSchema>;
 
 /**
  * A prompt as the tools show it: its text redacted, bounded and under `untrusted`, its ids only
- * where they pass unchanged.
+ * where they pass unchanged, and its reference only in Orca's shape ({@link toShownPromptReference}).
  *
  * @param prompt - The prompt, as read in this call.
  * @returns The view, and for an approval, why allowing it is refused here, if it is.
  */
 export function viewPrompt(prompt: ChatPrompt): ViewedPrompt {
-  const reference = toUntrustedIdentifier(formatPromptReference(prompt));
-  const head = reference === undefined ? {} : { prompt: reference };
+  const reference = toShownPromptReference(prompt);
+  const head =
+    reference === undefined ? { answerInOrca: PROMPT_REFERENCE_LEFT_OUT } : { prompt: reference };
   if (prompt.body.kind === "question") {
     return { view: { ...head, kind: "question", ...viewQuestions(prompt.body) } };
   }
@@ -245,6 +284,33 @@ export function viewPrompt(prompt: ChatPrompt): ViewedPrompt {
  */
 export function formatPromptReference(prompt: Pick<ChatPrompt, "itemId" | "revision">): string {
   return `${prompt.revision}:${prompt.itemId}`;
+}
+
+/**
+ * Whether Orca's item id for a prompt may be shown outside `untrusted`, in a prompt reference.
+ *
+ * @param itemId - Orca's item id, from its answer.
+ * @returns True when it has {@link PROMPT_ITEM_ID_PATTERN}'s shape and at most
+ *   {@link MAX_PROMPT_ITEM_ID_LENGTH} characters.
+ */
+export function isShownPromptItemId(itemId: string): boolean {
+  return itemId.length <= MAX_PROMPT_ITEM_ID_LENGTH && PROMPT_ITEM_ID_PATTERN.test(itemId);
+}
+
+/**
+ * The reference a tool shows for a prompt: only when Orca's item id has the shape Orca gives a
+ * prompt's, and holds nothing to redact.
+ *
+ * @param prompt - The prompt.
+ * @returns `<revision>:<item id>`, or `undefined` when this server does not pass the id on.
+ */
+export function toShownPromptReference(
+  prompt: Pick<ChatPrompt, "itemId" | "revision">,
+): string | undefined {
+  if (!isShownPromptItemId(prompt.itemId)) {
+    return undefined;
+  }
+  return toUntrustedIdentifier(formatPromptReference(prompt));
 }
 
 /**

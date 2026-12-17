@@ -31,10 +31,10 @@ import {
   readPendingPromptIds,
 } from "../../policy/access/operations/chats/pending-prompts.js";
 import {
-  formatPromptReference,
   parsePromptReference,
   promptQuestions,
   SINGLE_QUESTION_ID,
+  toShownPromptReference,
   viewPrompt,
 } from "../../policy/access/operations/chats/prompt-view.js";
 import {
@@ -194,10 +194,7 @@ async function readNamedPrompt(
   const ids = readOrThrow(await readPendingPromptIds(caller, scope));
   const prompt = await readListedPrompt(caller, { scope, ids, itemId: named.itemId });
   if (prompt.revision !== named.revision) {
-    throw notAnswered(
-      "prompt_changed",
-      `The prompt changed since it was read; it is now \`${formatPromptReference(prompt)}\`. Read it again with orca_agent_read before answering.`,
-    );
+    throw notAnswered("prompt_changed", promptChangedMessage(prompt));
   }
   const { itemId, revision } = prompt;
   return { prompt, answered: { sessionId: scope.sessionId, itemId, revision, fence: ids.fence } };
@@ -353,6 +350,16 @@ function unsupportedError(): ToolError {
     "The target's Orca does not let this server read or answer this chat (it may be older than this server, or the chat's agent may need a client this server is not). Answer it in Orca.",
     STRUCTURED_SESSION_UNSUPPORTED,
   );
+}
+
+/**
+ * Says the prompt changed since it was read, quoting its new reference only when it is one this
+ * server shows: Orca's item id is the target's text, and this message is this server's words.
+ */
+function promptChangedMessage(prompt: ChatPrompt): string {
+  const reference = toShownPromptReference(prompt);
+  const now = reference === undefined ? "." : `; it is now \`${reference}\`.`;
+  return `The prompt changed since it was read${now} Read it again with orca_agent_read before answering.`;
 }
 
 /** A refusal that left the prompt unanswered. */

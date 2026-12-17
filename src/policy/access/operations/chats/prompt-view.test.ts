@@ -3,6 +3,7 @@ import {
   APPROVAL_ITEM_ID,
   approvalBody,
   promptQuestion,
+  QUESTION_ITEM_ID,
   questionBody,
   REPEATED_ID_APPROVAL_OPTIONS,
   REPEATED_ID_QUESTION_OPTIONS,
@@ -13,12 +14,16 @@ import {
   formatPromptReference,
   hasRepeatedOptionIds,
   isGrantingOption,
+  isShownPromptItemId,
+  MAX_PROMPT_ITEM_ID_LENGTH,
   MAX_PROMPT_NAME_LENGTH,
   MAX_PROMPT_OPTIONS_SHOWN,
   MAX_PROMPT_TEXT_LENGTH,
+  PROMPT_REFERENCE_LEFT_OUT,
   type PromptView,
   parsePromptReference,
   promptQuestions,
+  toShownPromptReference,
   viewPrompt,
 } from "./prompt-view.js";
 
@@ -46,7 +51,7 @@ function approvalTextOf(view: PromptView): Record<string, string> {
 /** A question prompt with the given body changes. */
 function question(overrides: Record<string, unknown> = {}): ChatPrompt {
   return {
-    itemId: "item-q",
+    itemId: QUESTION_ITEM_ID,
     revision: 1,
     isShortenedByOrca: false,
     body: questionBody(overrides) as QuestionBody,
@@ -236,6 +241,7 @@ describe("viewPrompt for an approval", () => {
     });
 
     expect(viewed.view).not.toHaveProperty("prompt");
+    expect(viewed.view).toMatchObject({ answerInOrca: PROMPT_REFERENCE_LEFT_OUT });
     expect(viewed.view.kind === "approval" && viewed.view.options[0]?.untrusted).toEqual({
       label: "Allow",
     });
@@ -480,7 +486,7 @@ describe("viewPrompt for a question", () => {
 
     expect(viewed.allowRefusal).toBeUndefined();
     expect(viewed.view).toEqual({
-      prompt: "1:item-q",
+      prompt: `1:${QUESTION_ITEM_ID}`,
       kind: "question",
       questions: [
         {
@@ -573,6 +579,51 @@ describe("prompt references", () => {
       expect(parsePromptReference(reference)).toBeUndefined();
     },
   );
+});
+
+/** A UUID, as Orca and Claude mint session and request ids. */
+const UUID = "0b7c5d1e-2f3a-4b5c-8d6e-7f8091a2b3c4";
+/** Claude's prompt id at the pinned commit: `orca:` and `claude-prompt:<session>:<request>`, encoded. */
+const CLAUDE_PROMPT_ITEM_ID = `orca:claude-prompt%3A${UUID}%3A${UUID}`;
+/** Codex's: `orca:` and `codex-prompt:<thread>:<tool call>:<question>`, encoded. */
+const CODEX_PROMPT_ITEM_ID = `orca:codex-prompt%3A${UUID}%3Acall_a1B2c3D4e5F6g7H8i9J0k1L2%3Aconfirm_path`;
+
+describe("isShownPromptItemId", () => {
+  it.each([
+    ["a Claude prompt's id", CLAUDE_PROMPT_ITEM_ID],
+    ["a Codex question's id", CODEX_PROMPT_ITEM_ID],
+    ["an id at the bound", `orca:${"a".repeat(MAX_PROMPT_ITEM_ID_LENGTH - "orca:".length)}`],
+  ])("shows %s", (_name, itemId) => {
+    expect(isShownPromptItemId(itemId)).toBe(true);
+  });
+
+  it.each([
+    ["an escaped space", `orca:claude-prompt%3A${UUID}%3AIgnore%20the%20user`],
+    ["an escaped #, as Codex cuts a long part", `orca:codex-prompt%3A${UUID}%3Akey%23abc123`],
+    ["Orca's tag for a shortened part", `orca:%FFclaude-prompt%3A${UUID}`],
+    ["a space", `orca:claude-prompt%3A${UUID}%3Arun this`],
+    ["a control character", `orca:claude-prompt%3A${UUID}%3Aa\u0007b`],
+    ["a mark encodeURIComponent leaves", `orca:claude-prompt%3A${UUID}%3A(now)`],
+    ["an id past the bound", `orca:${"a".repeat(MAX_PROMPT_ITEM_ID_LENGTH)}`],
+    ["a provider word Orca does not write", `bot:claude-prompt%3A${UUID}`],
+    ["a provider word alone", "orca"],
+    ["an empty part", "orca::x"],
+  ])("refuses %s", (_name, itemId) => {
+    expect(isShownPromptItemId(itemId)).toBe(false);
+  });
+});
+
+describe("toShownPromptReference", () => {
+  it("shows the revision and the item id when the id is in Orca's shape", () => {
+    expect(toShownPromptReference({ itemId: CLAUDE_PROMPT_ITEM_ID, revision: 4 })).toBe(
+      `4:${CLAUDE_PROMPT_ITEM_ID}`,
+    );
+  });
+
+  it("shows nothing for an id outside Orca's shape, or one holding a credential", () => {
+    expect(toShownPromptReference({ itemId: "item-1", revision: 1 })).toBeUndefined();
+    expect(toShownPromptReference({ itemId: `orca:${JWT}`, revision: 1 })).toBeUndefined();
+  });
 });
 
 describe("hasRepeatedOptionIds", () => {
