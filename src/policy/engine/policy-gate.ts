@@ -23,6 +23,7 @@ import { getClassificationLookup } from "../../catalog/classification-lookup.js"
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
   formatOperationAddress,
+  isOperationSurface,
   isValidOperationAddress,
   type OperationAddress,
 } from "../../catalog/operation.js";
@@ -66,6 +67,12 @@ import { nestsDeeperThan } from "./rpc-parameter-walk.js";
 
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
+
+/** The name the audit log records for an operation address that is not well formed. */
+export const MALFORMED_OPERATION_NAME = "[malformed]";
+
+/** The surface recorded for an address whose surface is neither `cli` nor `rpc`. */
+const FALLBACK_SURFACE = "cli";
 
 /**
  * The client-safe message for an operation name that folds positionals into a command. It names
@@ -389,7 +396,8 @@ export class AuditedPolicyGate implements PolicyGate {
     const invalid = findInvalidCall(call, this.options);
     if (invalid !== undefined) {
       const failure = { status: "failed", error: invalid } as const;
-      await this.recordQuietly(() => this.outcomeEvent(audited, failure, 0));
+      const record = withMalformedNameWithheld(call, audited);
+      await this.recordQuietly(() => this.outcomeEvent(record, failure, 0));
       return failure;
     }
     const decision = await authorize(call, this.options);
@@ -637,6 +645,23 @@ function findExcessSecrets(call: PolicyCall): OrcaBackendError | undefined {
   return exceedsCallSecretLimits(secrets)
     ? invalidArguments(call, CALL_SECRETS_MESSAGE)
     : undefined;
+}
+
+/**
+ * The record of a call refused before the decision. An address that is not well formed is recorded
+ * by its surface and {@link MALFORMED_OPERATION_NAME}, none of the caller's words: the gate never
+ * read it as an operation, and the strict level would keep a value in it that no credential word
+ * marks (`cli:account add --answer=…`). The run tools and `orca.run` refuse such an address before
+ * the gate, so only a caller of the gate that skips parsing reaches this.
+ */
+function withMalformedNameWithheld(call: PolicyCall, audited: AuditedCall): AuditedCall {
+  if (isValidOperationAddress(call.operation)) {
+    return audited;
+  }
+  const surface = isOperationSurface(call.operation.surface)
+    ? call.operation.surface
+    : FALLBACK_SURFACE;
+  return { ...audited, operation: { surface, name: MALFORMED_OPERATION_NAME } };
 }
 
 /**

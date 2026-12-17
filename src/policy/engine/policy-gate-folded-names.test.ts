@@ -11,7 +11,12 @@ import type { ConfirmationOutcome } from "../confirmation.js";
 import type { PolicyCall, PolicyExecution } from "../gate.js";
 import type { Tier, TransportMode } from "../tier.js";
 import { createPolicyConfig } from "./policy-config.js";
-import { AuditedPolicyGate, foldedNameMessage, INVALID_OPERATION_MESSAGE } from "./policy-gate.js";
+import {
+  AuditedPolicyGate,
+  foldedNameMessage,
+  INVALID_OPERATION_MESSAGE,
+  MALFORMED_OPERATION_NAME,
+} from "./policy-gate.js";
 
 /*
  * A `cli:` operation whose name carries a positional: a name that is not itself a command, but of
@@ -191,5 +196,19 @@ describe("a name that holds a flag-like word, at the gate", () => {
     expect(messageOf(seen)).toBe(INVALID_OPERATION_MESSAGE);
     expect(seen.events.map((event) => event.kind)).toEqual(["outcome"]);
     expect(seen.backendCalls).toBe(0);
+  });
+
+  it("is written to the audit record without the caller's words", async () => {
+    const seen = await callGate(
+      { operation: "cli:account add --answer=FAKE-answer-value" },
+      { tier: "full" },
+    );
+
+    const records = seen.events.map(buildAuditRecord);
+
+    expect(records).toEqual([
+      expect.objectContaining({ operation: `cli:${MALFORMED_OPERATION_NAME}` }),
+    ]);
+    expect(JSON.stringify(records)).not.toContain("FAKE-answer-value");
   });
 });
