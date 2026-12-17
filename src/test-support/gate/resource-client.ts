@@ -18,6 +18,7 @@ import { buildServer } from "../../server.js";
 import type { ToolRegistration } from "../../tools/registry.js";
 import { createServerEvents, type ServerEvents } from "../../transport/server-events.js";
 import { startStdioTransport } from "../../transport/stdio.js";
+import { UNIT_TEST_VARIABLES } from "./tool-client.js";
 
 /** How the test client names itself. */
 const CLIENT_INFO = { name: "resource-test-client", version: "0.0.0" };
@@ -59,7 +60,7 @@ export interface ResourceClient {
  * @returns The client, the configuration the server used, and a close function.
  */
 export async function connectResourceClient(setup: ResourceServerSetup): Promise<ResourceClient> {
-  const env = loadEnv({ variables: { ...setup.variables } });
+  const env = loadEnv({ variables: { ...UNIT_TEST_VARIABLES, ...setup.variables } });
   const logger = setup.logger ?? pino({ level: "silent" });
   const events = createServerEvents(logger);
   const dependencies = {

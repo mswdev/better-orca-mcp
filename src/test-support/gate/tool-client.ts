@@ -16,6 +16,15 @@ import type { ToolRegistration } from "../../tools/registry.js";
 import { createServerEvents } from "../../transport/server-events.js";
 import { startStdioTransport } from "../../transport/stdio.js";
 
+/**
+ * Variables every test server starts with unless its test sets them: an Orca CLI path where
+ * nothing exists, so a process-wide reader that a tool or resource uses by default (the CLI's
+ * version, its own command list) fails to start a process instead of running the host's Orca CLI.
+ */
+export const UNIT_TEST_VARIABLES: Readonly<Record<string, string>> = {
+  ORCA_CLI_PATH: "/path/to/no-orca-cli-in-unit-tests",
+};
+
 /** What the server behind the client is built with. */
 export interface ToolServerSetup {
   readonly tools: readonly ToolRegistration[];
@@ -81,7 +90,7 @@ const CLIENT_OPTIONS: Record<ProtocolEra, ClientOptions | undefined> = {
  * @returns The client, the configuration the server used, and a close function.
  */
 export async function connectToolClient(setup: ToolServerSetup): Promise<ToolClient> {
-  const env = loadEnv({ variables: { ...setup.variables } });
+  const env = loadEnv({ variables: { ...UNIT_TEST_VARIABLES, ...setup.variables } });
   const logger = setup.logger ?? pino({ level: "silent" });
   const events = createServerEvents(logger);
   const dependencies = {
