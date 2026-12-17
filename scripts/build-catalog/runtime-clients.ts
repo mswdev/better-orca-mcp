@@ -63,7 +63,7 @@ export const REVIEWED_RUNTIME_CLIENTS: readonly ReviewedRuntimeClient[] = [
     scope: "listSshTargetsForSuggestion",
     call: `new RuntimeClientClass${THIS_MACHINE}`,
     reason:
-      "Lists this machine's SSH targets only to suggest one when --environment or --host runtime:<id> names no saved environment (src/cli/hosts/execution-host-flag.ts:101,303). The backend passes --environment only with a saved environment's name, and --host only as local or ssh:<id>. A pairing removed or renamed between this server's listing and Orca's read of its store still reaches the lookup, which reads the SSH targets' ids, labels and, from an older Orca, connection state (ssh.listTargetSummaries, or ssh.listTargets and ssh.getState); the error that carries them maps to target_unauthenticated with this server's words, and its data is dropped (keepsData: false in src/backend/cli/error-mapping.ts).",
+      "Lists this machine's SSH targets only to suggest one when --environment or --host runtime:<id> names no saved environment (src/cli/hosts/execution-host-flag.ts:101,303). The backend passes --environment only with a saved environment's name, and --host only as local or ssh:<id>. A pairing removed or renamed between this server's listing and Orca's read of its store still reaches the lookup, which at the pinned release reads the SSH targets' ids, labels, platforms and connection state (ssh.listTargetSummaries; from an Orca without it, ssh.listTargets and ssh.getState, and such an older Orca may return more of each record); the error that carries them maps to target_unauthenticated with this server's words, and its data is dropped either way (keepsData: false in src/backend/cli/error-mapping.ts).",
   },
   {
     file: CLI_MAIN,
