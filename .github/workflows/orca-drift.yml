@@ -46,7 +46,6 @@ jobs:
       contents: read
     outputs:
       bumped: ${{ steps.result.outputs.bumped }}
-      base: ${{ steps.result.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +60,9 @@ jobs:
       - run: npm ci
       - name: Bump the pin and regenerate
         env:
-          # Read-only and for GitHub's API only: the script passes no token to the scripts it runs.
+          # For GitHub's API rate limit only; the script passes it to none of the scripts it runs.
+          # Orca's code runs as the same user and could still read it: it can read only what anyone
+          # can of this public repository, and expires with the job.
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
           REPORT: ${{ runner.temp }}/orca-drift/report.md
@@ -79,7 +80,6 @@ jobs:
           OUT: ${{ runner.temp }}/orca-drift
         run: |
           set -euo pipefail
-          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if git diff --quiet -- orca-pin.json; then
             echo "bumped=false" >> "$GITHUB_OUTPUT"
             echo "The pin already names the release; nothing to do." >> "$GITHUB_STEP_SUMMARY"
@@ -128,30 +128,30 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
-      BASE: ${{ needs.bump.outputs.base }}
       # GitHub's own identity for commits a workflow makes.
       BOT_NAME: "github-actions[bot]"
       BOT_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The bump is committed on the develop this job checks out, never on a commit the first
+          # job names. If develop moved in between, CI on the pull request compares the files with
+          # develop's scripts, and the next run regenerates them.
           ref: ${{ env.BASE_BRANCH }}
-          # The full history, to check that the bump's base is on develop.
+          # The full history, to tell this job's own commits on the bump branch from a person's.
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: orca-drift
           path: ${{ runner.temp }}/orca-drift-in
       # Everything from the first job is data from a job that ran Orca's code: check it all.
+      # (Orca's code could outlive its step there and change what that job uploads, or use the
+      # runner's own token to write to the run's artifacts or to the Actions cache. The only cache
+      # other workflows restore is npm's, which npm checks against package-lock.json's hashes.)
       - name: Check the artifact
         run: |
           set -euo pipefail
           IN="$RUNNER_TEMP/orca-drift-in"
-          # This repository's object ids are SHA-256 (64 hex digits); SHA-1's 40 are accepted too.
-          if ! [[ "$BASE" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
-            echo "::error::The bump's base is not a commit on $BASE_BRANCH."
-            exit 1
-          fi
           if [ -n "$(find "$IN" -mindepth 1 ! -type f ! -type d)" ]; then
             echo "::error::The artifact holds something that is neither a file nor a folder."
             exit 1
@@ -226,7 +226,6 @@ jobs:
         run: |
           set -euo pipefail
           IN="$RUNNER_TEMP/orca-drift-in"
-          git checkout --quiet --detach "$BASE"
           cp "$IN/files/orca-pin.json" orca-pin.json
           for file in src/catalog/generated/orca-cli-catalog.json src/catalog/generated/orca-rpc-catalog.json; do
             if [ -f "$IN/files/$file" ]; then
