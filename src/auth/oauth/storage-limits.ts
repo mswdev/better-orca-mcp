@@ -72,9 +72,12 @@ export const FULL_CADENCE_REFRESHES_PER_GRANT = 4_320;
 export const MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT = 20_000;
 /**
  * Most used refresh tokens kept in all: enough for {@link MAX_GRANTS} grants that each refresh
- * at full cadence for their whole life, so honest clients never reach it. When it is reached,
- * the refresh that would add one more is refused and its client keeps the token it presented;
- * no other grant's used tokens are removed to make room. About 172 MB at about 200 bytes each
+ * at full cadence for their whole life. Clients that refresh earlier reach it sooner: about 100
+ * grants that refresh at half their access token's life (8,640 each) fill it by the end of their
+ * 30 days. When it is reached, every refresh that would add one more is refused with
+ * `server_error`, whatever its grant, and its client keeps the token it presented; no grant's
+ * used tokens are removed to make room, so refreshes go through again only as grants expire and
+ * the sweep removes them, or the operator revokes some. About 172 MB at about 200 bytes each
  * (hash, grant id, two times and the index by grant).
  */
 export const MAX_CONSUMED_REFRESH_TOKENS = MAX_GRANTS * FULL_CADENCE_REFRESHES_PER_GRANT;

@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { countConsumedRefreshTokens, permissionsOf } from "../../test-support/oauth-storage.js";
+import {
+  consumedRefreshTokenCounts,
+  countConsumedRefreshTokens,
+  openMemoryOAuthDatabase,
+  permissionsOf,
+} from "../../test-support/oauth-storage.js";
 import { revokeGrant } from "./grant-records.js";
 import { createModelAdapterFactory } from "./model-adapter.js";
 import { inTransaction, OAUTH_SCHEMA_VERSION, openOAuthDatabase } from "./oauth-database.js";
@@ -44,6 +49,21 @@ CREATE TABLE login_source (
   source TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_started_at INTEGER,
   locked_until INTEGER
 ) STRICT;`;
+
+/** What a version 4 build added to version 3, as it created it. */
+const VERSION_4_ADDITIONS = `
+CREATE TABLE consumed_refresh_token (
+  token_key BLOB PRIMARY KEY,
+  grant_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX consumed_refresh_token_by_grant ON consumed_refresh_token (grant_id);
+CREATE TRIGGER consumed_refresh_tokens_go_with_their_grant AFTER DELETE ON oauth_record
+WHEN old.model = 'Grant'
+BEGIN
+  DELETE FROM consumed_refresh_token WHERE grant_id = old.record_key;
+END;`;
 
 const START_MS = 1_800_000_000_000;
 const ONE_DAY_MS = 86_400_000;
@@ -86,6 +106,42 @@ function writeVersion3Database(path: string): void {
     writeVersion3Record(older, record);
   }
   older.close();
+}
+
+/**
+ * Writes a version 4 database: two grants with used refresh tokens, one used at second 0, which
+ * no build wrote but version 4 allowed.
+ */
+function writeVersion4Database(path: string): void {
+  const older = new DatabaseSync(path);
+  older.exec(`${VERSION_3_SCHEMA}${VERSION_4_ADDITIONS}`);
+  older.exec("PRAGMA user_version = 4");
+  for (const grantId of ["grant-a", "grant-b"]) {
+    writeVersion3Record(older, { model: "Grant", key: grantId, payload: "{}" });
+  }
+  older
+    .prepare(
+      `INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
+       VALUES (randomblob(32), 'grant-a', ?1, 5), (randomblob(32), 'grant-a', ?1, 0),
+         (randomblob(32), 'grant-b', ?1, 7)`,
+    )
+    .run(START_MS + ONE_DAY_MS);
+  older.close();
+}
+
+/**
+ * Every table, index and trigger, and the statement that made each one of the used refresh
+ * tokens. The older tables are written here in a shorter form than the build writes them.
+ */
+function schemaOf(database: DatabaseSync): unknown[] {
+  return database
+    .prepare(
+      `SELECT type, name, tbl_name,
+         CASE WHEN name LIKE 'consumed_refresh_token%' THEN sql END AS sql
+       FROM sqlite_schema ORDER BY type, name`,
+    )
+    .all()
+    .map((row) => ({ ...row }));
 }
 
 describe("openOAuthDatabase", () => {
@@ -237,7 +293,9 @@ describe("openOAuthDatabase", () => {
     const live = await tokens.find("live-token");
     const orphan = await tokens.find("orphan-token");
 
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({
+      user_version: OAUTH_SCHEMA_VERSION,
+    });
     expect(used).toMatchObject({
       grantId: "grant-a",
       clientId: CLIENT_ID,
@@ -262,6 +320,75 @@ describe("openOAuthDatabase", () => {
     expect(afterRefresh).toBe(2);
     expect(countConsumedRefreshTokens(database)).toBe(0);
     expect(await tokens.find("live-token")).toBeUndefined();
+  });
+
+  it("upgrades a version 4 database to kept counts, with the schema a new database has", () => {
+    const path = databasePath();
+    writeVersion4Database(path);
+
+    const database = open(path);
+    const fresh = openMemoryOAuthDatabase();
+    cleanups.push(() => fresh.close());
+
+    expect(schemaOf(database)).toEqual(schemaOf(fresh));
+    expect(consumedRefreshTokenCounts(database).kept).toEqual({
+      perGrant: { "grant-a": 2, "grant-b": 1 },
+      total: 3,
+    });
+    expect(
+      database.prepare("SELECT consumed_at FROM consumed_refresh_token ORDER BY 1").all(),
+    ).toEqual([{ consumed_at: 1 }, { consumed_at: 5 }, { consumed_at: 7 }]);
+  });
+
+  it("upgrades a version 3 database through version 4, to the schema a new database has", () => {
+    const path = databasePath();
+    writeVersion3Database(path);
+
+    const database = open(path);
+    const fresh = openMemoryOAuthDatabase();
+    cleanups.push(() => fresh.close());
+
+    expect(schemaOf(database)).toEqual(schemaOf(fresh));
+    expect(consumedRefreshTokenCounts(database).kept).toEqual({
+      perGrant: { "grant-a": 1 },
+      total: 1,
+    });
+  });
+
+  it("keeps its used refresh tokens' counts after the upgrade as rows come and go", () => {
+    const path = databasePath();
+    writeVersion4Database(path);
+    const database = open(path);
+
+    revokeGrant(database, "grant-a", START_MS);
+    const { kept, counted } = consumedRefreshTokenCounts(database);
+
+    expect(kept).toEqual(counted);
+    expect(kept).toEqual({ perGrant: { "grant-b": 1 }, total: 1 });
+  });
+
+  /** An upgraded version 4 database at a new path. */
+  function upgradedVersion4(path: string): DatabaseSync {
+    writeVersion4Database(path);
+    return openOAuthDatabase(path);
+  }
+
+  it.each([
+    ["a new database", () => openMemoryOAuthDatabase()],
+    ["an upgraded one", upgradedVersion4],
+  ])("refuses a used refresh token used at second 0, and any change to one, in %s", (_l, make) => {
+    const database = make(databasePath());
+    cleanups.unshift(() => database.isOpen && database.close());
+    const insert = database.prepare(
+      `INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
+       VALUES (randomblob(32), 'grant-a', 1, ?)`,
+    );
+
+    expect(() => insert.run(0)).toThrow(/CHECK constraint failed: consumed_at > 0/);
+    insert.run(1);
+    expect(() => database.exec("UPDATE consumed_refresh_token SET grant_id = 'other'")).toThrow(
+      /a used refresh token is never changed/,
+    );
   });
 
   it("refuses a database written by a newer version", () => {

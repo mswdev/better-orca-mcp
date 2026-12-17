@@ -376,9 +376,10 @@ type GrantPayload = z.infer<typeof GrantPayloadSchema>;
 /**
  * The used refresh tokens (`consumed_refresh_token`): for each, its SHA-256, its grant, its
  * expiry and when it was used. A grant's rows go with the grant's own row (a trigger removes them
- * when it is deleted, see `oauth-database.ts`), one at a time when the library destroys a token
- * it was shown, and, when the table is full, those of grants that have expired; never a live
- * grant's to make room.
+ * when it is deleted, see `oauth-database.ts`), and one at a time when the library destroys a
+ * token it was shown; never to make room. The bounds are checked against the counts the
+ * database keeps (`consumed_refresh_token_count` and `consumed_refresh_token_total`), so every
+ * read here is of at most one row of each table.
  */
 class ConsumedRefreshTokens {
   constructor(
@@ -401,7 +402,7 @@ class ConsumedRefreshTokens {
     if (row === undefined) {
       return false;
     }
-    this.makeRoom(row.grant_id, now);
+    this.makeRoom(row.grant_id);
     this.database
       .prepare(
         `INSERT INTO consumed_refresh_token (token_key, grant_id, expires_at, consumed_at)
@@ -437,7 +438,7 @@ class ConsumedRefreshTokens {
 
   /** True when a grant has used as many refresh tokens as it may. */
   hasReachedBound(grantId: string): boolean {
-    return this.countForGrant(grantId) >= this.limits.perGrant;
+    return this.usedByGrant(grantId) >= this.limits.perGrant;
   }
 
   /** Removes one used token by its record key. */
@@ -461,52 +462,42 @@ class ConsumedRefreshTokens {
   }
 
   /**
-   * Refuses a new row past either bound. Past the total, the rows of grants that have ended
-   * (expired and not yet swept, or gone) are removed first; no live grant's row ever is.
+   * Refuses a new row past either bound. Nothing is removed to make room: a grant's rows go with
+   * the grant, and the sweep removes an expired grant (`record-sweep.ts`, every
+   * `OAUTH_SWEEP_INTERVAL_MS`), so the rows of an expired grant count toward the total until
+   * then.
    */
-  private makeRoom(grantId: string, now: number): void {
+  private makeRoom(grantId: string): void {
     if (this.hasReachedBound(grantId)) {
       throw new OAuthStorageLimitError(
         `A grant already used the most refresh tokens the OAuth store keeps for one (${this.limits.perGrant})`,
       );
     }
-    if (this.countAll() < this.limits.total) {
-      return;
-    }
-    this.removeEndedGrants(now);
-    if (this.countAll() >= this.limits.total) {
+    if (this.usedInAll() >= this.limits.total) {
       throw new OAuthStorageLimitError(
         `The OAuth store already holds the most used refresh tokens it keeps (${this.limits.total})`,
       );
     }
   }
 
-  /** Removes the rows of grants that no longer exist or have expired. */
-  private removeEndedGrants(now: number): void {
-    this.database
-      .prepare(
-        `DELETE FROM consumed_refresh_token WHERE NOT EXISTS (
-           SELECT 1 FROM oauth_record AS grant_record WHERE grant_record.model = 'Grant'
-             AND grant_record.record_key = consumed_refresh_token.grant_id
-             AND (grant_record.expires_at IS NULL OR grant_record.expires_at > ?))`,
-      )
-      .run(now);
+  /** How many used tokens a grant has, as the database keeps the count. */
+  private usedByGrant(grantId: string): number {
+    const row = this.database
+      .prepare("SELECT used FROM consumed_refresh_token_count WHERE grant_id = ?")
+      .get(grantId) as { used: number } | undefined;
+    return row?.used ?? 0;
   }
 
-  /** How many used tokens a grant has. */
-  private countForGrant(grantId: string): number {
+  /**
+   * How many used tokens are kept in all, as the database keeps the count. The row is written
+   * with the schema; were it missing, the store is taken as full, so refreshes are refused
+   * rather than counted wrong.
+   */
+  private usedInAll(): number {
     const row = this.database
-      .prepare("SELECT COUNT(*) AS count FROM consumed_refresh_token WHERE grant_id = ?")
-      .get(grantId) as { count: number };
-    return row.count;
-  }
-
-  /** How many used tokens are kept in all. */
-  private countAll(): number {
-    const row = this.database
-      .prepare("SELECT COUNT(*) AS count FROM consumed_refresh_token")
-      .get() as { count: number };
-    return row.count;
+      .prepare("SELECT used FROM consumed_refresh_token_total WHERE singleton = 1")
+      .get() as { used: number } | undefined;
+    return row?.used ?? Number.POSITIVE_INFINITY;
   }
 }
 

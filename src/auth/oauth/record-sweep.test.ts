@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  consumedRefreshTokenCounts,
   countConsumedRefreshTokens,
   openTemporaryOAuthStore,
   type TemporaryOAuthStore,
@@ -24,7 +25,10 @@ describe("sweepOAuthRecords", () => {
   });
 
   afterEach(() => {
+    const { kept, counted } = consumedRefreshTokenCounts(store.database);
     store.remove();
+    // Whatever was removed, the counts the database keeps match its rows.
+    expect(kept).toEqual(counted);
   });
 
   /** Adapters whose clock reads `time`. */
