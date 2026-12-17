@@ -3,7 +3,15 @@ import { ANSWER_TOO_LARGE_MESSAGE, answerTooLargeError } from "../backend/_share
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../backend/errors.js";
 import { parseOperationAddress } from "../catalog/operation.js";
 import { parseTargetName } from "../fleet/target.js";
+import { INSTALLED_LIST_PROBLEM_WORDS } from "../policy/access/installed-cli/installed-words.js";
 import { loadCliFixture } from "../test-support/cli-fakes.js";
+import {
+  driftedAgentContext,
+  FAKE_CLI_VERSION,
+  failedView,
+  listedCommand,
+  viewOf,
+} from "../test-support/installed-cli.js";
 import { type FakeStatusBackend, fakeOperatorSetup } from "../test-support/operator-fakes.js";
 import { DOCTOR_STATUS_OUTPUT_LIMIT_BYTES, doctor } from "./doctor-command.js";
 import { EXIT_FAILURE, EXIT_SUCCESS } from "./operator-context.js";
@@ -16,6 +24,10 @@ function recordedStatus(name: string): unknown {
 const HARNESS = { id: "id-1", name: "harness" };
 /** The first line of every text report when the CLI is the pinned release. */
 const CLI_LINE = "Orca CLI 1.4.302: the release this server was built and tested against.\n";
+/** The second line when the CLI's own command list is the one recorded at the pin. */
+const INSTALLED_LINE = "The installed Orca CLI's own command list matches this server's catalog.\n";
+/** The CLI's two lines, before the targets. */
+const HEAD = `${CLI_LINE}${INSTALLED_LINE}`;
 /** The recorded paired status's line: it keeps only three of the runtime's capabilities. */
 const PAIRED_LINE =
   "harness: healthy, Orca 1.4.302, the pinned release, missing capabilities: question_answers, item_detail";
@@ -30,7 +42,7 @@ describe("doctor", () => {
     const exitCode = await doctor([], setup.dependencies);
 
     expect(exitCode).toBe(EXIT_SUCCESS);
-    expect(setup.stdout.text).toBe(`${CLI_LINE}${PAIRED_LINE}\n`);
+    expect(setup.stdout.text).toBe(`${HEAD}${PAIRED_LINE}\n`);
   });
 
   it("calls status on each target with the target timeout and a larger output limit", async () => {
@@ -64,6 +76,7 @@ describe("doctor", () => {
     expect(setup.stdout.text).toBe(
       [
         CLI_LINE.trimEnd(),
+        INSTALLED_LINE.trimEnd(),
         "local: unhealthy, target_unreachable: The target's Orca runtime is not running.",
         "gone: unhealthy, target_unauthenticated: Refused.",
         "harness: healthy, Orca 1.5.0, newer than the pinned release, capabilities not reported",
@@ -93,6 +106,7 @@ describe("doctor", () => {
     expect(setup.stdout.text).toBe(
       [
         CLI_LINE.trimEnd(),
+        INSTALLED_LINE.trimEnd(),
         "asleep: unhealthy, target_unreachable: Unreachable.",
         PAIRED_LINE,
         "queued: not checked, This server had no free slot for an Orca CLI process, so the target was not asked. The check is incomplete, not passed.",
@@ -159,6 +173,14 @@ describe("doctor", () => {
         comparedWithPin: "same",
         words: CLI_LINE.trimEnd(),
       },
+      installedCli: {
+        compared: true,
+        version: FAKE_CLI_VERSION,
+        unavailable: 0,
+        installedOnly: 0,
+        droppedNames: 0,
+        words: INSTALLED_LINE.trimEnd(),
+      },
       targets: [
         {
           target: "harness",
@@ -187,7 +209,7 @@ describe("doctor", () => {
 
       await doctor([], setup.dependencies);
 
-      const [, line, noteLine] = setup.stdout.text.split("\n");
+      const [, , line, noteLine] = setup.stdout.text.split("\n");
       expect(line).toBe(`harness: healthy, Orca ${appVersion}, ${words}`);
       expect(noteLine).toMatch(new RegExp(`^  This target .*${note}`));
     },
@@ -203,9 +225,7 @@ describe("doctor", () => {
 
     await doctor([], setup.dependencies);
 
-    expect(setup.stdout.text).toBe(
-      `${CLI_LINE}harness: unhealthy, orca_error: bad\\u001b[2Jthing\n`,
-    );
+    expect(setup.stdout.text).toBe(`${HEAD}harness: unhealthy, orca_error: bad\\u001b[2Jthing\n`);
   });
 
   it("shows Orca's own explanation after the server's words, marked as the target's", async () => {
@@ -219,7 +239,7 @@ describe("doctor", () => {
     await doctor([], setup.dependencies);
 
     expect(setup.stdout.text).toBe(
-      `${CLI_LINE}harness: unhealthy, orca_error: ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error}, ` +
+      `${HEAD}harness: unhealthy, orca_error: ${DEFAULT_ORCA_BACKEND_ERROR_MESSAGES.orca_error}, ` +
         "the target's Orca says: no\\u001b[2Jsuch thing\n",
     );
   });
@@ -240,7 +260,7 @@ describe("doctor", () => {
     const setup = fakeOperatorSetup();
 
     expect(await doctor([], setup.dependencies)).toBe(EXIT_SUCCESS);
-    expect(setup.stdout.text).toBe(`${CLI_LINE}No targets.\n`);
+    expect(setup.stdout.text).toBe(`${HEAD}No targets.\n`);
   });
 
   it("reports the CLI's version through the reader it is given, and a newer CLI in words", async () => {
@@ -257,5 +277,33 @@ describe("doctor", () => {
     await doctor(["--json"], setup.dependencies);
 
     expect(JSON.parse(setup.stdout.text).orcaCli).toMatchObject({ found: false });
+  });
+
+  it("warns in fixed words when the CLI's own command list could not be read, and still passes", async () => {
+    const setup = fakeOperatorSetup({ installedCli: failedView("wrong_schema") });
+
+    const exitCode = await doctor([], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_SUCCESS);
+    expect(setup.stdout.text).toBe(
+      `${CLI_LINE}${INSTALLED_LIST_PROBLEM_WORDS.wrong_schema}\nNo targets.\n`,
+    );
+  });
+
+  it("says what differs from the catalog, and still passes", async () => {
+    const context = driftedAgentContext({
+      add: [listedCommand("worktree teleport")],
+      drop: ["worktree list"],
+    });
+    const setup = fakeOperatorSetup({ installedCli: viewOf(context) });
+
+    const exitCode = await doctor(["--json"], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_SUCCESS);
+    expect(JSON.parse(setup.stdout.text).installedCli).toMatchObject({
+      compared: true,
+      unavailable: 1,
+      installedOnly: 1,
+    });
   });
 });

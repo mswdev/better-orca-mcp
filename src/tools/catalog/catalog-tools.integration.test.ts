@@ -177,8 +177,14 @@ describe("the catalog tools over HTTP at the observe tier", () => {
 
     expect(found.isError).toBe(false);
     expect(found.structured.commands).toContainEqual(
-      expect.objectContaining({ operation: LIST_OPERATION, operationClass: "read" }),
+      expect.objectContaining({
+        operation: LIST_OPERATION,
+        operationClass: "read",
+        installed: "available",
+      }),
     );
+    // The runner's Orca CLI is the pinned release, so its own command list was read and compared.
+    expect(found.structured.installedCli).toMatchObject({ compared: true });
   });
 
   it("describes it as a read no curated tool calls", async () => {

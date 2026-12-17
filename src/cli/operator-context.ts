@@ -5,6 +5,7 @@ import type { TargetInventory } from "../fleet/saved-target-registry.js";
 import type { TargetName } from "../fleet/target.js";
 import type { SavedEnvironment } from "../fleet/target-naming.js";
 import type { CliVersionReader } from "../policy/access/doctor-checks.js";
+import type { InstalledCatalogReader } from "../policy/access/installed-cli/installed-catalog.js";
 import type { PairingCodeSource } from "./pairing-code-input.js";
 
 /** Exit code: the command did what was asked. */
@@ -62,6 +63,8 @@ export interface OperatorDependencies {
   readonly doctorConcurrency: number;
   /** Reads the Orca CLI's version for `doctor`, as the `orca://doctor` resource does. */
   readonly readCliVersion: CliVersionReader;
+  /** Reads the Orca CLI's own command list for `doctor`, as the `orca://doctor` resource does. */
+  readonly readInstalledCli: InstalledCatalogReader;
   /** The OAuth database, for `grants` and `oauth unlock`. */
   readonly oauth: OAuthStoreSource;
 }

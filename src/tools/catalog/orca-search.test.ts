@@ -6,14 +6,20 @@ import {
   errorOf,
   type ToolServerSetup,
 } from "../../test-support/gate/tool-client.js";
-import { ORCA_SEARCH_TOOL } from "./orca-search.js";
+import { FAKE_CLI_VERSION, fakeInstalledReader } from "../../test-support/installed-cli.js";
+import { createOrcaSearchTool } from "./orca-search.js";
 
-/** A server with only orca_search; its gate refuses everything, and is never called. */
+/**
+ * A server with only orca_search, reading the installed CLI's list from the recorded one; its gate
+ * refuses everything, and is never called.
+ */
 function setup(variables: Record<string, string> = {}): ToolServerSetup & { gate: FakePolicyGate } {
   const gate = new FakePolicyGate(() => {
     throw new Error("orca_search must not reach the gate");
   });
-  return { tools: [ORCA_SEARCH_TOOL], gate, targets: new FakeTargetRegistry([]), variables };
+  const reader = fakeInstalledReader();
+  const tool = createOrcaSearchTool(() => reader.read);
+  return { tools: [tool], gate, targets: new FakeTargetRegistry([]), variables };
 }
 
 /** The operations of a search result. */
@@ -137,7 +143,10 @@ describe("orca_search", () => {
   it("finds nothing for a request with no matching word", async () => {
     const result = await callToolOnce(setup(), "orca_search", { query: "zzzqqq" });
 
-    expect(result.structuredContent).toEqual({ commands: [] });
+    expect(result.structuredContent).toEqual({
+      commands: [],
+      installedCli: { compared: true, version: FAKE_CLI_VERSION },
+    });
   });
 
   it.each([

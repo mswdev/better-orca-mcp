@@ -17,7 +17,11 @@ import type {
 import type { MethodDescription } from "../../catalog/describe/method-description.js";
 import type { OperationDescription } from "../../catalog/describe/operation-description.js";
 import { OPERATION_CLASSES, type OperationClass } from "../../catalog/operation.js";
+import type { InstalledOnlyEntry } from "../../policy/access/installed-cli/installed-view.js";
+import { describeInstalledOnly } from "../../policy/access/installed-cli/installed-words.js";
 import { classWithLocalPathFloor } from "../../policy/engine/argument-check.js";
+import type { TransportMode } from "../../policy/tier.js";
+import { type DescribedInstalledCli, DescribedInstalledCliSchema } from "./installed-listing.js";
 import { isCallerFlagName } from "./run-command.js";
 
 /** How a flag is written. */
@@ -142,6 +146,13 @@ export const DescriptionOutputSchema = z.object({
     })
     .optional()
     .describe("Present for an rpc: method; positionals, flags and usage are then empty."),
+  installedCli: DescribedInstalledCliSchema.optional().describe(
+    "For a cli: command: the Orca CLI installed beside this server, compared with this server's catalog, and this command's standing on it. Classes and rules always come from the catalog.",
+  ),
+  untrusted: z
+    .object({ summary: z.string() })
+    .optional()
+    .describe("For a command only the installed CLI lists: that CLI's own summary, untrusted."),
 });
 
 /** The output of `orca_describe`. */
@@ -204,6 +215,55 @@ export function toMethodDescriptionOutput(description: MethodDescription): Descr
         params.kind === "schema" ? { kind: params.kind, jsonSchema: params.jsonSchema } : params,
       parameterNotes: description.parameterNotes.map((row) => ({ ...row, notes: [...row.notes] })),
     },
+  };
+}
+
+/** What describes a command only the installed CLI lists, besides the command itself. */
+export interface InstalledOnlyDescription {
+  /** The address as asked for: the command or one of its aliases. */
+  readonly requested: string;
+  /** The caller's transport, which decides whether the gate could ever run it. */
+  readonly mode: TransportMode;
+  /** The comparison as a whole. */
+  readonly installedCli: DescribedInstalledCli;
+}
+
+/**
+ * Describes a command only the installed CLI lists. This server has nothing of it but its name and
+ * the CLI's own summary: no usage, flags, class or argument rules, so `classReason` says what the
+ * policy gate does with it (only the full tier runs it over stdio, nothing over HTTP; a name that
+ * folds into a pinned command is refused as written).
+ *
+ * @param entry - The installed-only command.
+ * @param context - The address as asked for, the transport and the comparison.
+ * @returns The tool's output.
+ */
+export function toInstalledOnlyDescriptionOutput(
+  entry: InstalledOnlyEntry,
+  context: InstalledOnlyDescription,
+): DescriptionOutput {
+  const reason = describeInstalledOnly(entry, context.mode);
+  const isFolded = entry.foldsInto !== undefined;
+  return {
+    operation: `cli:${entry.name}`,
+    requested: context.requested,
+    ...NO_SPEC_FIELDS,
+    operationClass: null,
+    classReason: reason,
+    argumentRule: null,
+    curated: false,
+    server: {
+      alwaysRefused: isFolded,
+      refusal: isFolded ? reason : null,
+      refusedOnPairedTargets: false,
+      refusedArguments: [],
+      addedFlags: [],
+      refusedFlags: SERVER_FLAGS,
+    },
+    localPathFlags: [],
+    serverNotes: [],
+    installedCli: { ...context.installedCli, status: "unclassified" },
+    ...(entry.untrustedSummary === "" ? {} : { untrusted: { summary: entry.untrustedSummary } }),
   };
 }
 

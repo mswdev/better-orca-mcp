@@ -129,6 +129,8 @@ describe("over stdio from the real entry point, at the observe tier", () => {
     expect(body).toMatchObject({
       server: { transport: "stdio", serverTier: "observe", callerTier: "observe" },
       orcaCli: { found: true, version: PINNED_VERSION, comparedWithPin: "same" },
+      // The pinned CLI's own command list, read with agent-context, is the pinned catalog's.
+      installedCli: { compared: true, unavailable: 0, installedOnly: 0, droppedNames: 0 },
       dataDirectory: { configured: true, ok: true },
       targets: [
         {

@@ -5,12 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import { OrcaBackendError } from "../../backend/errors.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { INSTALLED_LIST_PROBLEMS } from "../../catalog/installed/agent-context.js";
 import { ensureDataLayout } from "../../config/data-layout.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import { LOCAL_TARGET_NAME, type LocalTarget, parseTargetName } from "../../fleet/target.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
 import { AllowedTargetRegistry } from "../../policy/access/allowed-target-registry.js";
 import type { CliVersionReading } from "../../policy/access/doctor-checks.js";
+import type { InstalledCatalogView } from "../../policy/access/installed-cli/installed-view.js";
+import { INSTALLED_LIST_PROBLEM_WORDS } from "../../policy/access/installed-cli/installed-words.js";
 import { type AuditEvent, isCallEvent } from "../../policy/audit-event.js";
 import { createPolicyConfig, isTargetAllowed } from "../../policy/engine/policy-config.js";
 import { AuditedPolicyGate } from "../../policy/engine/policy-gate.js";
@@ -31,6 +34,14 @@ import {
   type ResourceClient,
   readJsonResource,
 } from "../../test-support/gate/resource-client.js";
+import {
+  driftedAgentContext,
+  FAKE_CLI_VERSION,
+  failedView,
+  fakeInstalledReader,
+  listedCommand,
+  viewOf,
+} from "../../test-support/installed-cli.js";
 import { SERVER_VERSION } from "../../version.js";
 import type { ResourceRegistration } from "../_shared/resource-context.js";
 import { DATA_DIRECTORY_NOT_SET, DATA_DIRECTORY_PRIVATE } from "./doctor-report.js";
@@ -66,14 +77,20 @@ interface DoctorSetup {
   readonly variables?: Record<string, string>;
   readonly tier?: Tier;
   readonly cli?: CliVersionReading;
+  readonly installed?: InstalledCatalogView;
   readonly resource?: ResourceRegistration;
 }
 
 /** Reads orca://doctor from a server built with the setup. */
 async function readDoctor(setup: DoctorSetup = {}) {
   const cli = setup.cli ?? { status: "found", version: PINNED };
+  const installed = fakeInstalledReader(setup.installed);
+  const resource = createOrcaDoctorResource(
+    () => async () => cli,
+    () => installed.read,
+  );
   const connection = await connectResourceClient({
-    resources: [setup.resource ?? createOrcaDoctorResource(() => async () => cli)],
+    resources: [setup.resource ?? resource],
     gate: setup.gate ?? new FakePolicyGate((call) => succeeded(call, STATUS_PAIRED)),
     targets: setup.targets ?? new FakeTargetRegistry([]),
     variables: setup.variables ?? {},
@@ -116,6 +133,14 @@ describe("orca://doctor", () => {
         comparedWithPin: "same",
         words: `Orca CLI ${PINNED}: the release this server was built and tested against.`,
       },
+      installedCli: {
+        compared: true,
+        version: FAKE_CLI_VERSION,
+        unavailable: 0,
+        installedOnly: 0,
+        droppedNames: 0,
+        words: "The installed Orca CLI's own command list matches this server's catalog.",
+      },
       dataDirectory: {
         configured: true,
         ok: true,
@@ -142,12 +167,16 @@ describe("orca://doctor", () => {
 
   it("is listed by resources/list as JSON, and reads nothing until read", async () => {
     let reads = 0;
+    const installed = fakeInstalledReader();
     const connection = await connectResourceClient({
       resources: [
-        createOrcaDoctorResource(() => async () => {
-          reads += 1;
-          return { status: "not_found" };
-        }),
+        createOrcaDoctorResource(
+          () => async () => {
+            reads += 1;
+            return { status: "not_found" };
+          },
+          () => installed.read,
+        ),
       ],
       gate: new FakePolicyGate(() => denied("tier")),
       targets: new FakeTargetRegistry([]),
@@ -295,6 +324,36 @@ describe("orca://doctor", () => {
     const { body } = await readDoctor({ resource: ORCA_DOCTOR_RESOURCE, variables });
 
     expect(body.orcaCli).toMatchObject({ found: false });
+    expect(body.installedCli).toMatchObject({ compared: false, problem: "no_cli" });
+  });
+
+  it.each(INSTALLED_LIST_PROBLEMS)(
+    "warns in fixed words when the CLI's own command list could not be read: %s",
+    async (problem) => {
+      const { body } = await readDoctor({ installed: failedView(problem) });
+
+      expect(body.installedCli).toEqual({
+        compared: false,
+        problem,
+        words: INSTALLED_LIST_PROBLEM_WORDS[problem],
+      });
+    },
+  );
+
+  it("says what differs between the CLI's own command list and the catalog", async () => {
+    const context = driftedAgentContext({
+      add: [listedCommand("worktree teleport")],
+      drop: ["worktree list"],
+    });
+
+    const { body } = await readDoctor({ installed: viewOf(context) });
+
+    expect(body.installedCli).toMatchObject({
+      compared: true,
+      unavailable: 1,
+      installedOnly: 1,
+      words: expect.stringContaining("differs from this server's catalog"),
+    });
   });
 
   it("keeps within the output limit and counts the targets left out", async () => {
