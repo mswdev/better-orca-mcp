@@ -43,6 +43,7 @@ const TOOLS = [
   "orca_describe",
   "orca_run_read",
   "orca_run_write",
+  "orca_run_page",
   "orca_execute",
 ];
 /** The live resources are listed too: the product is paired with the harness server. */
