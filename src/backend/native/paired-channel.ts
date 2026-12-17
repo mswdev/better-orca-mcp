@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { TargetName } from "../../fleet/target.js";
 import {
   type AnswerAccount,
@@ -26,6 +27,52 @@ import { holdForPart, holdToSend, type RuntimeChannel, type SlotHold } from "./r
  * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:10` at the pinned commit).
  */
 const REPLY_STAGED_CODE = "reply_staged";
+
+/**
+ * The longest reply id a staged handle's copy keeps, in characters. Orca's runtime mints it with
+ * `randomUUID()`, 36 characters (`src/main/runtime/rpc/server/runtime-rpc-staged-replies.ts:110`
+ * at the pinned commit), but Orca's handle schema sets no maximum (`replyId: z.string().min(1)`,
+ * `src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts:32`), so a misbehaving runtime could
+ * pad the handle through it. A longer reply id is read as none: Orca's reader refuses the handle.
+ */
+export const MAX_STAGED_REPLY_ID_LENGTH = 256;
+
+/**
+ * The largest length, and part offset, Orca's handle schema accepts, in characters
+ * (`RUNTIME_RPC_MAX_STAGED_REPLY_BYTES`, `runtime-rpc-staged-reply.ts:23` at the pinned commit).
+ */
+const ORCA_MAX_STAGED_REPLY_LENGTH = 64 * 1024 * 1024;
+
+/** The most characters Orca puts in one part (`RUNTIME_RPC_STAGED_REPLY_PART_CHARS`, `:26`). */
+const ORCA_STAGED_REPLY_PART_LENGTH = 1024 * 1024;
+
+/** The most part offsets Orca's handle schema accepts (`:37`): one per part, and two more. */
+const ORCA_MAX_PART_OFFSETS =
+  Math.ceil(ORCA_MAX_STAGED_REPLY_LENGTH / ORCA_STAGED_REPLY_PART_LENGTH) + 2;
+
+/**
+ * The fields of a `reply_staged` handle's data that Orca's reader reads, by the rules of Orca's own
+ * handle schema (`RuntimeRpcStagedReplyHandleSchema`, `runtime-rpc-staged-reply.ts:30-40` at the
+ * pinned commit, with the same zod release Orca locks), which the vendored bundle does not export:
+ * a reply id of at least one character, here also at most {@link MAX_STAGED_REPLY_ID_LENGTH}; a
+ * whole, positive length of at most 64 Mi; and, when present, at most
+ * {@link ORCA_MAX_PART_OFFSETS} part offsets, each a whole, non-negative number of at most 64 Mi.
+ * Unknown keys are dropped, and the result is an object and an array of its own.
+ */
+const StagedHandleDataSchema = z.object({
+  replyId: z.string().min(1).max(MAX_STAGED_REPLY_ID_LENGTH),
+  length: z.number().int().positive().max(ORCA_MAX_STAGED_REPLY_LENGTH),
+  partOffsets: z
+    .array(z.number().int().nonnegative().max(ORCA_MAX_STAGED_REPLY_LENGTH))
+    .max(ORCA_MAX_PART_OFFSETS)
+    .optional(),
+});
+
+/**
+ * The message of the handle Orca's reader is handed. Orca's reader never reads a handle's message
+ * (`runtime-rpc-staged-reply-read.ts:27-114`); the reply's type requires one.
+ */
+const MINIMAL_HANDLE_MESSAGE = "";
 
 /**
  * The longest staged answer read, in characters: 16 Mi, whatever `ORCA_MCP_OUTPUT_LIMIT_BYTES` is
@@ -100,10 +147,18 @@ export interface PairedChannelOptions {
    * it, so each frame its socket carries is charged to it before Orca's router parses it; a
    * staged answer reserves its length and room for one part's envelope in it before any part is
    * read ({@link reservationFor}), and the account keeps the handle's charge instead when that is
-   * larger, since Orca's reader keeps the handle until the read ends.
+   * larger, though the handle itself is dropped once its minimal copy is built.
    */
   readonly account: AnswerAccount;
+  /**
+   * Orca's staged-reply reader ({@link readRuntimeRpcStagedReply}, the default). Tests stand in a
+   * wrapper of it to see what it is handed.
+   */
+  readonly reader?: StagedReplyReader;
 }
+
+/** Reads a staged answer in parts: Orca's {@link readRuntimeRpcStagedReply}. */
+export type StagedReplyReader = typeof readRuntimeRpcStagedReply;
 
 /**
  * Sends requests to a paired runtime, one socket per request, the way Orca's own client does
@@ -117,7 +172,8 @@ export interface PairedChannelOptions {
  * for a slot or any part is read, and only a few staged answers are read at once. The joined text
  * is counted before it is parsed, with the limits Orca's own reader applies
  * (`PAIRED_ANSWER_TEXT_LIMITS`), so an answer over them is refused as too large rather than as an
- * invalid reply.
+ * invalid reply. Orca's reader is handed a minimal copy of the handle ({@link minimalStagedHandle}),
+ * never the reply that arrived, so a handle a misbehaving runtime pads is garbage once it is read.
  *
  * Every request is dialled inside the run's account (`callAccounts` in `_shared/answer-budget.ts`),
  * so its frames are charged to the call before they are parsed; when the server's budget for
@@ -151,19 +207,36 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     if (!isStagedHandle(reply)) {
       return reply;
     }
-    const { stagedReplies, target } = this.options;
-    if (isLongerThan(reply.error.data, stagedReplies.maxLength)) {
+    const { data } = reply.error;
+    if (isLongerThan(data, this.options.stagedReplies.maxLength)) {
       throw new ReplyTooLargeError();
     }
-    const length = handleLength(reply.error.data);
-    const read = () => this.readStaged(reply, deadline, length);
-    const { run, account } = this.options;
+    // Nothing waits in this method from here, so the reply that arrived, however a runtime padded
+    // it, is garbage once the minimal copy is built: only the copy and the length go on.
+    return this.readStagedAnswer(minimalStagedHandle(reply), deadline, handleLength(data));
+  }
+
+  /**
+   * Reads a staged answer from its minimal handle: takes a slot for staged reads, marks the run
+   * heavy, reserves the answer in the run's account, then reads the parts.
+   *
+   * @param handle - The minimal copy of the handle.
+   * @param deadline - The call's deadline.
+   * @param length - The length the handle that arrived names ({@link handleLength}), so a handle
+   *   the copy cannot represent reserves what it reserved before the copy existed.
+   */
+  private async readStagedAnswer(
+    handle: StagedHandle,
+    deadline: CallDeadline,
+    length: number,
+  ): Promise<RuntimeRpcResponse<unknown>> {
+    const { stagedReplies, target, run, account } = this.options;
     run.keep(await stagedReplies.hold(target, deadline.signal));
     run.markHeavy();
     if (!account.reserve(reservationFor(length))) {
       throw deadline.answerFailed(new AnswerMemoryFullError());
     }
-    return read();
+    return this.readStaged(handle, deadline, length);
   }
 
   /**
@@ -174,19 +247,20 @@ export class PairedRuntimeChannel implements RuntimeChannel {
    * come is the answer's, whatever the clock says by now: the deadline notes it as such.
    */
   private async readStaged(
-    reply: RuntimeRpcResponse<unknown>,
+    handle: StagedHandle,
     deadline: CallDeadline,
     length: number,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const { maxLength } = this.options.stagedReplies;
-    const parts = new LastPartTurn(length, this.options.run);
+    const { stagedReplies, run, reader = readRuntimeRpcStagedReply } = this.options;
+    const parts = new LastPartTurn(length, run);
     const readPart = (partParams: unknown) =>
       parts.read(() =>
         this.dial({ method: RUNTIME_RPC_READ_STAGED_REPLY_METHOD, params: partParams, deadline }),
       );
     const counted = new CountedParse();
+    const { maxLength } = stagedReplies;
     try {
-      return await readRuntimeRpcStagedReply(reply, readPart, { maxLength, parse: counted.parse });
+      return await reader(handle, readPart, { maxLength, parse: counted.parse });
     } catch (error) {
       const thrown = counted.isRefused ? new ReplyTooLargeError() : error;
       throw parts.isParseTurnGranted ? deadline.answerFailed(thrown) : thrown;
@@ -266,18 +340,65 @@ interface DialRequest {
   readonly deadline: CallDeadline;
 }
 
+/** A failed reply: the shape of Orca's handle for an answer staged to be read in parts. */
+type StagedHandle = Extract<RuntimeRpcResponse<unknown>, { ok: false }>;
+
 /** Whether a reply is Orca's handle for an answer staged to be read in parts. */
-function isStagedHandle(
-  reply: RuntimeRpcResponse<unknown>,
-): reply is Extract<RuntimeRpcResponse<unknown>, { ok: false }> {
+function isStagedHandle(reply: RuntimeRpcResponse<unknown>): reply is StagedHandle {
   return !reply.ok && reply.error.code === REPLY_STAGED_CODE;
+}
+
+/**
+ * A copy of a `reply_staged` handle that holds only what Orca's reader reads
+ * (`readRuntimeRpcStagedReply`, `runtime-rpc-staged-reply-read.ts:27-114` at the pinned commit):
+ *
+ * - `ok` and `error.code` (`:34`), set here as `false` and `reply_staged`;
+ * - `error.data` (`:37`), copied by {@link StagedHandleDataSchema} and left out when it does not
+ *   fit, so Orca's reader refuses the handle as an invalid staged reply, as it refuses the data
+ *   that arrived;
+ * - the reply's `id` (`:44`, `:109`), which Orca's router accepts only when it is the client's own
+ *   request id, a UUID (`remote-runtime-request-response-router.ts:156-159`,
+ *   `remote-runtime-request-preparation.ts:81`).
+ *
+ * Not copied: `error.message`, which the reader never reads, and `_meta`, which it reads only to
+ * answer a handle longer than its read limit (`:42-52`), and {@link PairedRuntimeChannel.send}
+ * refuses such a handle first, with the same test. Each string is copied ({@link copyText}), so
+ * nothing in the copy holds the reply that arrived.
+ */
+function minimalStagedHandle(reply: StagedHandle): StagedHandle {
+  const parsed = StagedHandleDataSchema.safeParse(reply.error.data);
+  const data = parsed.success
+    ? { ...parsed.data, replyId: copyText(parsed.data.replyId) }
+    : undefined;
+  return {
+    id: copyText(reply.id),
+    ok: false,
+    error: {
+      code: REPLY_STAGED_CODE,
+      message: MINIMAL_HANDLE_MESSAGE,
+      ...(data === undefined ? {} : { data }),
+    },
+  };
+}
+
+/**
+ * A string of its own with the same code units. V8 may keep a string cut from a longer one as a
+ * slice of it, which keeps the longer one alive (`String.prototype.slice` does, for 13 characters
+ * or more); a string built by joining single code units never refers to another. In Node 24,
+ * `JSON.parse` already gives each value a string of its own, so this keeps that true whatever the
+ * parse or the engine does.
+ */
+function copyText(text: string): string {
+  return Array.from({ length: text.length }, (_, index) => text.charAt(index)).join("");
 }
 
 /**
  * The length a `reply_staged` handle names, or 0 when it names no whole, positive length. Orca's
  * reader refuses such a handle before it reads any part (its handle schema's `length` is a
  * positive integer), so reserving nothing for it keeps only the handle's own charge, and the call
- * ends at once.
+ * ends at once. Read from the data that arrived, not from its minimal copy, so a handle the copy
+ * leaves without data (a reply id over {@link MAX_STAGED_REPLY_ID_LENGTH}, or part offsets Orca's
+ * schema refuses) reserves what it reserved before the copy existed.
  */
 function handleLength(handle: unknown): number {
   if (typeof handle !== "object" || handle === null) {

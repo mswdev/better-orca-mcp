@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { parseTargetName, type TargetName } from "../../fleet/target.js";
 import { WatchedBudget } from "../../test-support/answers/watched-budget.js";
 import { FakeOrcaClient, type SentRequest } from "../../test-support/native/fake-orca-client.js";
-import { failedReply, okReply, StagedReplyServer } from "../../test-support/native/fake-replies.js";
+import {
+  FAKE_REPLY_ID,
+  failedReply,
+  okReply,
+  StagedReplyServer,
+} from "../../test-support/native/fake-replies.js";
 import {
   AnswerBudget,
   MIN_BUDGET_CHARACTERS,
@@ -24,12 +29,15 @@ import {
   RUNTIME_RPC_READ_STAGED_REPLY_METHOD,
   type RuntimeRpcResponse,
   type RuntimeRpcSuccess,
+  readRuntimeRpcStagedReply,
 } from "./orca-client.js";
 import {
   LastPartTurn,
+  MAX_STAGED_REPLY_ID_LENGTH,
   MAX_STAGED_REPLY_LENGTH,
   PairedRuntimeChannel,
   StagedReplyLimits,
+  type StagedReplyReader,
 } from "./paired-channel.js";
 
 const TARGET = parseTargetName("harness");
@@ -52,6 +60,8 @@ interface ChannelSetup {
   readonly run?: AnswerRun;
   /** The budget the run's account is in; a roomy one of its own by default. */
   readonly budget?: AnswerBudget;
+  /** The staged-reply reader; Orca's own by default. */
+  readonly reader?: StagedReplyReader;
 }
 
 /** A channel over a fake client, with a dial limit of one and a roomy read limit by default. */
@@ -65,6 +75,7 @@ function channelWith(client: FakeOrcaClient, setup: ChannelSetup = {}): PairedRu
     stagedReplies: setup.stagedReplies ?? new StagedReplyLimits(ROOMY_LENGTH),
     run,
     account: (setup.budget ?? new AnswerBudget()).accountFor(run, setup.target ?? TARGET),
+    ...(setup.reader === undefined ? {} : { reader: setup.reader }),
   });
 }
 
@@ -311,6 +322,158 @@ describe("PairedRuntimeChannel: staged answers too long to read", () => {
     deadline.dispose();
     void held;
     expect(reply).toEqual(refusal);
+  });
+});
+
+/** A `reply_staged` handle, as Orca's types give it. */
+type HandleReply = Extract<RuntimeRpcResponse<unknown>, { ok: false }>;
+
+/** Orca's own staged-reply reader, recording each handle it is handed. */
+class RecordingReader {
+  /** The handles the reader was handed, in order. */
+  readonly handles: unknown[] = [];
+
+  readonly read: StagedReplyReader = <TResult>(
+    response: RuntimeRpcResponse<TResult>,
+    readPart: (params: unknown) => Promise<RuntimeRpcResponse<unknown>>,
+    options: Parameters<StagedReplyReader>[2],
+  ) => {
+    this.handles.push(response);
+    return readRuntimeRpcStagedReply(response, readPart, options);
+  };
+}
+
+describe("PairedRuntimeChannel: the handle Orca's reader is handed", () => {
+  /** How long each padding a misbehaving runtime adds to a handle is. */
+  const PADDING = 100_000;
+  /** One more part offset than Orca's handle schema takes (`runtime-rpc-staged-reply.ts:37`). */
+  const PART_OFFSETS_PAST_ORCA_LIMIT = 67;
+
+  /**
+   * A client that stages an answer in parts, answering the call with the handle `handleFor`
+   * makes of the honest one.
+   */
+  function clientWithHandle(
+    staged: StagedReplyServer,
+    handleFor: (honest: HandleReply) => RuntimeRpcResponse<unknown>,
+  ): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const handle = handleFor(staged.stagedAnswer() as HandleReply);
+    client.responder = (request) => staged.answerPart(request.method, request.params) ?? handle;
+    return client;
+  }
+
+  /** The handle with its data's fields replaced or added. */
+  function withData(honest: HandleReply, fields: Record<string, unknown>): HandleReply {
+    const data = honest.error.data as Record<string, unknown>;
+    return { ...honest, error: { ...honest.error, data: { ...data, ...fields } } };
+  }
+
+  /** Sends one call with a recording reader: what it gave or threw, and what the reader got. */
+  async function sendRecorded(client: FakeOrcaClient) {
+    const reader = new RecordingReader();
+    const deadline = new CallDeadline(TIMEOUT_MS);
+    const outcome = await channelWith(client, { reader: reader.read })
+      .send("files.list", {}, deadline)
+      .catch((error: unknown) => error);
+    deadline.dispose();
+    return { outcome, handles: reader.handles };
+  }
+
+  /** The minimal handle Orca's reader is handed for these data. */
+  function minimalHandle(data?: Record<string, unknown>): HandleReply {
+    return {
+      id: FAKE_REPLY_ID,
+      ok: false,
+      error: { code: "reply_staged", message: "", ...(data === undefined ? {} : { data }) },
+    };
+  }
+
+  it("hands Orca's reader none of a padded handle's padding, and reads the answer as before", async () => {
+    const whole = answerOfLength(3_000);
+    const staged = new StagedReplyServer(whole, 2);
+    const honest = staged.stagedAnswer() as HandleReply;
+    const padding = "x".repeat(PADDING);
+    const paddedData = withData(honest, { padding, nested: { more: padding } });
+    const padded = {
+      ...paddedData,
+      error: { ...paddedData.error, message: padding },
+      _meta: { runtimeId: padding, extra: padding },
+    };
+
+    const { outcome, handles } = await sendRecorded(clientWithHandle(staged, () => padded));
+
+    expect(outcome).toEqual(whole);
+    expect(handles).toEqual([minimalHandle(honest.error.data as Record<string, unknown>)]);
+  });
+
+  it("hands Orca's reader the fields it reads of an honest handle, end to end", async () => {
+    const whole = okReply({ files: Array.from({ length: 50 }, (_, index) => `file-${index}`) });
+    const staged = new StagedReplyServer(whole, 3);
+    const honest = staged.stagedAnswer() as HandleReply;
+
+    const { outcome, handles } = await sendRecorded(clientWithHandle(staged, () => honest));
+
+    expect(outcome).toEqual(whole);
+    expect(handles).toEqual([minimalHandle(honest.error.data as Record<string, unknown>)]);
+    expect(staged.partsRead).toHaveLength(3);
+  });
+
+  it("keeps a reply id of the longest length the copy takes, code unit for code unit", async () => {
+    const whole = answerOfLength(500);
+    const staged = new StagedReplyServer(whole, 2);
+    const replyId = `\uD800\uD83D\uDE00${"r".repeat(MAX_STAGED_REPLY_ID_LENGTH - 3)}`;
+    const client = clientWithHandle(staged, (honest) => withData(honest, { replyId }));
+
+    const { outcome } = await sendRecorded(client);
+
+    expect(outcome).toEqual(whole);
+    const partReplyIds = client.requests
+      .filter((request) => request.method === RUNTIME_RPC_READ_STAGED_REPLY_METHOD)
+      .map((request) => (request.params as { readonly replyId: string }).replyId);
+    expect(partReplyIds).toEqual([replyId, replyId]);
+    expect(replyId).toHaveLength(MAX_STAGED_REPLY_ID_LENGTH);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["no reply id", { replyId: undefined }],
+    ["an empty reply id", { replyId: "" }],
+    [
+      "a reply id one character over the copy's limit",
+      { replyId: "r".repeat(MAX_STAGED_REPLY_ID_LENGTH + 1) },
+    ],
+    ["a reply id that is not text", { replyId: 7 }],
+    ["part offsets that are not a list", { partOffsets: "0,10" }],
+    ["part offsets of null", { partOffsets: null }],
+    [
+      "one part offset more than Orca's schema takes",
+      { partOffsets: Array.from({ length: PART_OFFSETS_PAST_ORCA_LIMIT }, (_, index) => index) },
+    ],
+    ["a negative part offset", { partOffsets: [0, -1] }],
+    ["a fractional part offset", { partOffsets: [0, 1.5] }],
+  ])(
+    "ends a handle with %s as Orca's invalid staged reply, handing its reader no data",
+    async (_name, fields) => {
+      const staged = new StagedReplyServer(answerOfLength(500), 2);
+      const client = clientWithHandle(staged, (honest) => withData(honest, fields));
+
+      const { outcome, handles } = await sendRecorded(client);
+
+      expect(outcome).toBeInstanceOf(RemoteRuntimeClientError);
+      expect(outcome).toMatchObject({ code: "invalid_runtime_response" });
+      expect(handles).toEqual([minimalHandle()]);
+      expect(staged.partsRead).toEqual([]);
+    },
+  );
+
+  it("refuses a handle over the read limit as too large, though it has no reply id", async () => {
+    const client = new FakeOrcaClient();
+    client.responder = () => failedReply("reply_staged", "staged", { length: ROOMY_LENGTH + 1 });
+
+    const { outcome, handles } = await sendRecorded(client);
+
+    expect(outcome).toEqual(new ReplyTooLargeError());
+    expect(handles).toEqual([]);
   });
 });
 
@@ -781,6 +944,39 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
       });
     },
   );
+
+  it("reserves what the handle names when its reply id is over the copy's limit, and keeps Orca's refusal", async () => {
+    const budget = new AnswerBudget();
+    const whole = answerOfLength(3_000);
+    const honest = new StagedReplyServer(whole, PARTS).stagedAnswer() as Extract<
+      RuntimeRpcResponse<unknown>,
+      { ok: false }
+    >;
+    const data = honest.error.data as Record<string, unknown>;
+    const replyId = "r".repeat(MAX_STAGED_REPLY_ID_LENGTH + 1);
+    const client = new FakeOrcaClient();
+    client.responder = () => ({
+      ...honest,
+      error: { ...honest.error, data: { ...data, replyId } },
+    });
+    const run = new AnswerTurns().open();
+    const deadline = new CallDeadline(TIMEOUT_MS);
+
+    const error = await channelWith(client, { budget, run })
+      .send("files.list", {}, deadline)
+      .catch((thrown: unknown) => thrown);
+    const heldInRun = budget.heldCharacters;
+    run.close();
+    deadline.dispose();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(error).toMatchObject({ code: "invalid_runtime_response" });
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+      heldInRun: JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE,
+      after: 0,
+    });
+    expect(client.requests).toHaveLength(1);
+  });
 
   it("refuses a staged answer its target's half cannot hold before it reads any part", async () => {
     const client = stagingClient(answerOfLength(NEVER_REFUSED_CHARACTERS));
