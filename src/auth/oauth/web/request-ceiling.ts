@@ -76,9 +76,15 @@ export const MAX_REFRESHES_PER_GRANT_PER_MINUTE = 10;
 
 /**
  * Refreshes allowed per window for every grant together: each grant's own ceiling for as many
- * grants as the store keeps, so a grant is refused only by its own ceiling, never because others
- * used theirs. Grants are counted one window each, as sources are, and {@link MAX_GRANTS} is
- * well under {@link MAX_COUNTED_SOURCES}.
+ * grants as the store keeps. Grants are counted one window each, as sources are, and
+ * {@link MAX_GRANTS} is well under {@link MAX_COUNTED_SOURCES}.
+ *
+ * The windows do not line up: a grant's starts at its own first refresh and the server's at its
+ * own, so one grant at its ceiling can take 19 of one server window's slots (nine at the end of
+ * one window of its own and ten in the next). One grant, or a few, cannot fill it; about 106
+ * grants refreshing at their ceilings in step can. Every other refresh then answers `slow_down`
+ * for the rest of that server window, as past its own grant's ceiling, and its client keeps the
+ * token it presented.
  */
 export const MAX_REFRESHES_PER_MINUTE = MAX_GRANTS * MAX_REFRESHES_PER_GRANT_PER_MINUTE;
 

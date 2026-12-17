@@ -1,7 +1,8 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   consumedRefreshTokenCounts,
@@ -398,6 +399,52 @@ describe("openOAuthDatabase", () => {
     newer.close();
 
     expect(() => openOAuthDatabase(path)).toThrow(/written by a newer version/);
+  });
+});
+
+/** This directory: the OAuth store's code. */
+const OAUTH_SOURCE_ROOT = dirname(fileURLToPath(import.meta.url));
+
+/** Test support that writes the store's tables too. */
+const OAUTH_TEST_SUPPORT = join(OAUTH_SOURCE_ROOT, "../../test-support/oauth-storage.ts");
+
+/** A REPLACE conflict resolution, as a statement writes it: `INSERT OR REPLACE`, `REPLACE INTO`, ... */
+const REPLACE_STATEMENT = /\b(OR\s+REPLACE|REPLACE\s+INTO|ON\s+CONFLICT\s+REPLACE)\b/i;
+
+/** The store's code that is not a test, and the test support that writes its tables. */
+function oauthStoreSources(): string[] {
+  const sources = readdirSync(OAUTH_SOURCE_ROOT, { recursive: true, encoding: "utf8" })
+    .filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"))
+    .map((path) => join(OAUTH_SOURCE_ROOT, path));
+  return [...sources, OAUTH_TEST_SUPPORT];
+}
+
+/** True when code holds a REPLACE statement outside its comments. */
+function usesReplace(code: string): boolean {
+  const withoutComments = code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  return REPLACE_STATEMENT.test(withoutComments);
+}
+
+describe("the store's statements", () => {
+  // A REPLACE's removal of the row it replaces fires no delete trigger while
+  // `recursive_triggers` is off, so the kept counts of used refresh tokens would end one high.
+  it("never resolve a conflict by REPLACE, which the triggers that keep the counts would miss", () => {
+    const sources = oauthStoreSources();
+
+    const offending = sources.filter((path) => usesReplace(readFileSync(path, "utf8")));
+
+    expect(sources).toContain(join(OAUTH_SOURCE_ROOT, "model-adapter.ts"));
+    expect(offending).toEqual([]);
+  });
+
+  it("finds a REPLACE statement, and not one named in a comment", () => {
+    expect(
+      usesReplace('db.exec("INSERT OR REPLACE INTO consumed_refresh_token VALUES (1)");'),
+    ).toBe(true);
+    expect(usesReplace("db.exec(`REPLACE INTO consumed_refresh_token VALUES (1)`);")).toBe(true);
+    expect(usesReplace("/** A REPLACE INTO here is refused. */\n// or INSERT OR REPLACE\n")).toBe(
+      false,
+    );
   });
 });
 

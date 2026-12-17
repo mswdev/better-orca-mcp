@@ -41,9 +41,12 @@ import {
 
 const MILLISECONDS_PER_SECOND = 1000;
 
-/** What a refresh refused by its grant's ceiling is told, with the `slow_down` error. */
+/**
+ * What a refresh refused by the ceiling is told, with the `slow_down` error: by its grant's own,
+ * or, rarely, by the server-wide one (see `MAX_REFRESHES_PER_MINUTE` in `web/request-ceiling.ts`).
+ */
 const REFRESH_CEILING_DESCRIPTION =
-  "this grant has refreshed too often in the last minute; refresh again in a minute";
+  "too many refreshes in the last minute; refresh again in a minute";
 
 /** How many used refresh tokens are kept: for one grant, and in all. */
 export interface ConsumedRefreshTokenLimits {
@@ -475,7 +478,11 @@ class SqliteRefreshTokenAdapter extends SqliteModelAdapter {
    * rejected, not ignored.
    *
    * A token without an expiry or a grant, which the library never issues here, or whose grant
-   * has just been removed, is marked used in place, as the other models are.
+   * has just been removed, is marked used in place, as the other models are. A token with no row
+   * at all, live or used, changes nothing: the third of three refreshes at once (the second
+   * removed the grant and its tokens), or one whose grant `grants revoke` or the sweep removed
+   * while it ran. That refresh still answers with new tokens, for a grant that no longer
+   * exists, so they are refused at their first use, as above.
    *
    * @throws errors.InvalidGrant when the token was already used; the grant is gone.
    * @throws errors.SlowDown when its grant is past its ceiling; nothing changes, and the token

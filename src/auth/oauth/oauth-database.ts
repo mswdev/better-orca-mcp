@@ -78,9 +78,14 @@ CREATE INDEX consumed_refresh_token_by_grant ON consumed_refresh_token (grant_id
 /**
  * How many used refresh tokens each grant has, and how many in all (version 5), so that a
  * refresh reads two rows to check the bounds instead of counting a grant's used tokens and the
- * whole table. Triggers keep both as rows are added and removed, by any statement: the adapter's,
+ * whole table. Triggers keep both as rows are added and removed: by the adapter's statements,
  * the grant trigger's, a migration's or an operator command's. A row is never changed, so a
  * count can never follow it to another grant.
+ *
+ * One kind of statement would get past them: a REPLACE conflict resolution on the used-token
+ * table. Its removal of the row it replaces fires no delete trigger unless `recursive_triggers`
+ * is on, which this store leaves off, so the counts would end one high. No statement of the
+ * store uses one; a test in `oauth-database.test.ts` reads the store's code to keep it so.
  */
 const CONSUMED_REFRESH_TOKEN_COUNTS = `
 CREATE TABLE consumed_refresh_token_count (

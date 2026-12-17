@@ -371,7 +371,7 @@ describe("refresh tokens in the store", () => {
       await expect(refused).rejects.toBeInstanceOf(errors.SlowDown);
       await expect(refused).rejects.toMatchObject({
         error: "slow_down",
-        error_description: expect.stringMatching(/refreshed too often in the last minute/),
+        error_description: expect.stringMatching(/too many refreshes in the last minute/),
       });
       expect(liveRows(database)).toEqual([{ consumed_at: null }]);
       expect(usedCount(database, GRANT)).toBe(0);
