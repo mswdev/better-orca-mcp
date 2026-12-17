@@ -9,6 +9,7 @@ import {
   reduceRemovedSessions,
   reduceSessionSummary,
   reduceTabsFrame,
+  untrustedIdOf,
 } from "./stream-schemas.js";
 
 /**
@@ -306,10 +307,11 @@ export class RepeatedFrameFilter {
 
   /** Keeps a frame unless it repeats its worktree's last one; a frame with no worktree is kept. */
   private isKept(event: ReducedEvent): boolean {
-    if (typeof event.worktreeId !== "string") {
+    const worktreeId = untrustedIdOf(event, "worktreeId");
+    if (worktreeId === undefined) {
       return true;
     }
-    const worktree = digestOf(event.worktreeId);
+    const worktree = digestOf(worktreeId);
     const frame = digestOf(JSON.stringify({ ...event, kind: undefined }));
     const isRepeated = event.kind === "updated" && this.lastFrames.get(worktree) === frame;
     this.lastFrames.delete(worktree);

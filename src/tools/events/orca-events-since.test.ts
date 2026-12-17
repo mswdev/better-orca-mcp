@@ -61,6 +61,15 @@ async function connect(
   return { ...world, call };
 }
 
+/** The ids an event keeps under `untrusted`: written by Orca or a person, not by an agent. */
+const UNTRUSTED_ID_KEYS: ReadonlySet<string> = new Set([
+  "notificationId",
+  "paneKey",
+  "tabId",
+  "workspaceId",
+  "worktreeId",
+]);
+
 /** Every string under an `untrusted` key, at any depth, by its key. */
 function untrustedTextsOf(value: unknown, isUntrusted = false): [string, string][] {
   if (value === null || typeof value !== "object") {
@@ -152,7 +161,7 @@ describe("orca_events_since", () => {
       });
       const second = outputOf(await call({ targets: ["alpha"], cursor: first.cursor }));
 
-      const texts = untrustedTextsOf(second.events);
+      const texts = untrustedTextsOf(second.events).filter(([key]) => !UNTRUSTED_ID_KEYS.has(key));
       expect(texts.map(([key]) => key).sort()).toEqual(
         [
           "body",
@@ -166,6 +175,23 @@ describe("orca_events_since", () => {
         ].sort(),
       );
       expect(texts.every(([, text]) => /^.\uFFFD.$/u.test(text))).toBe(true);
+    },
+  );
+
+  it.each(ONE_LINE_BREAKS)(
+    "leaves out an id that holds %s, keeping its event",
+    async (_name, lineBreak) => {
+      const { call, backend } = await connect();
+      const first = outputOf(await call({ targets: ["alpha"] }));
+
+      backend.stream("alpha", STREAM_METHODS.notifications).emit({
+        type: "data",
+        data: { ...NOTIFICATION_TERMINAL_DONE, notificationId: `n${lineBreak}1` },
+      });
+      const second = outputOf(await call({ targets: ["alpha"], cursor: first.cursor }));
+
+      expect(second.events).toEqual([expect.objectContaining({ kind: "notification" })]);
+      expect(second.events[0]?.untrusted).not.toHaveProperty("notificationId");
     },
   );
 

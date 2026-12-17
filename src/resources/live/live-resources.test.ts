@@ -179,7 +179,9 @@ describe("orca://notifications", () => {
       expect.objectContaining({
         kind: "notification",
         agentState: "done",
-        untrusted: expect.any(Object),
+        untrusted: expect.objectContaining({
+          notificationId: NOTIFICATION_TERMINAL_DONE.notificationId,
+        }),
       }),
     ]);
   });
@@ -196,9 +198,9 @@ describe("orca://notifications", () => {
     }
 
     const body = await read(ORCA_NOTIFICATIONS_RESOURCE_URI);
-    const kept = body.notifications as { notificationId: string }[];
+    const kept = body.notifications as { untrusted: { notificationId: string } }[];
 
-    expect(kept.at(-1)?.notificationId).toBe("n-9");
+    expect(kept.at(-1)?.untrusted.notificationId).toBe("n-9");
     expect(body.omittedCount).toBe(10 - kept.length);
   });
 

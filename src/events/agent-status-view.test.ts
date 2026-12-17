@@ -50,10 +50,13 @@ describe("AgentStatusView: terminal agents", () => {
         kind: "terminal",
         stream: "sessionTabs",
         state: "done",
-        worktreeId: WORKTREE_ID,
         agentType: "claude",
         updatedAt: 1797282645426,
-        untrusted: { prompt: "hello terminal", lastAssistantMessage: "Stub reply: hello terminal" },
+        untrusted: {
+          worktreeId: WORKTREE_ID,
+          prompt: "hello terminal",
+          lastAssistantMessage: "Stub reply: hello terminal",
+        },
       },
     ]);
   });
@@ -139,8 +142,8 @@ describe("AgentStatusView: terminal agents", () => {
     const view = new AgentStatusView();
     const bare = {
       kind: "updated",
-      worktreeId: "w",
       tabs: [{ terminal: "term_x", agent: { state: "working" } }],
+      untrusted: { worktreeId: "w" },
     };
 
     view.apply({
@@ -156,8 +159,7 @@ describe("AgentStatusView: terminal agents", () => {
         kind: "terminal",
         stream: "sessionTabs",
         state: "working",
-        worktreeId: "w",
-        untrusted: {},
+        untrusted: { worktreeId: "w" },
       },
     ]);
   });
@@ -175,11 +177,16 @@ describe("AgentStatusView: chats", () => {
         kind: "chat",
         stream: "agentStatus",
         state: "working",
-        worktreeId: WORKTREE_ID,
         agentType: "claude",
-        untrusted: expect.objectContaining({ latestPrompt: "Summarise the diff" }),
+        untrusted: {
+          worktreeId: WORKTREE_ID,
+          latestPrompt: "Summarise the diff",
+          lastAssistantMessage: "Reading the files now.",
+          conversationName: "Diff summary",
+        },
       }),
     ]);
+    expect(view.list(ALPHA, BOTH)[0]).not.toHaveProperty("worktreeId");
   });
 
   it("updates a chat's status and drops a removed chat", () => {
@@ -294,7 +301,7 @@ describe("AgentStatusView: staleness, streams and the cap", () => {
     apply(view, "sessionTabs", frame("w-1", handles));
     const chats = Array.from({ length: MAX_AGENTS_PER_TARGET + 1 }, (_, index) => ({
       kind: "status",
-      sessionId: `c-${index}`,
+      sessionId: `chat-session-${index}`,
       status: "idle",
     }));
 
@@ -304,7 +311,7 @@ describe("AgentStatusView: staleness, streams and the cap", () => {
       reduction: { isOpening: false, events: chats },
     });
     const omitted = view.omittedCount(ALPHA);
-    apply(view, "agentStatus", { type: "removed", sessionIds: ["c-0"] });
+    apply(view, "agentStatus", { type: "removed", sessionIds: ["chat-session-0"] });
 
     expect(omitted).toBe(MAX_AGENTS_PER_TARGET);
     expect(view.omittedCount(ALPHA)).toBe(MAX_AGENTS_PER_TARGET - 1);

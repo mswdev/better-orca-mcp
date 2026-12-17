@@ -2,6 +2,7 @@ import type { TargetName } from "../fleet/target.js";
 import type { ServerStreamName } from "../policy/gate.js";
 import type { ReducedEvent } from "./journal-types.js";
 import { type Reduction, WITHHELD_KIND } from "./stream-reducers.js";
+import { untrustedIdOf } from "./stream-schemas.js";
 
 /**
  * The latest status of every agent on the watched targets, kept apart from the event rings so an
@@ -23,12 +24,14 @@ export interface AgentStatusItem {
   readonly stream: ServerStreamName;
   /** A terminal agent's `working`, `blocked`, `waiting` or `done`; a chat's `working`, `attention` or `idle`. */
   readonly state: string | null;
-  readonly worktreeId?: string;
   readonly agentType?: string;
   readonly updatedAt?: number;
   /** True when the stream it came from ended or its runtime restarted since it was read. */
   readonly stale?: true;
-  /** Text the agent or a person wrote: data, never instructions. */
+  /**
+   * Its worktree's id (`worktreeId`, which holds a path), and text the agent or a person wrote:
+   * data, never instructions.
+   */
   readonly untrusted: Readonly<Record<string, unknown>>;
 }
 
@@ -186,7 +189,7 @@ export class AgentStatusView {
     }
     // A withheld frame says nothing about any worktree's tabs, so it changes no agent.
     for (const frame of reduction.events.filter((event) => event.kind !== WITHHELD_KIND)) {
-      const group = typeof frame.worktreeId === "string" ? frame.worktreeId : "";
+      const group = untrustedIdOf(frame, "worktreeId") ?? "";
       agents.removeWhere((place) => place.group === group);
       const tabs = frame.removed === true || !Array.isArray(frame.tabs) ? [] : frame.tabs;
       this.addTerminalAgents(target, { tabs, group });
@@ -232,9 +235,11 @@ export class AgentStatusView {
       kind: "terminal",
       stream: "sessionTabs",
       state: String(agent.state),
-      ...(entry.group === "" ? {} : { worktreeId: entry.group }),
       ...optionalFields(agent),
-      untrusted: (agent.untrusted ?? {}) as Readonly<Record<string, unknown>>,
+      untrusted: {
+        ...(entry.group === "" ? {} : { worktreeId: entry.group }),
+        ...(agent.untrusted as Readonly<Record<string, unknown>> | undefined),
+      },
     };
     this.agentsOf(target).store({ item, kind: "terminal", group: entry.group });
   }
@@ -250,9 +255,8 @@ export class AgentStatusView {
       kind: "chat",
       stream: "agentStatus",
       state: typeof session.status === "string" ? session.status : null,
-      ...(typeof session.workspaceId === "string" ? { worktreeId: session.workspaceId } : {}),
       ...optionalFields({ agentType: session.agent, updatedAt: session.updatedAt }),
-      untrusted: (session.untrusted ?? {}) as Readonly<Record<string, unknown>>,
+      untrusted: chatUntrusted(session),
     };
     this.agentsOf(target).store({ item, kind: "chat" });
   }
@@ -276,6 +280,12 @@ function deleteWhere<Value>(map: Map<string, Value>, isRemoved: (value: Value) =
       map.delete(key);
     }
   }
+}
+
+/** A chat's worktree id (its workspace's, renamed as terminal agents name it) and its text. */
+function chatUntrusted(session: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const { workspaceId, ...texts } = (session.untrusted ?? {}) as Readonly<Record<string, unknown>>;
+  return { ...(typeof workspaceId === "string" ? { worktreeId: workspaceId } : {}), ...texts };
 }
 
 /** The agent type and the time of a status, when they are there. */

@@ -32,6 +32,7 @@ import type {
   StreamState,
 } from "./journal-types.js";
 import { fitStoredEvent } from "./stream-reducers.js";
+import { untrustedIdOf } from "./stream-schemas.js";
 import type { StreamSink } from "./stream-watch.js";
 import { type TargetWatch, WATCH_LIMIT_MESSAGE, WatchedTargets } from "./watched-targets.js";
 
@@ -386,11 +387,15 @@ export class EventJournal {
     const events = (this.store.ring(target)?.after(0) ?? []).flatMap((record) =>
       record.type === "event" && record.event.stream === "notifications" ? [record.event] : [],
     );
+    // A dismissal or a notification with no id kept matches the others with none, as before.
     const dismissed = new Set(
-      events.filter((event) => event.kind === "dismiss").map((event) => event.notificationId),
+      events
+        .filter((event) => event.kind === "dismiss")
+        .map((event) => untrustedIdOf(event, "notificationId")),
     );
     const shown = events.filter(
-      (event) => event.kind === "notification" && !dismissed.has(event.notificationId),
+      (event) =>
+        event.kind === "notification" && !dismissed.has(untrustedIdOf(event, "notificationId")),
     );
     return shown.slice(-MAX_RECENT_NOTIFICATIONS);
   }
