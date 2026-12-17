@@ -251,7 +251,10 @@ jobs:
             git fetch --quiet --no-tags origin "+refs/heads/$BUMP_BRANCH:refs/remotes/origin/$BUMP_BRANCH"
             # Commits on the branch that are not this job's: a person has started on it.
             others="$(git log --format='%ae%n%ce' "origin/$BASE_BRANCH..$remote" | grep -c -v -x -F "$BOT_EMAIL" || true)"
-            open="$(gh pr list --head "$BUMP_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq length)"
+            # By owner:branch, and only from this repository: a fork's pull request from a branch of
+            # the same name is never this job's.
+            open="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f head="$GITHUB_REPOSITORY_OWNER:$BUMP_BRANCH" \
+              -f base="$BASE_BRANCH" -f state=open --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY)] | length')"
             if [ "$others" != 0 ] && [ "$open" != 0 ]; then
               echo "::warning::$BUMP_BRANCH has commits a person made; left it alone."
               echo "$BUMP_BRANCH has commits a person made, so this run left it and its pull request alone." >> "$GITHUB_STEP_SUMMARY"
@@ -294,7 +297,10 @@ jobs:
                 | if length > 60000 then .[0:60000] + "\n\n(The report was cut here.)" else . end
               ' >> "$body"
           title="chore(orca): bump the pinned Orca release to v$VERSION"
-          number="$(gh pr list --head "$BUMP_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          # By owner:branch, and only from this repository, as in the step before.
+          number="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f head="$GITHUB_REPOSITORY_OWNER:$BUMP_BRANCH" \
+            -f base="$BASE_BRANCH" -f state=open \
+            --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY)][0].number // empty')"
           if [ -z "$number" ]; then
             url="$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f head="$BUMP_BRANCH" -f base="$BASE_BRANCH" \
               -f title="$title" -F body=@"$body" -F draft=true --jq .html_url)"
