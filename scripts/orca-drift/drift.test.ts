@@ -72,21 +72,29 @@ interface SeenRun {
   readonly entries: string;
 }
 
-/** A committed catalog document, parsed afresh, cut to its first two entries. */
-function smallDocument<T>(file: string): T {
+/** A committed catalog document, parsed afresh so a test can change it. */
+function committedDocument<T>(file: string): T {
   const url = new URL(`../../src/catalog/generated/${file}`, import.meta.url);
-  const document = JSON.parse(readFileSync(url, "utf8"));
-  if (document.cli !== undefined) {
-    document.cli.commands = document.cli.commands.slice(0, 2);
-  } else {
-    document.rpc.methods = document.rpc.methods.slice(0, 2);
-  }
-  return document as T;
+  return JSON.parse(readFileSync(url, "utf8")) as T;
+}
+
+/** The committed CLI catalog, cut to its first two commands. */
+function smallCliDocument(): CatalogDocument {
+  const document = committedDocument<CatalogDocument>("orca-cli-catalog.json");
+  document.cli.commands = document.cli.commands.slice(0, 2);
+  return document;
+}
+
+/** The committed RPC catalog, cut to its first two methods. */
+function smallRpcDocument(): RpcCatalogDocument {
+  const document = committedDocument<RpcCatalogDocument>("orca-rpc-catalog.json");
+  document.rpc.methods = document.rpc.methods.slice(0, 2);
+  return document;
 }
 
 /** The new release's CLI catalog: the old one and one more command. */
 function newCliDocument(): CatalogDocument {
-  const document = smallDocument<CatalogDocument>("orca-cli-catalog.json");
+  const document = smallCliDocument();
   const first = document.cli.commands[0] as CliCommandEntry;
   document.cli.commands.push({ ...first, name: "zz new", aliases: [] });
   return document;
@@ -160,7 +168,7 @@ class FakeScripts implements ScriptRunner {
   /** Writes the previews where it is told. */
   private preview(directory: string): ScriptResult {
     write(directory, PREVIEW_FILES.cli, jsonText(newCliDocument()));
-    const rpc = smallDocument<RpcCatalogDocument>("orca-rpc-catalog.json");
+    const rpc = smallRpcDocument();
     write(directory, PREVIEW_FILES.rpc, jsonText(rpc));
     return { ok: true, output: "" };
   }
@@ -182,8 +190,8 @@ beforeEach(() => {
     write(repository, file, "{}\n");
   }
   write(repository, ENTRIES_FILE, jsonText(ENTRIES));
-  write(repository, CATALOG_FILES.cli, jsonText(smallDocument("orca-cli-catalog.json")));
-  write(repository, CATALOG_FILES.rpc, jsonText(smallDocument("orca-rpc-catalog.json")));
+  write(repository, CATALOG_FILES.cli, jsonText(smallCliDocument()));
+  write(repository, CATALOG_FILES.rpc, jsonText(smallRpcDocument()));
   write(repository, BUNDLE_FILE, "old bundle");
   mkdirSync(join(repository, "node_modules"));
   contexts = [];
@@ -215,8 +223,8 @@ function snapshot(root: string, skip?: string): Map<string, string> {
 
 /** The dependencies, with the fakes and the behaviour given. */
 function dependencies(behaviour: Behaviour, releases?: FakeReleases): DriftDependencies {
-  const classified = smallDocument<CatalogDocument>("orca-cli-catalog.json").cli.commands;
-  const methods = smallDocument<RpcCatalogDocument>("orca-rpc-catalog.json").rpc.methods;
+  const classified = smallCliDocument().cli.commands;
+  const methods = smallRpcDocument().rpc.methods;
   return {
     repositoryRoot: repository,
     temporaryParent: parent,
