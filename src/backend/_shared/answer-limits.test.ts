@@ -54,6 +54,7 @@ describe("answerMemoryFullError", () => {
     expect(error.message).toContain("Orca ran the call");
     expect(error.message).toContain("memory for answers was full");
     expect(error.message).toContain("check before you retry it");
+    expect(error.message).toContain("ask again when the server is less busy, or ask for less");
   });
 });
 

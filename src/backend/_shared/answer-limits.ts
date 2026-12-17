@@ -94,11 +94,14 @@ export interface AnsweredCall {
 /**
  * This server's words for an answer it dropped because its budget for answer text was full
  * (`AnswerBudget`). Orca has finished the call by the time it answers, so a call that changes
- * something has taken effect; nothing says the answer was too large to read at another time.
+ * something has taken effect; nothing says the answer was too large to read at another time. The
+ * error is never retryable, so that a client's automatic retry in a flood does not make the
+ * target do the work again: the words tell a reader how to get the answer instead.
  */
 export const ANSWER_MEMORY_FULL_MESSAGE =
   "Orca ran the call, but this server dropped its answer: its memory for answers was full. If " +
-  "the call changes something, it has taken effect: check before you retry it.";
+  "the call changes something, it has taken effect: check before you retry it. To read the " +
+  "answer, ask again when the server is less busy, or ask for less (a limit, a narrower path).";
 
 /**
  * The error for an answer dropped because the server's budget for answer text was full:
