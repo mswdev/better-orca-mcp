@@ -8,8 +8,8 @@
   "esbuild": "0.28.2",
   "bundle": {
     "file": "orca-client.js",
-    "bytes": 224706,
-    "sha256": "eb355e30fc218c3cfd9207d413d3c76c5fb12fba59a41065790f84e682e356fa"
+    "bytes": 224916,
+    "sha256": "b41541b10e50b9b05bb6db3c783b80c08a4aa5649074873d7d1c0ed788179184"
   },
   "entries": [
     {
@@ -429,6 +429,48 @@
       "dependent": "src/backend/native/socket/deferred-web-socket.ts",
       "note": "reads WebSocket.CLOSED and OPEN, static members the substitute keeps by extending ws's WebSocket",
       "sha256": "e634deccaebeac72ce3d5241824ea697a77db046439000acf396a085349b2356"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-response-router.ts",
+      "dependent": "src/backend/native/socket/counted-request-frames.ts",
+      "note": "the router's one parse of a frame is the one the counted parse wraps, and its catch ends the request as an invalid answer when a charge is refused",
+      "sha256": "a84f6b0ac92135d112d1e24179a4f13c356021a21f33d3917c88d9a4067edfc4"
+    },
+    {
+      "module": "src/shared/remote-runtime/requests/remote-runtime-request-frames.ts",
+      "dependent": "src/backend/native/socket/counted-request-frames.ts",
+      "note": "parseRemoteRuntimeJsonText, which the counted parse wraps and hands each frame's text unchanged",
+      "sha256": "0d05ea0ea51d2f41bfa6fe5f20011768e456c51233744b2806c74876709c396a"
+    },
+    {
+      "module": "src/main/runtime/rpc/server/runtime-rpc-staged-replies.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "cuts parts and sends each as {id, ok, result: {text}, _meta: {runtimeId}}: reservationFor's allowance (STAGED_PART_ENVELOPE_ALLOWANCE) rests on that envelope",
+      "sha256": "eaba34e43362f64282874858ad55406bb946343a7734000947745e60ba38fe74"
+    },
+    {
+      "module": "src/shared/remote-runtime/rpc/runtime-rpc-staged-reply.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "RUNTIME_RPC_STAGED_REPLY_PART_CHARS (1,048,576), the most a part holds: reservationFor's allowance (STAGED_PART_ENVELOPE_ALLOWANCE) rests on it",
+      "sha256": "e9532ae419330f9c5eed5aa64aeadcec18b7ecf6b3c8830a568fc6516cff1ceb"
+    },
+    {
+      "module": "src/main/runtime/rpc/server/runtime-rpc-reply-size-limit.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "staged only past 4 MiB of UTF-8, so an honest part's frame passes its answer's length by less than its envelope: reservationFor's allowance rests on it",
+      "sha256": "eaa75646fd94c2570ab385e1b33652663bd397a5d698cf0548be21950b32f71d"
+    },
+    {
+      "module": "src/main/runtime/rpc/mobile/e2ee/mobile-e2ee-outbound-admission.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "the staging test: a lower threshold than 4 MiB of UTF-8 lets an honest part's frame pass STAGED_PART_ENVELOPE_ALLOWANCE, which reservationFor rests on",
+      "sha256": "df4bdceb0978af0c2b9c1ea233d5b2d2c697baddab6aee761cb5b274e65fe4df"
+    },
+    {
+      "module": "src/shared/remote-runtime/remote-runtime-memory-limits.ts",
+      "dependent": "src/backend/native/paired-channel.ts",
+      "note": "the staging threshold, 4 MiB of UTF-8: a lower one lets an honest part's frame pass STAGED_PART_ENVELOPE_ALLOWANCE, which reservationFor rests on",
+      "sha256": "10c5cbd1c5dd33ebc066e9d1020a16a62cf0d8e5d4324ed6dec9813cd99010b0"
     }
   ],
   "externals": [
@@ -455,6 +497,13 @@
       "package": "ws",
       "specifier": "../socket/deferred-web-socket.js",
       "imports": 3
+    },
+    {
+      "importer": "src/shared/remote-runtime/requests/remote-runtime-request-response-router.ts",
+      "module": "./remote-runtime-request-frames",
+      "specifier": "../socket/counted-request-frames.js",
+      "wrapper": "countedRequestFrameParse",
+      "imports": 1
     }
   ],
   "streamingMethods": [
@@ -497,7 +546,7 @@
   "notes": {
     "fingerprints": "Each value under entries and facadeTypes is the SHA-256 of that Orca declaration's source text with whitespace collapsed (scripts/vendor-orca-client/signature-fingerprints.ts).",
     "watchedSources": "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
-    "moduleSubstitutions": "The bundle imports each listed package from this server's module at specifier instead (imports counts the import lines rewritten): only the specifier changes (scripts/vendor-orca-client/client-bundle.ts, WS_SUBSTITUTE).",
+    "moduleSubstitutions": "The two changes the build makes to Orca's code (scripts/vendor-orca-client/client-bundle.ts): the bundle imports the ws package from this server's module at specifier instead, only the specifier changing (WS_SUBSTITUTE); and the request router's import of module resolves to a module the build writes, which wraps Orca's parseRemoteRuntimeJsonText in wrapper from specifier (FRAMES_SUBSTITUTE). imports counts each one's import lines.",
     "streamingMethods": "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): the client cannot tell a streamed reply from a whole one, so the backend uses this list."
   }
 }

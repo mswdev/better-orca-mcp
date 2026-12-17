@@ -8,6 +8,7 @@ import {
   type LocalCall,
   ourCall,
   SCRIPTED_METHOD,
+  SCRIPTED_TIMEOUT_MS,
 } from "../../../test-support/native/local-calls.js";
 import {
   okLine,
@@ -17,9 +18,11 @@ import {
   ScriptedLocalRuntime,
   type ScriptedRequest,
 } from "../../../test-support/native/scripted-local-runtime.js";
+import { AnswerBudget, NEVER_REFUSED_CHARACTERS } from "../../_shared/answer-budget.js";
 import { ANSWER_TEXT_LIMITS, MAX_ANSWER_BYTES } from "../../_shared/answer-limits.js";
 import { AnswerSlots, FREE_ANSWER_BYTES } from "../../_shared/answer-slots.js";
 import { AnswerTurns } from "../../_shared/answer-turns.js";
+import { AnswerMemoryFullError } from "../native-errors.js";
 import {
   INLINE_LINE_BYTES,
   LOCAL_REPLY_LIMITS,
@@ -307,11 +310,13 @@ describe("sendLocalRequest: what it checks before connecting", () => {
       params: undefined,
     };
 
+    const run = new AnswerTurns().open();
     const calling = sendLocalRequest(request, deadlineOf(1.5), {
       slots: new AnswerSlots(),
       target: LOCAL,
       connect,
-      run: new AnswerTurns().open(),
+      run,
+      account: new AnswerBudget().accountFor(run, LOCAL),
     });
 
     await expect(calling).rejects.toMatchObject({ code: "invalid_argument" });
@@ -417,5 +422,72 @@ describe("sendLocalRequest: a reply read in a call's run", () => {
     controller.abort(reason);
 
     await expect(calling).rejects.toBe(reason);
+  });
+});
+
+describe("sendLocalRequest: the server's budget for answer text", () => {
+  /** A budget whose half for one target is the never-refused size: a longer line is refused. */
+  const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
+
+  /** A deadline that notes each error marked as the answer's own. */
+  function notingDeadline() {
+    const noted: unknown[] = [];
+    const deadline = {
+      ...deadlineOf(SCRIPTED_TIMEOUT_MS),
+      answerFailed: (error: unknown) => {
+        noted.push(error);
+        return error;
+      },
+    };
+    return { noted, deadline };
+  }
+
+  it("charges each whole line before it is parsed, in place of the line before it", async () => {
+    const written: string[] = [];
+    const scripted = await runtimeWith((request) => {
+      written.push(okLine(request, "answer"));
+      return [{ write: '{"_keepalive":true}\n' }, { write: written[0] ?? "" }];
+    });
+    const budget = new AnswerBudget();
+    const run = new AnswerTurns().open();
+    const account = budget.accountFor(run, LOCAL);
+
+    await ourCall(scripted, { options: { limits: SMALL_LIMITS, run, account } });
+    const heldInRun = budget.heldCharacters;
+    run.close();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+      heldInRun: (written[0] ?? "").trimEnd().length,
+      after: 0,
+    });
+  });
+
+  it("drops a long line the budget refuses before its turn, as the answer's own failure", async () => {
+    const scripted = await runtimeWith(replyOf(NEVER_REFUSED_CHARACTERS));
+    const run = new AnswerTurns().open();
+    const account = new AnswerBudget(SMALL_BUDGET).accountFor(run, LOCAL);
+    const { noted, deadline } = notingDeadline();
+    const request = {
+      metadata: scripted.metadata() as never,
+      method: SCRIPTED_METHOD,
+      params: undefined,
+    };
+
+    const error = await sendLocalRequest(request, deadline, {
+      slots: new AnswerSlots(),
+      target: LOCAL,
+      limits: SMALL_LIMITS,
+      run,
+      account,
+    }).catch((thrown: unknown) => thrown);
+    run.close();
+
+    expect(error).toBeInstanceOf(AnswerMemoryFullError);
+    expect({ noted: noted.length, refused: account.isRefused }).toEqual({
+      noted: 1,
+      refused: true,
+    });
+    expect(noted[0]).toBe(error);
   });
 });

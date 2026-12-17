@@ -177,6 +177,37 @@ describe("oversize", () => {
   });
 });
 
+/** Every problem of the bad bundle below, by the first sentence of its message, in order. */
+const BAD_BUNDLE_PROBLEMS = [
+  "input from Orca's main process: src/main/x.ts",
+  `no import of the ws substitute ${WS_SUBSTITUTE.specifier}`,
+  "substitute socket sites: found 0, pinned 2",
+  "node:net connection sites: found 0, pinned 1",
+  "createRequire sites: found 0, pinned 2",
+  "computed load sites: found 0, pinned 1",
+  "references to the global WebSocket: found 1, pinned 0",
+  "references to the global globalThis: found 0, pinned 1",
+  'reference to Orca\'s frame parse "definition": found 0, pinned 1',
+  'reference to Orca\'s frame parse "handshake": found 0, pinned 1',
+  'reference to Orca\'s frame parse "counted binding": found 0, pinned 1',
+  'reference to Orca\'s frame parse "staged answer": found 0, pinned 1',
+  'reference to Orca\'s frame parse "stream": found 0, pinned 1',
+  "the request router's parse is not counted: 0 counted bindings",
+  "parseRemoteRuntimeJsonText occurs 0 times, pinned 7",
+  'JSON.parse site "pairing store": found 0, pinned 1',
+  'JSON.parse site "latched hosts": found 0, pinned 1',
+  'JSON.parse site "frame parse": found 0, pinned 1',
+  'JSON.parse site "handshake default": found 0, pinned 2',
+  'JSON.parse site "local transport": found 0, pinned 1',
+  'JSON.parse site "runtime metadata": found 0, pinned 1',
+  "JSON.parse occurs 0 times, pinned 7",
+  "JSON, other than its parse and stringify, occurs 0 times, pinned 10",
+  "one link registry: 0 found, pinned 1",
+  "one link lookup: 0 found, pinned 1",
+  "local or absolute path in the output: /etc/x",
+  "environment read outside the allow-list: HOME",
+];
+
 describe("checkBundle", () => {
   it("passes the committed bundle and collects every problem of a bad one", () => {
     const clean = {
@@ -191,17 +222,6 @@ describe("checkBundle", () => {
     const problems = checkBundle(bad, LOCATION).map((problem) => problem.split(". ")[0]);
 
     expect(checkBundle(clean, LOCATION)).toEqual([]);
-    expect(problems).toEqual([
-      "input from Orca's main process: src/main/x.ts",
-      `no import of the ws substitute ${WS_SUBSTITUTE.specifier}`,
-      "substitute socket sites: found 0, pinned 2",
-      "node:net connection sites: found 0, pinned 1",
-      "createRequire sites: found 0, pinned 2",
-      "computed load sites: found 0, pinned 1",
-      "references to the global WebSocket: found 1, pinned 0",
-      "references to the global globalThis: found 0, pinned 1",
-      "local or absolute path in the output: /etc/x",
-      "environment read outside the allow-list: HOME",
-    ]);
+    expect(problems).toEqual(BAD_BUNDLE_PROBLEMS);
   });
 });

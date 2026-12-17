@@ -1,5 +1,11 @@
 import { redactValue } from "../../redaction.js";
-import { answerTooLargeError, countAnswer, MAX_ANSWER_BYTES } from "../_shared/answer-limits.js";
+import { type AnswerAccount, AnswerBudget } from "../_shared/answer-budget.js";
+import {
+  answerMemoryFullError,
+  answerTooLargeError,
+  countAnswer,
+  MAX_ANSWER_BYTES,
+} from "../_shared/answer-limits.js";
 import { AnswerSlots, AnswerTicket, FREE_ANSWER_BYTES } from "../_shared/answer-slots.js";
 import { type AnswerRun, AnswerTurns } from "../_shared/answer-turns.js";
 import {
@@ -110,6 +116,8 @@ export interface CliInvokerOptions {
   readonly answerSlots?: AnswerSlots;
   /** The server's queue of answer steps, shared with the native backend; its own by default. */
   readonly turns?: AnswerTurns;
+  /** The server's budget for answer text, shared with the native backend; its own by default. */
+  readonly answerBudget?: AnswerBudget;
 }
 
 /** Runs that never produced an envelope, other than output too long to read or never started. */
@@ -152,11 +160,14 @@ const WITHDRAWN_MESSAGE =
  * answer is parsed and redacted; output past {@link MAX_CLI_STDOUT_BYTES} stops the run; and an
  * answer with more structural tokens or line breaks, or deeper nesting, than `ANSWER_TEXT_LIMITS`
  * allows is refused without being parsed (`countAnswer`). Each refusal is `answerTooLargeError`:
- * the call ran, and its answer was not read.
+ * the call ran, and its answer was not read. A finished run's output is also charged to the call's
+ * account in the server's budget for answer text (`AnswerBudget`, keyed by the queue: the target),
+ * before its turn; a refusal there is `answerMemoryFullError`.
  */
 export class CliInvoker implements CliCommandRunner {
   private readonly answerSlots: AnswerSlots;
   private readonly turns: AnswerTurns;
+  private readonly answerBudget: AnswerBudget;
 
   /**
    * @param options - Program, environment, directory, concurrency, process runner, slots and
@@ -165,6 +176,7 @@ export class CliInvoker implements CliCommandRunner {
   constructor(private readonly options: CliInvokerOptions) {
     this.answerSlots = options.answerSlots ?? new AnswerSlots();
     this.turns = options.turns ?? new AnswerTurns();
+    this.answerBudget = options.answerBudget ?? new AnswerBudget();
   }
 
   /**
@@ -185,6 +197,11 @@ export class CliInvoker implements CliCommandRunner {
       if (ticket.holdsSlot) {
         run.markHeavy();
       }
+      chargeOutput(
+        output,
+        this.answerBudget.accountFor(run, invocation.queueKey),
+        invocation.context,
+      );
       return await readAnswer(output, invocation.context, run);
     } finally {
       if (invocation.run === undefined) {
@@ -357,6 +374,22 @@ async function readAnswer(
   };
 }
 
+/**
+ * Charges a finished run's output to the call's account, before its turn. Output of a run that
+ * ended any other way is dropped unread at once, so it takes nothing.
+ *
+ * @throws OrcaBackendError `answerMemoryFullError` when the budget refuses it.
+ */
+function chargeOutput(
+  output: ProcessRunResult,
+  account: AnswerAccount,
+  context: CallContext,
+): void {
+  if (output.outcome === "exited" && !account.charge(output.stdout.length)) {
+    throw answerMemoryFullError(context);
+  }
+}
+
 /** The error for a run that ended without an envelope to read. */
 function processFailure(
   outcome: Exclude<ProcessOutcome, "exited">,
@@ -402,6 +435,8 @@ export interface CliInvokerConfiguration {
   readonly answerSlots?: AnswerSlots;
   /** The server's queue of answer steps; a queue of its own by default. */
   readonly turns?: AnswerTurns;
+  /** The server's budget for answer text; a budget of its own by default. */
+  readonly answerBudget?: AnswerBudget;
 }
 
 /**
@@ -431,5 +466,8 @@ export function createCliInvoker(configuration: CliInvokerConfiguration): CliInv
     runProcess,
     ...(configuration.answerSlots === undefined ? {} : { answerSlots: configuration.answerSlots }),
     ...(configuration.turns === undefined ? {} : { turns: configuration.turns }),
+    ...(configuration.answerBudget === undefined
+      ? {}
+      : { answerBudget: configuration.answerBudget }),
   });
 }

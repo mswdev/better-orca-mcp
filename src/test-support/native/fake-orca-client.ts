@@ -1,4 +1,6 @@
+import { type AnswerAccount, callAccounts } from "../../backend/_shared/answer-budget.js";
 import type { LocalSender } from "../../backend/native/backend/local-socket-request.js";
+import { AnswerMemoryFullError } from "../../backend/native/native-errors.js";
 import type {
   OrcaClient,
   PairedRuntimeConnection,
@@ -34,6 +36,8 @@ export interface SentRequest {
   readonly validateStatus: unknown;
   readonly signal: AbortSignal | undefined;
   readonly clientCapabilities: readonly string[];
+  /** The answer account the request was dialled in; `undefined` when it was dialled in none. */
+  readonly account: AnswerAccount | undefined;
 }
 
 /** One request the fake received on the local socket. */
@@ -58,6 +62,28 @@ export function defaultResponder(request: {
     : okReply({ method: request.method });
 }
 
+/** The router's words for a frame it could not read (`remote-runtime-request-response-router.ts`). */
+const INVALID_FRAME_MESSAGE = "Remote Orca runtime returned an invalid response frame.";
+
+/**
+ * Charges an answer's text to the account it was dialled in, as the counted parse does.
+ *
+ * @param account - The dial's account.
+ * @param reply - The answer.
+ * @returns The answer, when its charge was admitted.
+ * @throws RemoteRuntimeClientError `invalid_runtime_response` when there is no account or the
+ *   charge is refused.
+ */
+function chargedTo(
+  account: AnswerAccount | undefined,
+  reply: RuntimeRpcResponse<unknown>,
+): RuntimeRpcResponse<unknown> {
+  if (account === undefined || !account.charge(JSON.stringify(reply).length)) {
+    throw new RemoteRuntimeClientError("invalid_runtime_response", INVALID_FRAME_MESSAGE);
+  }
+  return reply;
+}
+
 /** What a {@link FakeSubscriptionSocket} was opened with. */
 export interface OpenedSubscription {
   readonly callbacks: RemoteRuntimeTransportSubscriptionCallbacks<unknown>;
@@ -66,6 +92,8 @@ export interface OpenedSubscription {
     | { readonly signal?: AbortSignal; readonly clientCapabilities?: readonly string[] }
     | undefined;
   readonly holdCloses: boolean;
+  /** The answer account the stream was opened in; the backend opens streams in none. */
+  readonly account: AnswerAccount | undefined;
 }
 
 /**
@@ -87,6 +115,8 @@ export class FakeSubscriptionSocket implements RemoteRuntimeTransportSubscriptio
   readonly params: unknown;
   /** The options sent. */
   readonly options: OpenedSubscription["options"];
+  /** The answer account the stream was opened in. */
+  readonly account: OpenedSubscription["account"];
   /** When true, `close()` does not complete until `finishClose()`. */
   private readonly holdCloses: boolean;
 
@@ -97,6 +127,7 @@ export class FakeSubscriptionSocket implements RemoteRuntimeTransportSubscriptio
     this.callbacks = opened.callbacks;
     this.params = opened.params;
     this.options = opened.options;
+    this.account = opened.account;
     this.holdCloses = opened.holdCloses;
   }
 
@@ -226,8 +257,11 @@ export class FakeOrcaClient implements OrcaClient {
     });
 
   /**
-   * Records the request and answers it with {@link responder}. Orca's signature takes eight
-   * positional arguments, so the fake takes them as one tuple.
+   * Records the request and answers it with {@link responder}, as Orca's router with this server's
+   * counted parse would: the answer's text is charged to the account the request was dialled in
+   * before it is returned, and a request dialled in no account, or whose charge is refused, ends
+   * as an invalid answer (`countedRequestFrameParse`). Orca's signature takes eight positional
+   * arguments, so the fake takes them as one tuple.
    */
   readonly sendRemoteRuntimeRequestOnSocket: OrcaClient["sendRemoteRuntimeRequestOnSocket"] = (
     ...args
@@ -251,9 +285,13 @@ export class FakeOrcaClient implements OrcaClient {
       validateStatus,
       signal,
       clientCapabilities,
+      account: callAccounts.getStore(),
     };
     this.requests.push(request);
-    return untilAborted(async () => this.responder(request), signal) as never;
+    return untilAborted(
+      async () => chargedTo(request.account, await this.responder(request)),
+      signal,
+    ) as never;
   };
 
   /**
@@ -274,6 +312,7 @@ export class FakeOrcaClient implements OrcaClient {
       params,
       options,
       holdCloses: this.holdCloses,
+      account: callAccounts.getStore(),
     });
     this.sockets.push(socket);
     return socket;
@@ -289,12 +328,17 @@ export class FakeOrcaClient implements OrcaClient {
 
   /**
    * Stands in for the backend's local reader: records the local request and answers it with
-   * {@link localResponder}. Pass it as the backend's `sendLocal`.
+   * {@link localResponder}, charging the answer's line to the call's account first, as the reader
+   * does; a refused charge is the answer's own failure. Pass it as the backend's `sendLocal`.
    */
-  readonly sendLocal: LocalSender = async (local, deadline) => {
+  readonly sendLocal: LocalSender = async (local, deadline, options) => {
     const request = { ...local, timeoutMs: deadline.remainingMs() };
     this.localRequests.push(request);
-    return (await this.localResponder(request)) as never;
+    const reply = await this.localResponder(request);
+    if (!options.account.charge(JSON.stringify(reply).length)) {
+      throw deadline.answerFailed(new AnswerMemoryFullError());
+    }
+    return reply as never;
   };
 
   /** The most recent subscription socket. */

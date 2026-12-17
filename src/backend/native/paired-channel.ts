@@ -1,4 +1,9 @@
 import type { TargetName } from "../../fleet/target.js";
+import {
+  type AnswerAccount,
+  callAccounts,
+  STAGED_PART_ENVELOPE_ALLOWANCE,
+} from "../_shared/answer-budget.js";
 import { PAIRED_ANSWER_TEXT_LIMITS } from "../_shared/answer-limits.js";
 import { AnswerSlots } from "../_shared/answer-slots.js";
 import type { AnswerRun } from "../_shared/answer-turns.js";
@@ -6,7 +11,7 @@ import type { ConcurrencyLimiter } from "../_shared/concurrency-limiter.js";
 import { findJsonTextExcess } from "../_shared/json-text-count.js";
 import type { CallDeadline } from "./call-deadline.js";
 import { clientCapabilitiesFor } from "./client-capabilities.js";
-import { ReplyTooLargeError } from "./native-errors.js";
+import { AnswerMemoryFullError, ReplyTooLargeError } from "./native-errors.js";
 import type { OrcaClient } from "./orca-client.js";
 import {
   type PairedRuntimeConnection,
@@ -90,6 +95,14 @@ export interface PairedChannelOptions {
    * until the run closes. Every channel has one; a protocol check has a run of its own.
    */
   readonly run: AnswerRun;
+  /**
+   * The run's account in the server's budget for answer text. Every request is dialled inside
+   * it, so each frame its socket carries is charged to it before Orca's router parses it; a
+   * staged answer reserves its length and room for one part's envelope in it before any part is
+   * read ({@link reservationFor}), and the account keeps the handle's charge instead when that is
+   * larger, since Orca's reader keeps the handle until the read ends.
+   */
+  readonly account: AnswerAccount;
 }
 
 /**
@@ -105,6 +118,12 @@ export interface PairedChannelOptions {
  * is counted before it is parsed, with the limits Orca's own reader applies
  * (`PAIRED_ANSWER_TEXT_LIMITS`), so an answer over them is refused as too large rather than as an
  * invalid reply.
+ *
+ * Every request is dialled inside the run's account (`callAccounts` in `_shared/answer-budget.ts`),
+ * so its frames are charged to the call before they are parsed; when the server's budget for
+ * answer text refuses one, Orca's router ends the request as an invalid reply, and the channel
+ * throws what it was:
+ * {@link AnswerMemoryFullError}, an answer Orca gave.
  */
 export class PairedRuntimeChannel implements RuntimeChannel {
   /** {@inheritDoc RuntimeChannel.run} */
@@ -138,9 +157,12 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     }
     const length = handleLength(reply.error.data);
     const read = () => this.readStaged(reply, deadline, length);
-    const { run } = this.options;
+    const { run, account } = this.options;
     run.keep(await stagedReplies.hold(target, deadline.signal));
     run.markHeavy();
+    if (!account.reserve(reservationFor(length))) {
+      throw deadline.answerFailed(new AnswerMemoryFullError());
+    }
     return read();
   }
 
@@ -181,11 +203,28 @@ export class PairedRuntimeChannel implements RuntimeChannel {
     request: DialRequest,
     hold: SlotHold = holdForPart,
   ): Promise<RuntimeRpcResponse<unknown>> {
-    const { method, params, deadline } = request;
-    const { client, connection, limiter, target } = this.options;
+    const { method, deadline } = request;
+    const { limiter, target, account } = this.options;
     const release = await hold(limiter, target, deadline);
     try {
-      const reply = await client.sendRemoteRuntimeRequestOnSocket<unknown>(
+      const reply = await this.sendInAccount(request);
+      this.keepOrRelease(method, reply, release);
+      return reply;
+    } catch (error) {
+      release();
+      throw account.isRefused ? deadline.answerFailed(new AnswerMemoryFullError()) : error;
+    }
+  }
+
+  /**
+   * Has Orca's client send one request on a socket of its own, dialled inside the run's account,
+   * so the socket it builds carries that account to each frame it parses.
+   */
+  private sendInAccount(request: DialRequest): Promise<RuntimeRpcResponse<unknown>> {
+    const { method, params, deadline } = request;
+    const { client, connection, account } = this.options;
+    return callAccounts.run(account, () =>
+      client.sendRemoteRuntimeRequestOnSocket<unknown>(
         connection,
         method,
         params,
@@ -194,13 +233,8 @@ export class PairedRuntimeChannel implements RuntimeChannel {
         undefined,
         deadline.signal,
         clientCapabilitiesFor(method),
-      );
-      this.keepOrRelease(method, reply, release);
-      return reply;
-    } catch (error) {
-      release();
-      throw error;
-    }
+      ),
+    );
   }
 
   /**
@@ -239,13 +273,27 @@ function isStagedHandle(
   return !reply.ok && reply.error.code === REPLY_STAGED_CODE;
 }
 
-/** The length a `reply_staged` handle names, or 0 when it names none. */
+/**
+ * The length a `reply_staged` handle names, or 0 when it names no whole, positive length. Orca's
+ * reader refuses such a handle before it reads any part (its handle schema's `length` is a
+ * positive integer), so reserving nothing for it keeps only the handle's own charge, and the call
+ * ends at once.
+ */
 function handleLength(handle: unknown): number {
   if (typeof handle !== "object" || handle === null) {
     return 0;
   }
   const { length } = handle as { readonly length?: unknown };
-  return typeof length === "number" ? length : 0;
+  return Number.isSafeInteger(length) && (length as number) > 0 ? (length as number) : 0;
+}
+
+/**
+ * What a staged answer reserves: its length and room for one part's envelope
+ * ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), which every honest part's frame fits; nothing for a
+ * handle that names no length, which Orca's reader refuses before it reads any part.
+ */
+function reservationFor(length: number): number {
+  return length === 0 ? 0 : length + STAGED_PART_ENVELOPE_ALLOWANCE;
 }
 
 /**

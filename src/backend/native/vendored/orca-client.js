@@ -3813,6 +3813,10 @@ function failed(failure) {
   return { kind: "failed", failure };
 }
 
+// counted-request-frames:router-frames
+import { countedRequestFrameParse } from "../socket/counted-request-frames.js";
+var parseRemoteRuntimeJsonText2 = countedRequestFrameParse(parseRemoteRuntimeJsonText);
+
 // src/shared/remote-runtime/requests/remote-runtime-request-response-router.ts
 var RemoteRuntimeRequestResponseRouter = class {
   constructor(options) {
@@ -3910,7 +3914,7 @@ var RemoteRuntimeRequestResponseRouter = class {
   handleRpcFrame(plaintext) {
     let raw;
     try {
-      raw = parseRemoteRuntimeJsonText(plaintext);
+      raw = parseRemoteRuntimeJsonText2(plaintext);
     } catch {
       this.invalidResponse("Remote Orca runtime returned an invalid response frame.");
       return;

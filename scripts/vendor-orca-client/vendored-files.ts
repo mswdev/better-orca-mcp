@@ -8,6 +8,7 @@ import type { OrcaPin } from "../../src/config/orca-pin.js";
 import {
   BUNDLE_FILE_NAME,
   type ClientBundle,
+  FRAMES_SUBSTITUTE,
   substituteImportCount,
   WS_SUBSTITUTE,
 } from "./client-bundle.js";
@@ -94,7 +95,7 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
     facadeTypes: inputs.entries.typesOnly,
     watchedSources: inputs.entries.watched,
     externals: inputs.externals,
-    moduleSubstitutions: [{ ...WS_SUBSTITUTE, imports: substituteImportCount(inputs.bundle.code) }],
+    moduleSubstitutions: moduleSubstitutionsOf(inputs.bundle.code),
     streamingMethods: inputs.registry.streaming,
     registryMethodCount: inputs.registry.total,
     notes: {
@@ -105,14 +106,30 @@ function metadata(inputs: VendoredInputs): Record<string, unknown> {
         "Each sha256 under watchedSources is the SHA-256 of that whole Orca file, which this " +
         "server copies from or relies on (scripts/vendor-orca-client/watched-sources.ts).",
       moduleSubstitutions:
-        "The bundle imports each listed package from this server's module at specifier instead " +
-        "(imports counts the import lines rewritten): only the specifier changes " +
-        "(scripts/vendor-orca-client/client-bundle.ts, WS_SUBSTITUTE).",
+        "The two changes the build makes to Orca's code (scripts/vendor-orca-client/client-bundle.ts): " +
+        "the bundle imports the ws package from this server's module at specifier instead, only " +
+        "the specifier changing (WS_SUBSTITUTE); and the request router's import of module " +
+        "resolves to a module the build writes, which wraps Orca's parseRemoteRuntimeJsonText in " +
+        "wrapper from specifier (FRAMES_SUBSTITUTE). imports counts each one's import lines.",
       streamingMethods:
         "Read from Orca's method registry at the pin (scripts/vendor-orca-client/streaming-methods.ts): " +
         "the client cannot tell a streamed reply from a whole one, so the backend uses this list.",
     },
   };
+}
+
+/**
+ * The two substitutions as the metadata records them, each with its import lines in the bundle.
+ *
+ * @param code - The bundle text.
+ * @returns The records.
+ */
+function moduleSubstitutionsOf(code: string): Record<string, string | number>[] {
+  const { importer, module, specifier, wrapper } = FRAMES_SUBSTITUTE;
+  return [
+    { ...WS_SUBSTITUTE, imports: substituteImportCount(code) },
+    { importer, module, specifier, wrapper, imports: substituteImportCount(code, specifier) },
+  ];
 }
 
 /**

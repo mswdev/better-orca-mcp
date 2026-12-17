@@ -2,6 +2,7 @@
  * TEST SUPPORT ONLY: one call to a {@link ScriptedLocalRuntime}, through this server's local
  * reader or through Orca's vendored `sendRequest`, and how it ended in terms both share.
  */
+import { AnswerBudget } from "../../backend/_shared/answer-budget.js";
 import { AnswerSlots } from "../../backend/_shared/answer-slots.js";
 import { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import {
@@ -65,7 +66,8 @@ export async function ourCall(
   const deadline = deadlineOf(call.timeoutMs ?? SCRIPTED_TIMEOUT_MS, call.signal);
   const run = call.options?.run ?? new AnswerTurns().open();
   const isOwnRun = run !== call.options?.run;
-  const options = { slots: new AnswerSlots(), target: "local", ...call.options, run };
+  const account = call.options?.account ?? new AnswerBudget().accountFor(run, "local");
+  const options = { slots: new AnswerSlots(), target: "local", ...call.options, run, account };
   const request = { metadata, method: SCRIPTED_METHOD, params: call.params };
   try {
     return await sendLocalRequest(request, deadline, options);

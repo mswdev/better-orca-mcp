@@ -14,6 +14,12 @@ import {
   startOneChunkServer,
   textFrame,
 } from "../../../test-support/native/one-chunk-frames.js";
+import {
+  AnswerBudget,
+  callAccounts,
+  frameAccounts,
+  type SocketAccount,
+} from "../../_shared/answer-budget.js";
 import { mapThrown } from "../native-errors.js";
 import { RemoteRuntimeClientError, VENDORED_ORCA_CLIENT } from "../orca-client.js";
 import type { PairedRuntimeConnection } from "../vendored/orca-client.js";
@@ -326,5 +332,87 @@ describe("a runtime that answers with permessage-deflate anyway", () => {
     expect(error).toBeInstanceOf(RemoteRuntimeClientError);
     expect(error).toMatchObject({ code: "remote_runtime_unavailable" });
     expect(reported).toMatchObject({ code: "target_unreachable", retryable: true });
+  });
+});
+
+describe("the account a socket carries", () => {
+  /** Options for a socket's server end, which `ws` builds with no address and never connects. */
+  const SERVER_END = {};
+
+  /** A plain `ws` server, closed after the test, and its first connection's server end. */
+  async function plainServer(): Promise<{ url: string; peer: Promise<[WebSocket]> }> {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    const connections: WebSocket[] = [];
+    server.on("connection", (connection: WebSocket) => connections.push(connection));
+    cleanups.push(() => {
+      for (const connection of connections) connection.terminate();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `ws://127.0.0.1:${port}`,
+      peer: once(server, "connection") as Promise<[WebSocket]>,
+    };
+  }
+
+  /** The frame account a socket's next message's listener sees. */
+  function nextMessageAccount(socket: WebSocket): Promise<SocketAccount | undefined> {
+    return new Promise((resolve) =>
+      socket.once("message", () => resolve(frameAccounts.getStore())),
+    );
+  }
+
+  it("takes the dial's account once, when it is built, and sets it around each message", async () => {
+    const { url, peer } = await plainServer();
+    const account = new AnswerBudget().accountFor({ keep: () => undefined }, "alpha");
+    const socket = callAccounts.run(account, () => new DeferredWebSocket(url));
+    closeLater(socket);
+    await once(socket, "open");
+    const [server] = await peer;
+
+    const seen = nextMessageAccount(socket);
+    callAccounts.run(new AnswerBudget().accountFor({ keep: () => undefined }, "beta"), () =>
+      server.send("a frame"),
+    );
+
+    expect((await seen)?.account).toBe(account);
+  });
+
+  it("carries no account when it is built outside any dial", async () => {
+    const { url, peer } = await plainServer();
+    const socket = new DeferredWebSocket(url);
+    closeLater(socket);
+    await once(socket, "open");
+    const [server] = await peer;
+
+    const seen = nextMessageAccount(socket);
+    server.send("a frame");
+
+    expect(await seen).toEqual({ account: undefined });
+  });
+
+  it("sets nothing around any other event, and returns ws's own emit value", () => {
+    const account = new AnswerBudget().accountFor({ keep: () => undefined }, "alpha");
+    const socket = callAccounts.run(
+      account,
+      () => new DeferredWebSocket(null, undefined, SERVER_END),
+    );
+    const seen: (SocketAccount | undefined)[] = [];
+    socket.on("ping", () => seen.push(frameAccounts.getStore()));
+
+    const returned = [socket.emit("ping"), socket.emit("pong"), socket.emit("message")];
+
+    expect({ seen, returned }).toEqual({ seen: [undefined], returned: [true, false, false] });
+  });
+
+  it("lets a message listener's throw out of emit as ws's own would", () => {
+    const socket = new DeferredWebSocket(null, undefined, SERVER_END);
+    const thrown = new Error("from a listener");
+    socket.on("message", () => {
+      throw thrown;
+    });
+
+    expect(() => socket.emit("message", Buffer.from("{}"), false)).toThrow(thrown);
   });
 });

@@ -12,7 +12,7 @@ import { findJsonTextExcess, type JsonTextLimits } from "./json-text-count.js";
  * The most UTF-8 bytes of one answer either backend reads: the CLI's printed envelope, or a native
  * answer's result as JSON. Every later copy of an answer is a multiple of its length: on the way
  * to `orca_run_read`'s result one answer is held about ten times over, and a single character
- * outside Latin-1 doubles every copy, so a 64 MiB answer did not fit a 1 GB container. The
+ * outside Latin-1 doubles every copy, so a 64 MiB answer did not fit a 1 GiB container. The
  * redactor's share alone, for one string dense in what it removes, reaches about 300 MiB of
  * resident memory at 16 MiB. It equals the largest configurable output limit and the longest
  * staged answer the native backend reads (16 Mi characters). Orca keeps the content of an answer
@@ -89,6 +89,37 @@ export const ANSWER_CANCELLED_MESSAGE =
 export interface AnsweredCall {
   readonly target?: TargetName;
   readonly operation: OperationAddress;
+}
+
+/**
+ * This server's words for an answer it dropped because its budget for answer text was full
+ * (`AnswerBudget`). Orca has finished the call by the time it answers, so a call that changes
+ * something has taken effect; nothing says the answer was too large to read at another time. The
+ * error is never retryable, so that a client's automatic retry in a flood does not make the
+ * target do the work again: the words tell a reader how to get the answer instead.
+ */
+export const ANSWER_MEMORY_FULL_MESSAGE =
+  "Orca ran the call, but this server dropped its answer: its memory for answers was full. If " +
+  "the call changes something, it has taken effect: check before you retry it. To read the " +
+  "answer, ask again when the server is less busy, or ask for less (a limit, a narrower path).";
+
+/**
+ * The error for an answer dropped because the server's budget for answer text was full:
+ * `internal` (the call may have taken effect, never retryable), Orca's `reply_too_large` code, and
+ * {@link ANSWER_MEMORY_FULL_MESSAGE}. It never says the call was not started. Nothing of the
+ * answer is in it.
+ *
+ * @param call - The call whose answer was dropped.
+ * @returns The error.
+ */
+export function answerMemoryFullError(call: AnsweredCall): OrcaBackendError {
+  return new OrcaBackendError({
+    code: "internal",
+    message: ANSWER_MEMORY_FULL_MESSAGE,
+    target: call.target,
+    operation: call.operation,
+    orcaCode: REPLY_TOO_LARGE_CODE,
+  });
 }
 
 /**

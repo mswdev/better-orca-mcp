@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseTargetName } from "../../fleet/target.js";
 import { clearSecretValues, REDACTED, registerSecretValues } from "../../redaction.js";
-import { ANSWER_TOO_LARGE_MESSAGE } from "../_shared/answer-limits.js";
+import { ANSWER_MEMORY_FULL_MESSAGE, ANSWER_TOO_LARGE_MESSAGE } from "../_shared/answer-limits.js";
 import { type CallContext, MAX_ORCA_MESSAGE_LENGTH } from "../_shared/error-shaping.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../errors.js";
-import { mapOrcaFailure, mapThrown, ReplyTooLargeError } from "./native-errors.js";
+import {
+  AnswerMemoryFullError,
+  mapOrcaFailure,
+  mapThrown,
+  ReplyTooLargeError,
+} from "./native-errors.js";
 import { RemoteRuntimeClientError, RuntimeClientError } from "./orca-client.js";
 
 const CONTEXT: CallContext = {
@@ -174,6 +179,20 @@ describe("mapThrown", () => {
     expect(error.message).toContain("Ask for less: a narrower path, a limit or a page");
     expect(error.message).toContain("If the call changes something, it has taken effect");
     expect(error.message).not.toMatch(/ORCA_MCP_OUTPUT_LIMIT_BYTES|no effect|nothing changed/i);
+  });
+
+  it("maps an answer the budget for answer text refused to an internal error that says the call ran", () => {
+    const error = mapThrown(new AnswerMemoryFullError(), CONTEXT);
+
+    expect(error).toMatchObject({
+      code: "internal",
+      orcaCode: "reply_too_large",
+      retryable: false,
+      message: ANSWER_MEMORY_FULL_MESSAGE,
+      target: CONTEXT.target,
+      operation: CONTEXT.operation,
+    });
+    expect(error.serverNeverStarted).not.toBe(true);
   });
 
   it("maps Orca's local client error", () => {

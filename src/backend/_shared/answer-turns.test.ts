@@ -268,6 +268,40 @@ describe("AnswerTurns", () => {
     ]);
   });
 
+  it("lines heavy runs up by when each first asked as heavy, not by when it opened", async () => {
+    const { turns, hops, records } = harness();
+    const openedEarly = turns.open();
+    const openedLate = turns.open();
+    openedLate.markHeavy();
+    void openedLate.turn("count-and-parse");
+    openedEarly.markHeavy();
+    void openedEarly.turn("count-and-parse");
+
+    await hops.runAll();
+
+    expect(grants(records)).toEqual(["2:count-and-parse", "1:count-and-parse"]);
+  });
+
+  it("keeps a heavy run's place for its later steps, ahead of heavy runs that asked after it", async () => {
+    const { turns, hops, records } = harness();
+    const openedEarly = turns.open();
+    const openedLate = turns.open();
+    openedLate.markHeavy();
+    void steps(openedLate, ["count-and-parse", "backend-redaction", "result"]);
+    await hops.runOne();
+    openedEarly.markHeavy();
+    void openedEarly.turn("count-and-parse");
+
+    await hops.runAll();
+
+    expect(grants(records)).toEqual([
+      "2:count-and-parse",
+      "2:backend-redaction",
+      "2:result",
+      "1:count-and-parse",
+    ]);
+  });
+
   it("gives a waiting heavy step its turn once light work has had its time in a row", async () => {
     const { turns, hops, clock, records } = harness();
     const heavy = turns.open();

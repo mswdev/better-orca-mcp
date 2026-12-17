@@ -5,7 +5,7 @@ import { ANSWER_SHAPES, type AnswerShape } from "./answer-shapes.js";
 /**
  * The child process of the answer bounds test: it sends every shape, at each path's cap, through
  * this server's real path from the answer's bytes to `orca_run_read`'s result, one at a time, and
- * exits 0 when all are done. The test runs it with the heap a 1 GB container gives Node, so an
+ * exits 0 when all are done. The test runs it with the heap a 1 GiB container gives Node, so an
  * answer that costs too much memory ends it with a fatal error. It prints one JSON line per case:
  * the path, the shape, how the call ended, its time, the longest the event loop was held, the
  * peak resident memory so far and the heap in use, never a value.
