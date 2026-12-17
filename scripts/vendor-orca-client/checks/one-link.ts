@@ -5,9 +5,15 @@
  * socket of its own otherwise. Nothing in the bundle registers one: its registry is read and
  * never set, so every request dials its own socket.
  *
- * The server's attribution of answer frames rests on that. A socket takes the account of the call
- * that built it, once, when it is built (`src/backend/native/socket/deferred-web-socket.ts`), so
- * a live link's socket would keep the account of the call that opened it.
+ * The server's count of answer frames rests on that. A request's own socket hands each frame to
+ * Orca's request router, whose parse the build wraps with the count
+ * (`src/backend/native/socket/counted-request-frames.ts`). A link is Orca's shared control
+ * connection instead, which reads its frames with `parseRemoteRuntimeRpcFrame`
+ * (`remote-runtime-shared-control-connection.ts` and
+ * `remote-runtime-shared-control-frame-dispatch.ts` under `src/shared/remote-runtime/control/`),
+ * and that calls Orca's own parse directly
+ * (`src/shared/remote-runtime/requests/remote-runtime-request-frames.ts`): a link's frames would
+ * pass the count by.
  */
 
 /** One pinned text: what it is, how often it occurs at the pinned commit, and what a change breaks. */
@@ -19,7 +25,7 @@ export interface OneLinkPin {
 
 /** What breaks if the link comes alive. */
 const LIVE_LINK =
-  "a live link would carry every later call's request on the socket of the call that opened it, which keeps that call's answer account: once that call closes, every later call's frames are charged to a closed account and refused as invalid answers. Give each call on the link an account of its own before changing the pin.";
+  "a live link carries calls on Orca's shared control connection, which parses each frame with Orca's own parse, not the request router's counted one, so every answer on it would go uncounted by the server's budget for answer text. Wrap the link's frame parse with the count, and charge each frame to its call, before changing the pin.";
 
 /** The pins, by name. */
 export const ONE_LINK_PINS: Readonly<Record<string, OneLinkPin>> = {

@@ -27,7 +27,7 @@ describe("oneLinkSites", () => {
 
     expect(oneLinkSites(code)).toEqual([
       expect.stringMatching(
-        /^one link registration: 1 found, pinned 0\. .*every later call's frames are charged to a closed account and refused/,
+        /^one link registration: 1 found, pinned 0\. .*Orca's own parse, not the request router's counted one, so every answer on it would go uncounted/,
       ),
     ]);
   });
