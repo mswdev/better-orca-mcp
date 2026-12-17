@@ -1,6 +1,13 @@
 import type { BackendArgs } from "../../backend/request.js";
+import {
+  type DispatchedCommand,
+  resolveDispatchedCommand,
+} from "../../catalog/arguments/positional-resolution.js";
 import type { CliCatalog } from "../../catalog/cli-catalog.js";
 import { isValidOperationAddress, type OperationAddress } from "../../catalog/operation.js";
+
+/** What separates the words of a command name. */
+const WORD_SEPARATOR = " ";
 
 /** Orca reads every argument that starts with this as a flag, and has no end-of-options marker. */
 export const ORCA_FLAG_PREFIX = "--";
@@ -84,4 +91,28 @@ export function withEverySpelling(
     }
   }
   return [...names.values()];
+}
+
+/**
+ * The command a `cli:` operation's name folds positionals into: the name is not itself a command
+ * or alias of the catalog, but a proper prefix of its words is one, and Orca runs that command with
+ * the name's other words as its first positionals (`resolveDispatchedCommand`). The policy gate
+ * refuses such a spelling, and decides on the command when it is asked about one.
+ *
+ * @param operation - The operation the caller named.
+ * @param catalog - The pinned CLI catalog.
+ * @returns The command and the name's words after it, or `undefined` for an `rpc:` operation, a
+ *   name that is a command, and a name no prefix of which is one.
+ * @example
+ * findFoldedCommand(parseOperationAddress("cli:search flaky"), catalog)
+ * // { command: <search>, positionals: ["flaky"] }
+ */
+export function findFoldedCommand(
+  operation: OperationAddress,
+  catalog: CliCatalog,
+): DispatchedCommand | undefined {
+  if (operation.surface !== "cli" || catalog.findCommand(operation.name) !== undefined) {
+    return undefined;
+  }
+  return resolveDispatchedCommand(operation.name.split(WORD_SEPARATOR), catalog);
 }

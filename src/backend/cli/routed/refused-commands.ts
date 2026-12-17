@@ -1,5 +1,3 @@
-import { getCliCatalog } from "../../../catalog/cli-catalog.js";
-
 /** A command Orca parses as usual that the backend refuses on every call, whatever its arguments. */
 export interface RefusedCommand {
   /** The canonical command path. */
@@ -11,8 +9,12 @@ export interface RefusedCommand {
 }
 
 /**
- * Commands the backend refuses whole. Only the command itself: a longer path under it, such as
- * `pair devices` or `serve service install`, is another command and runs as its own rows say.
+ * Commands the backend refuses whole, when Orca would dispatch the command itself
+ * (`resolveDispatchedCommand`). Only the command: a longer path under it, such as `pair devices`
+ * or `serve service install`, is another command and runs as its own rows say. None of these
+ * takes a positional or has an alias, so Orca never reaches one through a shorter command's
+ * positionals; a word past one (`serve foo`) leaves it the command the rule names, so its refusal
+ * still holds.
  */
 export const REFUSED_COMMANDS: readonly RefusedCommand[] = [
   {
@@ -37,19 +39,3 @@ export const REFUSED_COMMANDS: readonly RefusedCommand[] = [
     message: "serve runs a foreground server that mints a pairing offer; run it on that machine.",
   },
 ];
-
-/**
- * The canonical command Orca dispatches for a call: the longest candidate the pinned catalog has.
- * None of the refused commands takes a positional or has an alias, so Orca never reaches one of
- * them through a shorter command's positionals (`normalizeCommandPositionals` in
- * `src/cli/arguments/args.ts`); it takes the longest leading words that name a command. A word
- * past that (`serve foo`) leaves the shorter command dispatched, so its refusal still holds.
- *
- * @param candidates - The call's candidate command paths, shortest first (`commandCandidates`).
- * @returns The canonical command, or undefined when the catalog has none of them.
- */
-export function dispatchedCommandOf(candidates: readonly string[]): string | undefined {
-  const catalog = getCliCatalog();
-  const known = candidates.flatMap((candidate) => catalog.findCommand(candidate) ?? []);
-  return known.at(-1)?.name;
-}

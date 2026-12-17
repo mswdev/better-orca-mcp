@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { BackendArgs } from "../../backend/request.js";
 import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import { formatOperationAddress, parseOperationAddress } from "../../catalog/operation.js";
-import { hasFlagLikePositional, listCommandPaths, withEverySpelling } from "./command-paths.js";
+import {
+  findFoldedCommand,
+  hasFlagLikePositional,
+  listCommandPaths,
+  withEverySpelling,
+} from "./command-paths.js";
 
 function pathsOf(operation: string, args: BackendArgs | undefined): string[] {
   return listCommandPaths(parseOperationAddress(operation), args).map(formatOperationAddress);
@@ -88,5 +93,32 @@ describe("withEverySpelling", () => {
     );
 
     expect(paths.map(formatOperationAddress)).toEqual(["cli:not-a-command", "rpc:git.diff"]);
+  });
+});
+
+describe("findFoldedCommand", () => {
+  const catalog = getCliCatalog();
+
+  /** The folded command's name and the words after it, or undefined. */
+  function foldedOf(operation: string): readonly [string, readonly string[]] | undefined {
+    const folded = findFoldedCommand(parseOperationAddress(operation), catalog);
+    return folded === undefined ? undefined : [folded.command.name, folded.positionals];
+  }
+
+  it("finds the command a name folds its other words into", () => {
+    expect(foldedOf("cli:search flaky")).toEqual(["search", ["flaky"]]);
+    expect(foldedOf("cli:bot tools connect github")).toEqual(["bot tools connect", ["github"]]);
+  });
+
+  it("reads an alias in the name as its command", () => {
+    expect(foldedOf("cli:account remove acct-1")).toEqual(["account rm", ["acct-1"]]);
+  });
+
+  it("finds none for a command, an alias, a name with no known prefix, or a method", () => {
+    expect(foldedOf("cli:search")).toBeUndefined();
+    expect(foldedOf("cli:account remove")).toBeUndefined();
+    expect(foldedOf("cli:not-a-command now")).toBeUndefined();
+    expect(foldedOf("cli:worktree")).toBeUndefined();
+    expect(foldedOf("rpc:git.diff")).toBeUndefined();
   });
 });

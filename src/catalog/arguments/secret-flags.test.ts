@@ -156,6 +156,16 @@ describe("SECRET_FLAGS and SECRETS_WITHOUT_FLAGS", () => {
 });
 
 describe("SECRET_FLAGS", () => {
+  it("has no flag a positional fills, so no word of an operation's name can carry a secret", () => {
+    const catalog = getCliCatalog();
+
+    const filled = SECRET_FLAGS.filter((row) =>
+      (catalog.findCommand(row.command)?.positionals ?? []).includes(row.flag),
+    ).map((row) => `${row.command} --${row.flag}`);
+
+    expect(filled).toEqual([]);
+  });
+
   it("names flags the pinned catalog's commands take, by canonical name", () => {
     for (const row of SECRET_FLAGS) {
       const command = catalog.findCommand(row.command);

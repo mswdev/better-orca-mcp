@@ -375,52 +375,236 @@ export function clearSecretValues(): void {
 }
 
 /**
- * Replaces each literal value everywhere in a text, leaving existing {@link REDACTED} markers
- * alone, so a value that is part of the marker cannot make a second pass change the text.
- *
- * @param text - Any text.
- * @param values - Literal values to remove; empty strings are ignored.
- * @returns The text with every value replaced by {@link REDACTED}.
+ * A count of the string work of removing literal values: each character read, building the
+ * matcher or scanning a text, and each fallback link followed. Tests pass one to bound the work;
+ * callers leave it out.
  */
-export function redactLiteralValues(text: string, values: readonly string[]): string {
-  return values
-    .filter((value) => value.length > 0)
-    .reduce((current, value) => replaceOutsideMarkers(current, value), text);
+export interface LiteralWork {
+  /** The steps taken so far. */
+  steps: number;
 }
 
 /**
- * Replaces each literal value in every string and key of a JSON-like value, at any depth. For
- * secrets known only for one call, such as a secret parameter's value, which must not join the
- * registered secrets that every later output is scrubbed of.
+ * Replaces every occurrence of each literal value in a text, leaving existing {@link REDACTED}
+ * markers alone, so a value that is part of the marker cannot make a later pass change the text.
+ * Occurrences that overlap, of one value or of several, become one marker, so a value holding
+ * another, or overlapping it, goes whole; occurrences that only touch keep a marker each.
+ *
+ * One pass reads the text for all values together (an Aho-Corasick matcher): building the matcher
+ * takes at most twice the values' total length in steps, and the pass at most twice the text's
+ * length, whatever the number of values.
+ *
+ * @param text - Any text.
+ * @param values - Literal values to remove; empty strings are ignored.
+ * @param work - Counts the steps taken, for tests; left out by callers.
+ * @returns The text with every value replaced by {@link REDACTED}.
+ */
+export function redactLiteralValues(
+  text: string,
+  values: readonly string[],
+  work?: LiteralWork,
+): string {
+  return replaceOutsideMarkers(text, buildLiteralMatcher(values, work));
+}
+
+/**
+ * Replaces each literal value in every string and key of a JSON-like value, at any depth, as
+ * {@link redactLiteralValues} does. For secrets known only for one call, such as a secret
+ * parameter's value, which must not join the registered secrets that every later output is
+ * scrubbed of. The matcher is built once for the whole value, so the work is at most twice the
+ * values' total length plus twice the length of every string and key, however many there are.
  *
  * @param value - A JSON-like value: no cycles, no class instances.
  * @param values - Literal values to remove; empty strings are ignored.
+ * @param work - Counts the steps taken, for tests; left out by callers.
  * @returns A copy with every value replaced by {@link REDACTED}; the input is not modified.
  */
-export function redactLiteralValuesIn(value: unknown, values: readonly string[]): unknown {
+export function redactLiteralValuesIn(
+  value: unknown,
+  values: readonly string[],
+  work?: LiteralWork,
+): unknown {
+  return replaceLiteralsIn(value, buildLiteralMatcher(values, work));
+}
+
+/**
+ * One node of the matcher: a prefix of some value. Its fallback is the node of its longest proper
+ * suffix that is also a prefix (the root has none); `longest` is the length of the longest value
+ * that ends at the node, as a suffix of its prefix, 0 for none.
+ */
+interface MatcherNode {
+  readonly children: Map<number, MatcherNode>;
+  fallback?: MatcherNode;
+  longest: number;
+}
+
+/** An Aho-Corasick matcher over literal values, by UTF-16 code unit as `String.split` matches. */
+interface LiteralMatcher {
+  readonly root: MatcherNode;
+  readonly work: LiteralWork;
+}
+
+/** A stretch of a text to replace, from `start` up to but not including `end`. */
+interface Stretch {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Builds the matcher for a set of values: a trie of them, then its fallback links. */
+function buildLiteralMatcher(
+  values: readonly string[],
+  work: LiteralWork = { steps: 0 },
+): LiteralMatcher {
+  const matcher: LiteralMatcher = { root: { children: new Map(), longest: 0 }, work };
+  for (const value of values) {
+    addValue(matcher, value);
+  }
+  linkFallbacks(matcher);
+  return matcher;
+}
+
+/** Adds one value's path to the trie and marks its end; an empty value adds nothing. */
+function addValue(matcher: LiteralMatcher, value: string): void {
+  let node = matcher.root;
+  for (let index = 0; index < value.length; index += 1) {
+    node = childOrNew(node, value.charCodeAt(index));
+  }
+  node.longest = value.length;
+  matcher.work.steps += value.length;
+}
+
+/** The child of a node for a code unit, made when the trie has none yet. */
+function childOrNew(node: MatcherNode, code: number): MatcherNode {
+  const existing = node.children.get(code);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created: MatcherNode = { children: new Map(), longest: 0 };
+  node.children.set(code, created);
+  return created;
+}
+
+/**
+ * Sets every node's fallback, breadth first from the root, so a node's fallback is set before its
+ * children's. The queue grows as it is read, which `for...of` over an array allows.
+ */
+function linkFallbacks(matcher: LiteralMatcher): void {
+  const queue = [matcher.root];
+  for (const node of queue) {
+    for (const [code, child] of node.children) {
+      linkChild(matcher, node, { code, child });
+      queue.push(child);
+    }
+  }
+}
+
+/**
+ * Sets one node's fallback: the root for a node one character deep, else where its parent's
+ * fallback leads on the node's code unit. A node that ends no value takes the longest value its
+ * fallback ends, which is a suffix of its own.
+ */
+function linkChild(
+  matcher: LiteralMatcher,
+  parent: MatcherNode,
+  edge: { readonly code: number; readonly child: MatcherNode },
+): void {
+  const fallback =
+    parent.fallback === undefined ? matcher.root : nextNode(matcher, parent.fallback, edge.code);
+  edge.child.fallback = fallback;
+  if (edge.child.longest === 0) {
+    edge.child.longest = fallback.longest;
+  }
+}
+
+/**
+ * The node after reading one code unit at a node: its child for that unit, else the child of the
+ * nearest fallback that has one, else the root. Each fallback followed is a step.
+ */
+function nextNode(matcher: LiteralMatcher, node: MatcherNode, code: number): MatcherNode {
+  let current = node;
+  let child = current.children.get(code);
+  while (child === undefined && current.fallback !== undefined) {
+    current = current.fallback;
+    matcher.work.steps += 1;
+    child = current.children.get(code);
+  }
+  return child ?? matcher.root;
+}
+
+/** Replaces the values in every string and key of a JSON-like value, with one matcher. */
+function replaceLiteralsIn(value: unknown, matcher: LiteralMatcher): unknown {
   if (typeof value === "string") {
-    return redactLiteralValues(value, values);
+    return replaceOutsideMarkers(value, matcher);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactLiteralValuesIn(item, values));
+    return value.map((item) => replaceLiteralsIn(item, matcher));
   }
   if (value === null || typeof value !== "object") {
     return value;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
-      redactLiteralValues(key, values),
-      redactLiteralValuesIn(entry, values),
+      replaceOutsideMarkers(key, matcher),
+      replaceLiteralsIn(entry, matcher),
     ]),
   );
 }
 
-/** Replaces one value everywhere except inside {@link REDACTED} markers. */
-function replaceOutsideMarkers(text: string, value: string): string {
+/** Replaces the matcher's values everywhere except inside {@link REDACTED} markers. */
+function replaceOutsideMarkers(text: string, matcher: LiteralMatcher): string {
   return text
     .split(REDACTED)
-    .map((segment) => segment.split(value).join(REDACTED))
+    .map((segment) => replaceStretches(segment, findStretches(segment, matcher)))
     .join(REDACTED);
+}
+
+/**
+ * The stretches of a text, which holds no marker, that some value covers: at each position the
+ * longest value ending there, merged with the stretches it overlaps. The union of these is the
+ * union of every occurrence of every value, since a shorter value ending at a position lies inside
+ * the longest one ending there.
+ */
+function findStretches(segment: string, matcher: LiteralMatcher): Stretch[] {
+  const stretches: Stretch[] = [];
+  let node = matcher.root;
+  for (let index = 0; index < segment.length; index += 1) {
+    node = nextNode(matcher, node, segment.charCodeAt(index));
+    matcher.work.steps += 1;
+    if (node.longest > 0) {
+      addStretch(stretches, index + 1 - node.longest, index + 1);
+    }
+  }
+  return stretches;
+}
+
+/**
+ * Adds a stretch that ends at or after every stretch so far, merged with the ones it overlaps.
+ * Stretches that only touch stay apart, so each keeps its own marker.
+ */
+function addStretch(stretches: Stretch[], start: number, end: number): void {
+  let merged = start;
+  let last = stretches.at(-1);
+  while (last !== undefined && last.end > merged) {
+    merged = Math.min(merged, last.start);
+    stretches.pop();
+    last = stretches.at(-1);
+  }
+  stretches.push({ start: merged, end });
+}
+
+/** A text with each stretch, in order and apart, replaced by {@link REDACTED}. */
+function replaceStretches(segment: string, stretches: readonly Stretch[]): string {
+  if (stretches.length === 0) {
+    return segment;
+  }
+  const pieces: string[] = [];
+  let kept = 0;
+  for (const stretch of stretches) {
+    pieces.push(segment.slice(kept, stretch.start), REDACTED);
+    kept = stretch.end;
+  }
+  pieces.push(segment.slice(kept));
+  return pieces.join("");
 }
 
 /** Keeps a redacted value's quotes, so JSON text stays JSON. */

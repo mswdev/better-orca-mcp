@@ -19,6 +19,7 @@ import {
   AuditedPolicyGate,
   FLAG_LIKE_POSITIONAL_MESSAGE,
   INVALID_OPERATION_MESSAGE,
+  MALFORMED_OPERATION_NAME,
   type PolicyGateOptions,
 } from "./policy-gate.js";
 
@@ -349,6 +350,21 @@ describe("AuditedPolicyGate.execute: refusals", () => {
       error: { code: "invalid_arguments", message: INVALID_OPERATION_MESSAGE },
     });
     expect(router.routes).toEqual([]);
+  });
+
+  it.each([
+    [{ surface: "rpc", name: "git diff --token=x" }, "rpc"],
+    [{ surface: "shell", name: "ls" }, "cli"],
+  ])("records a malformed address %o by its surface alone", async (operation, surface) => {
+    const { gate, audit } = buildHarness();
+
+    await gate.execute(buildCall({ operation: operation as OperationAddress }));
+
+    expect(audit.events).toEqual([
+      expect.objectContaining({
+        call: expect.objectContaining({ operation: { surface, name: MALFORMED_OPERATION_NAME } }),
+      }),
+    ]);
   });
 
   it("refuses positional arguments that turn the operation into a classified one", async () => {

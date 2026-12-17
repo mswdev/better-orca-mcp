@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isAnswerCancelledError } from "../../backend/_shared/answer-limits.js";
 import type { AnswerTurns } from "../../backend/_shared/answer-turns.js";
 import type {
   BackendResult,
@@ -19,8 +20,10 @@ import { assertArgsMatchOperation } from "../../backend/request.js";
 import { maskSecretArguments } from "../../catalog/arguments/secret-arguments.js";
 import type { ClassificationLookup } from "../../catalog/classification.js";
 import { getClassificationLookup } from "../../catalog/classification-lookup.js";
+import { getCliCatalog } from "../../catalog/cli-catalog.js";
 import {
   formatOperationAddress,
+  isOperationSurface,
   isValidOperationAddress,
   type OperationAddress,
 } from "../../catalog/operation.js";
@@ -51,12 +54,42 @@ import {
   type StreamReadRecord,
 } from "../gate.js";
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
-import { hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
+import { findFoldedCommand, hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import type { PolicyConfig } from "./policy-config.js";
-import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
+import {
+  exceedsCallSecretLimits,
+  findCallSecrets,
+  MAX_CALL_SECRET_CHARACTERS,
+  MAX_CALL_SECRETS,
+  removeAnswerSecrets,
+} from "./rpc-check.js";
+import { nestsDeeperThan } from "./rpc-parameter-walk.js";
 
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
+
+/** The name the audit log records for an operation address that is not well formed. */
+export const MALFORMED_OPERATION_NAME = "[malformed]";
+
+/** The surface recorded for an address whose surface is neither `cli` nor `rpc`. */
+const FALLBACK_SURFACE = "cli";
+
+/**
+ * The client-safe message for an operation name that folds positionals into a command. It names
+ * the command from the catalog and quotes nothing else of the caller's words.
+ *
+ * @param command - The canonical command, from the catalog.
+ * @returns The message.
+ * @example foldedNameMessage("search") // "The operation name has words after the command cli:search; ..."
+ */
+export function foldedNameMessage(command: string): string {
+  const operation = `cli:${command}`;
+  return `The operation name has words after the command ${operation}; call ${operation} and pass those words as positional arguments.`;
+}
+
+/** The client-safe message for a call that sends more secret values than the gate removes. */
+export const CALL_SECRETS_MESSAGE = `The call sends more secret values than this server removes from an answer: at most ${MAX_CALL_SECRETS}, of at most ${MAX_CALL_SECRET_CHARACTERS} characters in all. Send fewer.`;
+
 /** The client-safe message for a positional argument Orca would read as a flag. */
 export const FLAG_LIKE_POSITIONAL_MESSAGE =
   'A positional argument may not start with "--", because Orca would read it as a flag; pass flags as flags.';
@@ -360,10 +393,11 @@ export class AuditedPolicyGate implements PolicyGate {
 
   /** Every step of one call, in order. */
   private async executeChecked(call: PolicyCall, audited: AuditedCall): Promise<PolicyExecution> {
-    const invalid = findInvalidCall(call, this.options.lookup);
+    const invalid = findInvalidCall(call, this.options);
     if (invalid !== undefined) {
       const failure = { status: "failed", error: invalid } as const;
-      await this.recordQuietly(() => this.outcomeEvent(audited, failure, 0));
+      const record = withMalformedNameWithheld(call, audited);
+      await this.recordQuietly(() => this.outcomeEvent(record, failure, 0));
       return failure;
     }
     const decision = await authorize(call, this.options);
@@ -395,7 +429,7 @@ export class AuditedPolicyGate implements PolicyGate {
    * a call sends (an `rpc:` call's secret parameters, a `cli:` call's secret flags) are removed from
    * its answer and its error (`findCallSecrets`), and so are the credentials a method's answer
    * holds under ordinary keys (`removeAnswerSecrets`). Removing
-   * sent values walks every string of the answer, so it waits for the call's turn
+   * sent values walks every string of the answer, or of the error, so it waits for the call's turn
    * (`options.answerRun`); removing the method's credentials copies only along fixed paths.
    */
   private async callBackend(call: PolicyCall, decision: PolicyAllowed): Promise<FinishedExecution> {
@@ -415,8 +449,7 @@ export class AuditedPolicyGate implements PolicyGate {
       }
       return { status: "succeeded", decision, result: withoutSecretsInResult(answer, secrets) };
     } catch (error) {
-      const backendError = withoutSecretsInError(toBackendError(error, call), secrets);
-      return { status: "failed", decision, error: backendError };
+      return { status: "failed", decision, error: await errorWithoutSecrets(call, error, secrets) };
     }
   }
 
@@ -571,12 +604,13 @@ function toSubscriptionError(error: unknown, request: ServerSubscriptionRequest)
 
 /**
  * A malformed operation address, arguments of the wrong kind, a positional argument Orca would
- * read as a flag, or positional arguments that turn the operation into another known one stop a
- * call before the gate decides.
+ * read as a flag, an operation name that folds positionals into a command, positional arguments
+ * that turn the operation into another known one, or more secret values than the gate removes
+ * stop a call before the gate decides.
  */
 function findInvalidCall(
   call: PolicyCall,
-  lookup: ClassificationLookup,
+  sources: Pick<AuthorizeDependencies, "lookup" | "catalog">,
 ): OrcaBackendError | undefined {
   if (!isValidOperationAddress(call.operation)) {
     return invalidArguments(call, INVALID_OPERATION_MESSAGE);
@@ -589,7 +623,62 @@ function findInvalidCall(
   if (hasFlagLikePositional(call.args)) {
     return invalidArguments(call, FLAG_LIKE_POSITIONAL_MESSAGE);
   }
-  return findCommandPathExtension(call, lookup);
+  return (
+    findFoldedName(call, sources) ??
+    findCommandPathExtension(call, sources.lookup) ??
+    findExcessSecrets(call)
+  );
+}
+
+/**
+ * Refuses a call that sends more secret values, or longer ones in all, than the gate removes from
+ * its answer and errors (`exceedsCallSecretLimits`), before anything is sent. Parameters that nest
+ * deeper than the gate checks are left to `authorize`, which refuses them in every tier, so the
+ * walk never goes deeper than that. The answer's removal finds the same values again, from the
+ * same arguments, once the call is allowed.
+ */
+function findExcessSecrets(call: PolicyCall): OrcaBackendError | undefined {
+  if (call.args?.kind === "rpc" && nestsDeeperThan(call.args.params)) {
+    return undefined;
+  }
+  const secrets = findCallSecrets(call.operation, call.args);
+  return exceedsCallSecretLimits(secrets)
+    ? invalidArguments(call, CALL_SECRETS_MESSAGE)
+    : undefined;
+}
+
+/**
+ * The record of a call refused before the decision. An address that is not well formed is recorded
+ * by its surface and {@link MALFORMED_OPERATION_NAME}, none of the caller's words: the gate never
+ * read it as an operation, and the strict level would keep a value in it that no credential word
+ * marks (`cli:account add --answer=…`). The run tools and `orca.run` refuse such an address before
+ * the gate, so only a caller of the gate that skips parsing reaches this.
+ */
+function withMalformedNameWithheld(call: PolicyCall, audited: AuditedCall): AuditedCall {
+  if (isValidOperationAddress(call.operation)) {
+    return audited;
+  }
+  const surface = isOperationSurface(call.operation.surface)
+    ? call.operation.surface
+    : FALLBACK_SURFACE;
+  return { ...audited, operation: { surface, name: MALFORMED_OPERATION_NAME } };
+}
+
+/**
+ * Refuses an operation name that is not a command but of which a proper prefix is one
+ * (`cli:search flaky`): Orca would run that command with the name's other words as positionals,
+ * so the gate would decide on one name while Orca runs another. The caller names the command and
+ * passes the words as positionals instead. A name no prefix of which is a command is left to the
+ * tier matrix, where it is unclassified and needs the `full` tier.
+ */
+function findFoldedName(
+  call: PolicyCall,
+  sources: Pick<AuthorizeDependencies, "catalog">,
+): OrcaBackendError | undefined {
+  const folded = findFoldedCommand(call.operation, sources.catalog ?? getCliCatalog());
+  return folded === undefined
+    ? undefined
+    : invalidArguments(call, foldedNameMessage(folded.command.name));
 }
 
 /**
@@ -661,6 +750,42 @@ function withoutSecretsInResult(result: BackendResult, secrets: readonly string[
 }
 
 /**
+ * A failed call's error with the call's secret values removed. The removal reads every string of
+ * the error, which can be as long as an answer, so it waits for the call's `call-secrets` turn
+ * first, as an answer's removal does. A call cancelled while it waits gets its error with only
+ * what this server wrote: its code, target, operation and whether it may be retried, and none of
+ * Orca's text, which was never read for the secrets. The cancellation of a call Orca answered
+ * (`AnswerCancelledError`) is this server's own sentence and passes as it is.
+ */
+async function errorWithoutSecrets(
+  call: PolicyCall,
+  error: unknown,
+  secrets: readonly string[],
+): Promise<OrcaBackendError> {
+  const backendError = toBackendError(error, call);
+  if (secrets.length === 0 || isAnswerCancelledError(backendError)) {
+    return backendError;
+  }
+  try {
+    await call.options.answerRun.turn("call-secrets");
+  } catch {
+    return withoutOrcaText(backendError);
+  }
+  return withoutSecretsInError(backendError, secrets);
+}
+
+/** An error with only what this server wrote of it: no message of its own, nothing of Orca's. */
+function withoutOrcaText(error: OrcaBackendError): OrcaBackendError {
+  return new OrcaBackendError({
+    code: error.code,
+    target: error.target,
+    operation: error.operation,
+    retryable: error.retryable,
+    ...(error.serverNeverStarted === true ? { serverNeverStarted: true } : {}),
+  });
+}
+
+/**
  * An error with one call's secret values removed from its message, Orca's message and Orca's data.
  * The error is rebuilt from a fixed list of fields on purpose: a field added to
  * `OrcaBackendError` later is dropped here until someone adds it to this list, with its secrets
@@ -670,9 +795,6 @@ function withoutSecretsInError(
   error: OrcaBackendError,
   secrets: readonly string[],
 ): OrcaBackendError {
-  if (secrets.length === 0) {
-    return error;
-  }
   const orcaData = redactLiteralValuesIn(error.orcaData, secrets) as ReadonlyJsonValue | undefined;
   const orcaMessage =
     error.orcaMessage === undefined ? undefined : redactLiteralValues(error.orcaMessage, secrets);

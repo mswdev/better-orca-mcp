@@ -1,7 +1,7 @@
 import type { CliCommandEntry } from "../catalog-entry.js";
 import { type CliCatalog, getCliCatalog } from "../cli-catalog.js";
 import type { CatalogCliArguments, CatalogFlagValue } from "./argument-validation.js";
-import { positionalFlagNames } from "./positional-resolution.js";
+import { findCommandPrefixes, positionalFlagNames } from "./positional-resolution.js";
 import { findSecretFlags, type SecretPart } from "./secret-flags.js";
 
 /**
@@ -151,8 +151,8 @@ function isFlag(token: string): boolean {
 }
 
 /**
- * Every catalog command that a prefix of the name's words followed by the command words is. Orca
- * dispatches the longest such prefix (the rule of the backend's `dispatchedCommandOf`), so
+ * Every catalog command that a prefix of the name's words followed by the command words is
+ * (`findCommandPrefixes`). Orca dispatches the longest (`resolveDispatchedCommand`), so
  * `cli:bot tools connect github` runs `bot tools connect` with `github` as its first positional;
  * every known prefix is read, so a reading that differs from Orca's takes more, never less.
  */
@@ -165,22 +165,11 @@ function candidateCommands(
     ...call.command.split(COMMAND_WORD_SEPARATOR).map((text) => ({ text })),
     ...places.map((place) => ({ text: call.args.positionals[place], place })),
   ];
-  // No command is longer than the catalog's longest name, so longer prefixes never name one: the
-  // reading stops there, and a call with many positionals costs no more than one with a few.
-  const lengths = Math.min(words.length, longestCommandWordCount(catalog));
-  return Array.from({ length: lengths }, (_, index) => index + 1).flatMap((taken) => {
-    const path = words.slice(0, taken).map((word) => word.text);
-    const command = catalog.findCommand(path.join(COMMAND_WORD_SEPARATOR));
-    return command === undefined ? [] : [{ command, rest: words.slice(taken) }];
-  });
-}
-
-/** The most words any command name or alias in the catalog has. */
-function longestCommandWordCount(catalog: CliCatalog): number {
-  return catalog.names.reduce(
-    (longest, name) => Math.max(longest, name.split(COMMAND_WORD_SEPARATOR).length),
-    0,
-  );
+  const texts = words.map((word) => word.text);
+  return findCommandPrefixes(texts, catalog).map(({ command, pathLength }) => ({
+    command,
+    rest: words.slice(pathLength),
+  }));
 }
 
 /** The secret flags of every candidate, by name; `whole` where two disagree. */

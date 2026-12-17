@@ -1,4 +1,5 @@
 import { findLocalPathUses } from "../../../catalog/arguments/local-path-uses.js";
+import { resolveDispatchedCommand } from "../../../catalog/arguments/positional-resolution.js";
 import {
   CLI_REFUSED_FLAG_VALUES,
   type CliRefusedFlagValue,
@@ -10,7 +11,7 @@ import { type CallContext, callError } from "../../_shared/error-shaping.js";
 import type { OrcaBackendErrorCode } from "../../errors.js";
 import type { CliFlags } from "../../request.js";
 import { renderFlag } from "../argument-rendering.js";
-import { dispatchedCommandOf, REFUSED_COMMANDS } from "./refused-commands.js";
+import { REFUSED_COMMANDS } from "./refused-commands.js";
 
 /**
  * The per-command pinning table: command options that would reach past the chosen target, or
@@ -182,7 +183,7 @@ const PINNING_ROWS: readonly PinningRow[] = [
     command: row.command,
     source: row.source,
     pin: (input: PinningInput) =>
-      dispatchedCommandOf(input.candidates) === row.command
+      resolveDispatchedCommand(input.words)?.command.name === row.command
         ? refuse("not_supported", row.message)
         : KEEP,
   })),
