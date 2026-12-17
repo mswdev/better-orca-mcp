@@ -150,7 +150,7 @@ The client then opens your browser at the sign-in page. It shows the client's na
 
 - The page offers every tier up to `ORCA_MCP_TIER`, with none preselected. A client that asks for a narrower scope is offered only the tiers in it.
 - The client's tokens carry the tier you chose (scope `orca:<tier>`). Restarting with a lower `ORCA_MCP_TIER` lowers every client above it; a higher one raises no one, so sign in again to choose a higher tier.
-- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
+- Access tokens last 10 minutes and the client refreshes them; each refresh replaces the refresh token, and replaying an old one revokes the whole grant. A grant whose client refreshes more than 20,000 times (a refresh every 2 minutes 10 seconds for its whole 30 days) is revoked at its next refresh and needs a new approval. An approval (a grant) expires 30 days after you give it, however often the client refreshes: refreshing never extends it. When it runs out, the client's next refresh is refused and the client needs a new approval: start its sign-in again from the client (for a hosted client, reconnect the connector) and approve it as the first time, choosing its tier again.
 
 ### Grants and the sign-in lock
 
