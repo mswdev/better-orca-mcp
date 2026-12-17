@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GATED_FAILURE_WORDS } from "../../policy/access/gated-call.js";
+import { WORKTREE_PS_READ_LIMIT } from "../../policy/access/operations/worktree-ps.js";
 import { UNTRUSTED_EXPLANATION_SENTENCE } from "../../policy/access/untrusted-text.js";
 import { TIERS, TRANSPORT_MODES } from "../../policy/tier.js";
 import { recordedUuid } from "../../test-support/agents/recorded-answers.js";
@@ -207,6 +208,47 @@ describe("orca_work_start in an existing worktree", () => {
     expect(world.flagsOf("agent models")).toEqual([
       { agent: "claude", worktree: `id:${worktreeIdOf(EXISTING_NAME)}` },
     ]);
+  });
+});
+
+describe("orca_work_start reads only the worktree rows it asks for", () => {
+  /** Puts `count` other worktrees before the world's own, as an over-long answer would. */
+  function withRowsBefore(world: LaunchWorld, count: number): LaunchWorld {
+    const others = Array.from({ length: count }, (_, index) => worktreeRow(`other-${index}`));
+    world.worktrees.unshift(...others);
+    return world;
+  }
+
+  it("launches in an existing worktree that is the last row it asks for", async () => {
+    const world = withRowsBefore(worldWithExisting(), WORKTREE_PS_READ_LIMIT - 1);
+
+    const result = await start(world, { existingWorktree: worktreeIdOf(EXISTING_NAME) });
+
+    expect(result.structuredContent).toMatchObject({ launch: { status: "launched" } });
+  });
+
+  it("does not see an existing worktree past the rows it asks for", async () => {
+    const world = withRowsBefore(worldWithExisting(), WORKTREE_PS_READ_LIMIT);
+
+    const result = await start(world, { existingWorktree: worktreeIdOf(EXISTING_NAME) });
+
+    expect(errorOf(result)).toMatchObject({ code: "worktree_not_found", effect: "none" });
+    expect(world.commands()).not.toContain("agent launch");
+  });
+
+  it.each([
+    { before: WORKTREE_PS_READ_LIMIT - 1, isRefused: true },
+    { before: WORKTREE_PS_READ_LIMIT, isRefused: false },
+  ])("checks a new name against the rows it asks for: $before before it", async (row) => {
+    const world = withRowsBefore(worldThatCreates(), row.before);
+    world.addWorktree(NEW_NAME);
+
+    const result = await start(world, { newWorktreeName: NEW_NAME });
+
+    expect(result.isError === true && errorOf(result).code === "worktree_exists").toBe(
+      row.isRefused,
+    );
+    expect(world.flagsOf("worktree create")).toHaveLength(row.isRefused ? 0 : 1);
   });
 });
 

@@ -6,7 +6,7 @@ import {
   WORKTREE_PS_READ_LIMIT,
   type WorktreePsRow,
 } from "../../policy/access/operations/worktree-ps.js";
-import { findWorktreeByName } from "./work-start-checks.js";
+import { findWorktreeByName, withRowsAskedFor } from "./work-start-checks.js";
 import type { AgentSnapshot, LaunchPlan, WorkStartOutput } from "./work-start-plan.js";
 
 /**
@@ -71,15 +71,16 @@ async function findWorktree(
   if (outcome.status !== "succeeded") {
     return { status: "undetermined" };
   }
+  const answer = withRowsAskedFor(outcome.answer);
   const { placement } = plan;
   const row =
     placement.kind === "new"
-      ? findWorktreeByName(outcome.answer, plan.repository.id, placement.name)
-      : outcome.answer.worktrees.find((candidate) => candidate.worktreeId === placement.worktreeId);
+      ? findWorktreeByName(answer, plan.repository.id, placement.name)
+      : answer.worktrees.find((candidate) => candidate.worktreeId === placement.worktreeId);
   if (row !== undefined) {
     return { status: "found", row };
   }
-  return { status: isWorktreeListingComplete(outcome.answer) ? "not_found" : "undetermined" };
+  return { status: isWorktreeListingComplete(answer) ? "not_found" : "undetermined" };
 }
 
 /**

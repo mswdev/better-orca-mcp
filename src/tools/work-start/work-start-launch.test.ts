@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WORKTREE_PS_READ_LIMIT } from "../../policy/access/operations/worktree-ps.js";
 import { ONE_LINE_BREAKS } from "../../test-support/_shared/line-breaks.js";
 import { FakeTime, TERMINAL_REFERENCE } from "../../test-support/gate/agent-fakes.js";
 import {
@@ -157,6 +158,16 @@ describe("orca_work_start after a failed launch in a new worktree", () => {
       (world: LaunchWorld) =>
         world.handlers.set("worktree create", (_call, current) => {
           current.truncated = true;
+          return failed("timeout");
+        }),
+    ],
+    [
+      "holds more rows than it asked for",
+      (world: LaunchWorld) =>
+        world.handlers.set("worktree create", (_call, current) => {
+          for (let index = 0; index <= WORKTREE_PS_READ_LIMIT; index += 1) {
+            current.addWorktree(`other-${index}`);
+          }
           return failed("timeout");
         }),
     ],

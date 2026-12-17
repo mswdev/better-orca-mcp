@@ -93,12 +93,29 @@ export async function runPreChecks(request: PreCheckRequest): Promise<PreCheckFi
     readSnapshot(request),
   ]);
   const repository = findRepository(repos, request.repository, target);
-  const existingWorktree = checkPlacement(worktrees, { request, repository });
+  const existingWorktree = checkPlacement(withRowsAskedFor(worktrees), { request, repository });
   if (!installed.agents.some((agent) => agent.id === request.agent)) {
     throw refusal("agent_not_installed", "That agent is not installed on the target.", target);
   }
   await checkModel(request, existingWorktree);
   return { repository, ...(existingWorktree === undefined ? {} : { existingWorktree }), snapshot };
+}
+
+/**
+ * A `worktree ps` answer with only the rows this server asks for. An honest Orca never sends more
+ * than `--limit` (it cuts a page to the limit, `selectHostBalancedPage` in
+ * `src/shared/execution-host/host-balanced-listing-page.ts` at the pinned commit); an answer cut
+ * here reads as cut short, so a worktree past the cut is never reported as missing.
+ *
+ * @param answer - A `worktree ps` answer.
+ * @returns The answer with at most `WORKTREE_PS_READ_LIMIT` rows, `truncated` when it was cut.
+ */
+export function withRowsAskedFor(answer: WorktreePsAnswer): WorktreePsAnswer {
+  if (answer.worktrees.length <= WORKTREE_PS_READ_LIMIT) {
+    return answer;
+  }
+  const worktrees = answer.worktrees.slice(0, WORKTREE_PS_READ_LIMIT);
+  return { ...answer, worktrees, truncated: true };
 }
 
 /**
