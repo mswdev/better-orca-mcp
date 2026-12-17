@@ -90,6 +90,17 @@ function cutAtByteLimit(bytes: Buffer, limitBytes: number): number {
  * total size and age: at most {@link MAX_STORED_PAGES} remainders and {@link MAX_STORED_PAGE_BYTES}
  * of UTF-8, each for at most {@link OUTPUT_PAGE_TTL_MS}. The server keeps one store for both
  * backends, so that is what all remainders hold together.
+ *
+ * WARNING: no MCP call reaches this store today. Every gated caller asks the backend for the
+ * whole answer (`CURATED_ANSWER_LIMIT_BYTES`, the answer cap) and passes no cursor, so an answer
+ * is returned whole or refused and no remainder is stored or read; only the `doctor` command, a
+ * process of its own, can store one, and it never reads it. Before any caller passes a cursor:
+ * - a remainder must be bound to the client that asked, not only to its target and operation;
+ * - it must be stored only after the gate's steps over the whole answer: stored here, it has had
+ *   only the backend's redaction pass, not the gate's, nor the removal of the method's answer
+ *   secrets (`RPC_ANSWER_SECRET_PATHS`) or of the secrets the call sent;
+ * - a cursor must be forgotten only when its owner reads it: {@link OutputPageStore.nextPage}
+ *   uses it up on any read, so a wrong owner's read now throws the owner's remainder away.
  */
 export class OutputPageStore {
   private readonly remainders = new Map<string, StoredRemainder>();

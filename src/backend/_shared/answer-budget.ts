@@ -218,12 +218,11 @@ export class AnswerBudget {
  *   the reservation stands. Each part's frame takes the larger of that and its own length. An
  *   honest part's frame fits the reservation ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), so an
  *   honest staged answer, once reserved, is never refused; a frame past it is charged, and refused
- *   when the budget cannot hold it. Not counted, at most a frame each for a staged read:
- *   - the first reply of a two-part batch while the second arrives, whose charge the second's
- *     replaces;
- *   - the handle's reply, which Orca's reader keeps until the read ends, beside parts as long as
- *     the reservation: an honest handle is a few hundred characters, and a handle a misbehaving
- *     runtime pads is uncounted only while it is no longer than the reservation.
+ *   when the budget cannot hold it. The handle's reply is not kept: the paired channel hands
+ *   Orca's reader a minimal copy of it and drops it before the reservation, so a handle's charge
+ *   that is the larger counts text the server no longer holds. Not counted, for each staged read:
+ *   the first reply of a two-part batch while the second arrives, whose charge the second's
+ *   replaces, so at most one frame.
  * - **Closing** gives everything back, once.
  */
 export class AnswerAccount {
@@ -274,10 +273,10 @@ export class AnswerAccount {
   /**
    * Reserves a staged answer before any part is read. The account holds the larger of the
    * reservation and what it holds now, the charge of the handle that named the answer, and never
-   * less while the reservation stands: Orca's reader keeps the handle's reply until the read ends
-   * (it reads the reply's id after the join), so its charge stays when it is the larger. The two
-   * are not added, so one target's half at the smallest budget still holds the largest staged
-   * answer. The channel reserves the answer's length and {@link STAGED_PART_ENVELOPE_ALLOWANCE},
+   * less while the reservation stands. The handle's reply itself is dropped by then (the paired
+   * channel hands Orca's reader a minimal copy of it), so when its charge is the larger, the
+   * account counts more than the server holds, never less. The two are not added, so one
+   * target's half at the smallest budget still holds the largest staged answer. The channel reserves the answer's length and {@link STAGED_PART_ENVELOPE_ALLOWANCE},
    * which every honest part's frame fits, so this is the one point where an honest staged answer
    * can be refused. Orca's reader keeps no part that would take the parts past the length
    * (`readRuntimeRpcStagedReply` in Orca's

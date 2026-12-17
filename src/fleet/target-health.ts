@@ -33,6 +33,11 @@ export interface TargetHealthError {
    */
   readonly untrustedMessage?: string;
   /**
+   * Orca's own error code, when the failure carries one. The health check reads it only to tell
+   * whether the target answered (`healthFromFailure`); no reader shows it.
+   */
+  readonly orcaCode?: string;
+  /**
    * The server never started the check, so the target was not asked (no slot for it came in
    * time): the failure says nothing about the target. Set only from this server's own flag.
    */

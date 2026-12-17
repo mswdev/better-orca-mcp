@@ -19,6 +19,20 @@ describe("describeBackendFailure", () => {
     });
   });
 
+  it("carries Orca's code, which the health check reads", () => {
+    const error = new OrcaBackendError({
+      code: "internal",
+      message: "Dropped.",
+      orcaCode: "reply_too_large",
+    });
+
+    expect(describeBackendFailure(error)).toEqual({
+      code: "internal",
+      message: "Dropped.",
+      orcaCode: "reply_too_large",
+    });
+  });
+
   it("hides any other error's message", () => {
     const error = new Error("fake-secret in a message");
 

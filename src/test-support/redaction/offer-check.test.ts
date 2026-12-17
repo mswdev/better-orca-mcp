@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { FAKE_OFFERS, fakePairingLink } from "./fake-offers.js";
-import { offerModelProblems } from "./offer-check.js";
+import { redactText } from "../../redaction.js";
+import {
+  FAKE_OFFERS,
+  FOREIGN_CHARACTER_OFFERS,
+  fakePairingCode,
+  fakePairingLink,
+  findKeptPiece,
+  HOSTILE_DEVICE_ID_OFFER,
+  LONGEST_OFFERS,
+} from "./fake-offers.js";
+import {
+  checkOfferRule,
+  describeOfferRuleFailure,
+  type OfferRuleFunction,
+  offerModelProblems,
+} from "./offer-check.js";
 
 /** A pairing link for an offer value. */
 function linkOf(offer: Record<string, unknown>): string {
@@ -46,5 +60,56 @@ describe("offerModelProblems", () => {
     expect(offerModelProblems(link)).toEqual([
       "the pairing link's code is not base64url JSON of an object",
     ]);
+  });
+});
+
+describe("checkOfferRule", () => {
+  it.each([...FAKE_OFFERS, ...LONGEST_OFFERS])("finds that $name fits the rule", (fake) => {
+    expect(checkOfferRule(fakePairingLink(fake))).toEqual({ fits: true });
+  });
+
+  it.each([...FOREIGN_CHARACTER_OFFERS, HOSTILE_DEVICE_ID_OFFER])(
+    "finds that $name fails isOfferText",
+    (fake) => {
+      expect(checkOfferRule(fakePairingLink(fake))).toEqual({ fits: false, failed: "isOfferText" });
+    },
+  );
+
+  it.each([
+    ["a link with no code", "orca://pair"],
+    ["text that is not a link", "not a link"],
+  ])("finds that %s fails isOfferText", (_name, link) => {
+    expect(checkOfferRule(link)).toEqual({ fits: false, failed: "isOfferText" });
+  });
+
+  it("names the first redaction level that keeps a piece of the code", () => {
+    const link = fakePairingLink(FAKE_OFFERS[0]);
+    const keepsEverything = (text: string) => text;
+
+    const check = checkOfferRule(link, [
+      { name: "redactText", redact: (text) => redactText(text) },
+      { name: "redactContentText", redact: keepsEverything },
+    ]);
+
+    expect(check).toEqual({ fits: false, failed: "redactContentText" });
+  });
+});
+
+describe("describeOfferRuleFailure", () => {
+  it.each<[OfferRuleFunction, string]>([
+    ["isOfferText", "src/redaction/encoded-pieces.ts"],
+    ["redactText", "src/redaction.ts"],
+    ["redactContentText", "src/redaction.ts"],
+  ])("says the offer no longer fits and names %s, with nothing of the offer", (failed, file) => {
+    const fake = FOREIGN_CHARACTER_OFFERS[0];
+    const code = fakePairingCode(fake);
+
+    const words = describeOfferRuleFailure(failed);
+
+    expect(words).toBe(
+      `the pinned Orca's pairing offer no longer fits the redactor's rule for one: look at ${failed} in ${file}`,
+    );
+    expect(findKeptPiece([words], code)).toBeUndefined();
+    expect(words).not.toMatch(/orca\.example\.com|\d/);
   });
 });

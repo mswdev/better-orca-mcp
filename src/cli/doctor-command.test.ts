@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ANSWER_TOO_LARGE_MESSAGE, answerTooLargeError } from "../backend/_shared/answer-limits.js";
 import { DEFAULT_ORCA_BACKEND_ERROR_MESSAGES, OrcaBackendError } from "../backend/errors.js";
+import { parseOperationAddress } from "../catalog/operation.js";
+import { parseTargetName } from "../fleet/target.js";
 import { loadCliFixture } from "../test-support/cli-fakes.js";
 import { type FakeStatusBackend, fakeOperatorSetup } from "../test-support/operator-fakes.js";
 import { DOCTOR_STATUS_OUTPUT_LIMIT_BYTES, doctor } from "./doctor-command.js";
@@ -114,6 +117,26 @@ describe("doctor", () => {
     await doctor([], { ...setup.dependencies, doctorConcurrency: 1 });
 
     expect(peak).toBe(1);
+  });
+
+  it("reports a target whose status answer it refused for its size as reachable, with the error as before", async () => {
+    const refused = answerTooLargeError({
+      target: parseTargetName("harness"),
+      operation: parseOperationAddress("cli:status"),
+    });
+    const setup = fakeOperatorSetup({ environments: [HARNESS], statuses: { harness: refused } });
+
+    const exitCode = await doctor(["--json"], setup.dependencies);
+
+    expect(exitCode).toBe(EXIT_FAILURE);
+    expect(JSON.parse(setup.stdout.text).targets).toEqual([
+      {
+        target: "harness",
+        reachable: true,
+        authenticated: true,
+        error: { code: "internal", message: ANSWER_TOO_LARGE_MESSAGE },
+      },
+    ]);
   });
 
   it("prints every TargetHealth as JSON with --json", async () => {

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
+import {
+  ANSWER_MEMORY_FULL_MESSAGE,
+  ANSWER_TOO_LARGE_MESSAGE,
+  answerMemoryFullError,
+  answerTooLargeError,
+  REPLY_TOO_LARGE_CODE,
+} from "../backend/_shared/answer-limits.js";
+import { describeBackendFailure } from "../backend/failure-description.js";
+import { parseOperationAddress } from "../catalog/operation.js";
 import { loadCliFixture } from "../test-support/cli-fakes.js";
 import { parseTargetName } from "./target.js";
 import {
+  DROPPED_ANSWER_ORCA_CODE,
   healthFromFailure,
   healthFromStatus,
   isHealthy,
@@ -118,6 +128,52 @@ describe("healthFromFailure", () => {
     expect(health.protocolCompatible).toBe(expected.protocolCompatible);
     expect(health.error).toEqual(failure);
     expect(isHealthy(health)).toBe(false);
+  });
+
+  it.each([
+    [
+      "dropped because the server's memory for answers was full",
+      answerMemoryFullError,
+      ANSWER_MEMORY_FULL_MESSAGE,
+    ],
+    ["refused for its size", answerTooLargeError, ANSWER_TOO_LARGE_MESSAGE],
+  ])(
+    "reads an answer %s as reachable and authenticated, with the error as before",
+    (_name, makeError, message) => {
+      const error = makeError({ target: TARGET, operation: parseOperationAddress("cli:status") });
+      const failure = describeBackendFailure(error);
+
+      const health = healthFromFailure(TARGET, failure);
+
+      expect(failure.orcaCode).toBe(REPLY_TOO_LARGE_CODE);
+      expect(health).toEqual({
+        target: TARGET,
+        reachable: true,
+        authenticated: true,
+        error: { code: "internal", message },
+      });
+      expect(isHealthy(health)).toBe(false);
+    },
+  );
+
+  it.each([
+    ["internal with another Orca code", { code: "internal", orcaCode: "runtime_error" }],
+    [
+      "Orca's too-large code under another code",
+      { code: "timeout", orcaCode: REPLY_TOO_LARGE_CODE },
+    ],
+  ])("reads %s as unreachable, as before", (_name, fields) => {
+    const health = healthFromFailure(TARGET, { ...fields, message: "m" });
+
+    expect({ reachable: health.reachable, authenticated: health.authenticated }).toEqual({
+      reachable: false,
+      authenticated: false,
+    });
+    expect(health.error).toEqual({ code: fields.code, message: "m" });
+  });
+
+  it("knows Orca's too-large code as the backend gives it", () => {
+    expect(DROPPED_ANSWER_ORCA_CODE).toBe(REPLY_TOO_LARGE_CODE);
   });
 });
 
