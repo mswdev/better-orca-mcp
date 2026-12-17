@@ -106,6 +106,24 @@ describe("maskSecretArguments", () => {
     expect(masked.positionals).toEqual(["session", MARKER]);
   });
 
+  it("reads no more command words than the catalog's longest command has", () => {
+    const lookups: string[] = [];
+    const counting: CliCatalog = {
+      ...catalog,
+      findCommand: (path) => {
+        lookups.push(path);
+        return catalog.findCommand(path);
+      },
+    };
+    const longest = Math.max(...catalog.names.map((name) => name.split(" ").length));
+    const call = args({ pass: PASS }, ["credentials", ...Array<string>(10_000).fill("a")]);
+
+    const masked = maskSecretArguments({ command: "set", args: call }, MARKER, counting);
+
+    expect(masked.flags).toEqual({ pass: MARKER });
+    expect(lookups.length).toBeLessThanOrEqual(2 * longest);
+  });
+
   it("leaves the arguments of a command without secret flags as they are", () => {
     const call = args({ pass: PASS, value: PASS }, ["--pass", PASS]);
 

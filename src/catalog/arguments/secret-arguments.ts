@@ -26,6 +26,8 @@ import { findSecretFlags, type SecretPart } from "./secret-flags.js";
 
 /** Orca's flag prefix: an argument that starts with it is a flag. */
 const FLAG_PREFIX = "--";
+/** What separates the words of a command name. */
+const COMMAND_WORD_SEPARATOR = " ";
 /** What separates a flag's name from its value in one argument, and an answer's key from its value. */
 const ASSIGNMENT = "=";
 
@@ -146,12 +148,26 @@ function candidateCommands(
   words: readonly number[],
   catalog: CliCatalog,
 ): CandidateCommand[] {
-  const commandWords = words.map((place) => call.args.positionals[place]);
-  return Array.from({ length: words.length + 1 }, (_, taken) => taken).flatMap((taken) => {
-    const path = [call.command, ...commandWords.slice(0, taken)].join(" ");
+  // No command is longer than the catalog's longest name, so words past it never name one: the
+  // reading stops there, and a call with many positionals costs no more than one with a few.
+  const room = longestCommandWordCount(catalog) - wordCountOf(call.command);
+  const extensions = Math.min(words.length, Math.max(0, room));
+  const commandWords = words.slice(0, extensions).map((place) => call.args.positionals[place]);
+  return Array.from({ length: extensions + 1 }, (_, taken) => taken).flatMap((taken) => {
+    const path = [call.command, ...commandWords.slice(0, taken)].join(COMMAND_WORD_SEPARATOR);
     const command = catalog.findCommand(path);
     return command === undefined ? [] : [{ command, rest: words.slice(taken) }];
   });
+}
+
+/** The most words any command name or alias in the catalog has. */
+function longestCommandWordCount(catalog: CliCatalog): number {
+  return catalog.names.reduce((longest, name) => Math.max(longest, wordCountOf(name)), 0);
+}
+
+/** How many words a command name has. */
+function wordCountOf(name: string): number {
+  return name.split(COMMAND_WORD_SEPARATOR).length;
 }
 
 /** The secret flags of every candidate, by name; `whole` where two disagree. */
