@@ -9,7 +9,7 @@ import {
   DEFAULT_ORCA_BACKEND_ERROR_MESSAGES,
   type OrcaBackendErrorCode,
 } from "../../backend/errors.js";
-import { isNewerVersion } from "../../fleet/target-health-check.js";
+import { compareWithPinnedRelease, type ReleaseComparison } from "../../fleet/pinned-release.js";
 import { TargetListingError } from "./target-resolution.js";
 
 export type { CliVersionReading } from "../../backend/cli/cli-version.js";
@@ -30,8 +30,8 @@ export function orcaCliVersionReader(cliPath: string | undefined): CliVersionRea
   return () => probe.read();
 }
 
-/** How the CLI's version compares with the pinned release. */
-export type PinComparison = "same" | "newer" | "older" | "unknown";
+/** How the CLI's version compares with the pinned release: the comparison targets get too. */
+export type PinComparison = ReleaseComparison;
 
 /** The Orca CLI as `doctor` reports it. */
 export interface OrcaCliCheck {
@@ -65,17 +65,9 @@ export function checkOrcaCli(reading: CliVersionReading, pinnedVersion: string):
     const words = `The Orca CLI started but did not report a release version, so it cannot be compared with ${pinnedVersion}, the release this server was built for.`;
     return { found: true, pinnedVersion, comparedWithPin: "unknown", words };
   }
-  const comparedWithPin = compareWithPin(reading.version, pinnedVersion);
+  const comparedWithPin = compareWithPinnedRelease(reading.version, pinnedVersion);
   const words = describeComparison(reading.version, pinnedVersion, comparedWithPin);
   return { found: true, version: reading.version, pinnedVersion, comparedWithPin, words };
-}
-
-/** Same, newer or older; both are release versions, so the comparison always succeeds. */
-function compareWithPin(version: string, pinnedVersion: string): PinComparison {
-  if (isNewerVersion(version, pinnedVersion) === true) {
-    return "newer";
-  }
-  return isNewerVersion(pinnedVersion, version) === true ? "older" : "same";
 }
 
 /** The words for a CLI that reported its release. */
@@ -90,6 +82,9 @@ function describeComparison(
   }
   if (comparison === "older") {
     return `Orca CLI ${version} is older than ${pinned}. Some commands this server knows may be missing, and Orca may behave differently from what was tested.`;
+  }
+  if (comparison === "unknown") {
+    return `Orca CLI ${version} cannot be compared with ${pinned}: one of the two is not a release version (major.minor.patch).`;
   }
   return `Orca CLI ${version}: the release this server was built and tested against.`;
 }

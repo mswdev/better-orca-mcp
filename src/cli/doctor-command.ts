@@ -1,6 +1,8 @@
 import type { BackendResult } from "../backend/backend.js";
 import { describeBackendFailure } from "../backend/failure-description.js";
 import { type FanOutResult, fanOut } from "../fleet/fan-out.js";
+import type { ReleaseComparison } from "../fleet/pinned-release.js";
+import { CAPABILITIES_NOT_REPORTED, type CapabilityReport } from "../fleet/runtime-capabilities.js";
 import type { Target, TargetName } from "../fleet/target.js";
 import type { TargetHealth } from "../fleet/target-health.js";
 import { healthFromFailure, healthFromStatus, isHealthy } from "../fleet/target-health-check.js";
@@ -18,8 +20,9 @@ const STATUS_OPERATION = { surface: "cli", name: "status" } as const;
 /**
  * `doctor [--json]`: reports the Orca CLI's version against the pinned release, then checks every
  * target with `orca status`, as many at once as this process's Orca CLI processes can start:
- * whether it is reachable, accepts this server's pairing, speaks a compatible protocol, and runs a
- * newer Orca than the catalog. A target this process never asked (no slot came in time) is
+ * whether it is reachable, accepts this server's pairing, speaks a compatible protocol, how its
+ * release compares with the pinned one, and which capabilities this server depends on it lacks. A
+ * target this process never asked (no slot came in time) is
  * reported as not checked, and the command fails: the check is incomplete, not passed.
  * Human-readable by default.
  *
@@ -120,15 +123,27 @@ function describeOne(report: DoctorReport): string {
   return describeHealth(report);
 }
 
-/** A checked target's line, such as `harness: healthy, Orca 1.4.302`; its text is escaped. */
+/** How a target's release compares with the pinned release, in the report's words. */
+const RELEASE_WORDS: Readonly<Record<ReleaseComparison, string>> = {
+  same: "the pinned release",
+  older: "older than the pinned release",
+  newer: "newer than the pinned release",
+  unknown: "not comparable with the pinned release",
+};
+
+/**
+ * A checked target's line, such as `harness: healthy, Orca 1.4.302, the pinned release`, and on
+ * the next line what a different release means; its text is escaped.
+ */
 function describeHealth(health: TargetHealth): string {
   const parts = [isHealthy(health) ? "healthy" : "unhealthy"];
   if (health.orcaVersion !== undefined) {
     parts.push(`Orca ${printable(health.orcaVersion)}`);
   }
-  if (health.catalogOlderThanRuntime === true) {
-    parts.push("newer than this server's catalog");
+  if (health.comparedWithPinnedRelease !== undefined) {
+    parts.push(RELEASE_WORDS[health.comparedWithPinnedRelease]);
   }
+  parts.push(...describeCapabilities(health.missingCapabilities));
   if (health.error !== undefined) {
     parts.push(`${health.error.code}: ${printable(health.error.message)}`);
   }
@@ -136,5 +151,17 @@ function describeHealth(health: TargetHealth): string {
     // The operator's own terminal: Orca's words are shown, marked as the target's.
     parts.push(`the target's Orca says: ${printable(health.error.untrustedMessage)}`);
   }
-  return `${health.target}: ${parts.join(", ")}`;
+  const note = health.pinnedReleaseNote === undefined ? "" : `\n  ${health.pinnedReleaseNote}`;
+  return `${health.target}: ${parts.join(", ")}${note}`;
+}
+
+/** The capabilities part of a target's line: none when it has them all or was not read. */
+function describeCapabilities(report: CapabilityReport | undefined): string[] {
+  if (report === undefined || report.length === 0) {
+    return [];
+  }
+  if (report === CAPABILITIES_NOT_REPORTED) {
+    return ["capabilities not reported"];
+  }
+  return [`missing capabilities: ${report.join(", ")}`];
 }

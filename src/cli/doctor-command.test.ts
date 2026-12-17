@@ -16,6 +16,9 @@ function recordedStatus(name: string): unknown {
 const HARNESS = { id: "id-1", name: "harness" };
 /** The first line of every text report when the CLI is the pinned release. */
 const CLI_LINE = "Orca CLI 1.4.302: the release this server was built and tested against.\n";
+/** The recorded paired status's line: it keeps only three of the runtime's capabilities. */
+const PAIRED_LINE =
+  "harness: healthy, Orca 1.4.302, the pinned release, missing capabilities: question_answers, item_detail";
 
 describe("doctor", () => {
   it("reports a healthy paired target and exits zero", async () => {
@@ -27,7 +30,7 @@ describe("doctor", () => {
     const exitCode = await doctor([], setup.dependencies);
 
     expect(exitCode).toBe(EXIT_SUCCESS);
-    expect(setup.stdout.text).toBe(`${CLI_LINE}harness: healthy, Orca 1.4.302\n`);
+    expect(setup.stdout.text).toBe(`${CLI_LINE}${PAIRED_LINE}\n`);
   });
 
   it("calls status on each target with the target timeout and a larger output limit", async () => {
@@ -63,7 +66,8 @@ describe("doctor", () => {
         CLI_LINE.trimEnd(),
         "local: unhealthy, target_unreachable: The target's Orca runtime is not running.",
         "gone: unhealthy, target_unauthenticated: Refused.",
-        "harness: healthy, Orca 1.5.0, newer than this server's catalog",
+        "harness: healthy, Orca 1.5.0, newer than the pinned release, capabilities not reported",
+        "  This target runs a newer Orca than the release this server was built against: it may behave differently from what was tested, and commands and methods added since are not in this server's catalog, so they are unclassified and only the full tier may run them.",
         "",
       ].join("\n"),
     );
@@ -90,7 +94,7 @@ describe("doctor", () => {
       [
         CLI_LINE.trimEnd(),
         "asleep: unhealthy, target_unreachable: Unreachable.",
-        "harness: healthy, Orca 1.4.302",
+        PAIRED_LINE,
         "queued: not checked, This server had no free slot for an Orca CLI process, so the target was not asked. The check is incomplete, not passed.",
         "",
       ].join("\n"),
@@ -162,11 +166,32 @@ describe("doctor", () => {
           authenticated: true,
           protocolCompatible: true,
           orcaVersion: "1.4.302",
-          catalogOlderThanRuntime: false,
+          comparedWithPinnedRelease: "same",
+          missingCapabilities: ["question_answers", "item_detail"],
         },
       ],
     });
   });
+
+  it.each([
+    ["1.4.301", "older than the pinned release", "runs an older Orca"],
+    ["1.5.0-rc.1", "not comparable with the pinned release", "whether it is older or newer"],
+  ])(
+    "says how a target at %s compares, and what it means, on the line after",
+    async (appVersion, words, note) => {
+      const capabilities = ["agent-session.question-answers.v1", "agent-session.item-detail.v1"];
+      const setup = fakeOperatorSetup({
+        environments: [HARNESS],
+        statuses: { harness: { runtime: { reachable: true, appVersion, capabilities } } },
+      });
+
+      await doctor([], setup.dependencies);
+
+      const [, line, noteLine] = setup.stdout.text.split("\n");
+      expect(line).toBe(`harness: healthy, Orca ${appVersion}, ${words}`);
+      expect(noteLine).toMatch(new RegExp(`^  This target .*${note}`));
+    },
+  );
 
   it("escapes control characters in text from the target", async () => {
     const setup = fakeOperatorSetup({

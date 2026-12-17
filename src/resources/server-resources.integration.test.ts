@@ -139,7 +139,13 @@ describe("over stdio from the real entry point, at the observe tier", () => {
             words: expect.stringMatching(/could not be reached/),
           },
         },
-        { name: HARNESS_ENVIRONMENT_NAME, healthy: true, orcaVersion: PINNED_VERSION },
+        {
+          name: HARNESS_ENVIRONMENT_NAME,
+          healthy: true,
+          orcaVersion: PINNED_VERSION,
+          comparedWithPinnedRelease: "same",
+          missingCapabilities: [],
+        },
       ],
     });
     expectNothingIdentifying(text, data.path);

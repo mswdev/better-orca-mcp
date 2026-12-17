@@ -55,8 +55,13 @@ export const MAX_PROMPT_REFERENCE_LENGTH = 600;
  * for a question (`codexPromptIdentity`,
  * `src/main/codex/structured/prompts/codex-structured-prompt-items.ts:228-240`): about 90
  * characters with a UUID thread and a tool-call id, before its question id. 192 admits both, with
- * a question id of up to about 100 characters. A longer id is left out: a Codex part near Orca's
- * own 256-byte cut, or one Orca shortened (`%FF`, refused by the pattern too).
+ * a question id of up to about 100 characters. An ACP prompt's id, with a UUID session and
+ * generation, `goose` as its agent and `session/request_permission:0` as its request key, is 139
+ * characters (see `LEGACY_PROMPT_ITEM_ID_PATTERN`); a pi prompt's, with a UUID dialog id, 136. That
+ * leaves about 50 characters for a longer agent name, method, JSON-RPC id or relayed generation
+ * (`relay:<id>`, 10 more than a UUID of its own). A longer id is left out, and its prompt is
+ * answered only in Orca: a Codex part near Orca's own 256-byte cut, an id built from longer parts,
+ * or one Orca shortened (`%FF`, refused by the pattern too).
  */
 export const MAX_PROMPT_ITEM_ID_LENGTH = 192;
 
@@ -132,9 +137,25 @@ const PROMPT_REFERENCE_PATTERN = /^([1-9]\d{0,14}):(.+)$/s;
  * `_`, `.`, `~`, `-`, `:` and `%3A` are shown: every other escape could spell text (`%20` is a
  * space, `%23` a `#`, `%FF` Orca's tag for a shortened part), and so could the other marks
  * `encodeURIComponent` leaves (`!*'()`). What an id can still spell is words joined by `_`, `-`,
- * `.` or `~`, within {@link MAX_PROMPT_ITEM_ID_LENGTH}.
+ * `.` or `~`, within {@link MAX_PROMPT_ITEM_ID_LENGTH}. The `legacy` provider word has two more
+ * tokens: see {@link LEGACY_PROMPT_ITEM_ID_PATTERN}.
  */
-const PROMPT_ITEM_ID_PATTERN = /^(?:orca|claude|codex|legacy)(?::(?:[A-Za-z0-9_.~-]|%3A)+)+$/;
+const PROMPT_ITEM_ID_PATTERN = /^(?:orca|claude|codex)(?::(?:[A-Za-z0-9_.~-]|%3A)+)+$/;
+
+/**
+ * The same shape under the `legacy` provider word, which also admits `%252F` and `%253A`, each as
+ * a whole token. An ACP or pi prompt's id is a `legacy` id whose record is
+ * `request:g:<generation>:<request key>`, its two parts already escaped once
+ * (`createLegacyProviderTimelineIdentityScheme` and `providerTimelineKeyPart`,
+ * `src/main/native-chat/agent-session-timeline/provider-timeline-identity.ts:44-55,96-103`), and
+ * `encodePart` escapes them again. An ACP request's key is `<method>:<JSON-RPC id>`
+ * (`src/main/acp/requests/acp-timeline-requests.ts:157`), such as `session/request_permission:0`,
+ * so its `/` and `:` reach the id as `%252F` and `%253A`; a relayed session's generation,
+ * `relay:<id>`, does too. Those two decode only to `/` and `:`, so they spell no more than the
+ * other marks. Every other double escape stays refused: `%2522`, the quote of a JSON-RPC id that is
+ * a string, `%2520`, a space, and `%23`, the `#` of a reopened request or a digest.
+ */
+const LEGACY_PROMPT_ITEM_ID_PATTERN = /^legacy(?::(?:[A-Za-z0-9_.~-]|%3A|%252F|%253A)+)+$/;
 
 /** Why this server refuses to allow an approval; refusing it still works. */
 export const ALLOW_REFUSALS = ["person_only", "not_shown_whole", "unknown_subject"] as const;
@@ -290,11 +311,15 @@ export function formatPromptReference(prompt: Pick<ChatPrompt, "itemId" | "revis
  * Whether Orca's item id for a prompt may be shown outside `untrusted`, in a prompt reference.
  *
  * @param itemId - Orca's item id, from its answer.
- * @returns True when it has {@link PROMPT_ITEM_ID_PATTERN}'s shape and at most
- *   {@link MAX_PROMPT_ITEM_ID_LENGTH} characters.
+ * @returns True when it has {@link PROMPT_ITEM_ID_PATTERN}'s or
+ *   {@link LEGACY_PROMPT_ITEM_ID_PATTERN}'s shape and at most {@link MAX_PROMPT_ITEM_ID_LENGTH}
+ *   characters.
  */
 export function isShownPromptItemId(itemId: string): boolean {
-  return itemId.length <= MAX_PROMPT_ITEM_ID_LENGTH && PROMPT_ITEM_ID_PATTERN.test(itemId);
+  if (itemId.length > MAX_PROMPT_ITEM_ID_LENGTH) {
+    return false;
+  }
+  return PROMPT_ITEM_ID_PATTERN.test(itemId) || LEGACY_PROMPT_ITEM_ID_PATTERN.test(itemId);
 }
 
 /**

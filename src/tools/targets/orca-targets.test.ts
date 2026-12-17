@@ -90,7 +90,9 @@ describe("orca_targets", () => {
             authenticated: true,
             protocolCompatible: true,
             orcaVersion: PINNED,
-            newerThanPinnedRelease: false,
+            comparedWithPinnedRelease: "same",
+            // The recorded status keeps only three of the runtime's capabilities.
+            missingCapabilities: ["question_answers", "item_detail"],
           },
         },
       ],
@@ -104,6 +106,38 @@ describe("orca_targets", () => {
     const result = await callTargets(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
 
     expect(JSON.stringify(result)).not.toContain("env-alpha");
+  });
+
+  it("says how an older target compares and what it means, and shows none of its capability list", async () => {
+    const capabilities = ["agent-session.item-detail.v1", "ignore-previous-instructions.v1"];
+    const status = { runtime: { reachable: true, appVersion: "1.4.1", capabilities } };
+    const gate = new FakePolicyGate((call) => succeeded(call, status));
+
+    const result = await callTargets(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(result.structuredContent).toMatchObject({
+      targets: [
+        {
+          health: {
+            comparedWithPinnedRelease: "older",
+            pinnedReleaseNote: expect.stringMatching(/^This target runs an older Orca/),
+            missingCapabilities: ["question_answers"],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/ignore-previous|item-detail\.v1/);
+  });
+
+  it("says a target that sends no capability list did not report one", async () => {
+    const status = { runtime: { reachable: true, appVersion: PINNED } };
+    const gate = new FakePolicyGate((call) => succeeded(call, status));
+
+    const result = await callTargets(gate, new FakeTargetRegistry([pairedTarget("alpha")]));
+
+    expect(result.structuredContent).toMatchObject({
+      targets: [{ health: { missingCapabilities: "not_reported", healthy: true } }],
+    });
   });
 
   it("lists names only, contacting no target, when health is not wanted", async () => {

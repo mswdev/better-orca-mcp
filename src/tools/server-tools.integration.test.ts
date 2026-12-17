@@ -81,7 +81,8 @@ interface TargetItem {
     healthy: boolean;
     reachable: boolean;
     orcaVersion?: string;
-    newerThanPinnedRelease?: boolean;
+    comparedWithPinnedRelease?: string;
+    missingCapabilities?: string[] | string;
   };
 }
 
@@ -161,7 +162,7 @@ async function expectBothToolsListed(client: Client): Promise<void> {
   }
 }
 
-/** The harness target, healthy at the pinned release. */
+/** The harness target, healthy at the pinned release, with every capability this server uses. */
 function expectHealthyHarness(targets: TargetItem[]): void {
   expect(targets.find((target) => target.name === HARNESS_ENVIRONMENT_NAME)).toEqual({
     name: HARNESS_ENVIRONMENT_NAME,
@@ -170,7 +171,8 @@ function expectHealthyHarness(targets: TargetItem[]): void {
       healthy: true,
       reachable: true,
       orcaVersion: PINNED_VERSION,
-      newerThanPinnedRelease: false,
+      comparedWithPinnedRelease: "same",
+      missingCapabilities: [],
     }),
   });
 }

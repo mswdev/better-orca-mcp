@@ -1,3 +1,5 @@
+import { compareWithPinnedRelease, targetReleaseNote } from "./pinned-release.js";
+import { readCapabilityReport } from "./runtime-capabilities.js";
 import type { TargetName } from "./target.js";
 import type { TargetHealth, TargetHealthError } from "./target-health.js";
 
@@ -12,8 +14,6 @@ import type { TargetHealth, TargetHealthError } from "./target-health.js";
  * `runtime.reachable: false`.
  */
 
-/** An Orca release version, `major.minor.patch`. */
-const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 /**
  * What a reported Orca version may look like to be kept: letters, digits, `.`, `+` and `-`, at
  * most 64 characters (release, prerelease and build versions). Anything else from the target is
@@ -55,7 +55,8 @@ const UNREADABLE_STATUS: TargetHealthError = {
  * @param target - The target checked.
  * @param status - The status call's result.
  * @param pinnedVersion - The Orca version the catalog was built from (`orca-pin.json`).
- * @returns Reachable, authenticated and compatible when the runtime answered; otherwise why not.
+ * @returns Reachable, authenticated and compatible when the runtime answered, with how its release
+ *   compares with the pinned one and which depended capabilities it lacks; otherwise why not.
  */
 export function healthFromStatus(
   target: TargetName,
@@ -70,14 +71,17 @@ export function healthFromStatus(
     return { target, reachable: false, authenticated: false, error: RUNTIME_NOT_RUNNING };
   }
   const orcaVersion = versionLabel(runtime.appVersion);
-  const newer = orcaVersion === undefined ? undefined : isNewerVersion(orcaVersion, pinnedVersion);
+  const comparedWithPinnedRelease = compareWithPinnedRelease(orcaVersion, pinnedVersion);
+  const pinnedReleaseNote = targetReleaseNote(comparedWithPinnedRelease);
   return {
     target,
     reachable: true,
     authenticated: true,
     protocolCompatible: true,
     ...(orcaVersion === undefined ? {} : { orcaVersion }),
-    ...(newer === undefined ? {} : { catalogOlderThanRuntime: newer }),
+    comparedWithPinnedRelease,
+    ...(pinnedReleaseNote === undefined ? {} : { pinnedReleaseNote }),
+    missingCapabilities: readCapabilityReport(runtime.capabilities),
   };
 }
 
@@ -111,7 +115,8 @@ function isDroppedAnswer(failure: TargetHealthError): boolean {
 }
 
 /**
- * Decides whether a target is healthy. A newer runtime than the catalog is a warning, not a fault.
+ * Decides whether a target is healthy. A release other than the pinned one, and a missing
+ * capability, are warnings, not faults.
  *
  * @param health - A health report.
  * @returns True when the target is reachable, authenticated, compatible and reported no error.
@@ -125,45 +130,26 @@ export function isHealthy(health: TargetHealth): boolean {
   );
 }
 
+/** The fields of a health report that say how the target differs from what this server expects. */
+export type VersionSkewFields = Pick<
+  TargetHealth,
+  "comparedWithPinnedRelease" | "pinnedReleaseNote" | "missingCapabilities"
+>;
+
 /**
- * Compares two release versions.
+ * The fields every reader of a target's health shows as they are: how its release compares with
+ * the pinned release, what that means, and which depended capabilities it lacks.
  *
- * @param candidate - For example the runtime's `1.4.310`.
- * @param baseline - For example the pinned `1.4.302`.
- * @returns True when `candidate` is newer, false when not, `undefined` when either is not
- *   `major.minor.patch`.
+ * @param health - A health report.
+ * @returns Those of the three fields the report has.
  */
-export function isNewerVersion(candidate: string, baseline: string): boolean | undefined {
-  const first = parseVersion(candidate);
-  const second = parseVersion(baseline);
-  if (first === undefined || second === undefined) {
-    return undefined;
-  }
-  if (first.major !== second.major) {
-    return first.major > second.major;
-  }
-  if (first.minor !== second.minor) {
-    return first.minor > second.minor;
-  }
-  return first.patch > second.patch;
-}
-
-/** The numbers of a `major.minor.patch` release version. */
-interface ReleaseVersion {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-}
-
-/** Splits a release version into its numbers, or returns `undefined` for any other form. */
-function parseVersion(version: string): ReleaseVersion | undefined {
-  const match = RELEASE_VERSION.exec(version.trim());
-  if (match === null) {
-    return undefined;
-  }
-  // The pattern has exactly three numeric groups.
-  const [major, minor, patch] = match.slice(1).map(Number) as [number, number, number];
-  return { major, minor, patch };
+export function versionSkewFields(health: TargetHealth): VersionSkewFields {
+  const { comparedWithPinnedRelease, pinnedReleaseNote, missingCapabilities } = health;
+  return {
+    ...(comparedWithPinnedRelease === undefined ? {} : { comparedWithPinnedRelease }),
+    ...(pinnedReleaseNote === undefined ? {} : { pinnedReleaseNote }),
+    ...(missingCapabilities === undefined ? {} : { missingCapabilities }),
+  };
 }
 
 /** The reported version when it looks like one; `undefined` for anything else. */

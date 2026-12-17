@@ -587,14 +587,40 @@ const UUID = "0b7c5d1e-2f3a-4b5c-8d6e-7f8091a2b3c4";
 const CLAUDE_PROMPT_ITEM_ID = `orca:claude-prompt%3A${UUID}%3A${UUID}`;
 /** Codex's: `orca:` and `codex-prompt:<thread>:<tool call>:<question>`, encoded. */
 const CODEX_PROMPT_ITEM_ID = `orca:codex-prompt%3A${UUID}%3Acall_a1B2c3D4e5F6g7H8i9J0k1L2%3Aconfirm_path`;
+/**
+ * An ACP prompt's id at the pinned commit, as Orca's own `agentJournalItemKey` builds it: `legacy`,
+ * the agent, the session, then `request:g:<generation>:<method>:<JSON-RPC id>`, its two parts
+ * escaped once and the whole record escaped again.
+ */
+const ACP_PROMPT_ITEM_ID = `legacy:goose:${UUID}:request%3Ag%3A${UUID}%3Asession%252Frequest_permission%253A0`;
+/** A pi prompt's: the request key is pi's own dialog id. */
+const PI_PROMPT_ITEM_ID = `legacy:pi:${UUID}:request%3Ag%3A${UUID}%3A${UUID}`;
 
 describe("isShownPromptItemId", () => {
   it.each([
     ["a Claude prompt's id", CLAUDE_PROMPT_ITEM_ID],
     ["a Codex question's id", CODEX_PROMPT_ITEM_ID],
     ["an id at the bound", `orca:${"a".repeat(MAX_PROMPT_ITEM_ID_LENGTH - "orca:".length)}`],
+    ["an ACP prompt's id with a numeric JSON-RPC id", ACP_PROMPT_ITEM_ID],
+    ["a pi prompt's id with a UUID dialog id", PI_PROMPT_ITEM_ID],
+    [
+      "an ACP prompt's id in a relayed session",
+      `legacy:goose:${UUID}:request%3Ag%3Arelay%253A${UUID}%3Asession%252Frequest_permission%253A12`,
+    ],
   ])("shows %s", (_name, itemId) => {
     expect(isShownPromptItemId(itemId)).toBe(true);
+  });
+
+  it("fits an ACP prompt's id within the bound, with room for longer parts", () => {
+    expect(ACP_PROMPT_ITEM_ID).toHaveLength(139);
+  });
+
+  it("leaves out an ACP prompt's id that longer parts take past the bound", () => {
+    const method = `session%252F${"a".repeat(80)}`;
+    const itemId = `legacy:antigravity:${UUID}:request%3Ag%3A${UUID}%3A${method}%253A0`;
+
+    expect(itemId.length).toBeGreaterThan(MAX_PROMPT_ITEM_ID_LENGTH);
+    expect(isShownPromptItemId(itemId)).toBe(false);
   });
 
   it.each([
@@ -608,6 +634,20 @@ describe("isShownPromptItemId", () => {
     ["a provider word Orca does not write", `bot:claude-prompt%3A${UUID}`],
     ["a provider word alone", "orca"],
     ["an empty part", "orca::x"],
+    [
+      "an ACP prompt's id with a string JSON-RPC id",
+      `legacy:goose:${UUID}:request%3Ag%3A${UUID}%3Asession%252Frequest_permission%253A%2522a%2522`,
+    ],
+    ["a reopened pi request", `${PI_PROMPT_ITEM_ID}%232`],
+    ["a double-escaped space in a legacy id", `${PI_PROMPT_ITEM_ID}%2520now`],
+    ["an escaped percent alone in a legacy id", `${PI_PROMPT_ITEM_ID}%25`],
+    ["a cut double escape in a legacy id", `${PI_PROMPT_ITEM_ID}%252`],
+    ["%252F under the orca provider word", `orca:claude-prompt%3A${UUID}%252Fx`],
+    ["%253A under the claude provider word", `claude:${UUID}%253Ax`],
+    ["%252F under the codex provider word", `codex:${UUID}:t%252Fx`],
+    ["%253A under the orca provider word", `orca:claude-prompt%3A${UUID}%253Ax`],
+    ["%252F under the claude provider word", `claude:${UUID}%252Fx`],
+    ["%253A under the codex provider word", `codex:${UUID}:t%253Ax`],
   ])("refuses %s", (_name, itemId) => {
     expect(isShownPromptItemId(itemId)).toBe(false);
   });
@@ -618,6 +658,16 @@ describe("toShownPromptReference", () => {
     expect(toShownPromptReference({ itemId: CLAUDE_PROMPT_ITEM_ID, revision: 4 })).toBe(
       `4:${CLAUDE_PROMPT_ITEM_ID}`,
     );
+  });
+
+  it("shows an ACP prompt's reference, which orca_agent_respond reads back to the same id", () => {
+    const reference = toShownPromptReference({ itemId: ACP_PROMPT_ITEM_ID, revision: 3 });
+
+    expect(reference).toBe(`3:${ACP_PROMPT_ITEM_ID}`);
+    expect(parsePromptReference(reference ?? "")).toEqual({
+      revision: 3,
+      itemId: ACP_PROMPT_ITEM_ID,
+    });
   });
 
   it("shows nothing for an id outside Orca's shape, or one holding a credential", () => {

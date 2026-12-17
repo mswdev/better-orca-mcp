@@ -1,9 +1,14 @@
 import { z } from "zod";
 import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
+import { RELEASE_COMPARISONS } from "../../fleet/pinned-release.js";
+import {
+  CAPABILITIES_NOT_REPORTED,
+  DEPENDED_CAPABILITIES,
+} from "../../fleet/runtime-capabilities.js";
 import type { Target } from "../../fleet/target.js";
 import type { TargetHealth, TargetHealthError } from "../../fleet/target-health.js";
-import { isHealthy } from "../../fleet/target-health-check.js";
+import { isHealthy, versionSkewFields } from "../../fleet/target-health-check.js";
 import { MAX_CURSOR_LENGTH, readPageStart } from "../../policy/access/item-pages.js";
 import {
   checkTargetHealth,
@@ -61,11 +66,21 @@ const HealthSchema = z.object({
     .optional()
     .describe("The target speaks a protocol this server supports."),
   orcaVersion: z.string().optional().describe("The Orca release the target runs."),
-  newerThanPinnedRelease: z
-    .boolean()
+  comparedWithPinnedRelease: z
+    .enum(RELEASE_COMPARISONS)
     .optional()
     .describe(
-      "The target runs a newer Orca than this server was built for; newer features may be missing.",
+      "How the target's Orca release compares with pinnedOrcaVersion: same, older, newer, or unknown when it reported no release version (major.minor.patch) this server can compare. Absent when the check failed.",
+    ),
+  pinnedReleaseNote: z
+    .string()
+    .optional()
+    .describe("What that difference means for you, in this server's words; absent for same."),
+  missingCapabilities: z
+    .union([z.array(z.enum(DEPENDED_CAPABILITIES)), z.literal(CAPABILITIES_NOT_REPORTED)])
+    .optional()
+    .describe(
+      "Capabilities this server relies on that the target's Orca lacks: question_answers (orca_agent_respond cannot answer a chat's question there) and item_detail (that Orca has no method to read one chat item, so orca_agent_read shows no pending prompts there and orca_agent_respond cannot answer them). Empty when it has both; not_reported when it sent no list, which never means missing. Warnings only: healthy does not depend on them.",
     ),
   error: HealthErrorSchema.optional().describe("Why the target is not healthy."),
 });
@@ -187,9 +202,7 @@ function toHealth(health: TargetHealth): z.infer<typeof HealthSchema> {
       ? {}
       : { protocolCompatible: health.protocolCompatible }),
     ...(health.orcaVersion === undefined ? {} : { orcaVersion: health.orcaVersion }),
-    ...(health.catalogOlderThanRuntime === undefined
-      ? {}
-      : { newerThanPinnedRelease: health.catalogOlderThanRuntime }),
+    ...versionSkewFields(health),
     ...(health.error === undefined ? {} : { error: toHealthError(health.error) }),
   };
 }

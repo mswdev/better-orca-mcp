@@ -10,7 +10,11 @@ import { fanOutTargetsFor } from "../../config/cli-processes.js";
 import { loadOrcaPin } from "../../config/orca-pin.js";
 import type { Target } from "../../fleet/target.js";
 import type { TargetHealth, TargetHealthError } from "../../fleet/target-health.js";
-import { isHealthy } from "../../fleet/target-health-check.js";
+import {
+  isHealthy,
+  type VersionSkewFields,
+  versionSkewFields,
+} from "../../fleet/target-health-check.js";
 import {
   checkTargetHealth,
   type TargetHealthCheck,
@@ -30,13 +34,12 @@ export const ORCA_TARGETS_RESOURCE_URI = "orca://targets";
 export const MAX_RESOURCE_TARGETS = 100;
 
 /** One target's health, in `orca_targets`' words. */
-interface TargetHealthItem {
+interface TargetHealthItem extends VersionSkewFields {
   readonly healthy: boolean;
   readonly reachable: boolean;
   readonly authenticated: boolean;
   readonly protocolCompatible?: boolean;
   readonly orcaVersion?: string;
-  readonly newerThanPinnedRelease?: boolean;
   /** This server's words for why, and the target's own explanation under `untrusted`. */
   readonly error?: { readonly code: string } & ErrorText;
 }
@@ -127,9 +130,7 @@ function toHealth(health: TargetHealth): TargetHealthItem {
       ? {}
       : { protocolCompatible: health.protocolCompatible }),
     ...(health.orcaVersion === undefined ? {} : { orcaVersion: health.orcaVersion }),
-    ...(health.catalogOlderThanRuntime === undefined
-      ? {}
-      : { newerThanPinnedRelease: health.catalogOlderThanRuntime }),
+    ...versionSkewFields(health),
     ...(health.error === undefined ? {} : { error: toHealthError(health.error) }),
   };
 }
