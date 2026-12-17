@@ -61,30 +61,45 @@ export interface ReportInput {
   readonly bundle: BundleReport;
 }
 
+/** Every line ending CommonMark recognises: a lone carriage return ends a line too. */
+const LINE_ENDING = /\r\n|\r|\n/;
+/** Control characters; a tab is kept where text keeps its lines. */
+const CONTROL_CHARACTERS = /\p{Cc}/gu;
+
 /**
- * Text as inline code. A backtick inside would end the span early, so it becomes a quote mark.
+ * Text as inline code. A backtick inside would end the span early, so it becomes a quote mark, and
+ * line endings and other control characters become spaces.
  *
  * @param text - The text.
  * @returns The code span.
  */
 export function code(text: string): string {
-  return `\`${text.replaceAll("`", "'").replaceAll(/[\r\n]+/g, " ")}\``;
+  return `\`${text.replaceAll("`", "'").replaceAll(CONTROL_CHARACTERS, " ")}\``;
 }
 
 /**
- * Text as an indented code block, preceded and followed by a blank line.
+ * Text as an indented code block, preceded and followed by a blank line. Every line, at every
+ * line ending CommonMark recognises, is indented, and control characters other than tabs are
+ * dropped, so no line can leave the block and render as Markdown.
  *
  * @param text - The text.
  * @returns The block.
  */
 export function codeBlock(text: string): string {
-  const lines = text === "" ? ["(no output)"] : text.split(/\r?\n/);
-  return `\n${lines.map((line) => `${CODE_INDENT}${line}`).join("\n")}\n`;
+  const lines = text === "" ? ["(no output)"] : text.split(LINE_ENDING);
+  const clean = (line: string) =>
+    line.replaceAll(CONTROL_CHARACTERS, (character) => (character === "\t" ? character : ""));
+  return `\n${lines.map((line) => `${CODE_INDENT}${clean(line)}`).join("\n")}\n`;
 }
 
-/** Text that is safe in a table cell. */
+/** Text that is safe in a table cell: no column break, no line ending, no control character. */
 function cell(text: string): string {
-  return text.replaceAll("|", "\\|").replaceAll(/[\r\n]+/g, " ");
+  return text.replaceAll("|", "\\|").replaceAll(CONTROL_CHARACTERS, " ");
+}
+
+/** Inline code in a table cell; GitHub's tables read `\|` inside code as a plain bar. */
+function codeCell(text: string): string {
+  return cell(code(text));
 }
 
 /**
@@ -192,10 +207,10 @@ function pinSection(input: ReportInput): string {
   const rows = [
     `| | ${from.tag} | ${to.tag} |`,
     "| --- | --- | --- |",
-    `| Commit | ${code(from.commit)} | ${code(to.commit)} |`,
+    `| Commit | ${codeCell(from.commit)} | ${codeCell(to.commit)} |`,
     ...input.tarballs.map(
       (tarball) =>
-        `| ${code(tarball.file)} | ${code(from.serverTarballs[tarball.architecture].sha256)} | ${code(tarball.sha256)} |`,
+        `| ${codeCell(tarball.file)} | ${codeCell(from.serverTarballs[tarball.architecture].sha256)} | ${codeCell(tarball.sha256)} |`,
     ),
   ];
   const confirmations = input.tarballs.map(
@@ -215,7 +230,7 @@ function confirmation(tarball: TarballCheck): string {
 /** Each step's result, then the output of each that failed. */
 function stepsSection(steps: readonly StepReport[]): string {
   const rows = steps.map(
-    (step) => `| ${cell(step.title)} | ${code(step.command)} | ${step.status} |`,
+    (step) => `| ${cell(step.title)} | ${codeCell(step.command)} | ${step.status} |`,
   );
   const failures = steps
     .filter((step) => step.status === "failed")
@@ -262,7 +277,7 @@ function watchedSection(vendor: VendorDrift | undefined): string {
   }
   const rows = vendor.watched.map((change) => {
     const gone = change.current === undefined ? " (gone)" : "";
-    return `| ${code(change.module)}${gone} | ${code(change.dependent)} | ${cell(change.note)} |`;
+    return `| ${codeCell(change.module)}${gone} | ${codeCell(change.dependent)} | ${cell(change.note)} |`;
   });
   const table = ["| Orca file | Depends on it | What it takes |", "| --- | --- | --- |", ...rows];
   const body = rows.length === 0 ? "None." : table.join("\n");
@@ -275,8 +290,9 @@ function declarationsSection(vendor: VendorDrift | undefined): string {
     return "";
   }
   const rows = vendor.declarations.map((change) => {
-    const state = change.problem === undefined ? "changed" : `unreadable: ${code(change.problem)}`;
-    return `| ${code(change.module)} | ${code(change.name)} | ${state} |`;
+    const state =
+      change.problem === undefined ? "changed" : `unreadable: ${codeCell(change.problem)}`;
+    return `| ${codeCell(change.module)} | ${codeCell(change.name)} | ${state} |`;
   });
   const table = ["| Orca file | Declaration | State |", "| --- | --- | --- |", ...rows];
   const body = rows.length === 0 ? "None." : table.join("\n");

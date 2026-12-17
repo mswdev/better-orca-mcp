@@ -12,7 +12,7 @@ import { type CliCatalog, createCliCatalog } from "../../../src/catalog/cli-cata
 const ORDER_FIELD = "order";
 
 /** One catalog entry, as far as comparing entries needs it. */
-interface NamedEntry {
+export interface NamedEntry {
   readonly name: string;
 }
 
@@ -99,9 +99,9 @@ export function compareCatalogs(
  * @param after - The new entries.
  * @returns Added and removed names, changed entries with their fields, and the reordered count.
  */
-export function compareEntries(
-  before: readonly NamedEntry[],
-  after: readonly NamedEntry[],
+export function compareEntries<Entry extends NamedEntry>(
+  before: readonly Entry[],
+  after: readonly Entry[],
 ): SurfaceChanges {
   const old = new Map(before.map((entry) => [entry.name, entry]));
   const fresh = new Map(after.map((entry) => [entry.name, entry]));
