@@ -112,6 +112,19 @@ The same reports also name two capabilities that the chat tools rely on, when th
 
 A different release and a missing capability are warnings: neither makes a target unhealthy, and `doctor` does not exit non-zero for them. These fields replace `newerThanPinnedRelease` (a boolean, in `orca_targets`, `orca://targets` and `orca://doctor`) and `catalogOlderThanRuntime` (in `doctor --json`).
 
+### When a pairing may be exposed
+
+A saved pairing gives full access to the Orca it pairs with, whatever tier this server runs at. Orca lets a paired client run commands there as the user running Orca, and change its settings, accounts, skills, SSH hosts and updates. It cannot manage pairings, and it can drive that machine's desktop only if `--grant-desktop-control` was given when the code was made. Anyone who can read the Orca data directory that holds the pairing (the data volume, over HTTP) can use it with their own Orca CLI, without this server, its tiers or its audit log. Protect that directory and its backups as you would a shell login on the paired machine.
+
+`better-orca-mcp pair remove` only forgets the pairing on this side; the paired machine still accepts it from any copy. To end it, open a shell on the paired machine, as the user running Orca there:
+
+```bash
+orca pair devices        # find this server's pairing and its ID
+orca pair revoke <id>    # disconnects it at once and revokes any links it created
+```
+
+Where Orca runs as `orca-ide serve`, the commands are `orca-ide pair devices` and `orca-ide pair revoke <id>`. A paired client cannot run either; only a shell on that machine can. Then run `pair remove` here, and pair again with a new code if you still want the target. Do this when the data volume is lost or copied, when a backup of it leaks, or when you no longer control the machine that runs this server.
+
 ## HTTP authentication
 
 The HTTP transport refuses to start without one of these:
