@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readPageStart } from "../../policy/access/item-pages.js";
-import { type FittedPage, fitPage, pageFields } from "./result-pages.js";
+import { type FittedPage, fitPage, largestFittingCount, pageFields } from "./result-pages.js";
 import { resultBytes, toolResult } from "./tool-result.js";
 
 const QUERY = { tool: "test_list" };
@@ -78,5 +78,40 @@ describe("pageFields", () => {
     expect(fields.omittedCount).toBe(2);
     expect(readPageStart(fields.nextCursor, QUERY)).toBe(7);
     expect(pageFields({ items: [], omittedCount: 0 }, QUERY)).toEqual({});
+  });
+});
+
+describe("largestFittingCount", () => {
+  /** A test of counts that fit up to `largest`, counting its calls. */
+  function fitsUpTo(largest: number) {
+    const tested: number[] = [];
+    const fits = (count: number) => {
+      tested.push(count);
+      return count <= largest;
+    };
+    return { fits, tested };
+  }
+
+  it("finds the largest count that fits in at most ceil(log2(n + 1)) tests", () => {
+    const { fits, tested } = fitsUpTo(12_345);
+
+    const count = largestFittingCount({ least: 0, most: 50_000 }, fits);
+
+    expect(count).toBe(12_345);
+    expect(tested.length).toBeLessThanOrEqual(Math.ceil(Math.log2(50_001)));
+  });
+
+  it("returns the least count, untested, when no larger one fits", () => {
+    const { fits, tested } = fitsUpTo(-1);
+
+    expect(largestFittingCount({ least: 3, most: 9 }, fits)).toBe(3);
+    expect(tested).not.toContain(3);
+  });
+
+  it("returns the most when every count fits, and tests nothing in an empty range", () => {
+    expect(largestFittingCount({ least: 0, most: 7 }, fitsUpTo(100).fits)).toBe(7);
+    const { fits, tested } = fitsUpTo(100);
+    expect(largestFittingCount({ least: 0, most: -1 }, fits)).toBe(0);
+    expect(tested).toEqual([]);
   });
 });

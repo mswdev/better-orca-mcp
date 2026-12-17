@@ -33,7 +33,7 @@ import {
 } from "../../test-support/redaction/fake-offers.js";
 import { FAKE_QR_UTF8_ROWS } from "../../test-support/redaction/fake-qr.js";
 import { resultBytes, toolResult } from "../_shared/tool-result.js";
-import { MAX_ENTRY_TEXT_LENGTH } from "./agent-read-content.js";
+import { MAX_ENTRY_TEXT_LENGTH, MAX_SCREEN_LINES } from "./agent-read-content.js";
 import {
   chooseMode,
   fitOutput,
@@ -521,5 +521,91 @@ describe("fitOutput", () => {
       untrusted: { lines: [] },
     });
     expect(fitOutput(head, { conversation }, 1).conversation).toEqual(conversation);
+  });
+});
+
+describe("orca_agent_read, cut on receipt", () => {
+  /** Reads the screen when Orca's answer holds these lines. */
+  async function readScreenOf(tail: readonly string[]) {
+    const screen = { terminal: { status: "running", tail, truncated: false, source: "screen" } };
+    const gate = chatsAndTerminalGate({
+      alpha: {
+        agents: [TERMINAL_ROW],
+        psAgents: [matchingPsRow({ orcaSessionId: TERMINAL_SESSION_ID })],
+        overrides: { "terminal read": (call) => succeeded(call, screen) },
+      },
+    });
+    return outputOf(await callRead(gate, { agent: TERMINAL_REFERENCE, mode: "screen" }));
+  }
+
+  /** Lines numbered from the top, each this much longer than its number. */
+  function numbered(count: number, padding = 0): string[] {
+    return Array.from({ length: count }, (_unused, index) => `${index}${"w".repeat(padding)}`);
+  }
+
+  it("keeps the bottom 2,000 lines of a screen with more, counting the rest as top lines not shown", async () => {
+    const output = await readScreenOf(numbered(MAX_SCREEN_LINES + 500));
+
+    expect(output.screen?.untrusted.lines).toHaveLength(MAX_SCREEN_LINES);
+    expect(output.screen?.untrusted.lines[0]).toBe("500");
+    expect(output.screen?.untrusted.lines.at(-1)).toBe(String(MAX_SCREEN_LINES + 499));
+    expect(output.screen?.topLinesNotShown).toBe(500);
+  });
+
+  it("fits a screen of 50,000 lines, newest last, counting every line left out", async () => {
+    const output = await readScreenOf(numbered(50_000, 95));
+
+    const lines = output.screen?.untrusted.lines ?? [];
+    expect(lines.at(-1)).toMatch(/^49999w/);
+    expect(lines.length + (output.screen?.topLinesNotShown ?? 0)).toBe(50_000);
+    expect(resultBytes(toolResult(output))).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("leaves no piece of a pairing link the cut goes through", async () => {
+    const fake = FAKE_OFFERS[1];
+    const { rows } = wrapWithShortLastPiece(fake, "done");
+    const below = MAX_SCREEN_LINES - rows.length + 1;
+
+    const output = await readScreenOf([...rows, ...numbered(below)]);
+
+    const lines = output.screen?.untrusted.lines ?? [];
+    expect(lines).toHaveLength(MAX_SCREEN_LINES);
+    expect(findKeptPiece(lines, fakePairingCode(fake))).toBeUndefined();
+  });
+
+  it("keeps the newest entries asked for when Orca sends more, without reading the rest", async () => {
+    const entries = [
+      { kind: "unknown-kind" },
+      ...Array.from({ length: 29 }, (_unused, index) => ({
+        kind: "message",
+        role: "user",
+        text: `${index + 1}`,
+      })),
+    ];
+    const answer = {
+      orcaSessionId: FAILED_CHAT.orcaSessionId,
+      kind: "chat",
+      source: "chat",
+      limited: false,
+      entries,
+    };
+    const gate = chatsAndTerminalGate({
+      alpha: { agents: CHATS, overrides: { "agent read": (call) => succeeded(call, answer) } },
+    });
+
+    const output = outputOf(await callRead(gate, { agent: CHAT_REFERENCE, limit: 5 }));
+
+    const conversation = output.conversation as Record<string, unknown> & {
+      entries: { untrusted: { text?: string } }[];
+    };
+    expect(conversation.entries.map((entry) => entry.untrusted.text)).toEqual([
+      "25",
+      "26",
+      "27",
+      "28",
+      "29",
+    ]);
+    expect(conversation.olderEntriesNotShown).toBe(25);
+    expect(conversation).not.toHaveProperty("unreadableEntryCount");
   });
 });

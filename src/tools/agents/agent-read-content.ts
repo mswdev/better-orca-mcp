@@ -35,6 +35,15 @@ import {
 export const MAX_ENTRY_TEXT_LENGTH = 4000;
 /** The longest screen line returned, in characters. */
 export const MAX_SCREEN_LINE_LENGTH = 500;
+/**
+ * The most screen lines kept from one `terminal read --screen` answer: Orca's
+ * `MAX_TERMINAL_READ_LIMIT`, the most lines any terminal read returns whatever limit it is given
+ * (`src/main/runtime/terminal/output/tail/terminal-tail-limits.ts:6`, applied by `terminalReadLimit`
+ * in `terminal-tail-read.ts:14-19`). A screen read that names no limit, as this tool's does, returns
+ * at most `DEFAULT_TERMINAL_READ_LIMIT` (120) lines (`terminal-tail-read.ts:98` and `:162`), so an
+ * honest answer is never cut.
+ */
+export const MAX_SCREEN_LINES = 2000;
 /** The longest tool name returned, in characters. */
 const MAX_TOOL_NAME_LENGTH = 128;
 /** The screen state Orca reports when it could not render the screen. */
@@ -83,7 +92,9 @@ export const ConversationSchema = z.object({
     .number()
     .int()
     .optional()
-    .describe("The oldest entries read but left out to fit the output limit."),
+    .describe(
+      "The oldest entries read but left out: to fit the output limit, or past the number asked for.",
+    ),
   unreadableEntryCount: z
     .number()
     .int()
@@ -100,7 +111,9 @@ export const ScreenSchema = z.object({
     .number()
     .int()
     .optional()
-    .describe("Lines at the top of the screen left out to fit the output limit."),
+    .describe(
+      "Lines at the top of the screen left out: to fit the output limit, or past the most a screen has.",
+    ),
   untrusted: z.object({ lines: z.array(z.string()).describe("The screen, top line first.") }),
 });
 
@@ -148,6 +161,48 @@ export function toScreen(answer: TerminalScreenAnswer): Screen {
       lines: toUntrustedLinesWithin(terminal.tail, MAX_SCREEN_LINE_LENGTH),
     },
   };
+}
+
+/**
+ * A conversation as the tool reports it, from at most the `limit` newest entries of the answer,
+ * cut before any other work so that the work done on an answer is bounded by what was asked for.
+ * An honest Orca never sends more: a chat's page admits at most `limit` entries (`PageBudget`,
+ * `src/main/native-chat/agent-session-wire/publication/history/agent-read-journal-page.ts:145-157`)
+ * and a transcript gives one entry per message, at most `limit` messages
+ * (`src/main/runtime/agent-conversations/agent-conversation-read.ts:195-196`). Entries left out
+ * count in `olderEntriesNotShown`.
+ *
+ * @param answer - The `agent read` answer.
+ * @param limit - The most entries this server asked Orca for (`--limit`); at least 1.
+ * @returns The conversation, before any fitting to the output limit.
+ */
+export function toBoundedConversation(answer: AgentReadAnswer, limit: number): Conversation {
+  const kept = newestOf(answer.entries, limit);
+  const conversation = toConversation({ ...answer, entries: kept });
+  const leftOut = answer.entries.length - kept.length;
+  return leftOut === 0 ? conversation : { ...conversation, olderEntriesNotShown: leftOut };
+}
+
+/**
+ * A screen as the tool reports it, from at most its {@link MAX_SCREEN_LINES} bottom lines, cut
+ * before any other work. The backend has already removed secrets from the whole answer, every row
+ * of it read as one text, so the rows cut off leave no piece of one behind in the rows kept, which
+ * are read again as one text by {@link toScreen}. Lines left out count in `topLinesNotShown`.
+ *
+ * @param answer - The `terminal read --screen` answer.
+ * @returns The screen, before any fitting to the output limit.
+ */
+export function toBoundedScreen(answer: TerminalScreenAnswer): Screen {
+  const { tail } = answer.terminal;
+  const kept = newestOf(tail, MAX_SCREEN_LINES);
+  const screen = toScreen({ terminal: { ...answer.terminal, tail: kept } });
+  const leftOut = tail.length - kept.length;
+  return leftOut === 0 ? screen : { ...screen, topLinesNotShown: leftOut };
+}
+
+/** The last `count` items of a list: a conversation's newest entries, a screen's bottom lines. */
+function newestOf<Item>(items: readonly Item[], count: number): Item[] {
+  return items.slice(Math.max(0, items.length - count));
 }
 
 /** One entry: its kind and flags as words, its text and tool names as untrusted text. */

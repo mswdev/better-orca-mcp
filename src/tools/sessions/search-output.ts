@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { SessionSearchAnswer } from "../../policy/access/operations/session-search.js";
+import { largestFittingCount } from "../_shared/result-pages.js";
 import { ToolError } from "../_shared/tool-error.js";
-import { resultBytes, toolResult } from "../_shared/tool-result.js";
+import { measureResult, type ResultMeasure } from "../_shared/tool-result.js";
 import { type SearchBinding, wrapSearchCursor } from "./search-cursor.js";
 import { SearchHitSchema, toSearchHits } from "./search-hits.js";
 
@@ -66,14 +67,19 @@ export type SearchOutput = z.infer<typeof SearchOutputSchema>;
  *
  * @param answer - Orca's search answer.
  * @param binding - The target, query and scope, to bind the next cursor to.
+ * @param limit - The most hits this server asked Orca for (`--limit`); hits past it are not read.
  * @returns The output.
  * @throws ToolError `invalid_arguments` for a cursor the index no longer knows, and
  *   `unexpected_answer` for an answer kind this server does not know.
  */
-export function toSearchOutput(answer: SessionSearchAnswer, binding: SearchBinding): SearchOutput {
+export function toSearchOutput(
+  answer: SessionSearchAnswer,
+  binding: SearchBinding,
+  limit: number,
+): SearchOutput {
   switch (answer.kind) {
     case "results":
-      return resultsOutput(answer, binding);
+      return resultsOutput(answer, binding, limit);
     case "unavailable":
       return unavailable(binding.target, answer.reason);
     case "stale-cursor":
@@ -92,64 +98,89 @@ export function toSearchOutput(answer: SessionSearchAnswer, binding: SearchBindi
   }
 }
 
+/** A page to fit: the hits asked for, the output limit, and how a result is measured. */
+export interface SearchPageFit {
+  /** The most hits to ask Orca for. */
+  readonly limit: number;
+  /** The most bytes the tool result may take. */
+  readonly limitBytes: number;
+  /** Measures a result; {@link measureResult} unless a test counts its calls. */
+  readonly measure?: ResultMeasure;
+}
+
 /**
  * Keeps a page within the output limit without losing a hit. When the whole page does not fit,
  * it is asked for again with as many hits as fit beside its cursor (a second call); when even
  * that does not fit, the hits that fit are returned with `hasMore` and a hint, and no cursor.
+ * The hits that fit are found by halving: with n hits, at most 2 + 2 * ceil(log2(n + 1)) results
+ * are measured.
  *
  * @param search - Asks Orca for a page of at most that many hits.
- * @param page - The hits asked for and the output limit.
+ * @param page - The hits asked for, the output limit, and how to measure a result.
  * @returns The output, within the limit.
  */
 export async function fitSearchPage(
   search: (limit: number) => Promise<SearchOutput>,
-  page: { readonly limit: number; readonly limitBytes: number },
+  page: SearchPageFit,
 ): Promise<SearchOutput> {
   const whole = await search(page.limit);
-  if (fitsWithin(whole, page.limitBytes)) {
+  if (fitsWithin(whole, page)) {
     return whole;
   }
-  const fitting = countFittingHits(whole, page.limitBytes);
+  const fitting = countFittingHits(whole, page);
   if (fitting === 0) {
-    return withoutPaging(whole, page.limitBytes);
+    return withoutPaging(whole, page);
   }
   const smaller = await search(fitting);
-  return fitsWithin(smaller, page.limitBytes) ? smaller : withoutPaging(smaller, page.limitBytes);
+  return fitsWithin(smaller, page) ? smaller : withoutPaging(smaller, page);
 }
 
 /** Whether an output's result fits the limit. */
-function fitsWithin(output: SearchOutput, limitBytes: number): boolean {
-  return resultBytes(toolResult(output)) <= limitBytes;
+function fitsWithin(output: SearchOutput, page: SearchPageFit): boolean {
+  const measure = page.measure ?? measureResult;
+  return measure(output) <= page.limitBytes;
 }
 
-/** How many of the first hits fit beside everything else, the cursor included. */
-function countFittingHits(output: SearchOutput, limitBytes: number): number {
-  let count = output.hits.length;
-  while (count > 0 && !fitsWithin({ ...output, hits: output.hits.slice(0, count) }, limitBytes)) {
-    count -= 1;
-  }
-  return count;
+/**
+ * How many of the first hits fit beside everything else, the cursor included, for an output whose
+ * hits do not all fit.
+ */
+function countFittingHits(output: SearchOutput, page: SearchPageFit): number {
+  return largestFittingCount({ least: 0, most: output.hits.length - 1 }, (count) =>
+    fitsWithin({ ...output, hits: output.hits.slice(0, count) }, page),
+  );
 }
 
 /** The first hits that fit, saying more match and that they cannot be paged to. */
-function withoutPaging(output: SearchOutput, limitBytes: number): SearchOutput {
+function withoutPaging(output: SearchOutput, page: SearchPageFit): SearchOutput {
   const { nextCursor: _nextCursor, ...rest } = output;
   const base = { ...rest, hasMore: true, hint: NOT_PAGEABLE_HINT };
-  let hits = output.hits;
-  while (hits.length > 0 && !fitsWithin({ ...base, hits }, limitBytes)) {
-    hits = hits.slice(0, -1);
-  }
-  return { ...base, hits };
+  const count = largestFittingCount({ least: 0, most: output.hits.length }, (kept) =>
+    fitsWithin({ ...base, hits: output.hits.slice(0, kept) }, page),
+  );
+  return { ...base, hits: output.hits.slice(0, count) };
 }
 
-/** A page of hits, with the next page's cursor bound to its target and query. */
+/**
+ * A page of hits, with the next page's cursor bound to its target and query. Only the first
+ * `limit` hits are read: an honest Orca never sends more than it was asked for (it slices each
+ * page to the limit, `src/main/ai-vault-search/query/session-search-engine.ts:133-136` and
+ * `:150-176`, and its answer contract allows at most 100,
+ * `src/shared/ai-vault/search/ai-vault-search-contract.ts:148`). Hits past the limit cannot be
+ * paged to, so a page cut that way says more match, with the hint and no cursor.
+ */
 function resultsOutput(
   answer: Extract<SessionSearchAnswer, { kind: "results" }>,
   binding: SearchBinding,
+  limit: number,
 ): SearchOutput {
-  const { hits, unreadable } = toSearchHits(answer.hits, binding.scope);
-  const { hasMore, cursor } = answer.page;
-  const nextCursor = hasMore && cursor !== null ? wrapSearchCursor(cursor, binding) : undefined;
+  const received = answer.hits.slice(0, limit);
+  const isCut = received.length < answer.hits.length;
+  const { hits, unreadable } = toSearchHits(received, binding.scope);
+  const { cursor } = answer.page;
+  const hasMore = answer.page.hasMore || isCut;
+  const isPageable = answer.page.hasMore && !isCut && cursor !== null;
+  const nextCursor = isPageable ? wrapSearchCursor(cursor, binding) : undefined;
   return {
     target: binding.target,
     available: true,

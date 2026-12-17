@@ -57,26 +57,52 @@ export function fitPage<Item>(request: PageFitRequest<Item>): FittedPage<Item> {
     first += 1;
   }
   const omittedCount = first - request.start;
-  const count = largestFittingCount(request, { from: first, to: end, omittedCount });
+  const count = fittingItemCount(request, { from: first, to: end, omittedCount });
   return pageOf(request, { from: first, to: first + count, omittedCount });
 }
 
+/** The counts a halving search runs over, both ends included. */
+export interface CountRange {
+  /** The smallest count: taken to fit, never tested, and returned when no larger count fits. */
+  readonly least: number;
+  /** The largest count. */
+  readonly most: number;
+}
+
 /**
- * How many items from `range.from` fit, at most `range.to - range.from`. The first item is
- * known to fit when there is one. Searched by halving, because a page's size grows with its items.
+ * The largest count in a range that fits, searched by halving, so `fits` is called at most
+ * ceil(log2(most - least + 1)) times however many items there are. Every count below one that
+ * fits must fit too, as a result does when its size grows with the items it holds.
+ *
+ * @param range - The counts to search; `least` is taken to fit.
+ * @param fits - Whether the result holding that many items fits.
+ * @returns The largest count from `range.least` to `range.most` that fits.
+ * @example largestFittingCount({ least: 0, most: 100 }, (count) => count <= 42) // 42
  */
-function largestFittingCount<Item>(request: PageFitRequest<Item>, range: PageRange): number {
-  let low = range.from < range.to ? 1 : 0;
-  let high = range.to - range.from;
+export function largestFittingCount(range: CountRange, fits: (count: number) => boolean): number {
+  let low = range.least;
+  let high = range.most;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (fits(request, { ...range, to: range.from + middle })) {
+    if (fits(middle)) {
       low = middle;
     } else {
       high = middle - 1;
     }
   }
   return low;
+}
+
+/**
+ * How many items from `range.from` fit, at most `range.to - range.from`. The first item is
+ * known to fit when there is one.
+ */
+function fittingItemCount<Item>(request: PageFitRequest<Item>, range: PageRange): number {
+  const least = range.from < range.to ? 1 : 0;
+  const most = range.to - range.from;
+  return largestFittingCount({ least, most }, (count) =>
+    fits(request, { ...range, to: range.from + count }),
+  );
 }
 
 /** Whether the result for a candidate page fits the output limit. */

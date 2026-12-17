@@ -22,7 +22,7 @@ const DECISIONS = ["allowed", "denied"] as const;
 /** Where `orca.run(target, operation, args)` holds its operation. */
 const RUN_OPERATION_INDEX = 1;
 /** Where `orca.run(target, operation, args)` holds its arguments object. */
-const RUN_ARGUMENTS_INDEX = 2;
+export const RUN_ARGUMENTS_INDEX = 2;
 /** How a command's operation starts. */
 const CLI_OPERATION_PREFIX = "cli:";
 
@@ -84,15 +84,33 @@ export function toExecuteCall(record: HostCallRecord): ExecuteCall {
  * and a method's parameter values left out.
  */
 function reportedArguments(record: HostCallRecord, args: readonly JsonValue[]): unknown[] {
+  const redacted = redactValue(argumentsToRedact(record, args)) as unknown[];
   if (record.function !== "run") {
-    return redactValue(args) as unknown[];
+    return redacted;
+  }
+  return redacted.map((value, index) =>
+    index === RUN_ARGUMENTS_INDEX ? withParameterNamesOnly(value) : value,
+  );
+}
+
+/**
+ * What the report gives the redactor of a call's arguments: an `orca.run` call's with a command's
+ * secret flag values masked, any other call's as they are.
+ *
+ * @param record - The engine's record of the call.
+ * @param args - The call's arguments.
+ * @returns The arguments the strict redaction reads.
+ */
+export function argumentsToRedact(
+  record: HostCallRecord,
+  args: readonly JsonValue[],
+): readonly JsonValue[] {
+  if (record.function !== "run") {
+    return args;
   }
   const operation = args[RUN_OPERATION_INDEX];
-  const masked = args.map((value, index) =>
+  return args.map((value, index) =>
     index === RUN_ARGUMENTS_INDEX ? withSecretFlagsMasked(operation, value) : value,
-  );
-  return (redactValue(masked) as unknown[]).map((value, index) =>
-    index === RUN_ARGUMENTS_INDEX ? withParameterNamesOnly(value) : value,
   );
 }
 
@@ -140,8 +158,13 @@ function isTextList(value: JsonValue): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-/** An `orca.run` arguments object with each parameter's value replaced by a marker. */
-function withParameterNamesOnly(value: unknown): unknown {
+/**
+ * An `orca.run` arguments object with each parameter's value replaced by a marker.
+ *
+ * @param value - The call's arguments object, or anything else, which is returned as it is.
+ * @returns The object with its `params` reduced to their names.
+ */
+export function withParameterNamesOnly(value: unknown): unknown {
   const params = isObject(value) ? value.params : undefined;
   if (!isObject(value) || !isObject(params)) {
     return value;
