@@ -44,6 +44,7 @@
     "catalog:check": "tsc -p scripts && tsx scripts/build-catalog/main.ts --check",
     "vendor": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts",
     "vendor:check": "tsc -p scripts && tsx scripts/vendor-orca-client/main.ts --check",
+    "orca-drift": "tsc -p scripts && tsx scripts/orca-drift/main.ts",
     "lint": "biome check .",
     "format": "biome check --write ."
   },
