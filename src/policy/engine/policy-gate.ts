@@ -54,7 +54,14 @@ import {
 import { type AuthorizeDependencies, authorize } from "./authorize.js";
 import { findFoldedCommand, hasFlagLikePositional, listCommandPaths } from "./command-paths.js";
 import type { PolicyConfig } from "./policy-config.js";
-import { findCallSecrets, removeAnswerSecrets } from "./rpc-check.js";
+import {
+  exceedsCallSecretLimits,
+  findCallSecrets,
+  MAX_CALL_SECRET_CHARACTERS,
+  MAX_CALL_SECRETS,
+  removeAnswerSecrets,
+} from "./rpc-check.js";
+import { nestsDeeperThan } from "./rpc-parameter-walk.js";
 
 /** The client-safe message for an operation address that is not well formed. */
 export const INVALID_OPERATION_MESSAGE = "The operation address is not valid.";
@@ -71,6 +78,9 @@ export function foldedNameMessage(command: string): string {
   const operation = `cli:${command}`;
   return `The operation name has words after the command ${operation}; call ${operation} and pass those words as positional arguments.`;
 }
+
+/** The client-safe message for a call that sends more secret values than the gate removes. */
+export const CALL_SECRETS_MESSAGE = `The call sends more secret values than this server removes from an answer: at most ${MAX_CALL_SECRETS}, of at most ${MAX_CALL_SECRET_CHARACTERS} characters in all. Send fewer.`;
 
 /** The client-safe message for a positional argument Orca would read as a flag. */
 export const FLAG_LIKE_POSITIONAL_MESSAGE =
@@ -586,8 +596,9 @@ function toSubscriptionError(error: unknown, request: ServerSubscriptionRequest)
 
 /**
  * A malformed operation address, arguments of the wrong kind, a positional argument Orca would
- * read as a flag, an operation name that folds positionals into a command, or positional arguments
- * that turn the operation into another known one stop a call before the gate decides.
+ * read as a flag, an operation name that folds positionals into a command, positional arguments
+ * that turn the operation into another known one, or more secret values than the gate removes
+ * stop a call before the gate decides.
  */
 function findInvalidCall(
   call: PolicyCall,
@@ -604,7 +615,28 @@ function findInvalidCall(
   if (hasFlagLikePositional(call.args)) {
     return invalidArguments(call, FLAG_LIKE_POSITIONAL_MESSAGE);
   }
-  return findFoldedName(call, sources) ?? findCommandPathExtension(call, sources.lookup);
+  return (
+    findFoldedName(call, sources) ??
+    findCommandPathExtension(call, sources.lookup) ??
+    findExcessSecrets(call)
+  );
+}
+
+/**
+ * Refuses a call that sends more secret values, or longer ones in all, than the gate removes from
+ * its answer and errors (`exceedsCallSecretLimits`), before anything is sent. Parameters that nest
+ * deeper than the gate checks are left to `authorize`, which refuses them in every tier, so the
+ * walk never goes deeper than that. The answer's removal finds the same values again, from the
+ * same arguments, once the call is allowed.
+ */
+function findExcessSecrets(call: PolicyCall): OrcaBackendError | undefined {
+  if (call.args?.kind === "rpc" && nestsDeeperThan(call.args.params)) {
+    return undefined;
+  }
+  const secrets = findCallSecrets(call.operation, call.args);
+  return exceedsCallSecretLimits(secrets)
+    ? invalidArguments(call, CALL_SECRETS_MESSAGE)
+    : undefined;
 }
 
 /**

@@ -331,6 +331,42 @@ function isNullSchema(schema: unknown): boolean {
 export const MIN_CALL_SECRET_LENGTH = 4;
 
 /**
+ * The most secret values one call may send ({@link findCallSecrets}). Sized from honest calls: an
+ * env map sends one value per variable (`terminal.create`'s `env`, `mcpServers.add`'s `config.env`
+ * and `config.headers`, `settings.update`'s `agentDefaultEnv`), and a command one value of its
+ * secret flag, or one per question of a sign-in form (`account add --answer`, at most 32 through
+ * the run tools). 128 leaves an env map of over a hundred variables room.
+ */
+export const MAX_CALL_SECRETS = 128;
+
+/**
+ * The most characters (UTF-16 code units) one call's secret values may hold in all. Sized from
+ * honest calls: the longest single secret is a header list (`set headers --headers`,
+ * `browser.setHeaders`), at most 16,384 characters as a command's argument, and keys, sign-in codes
+ * and env values are far shorter. 65,536 holds four of the longest arguments, and as much as a
+ * script's call may send in all (64 KiB of JSON), so no script call is refused for length alone.
+ */
+export const MAX_CALL_SECRET_CHARACTERS = 65_536;
+
+/**
+ * Whether one call's secret values are more, or longer in all, than the gate removes from an
+ * answer. Removing them reads the answer once for all of them, after building a matcher as long
+ * as they are, so these bounds keep the matcher small; a call past either is refused before it is
+ * sent.
+ *
+ * @param secrets - The call's secret values, from {@link findCallSecrets}.
+ * @returns True past {@link MAX_CALL_SECRETS} values or {@link MAX_CALL_SECRET_CHARACTERS}
+ *   characters.
+ */
+export function exceedsCallSecretLimits(secrets: readonly string[]): boolean {
+  if (secrets.length > MAX_CALL_SECRETS) {
+    return true;
+  }
+  const characters = secrets.reduce((total, secret) => total + secret.length, 0);
+  return characters > MAX_CALL_SECRET_CHARACTERS;
+}
+
+/**
  * A runtime method's parameters with each secret replaced where it sits, and nowhere else: every
  * value under a parameter the reach table marks as a secret, and every value under a
  * credential-named key at any depth. A value equal to a secret but at another path is kept, so a
