@@ -4,8 +4,8 @@
  * characters (a string's `length`), taken before the text is parsed and given back once, when the
  * call's run closes, however the call ends.
  *
- * - **Size.** One eighth of the heap the process really has (`heap_size_limit`), and never less
- *   than twice the largest answer this server reads ({@link budgetForHeap}).
+ * - **Size.** One sixteenth of the heap the process really has (`heap_size_limit`), and never
+ *   less than twice the largest answer this server reads ({@link budgetForHeap}).
  * - **Small answers.** Text of at most {@link NEVER_REFUSED_CHARACTERS} is counted and never
  *   refused, so a fleet of small calls goes on as it would without a budget.
  * - **Fairness.** One target holds at most half the budget. With the floor, that half always
@@ -20,12 +20,13 @@ import type { AnswerRun } from "./answer-turns.js";
 
 /**
  * The heap's share for answer text: the budget is the heap limit divided by this. It bounds text,
- * not the heap the text becomes. Parsed in the image, real answers took 1.0 to 1.5 times their
- * text and the costliest shape (one object of 110,000 small values) 3.6 to 4.5 times, about 6
- * while a redaction pass holds the answer and its copy; each pass also leaves garbage that V8
- * frees against its own heap limit, not the container's. So one ratio on characters cannot fit
- * every shape: at 1 GiB (35 MiB) it admits about ten of the largest real answers at once, and the
- * README says what each memory size holds beside a full CLI pool.
+ * not the heap the text becomes. Parsed in the image, real answers took 1.0 to 1.2 times their
+ * text, generated file listings 1.5 to 2.9 times, and the costliest shape (one object of 110,000
+ * small values) 3.6 to 4.5 times, about 6 while a redaction pass holds the answer and its copy;
+ * each pass also leaves garbage that V8 frees against its own heap limit, not the container's. So
+ * one ratio on characters cannot fit every shape: at 1 GiB (35 MiB) it admits about ten of the
+ * largest real answers at once, and the README says what each memory size holds beside a full CLI
+ * pool.
  */
 export const HEAP_TO_BUDGET_RATIO = 16;
 
