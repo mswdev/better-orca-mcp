@@ -13,15 +13,16 @@ import { TERMINAL_SCREEN_OPERATION } from "../../policy/access/operations/termin
 import { resolveTarget } from "../../policy/access/target-resolution.js";
 import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { defineTool, type ToolCall } from "../_shared/define-tool.js";
+import { largestFittingCount } from "../_shared/result-pages.js";
 import { ToolError, toolErrorFromRefusal } from "../_shared/tool-error.js";
-import { resultBytes, toolResult } from "../_shared/tool-result.js";
+import { measureResult, type ResultMeasure } from "../_shared/tool-result.js";
 import {
   type Conversation,
   ConversationSchema,
   type Screen,
   ScreenSchema,
-  toConversation,
-  toScreen,
+  toBoundedConversation,
+  toBoundedScreen,
 } from "./agent-read-content.js";
 import {
   type PendingPromptFields,
@@ -134,7 +135,8 @@ async function readAgent(call: ToolCall<Input>): Promise<Output> {
       ? { screen: await readScreen(call, target, choice.terminalHandle) }
       : { conversation: await readConversation(call, target, choice.orcaSessionId) };
   const prompts = await readChatPrompts(call.caller, target, resolved);
-  return fitWithPrompts({ head, prompts, content }, dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES);
+  const limitBytes = dependencies.env.ORCA_MCP_OUTPUT_LIMIT_BYTES;
+  return fitReadOutput({ head, prompts, content }, { limitBytes });
 }
 
 /** The mode to read in, why, and the agent's own id that mode takes. */
@@ -180,7 +182,10 @@ function refuseMode(message: string): never {
   throw new ToolError({ code: "invalid_arguments", message, retryable: false });
 }
 
-/** Reads the conversation through `agent read`, by the agent's own session id. */
+/**
+ * Reads the conversation through `agent read`, by the agent's own session id, keeping at most the
+ * entries asked for.
+ */
 async function readConversation(
   call: ToolCall<Input>,
   target: Target,
@@ -192,10 +197,13 @@ async function readConversation(
     operation: AGENT_READ_OPERATION,
     input: { flags },
   });
-  return toConversation(succeededOrThrow(outcome));
+  return toBoundedConversation(succeededOrThrow(outcome), call.input.limit);
 }
 
-/** Reads the screen through `terminal read --screen`, by the agent's own terminal handle. */
+/**
+ * Reads the screen through `terminal read --screen`, by the agent's own terminal handle, keeping at
+ * most the lines a screen has.
+ */
 async function readScreen(
   call: ToolCall<Input>,
   target: Target,
@@ -206,7 +214,7 @@ async function readScreen(
     operation: TERMINAL_SCREEN_OPERATION,
     input: { flags: { terminal: terminalHandle, screen: true } },
   });
-  return toScreen(succeededOrThrow(outcome));
+  return toBoundedScreen(succeededOrThrow(outcome));
 }
 
 /** The answer of a call that succeeded; a refusal is the tool's error. */
@@ -220,9 +228,18 @@ function succeededOrThrow<Answer>(outcome: GatedOutcome<Answer>): Answer {
 /** What was read: a conversation or a screen. */
 type ReadContent = { conversation: Conversation } | { screen: Screen };
 
+/** How a result is fitted: the output limit, and how a result is measured. */
+export interface OutputFit {
+  /** The most bytes the tool result may take. */
+  readonly limitBytes: number;
+  /** Measures a result; {@link measureResult} unless a test counts its calls. */
+  readonly measure?: ResultMeasure;
+}
+
 /**
  * The output within the output limit: the oldest conversation entries, or the top screen lines,
- * are left out one at a time until it fits, and the result says how many.
+ * are left out until it fits, and the result says how many. Nothing is left out of an output that
+ * fits; everything is when none fits.
  *
  * @param head - Everything but the content.
  * @param content - The conversation or the screen.
@@ -234,15 +251,11 @@ export function fitOutput(
   content: ReadContent,
   limitBytes: number,
 ): Output {
-  let current = content;
-  while (resultBytes(toolResult({ ...head, ...current })) > limitBytes && hasMore(current)) {
-    current = withoutOldest(current);
-  }
-  return { ...head, ...current };
+  return fitContent(head, content, { limitBytes }).output;
 }
 
 /** A result's parts before fitting: its head, a chat's pending prompts, and what was read. */
-interface ReadParts {
+export interface ReadParts {
   readonly head: Omit<Output, "conversation" | "screen" | keyof PendingPromptFields>;
   readonly prompts: PendingPromptFields;
   readonly content: ReadContent;
@@ -250,45 +263,89 @@ interface ReadParts {
 
 /**
  * The result within the output limit. Pending prompts come before the conversation: entries are
- * dropped first, then prompts from the last, so a prompt is shown whole or not at all.
+ * dropped first, then prompts from the last, so a prompt is shown whole or not at all. With p
+ * prompts and n entries or lines, it measures at most 2p + ceil(log2(n)) + 2 results.
+ *
+ * @param parts - The head, the prompts and what was read.
+ * @param fit - The output limit, and how to measure a result.
+ * @returns The output; within the limit unless not even the head with no prompt and no content is.
  */
-function fitWithPrompts(parts: ReadParts, limitBytes: number): Output {
+export function fitReadOutput(parts: ReadParts, fit: OutputFit): Output {
   let prompts = parts.prompts;
-  let output = fitOutput({ ...parts.head, ...prompts }, parts.content, limitBytes);
+  let fitted = fitContent({ ...parts.head, ...prompts }, parts.content, fit);
   let fewer = withoutLastPrompt(prompts);
-  while (resultBytes(toolResult(output)) > limitBytes && fewer !== undefined) {
+  while (!fitted.fits && fewer !== undefined) {
     prompts = fewer;
-    output = fitOutput({ ...parts.head, ...prompts }, parts.content, limitBytes);
+    fitted = fitContent({ ...parts.head, ...prompts }, parts.content, fit);
     fewer = withoutLastPrompt(prompts);
   }
-  return output;
+  return fitted.output;
 }
 
-/** Whether there is an entry or a line left to drop. */
-function hasMore(content: ReadContent): boolean {
+/** An output, and whether its result is within the limit. */
+interface FittedOutput {
+  readonly output: Output;
+  readonly fits: boolean;
+}
+
+/**
+ * The output with the fewest oldest entries or top lines left out that fits; all of them when none
+ * does. Leaving out the first one adds its count to the output, which can outweigh a short line,
+ * so the whole output is measured first; from one left out on, each more left out makes the result
+ * smaller, so the count kept is found by halving. At most ceil(log2(n)) + 2 measures.
+ */
+function fitContent(
+  head: Omit<Output, "conversation" | "screen">,
+  content: ReadContent,
+  fit: OutputFit,
+): FittedOutput {
+  const measure = fit.measure ?? measureResult;
+  const fitsWith = (candidate: ReadContent) => measure({ ...head, ...candidate }) <= fit.limitBytes;
+  const fitsWhole = fitsWith(content);
+  const total = elementCount(content);
+  if (fitsWhole || total === 0) {
+    return { output: { ...head, ...content }, fits: fitsWhole };
+  }
+  const none = keepNewest(content, 0);
+  if (!fitsWith(none)) {
+    return { output: { ...head, ...none }, fits: false };
+  }
+  const kept = largestFittingCount({ least: 0, most: total - 1 }, (count) =>
+    fitsWith(keepNewest(content, count)),
+  );
+  return { output: { ...head, ...keepNewest(content, kept) }, fits: true };
+}
+
+/** How many entries or lines there are to leave out. */
+function elementCount(content: ReadContent): number {
   return "conversation" in content
-    ? content.conversation.entries.length > 0
-    : content.screen.untrusted.lines.length > 0;
+    ? content.conversation.entries.length
+    : content.screen.untrusted.lines.length;
 }
 
-/** The content without its oldest entry or its top line, counting what was left out. */
-function withoutOldest(content: ReadContent): ReadContent {
+/**
+ * The content keeping only its `count` newest entries or bottom lines, the rest added to the count
+ * of what was left out. Fewer than all, so the count is always present.
+ */
+function keepNewest(content: ReadContent, count: number): ReadContent {
   if ("conversation" in content) {
     const { conversation } = content;
+    const leftOut = conversation.entries.length - count;
     return {
       conversation: {
         ...conversation,
-        entries: conversation.entries.slice(1),
-        olderEntriesNotShown: (conversation.olderEntriesNotShown ?? 0) + 1,
+        entries: conversation.entries.slice(leftOut),
+        olderEntriesNotShown: (conversation.olderEntriesNotShown ?? 0) + leftOut,
       },
     };
   }
   const { screen } = content;
+  const leftOut = screen.untrusted.lines.length - count;
   return {
     screen: {
       ...screen,
-      topLinesNotShown: (screen.topLinesNotShown ?? 0) + 1,
-      untrusted: { lines: screen.untrusted.lines.slice(1) },
+      topLinesNotShown: (screen.topLinesNotShown ?? 0) + leftOut,
+      untrusted: { lines: screen.untrusted.lines.slice(leftOut) },
     },
   };
 }

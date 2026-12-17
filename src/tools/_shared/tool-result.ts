@@ -20,3 +20,15 @@ export function toolResult(output: Record<string, unknown>): CallToolResult {
 export function resultBytes(result: CallToolResult): number {
   return Buffer.byteLength(JSON.stringify(result), "utf8");
 }
+
+/** Measures the result an output would be sent as, in bytes; a test counts its calls. */
+export type ResultMeasure = (output: Record<string, unknown>) => number;
+
+/**
+ * The size of the result for an output, as sent: {@link resultBytes} of {@link toolResult}. Each
+ * call serialises the output twice, so a fitting step calls it a bounded number of times.
+ *
+ * @param output - A tool's output.
+ * @returns The size of its result in bytes.
+ */
+export const measureResult: ResultMeasure = (output) => resultBytes(toolResult(output));
