@@ -4,6 +4,7 @@ import { resolveDataLayout } from "../config/data-layout.js";
 import type { OperatorEnv } from "../config/env.js";
 import { loadOrcaPin } from "../config/orca-pin.js";
 import { orcaCliVersionReader } from "../policy/access/doctor-checks.js";
+import { installedCatalogReader } from "../policy/access/installed-cli/installed-catalog.js";
 import { openExistingOAuthStore } from "./oauth-commands.js";
 import type { OperatorDependencies, TextSink } from "./operator-context.js";
 import type { PairingCodeSource } from "./pairing-code-input.js";
@@ -18,8 +19,8 @@ export interface OperatorWiring {
  * Builds the real dependencies of the operator commands from the same Orca access the server
  * builds (`createOrcaAccess`): one CLI invoker shared by the machine-scoped path (pairings,
  * registry) and the routed CLI backend (`doctor`'s status calls), plus the bundled pin's Orca
- * version and the process-wide reader of the CLI's own version. Nothing runs until a command
- * does.
+ * version and the process-wide readers of the CLI's own version and command list. Nothing runs
+ * until a command does.
  *
  * @param env - Validated configuration from `loadOperatorEnv`.
  * @param wiring - Optional streams; the process's own by default.
@@ -43,6 +44,7 @@ export function createOperatorDependencies(
     targetTimeoutMs: env.ORCA_MCP_TARGET_TIMEOUT_MS,
     doctorConcurrency: fanOutTargetsFor(env.ORCA_MCP_CLI_PROCESSES, 1),
     readCliVersion: orcaCliVersionReader(env.ORCA_CLI_PATH),
+    readInstalledCli: installedCatalogReader(env.ORCA_CLI_PATH),
     oauth: { open: () => openExistingOAuthStore(oauthDatabasePath(env)) },
   };
 }

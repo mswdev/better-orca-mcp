@@ -1,8 +1,9 @@
 /**
  * `orca://doctor`: the health of this installation, for the client that reads it.
  *
- * It holds the Orca CLI's release against the pinned one (the same check the operator `doctor`
- * command prints), the state of the data directory, each target this client may name with its
+ * It holds the Orca CLI's release against the pinned one and its own command list against the
+ * pinned catalog (the same checks the operator `doctor` command prints), the state of the data
+ * directory, each target this client may name with its
  * reachability and the failure in fixed words, and the server's version, transport and tiers.
  * It never holds a path, an address, a secret or Orca's own messages: failures are worded from
  * their codes alone. Target checks pass the policy gate as this resource, with the reader's own
@@ -20,6 +21,11 @@ import {
   describeListingFailure,
   orcaCliVersionReader,
 } from "../../policy/access/doctor-checks.js";
+import {
+  type InstalledCatalogReader,
+  installedCatalogReader,
+} from "../../policy/access/installed-cli/installed-catalog.js";
+import { checkInstalledCli } from "../../policy/access/installed-cli/installed-words.js";
 import { checkTargetHealth } from "../../policy/access/operations/target-health.js";
 import { listVisibleTargets } from "../../policy/access/target-resolution.js";
 import { SERVER_VERSION } from "../../version.js";
@@ -36,6 +42,15 @@ export const MAX_DOCTOR_TARGETS = 100;
 /** Chooses how the CLI's version is read; tests pass a fake that starts no process. */
 export type CliVersionReaderFactory = (env: Env) => CliVersionReader;
 
+/** Chooses how the CLI's own command list is read; tests pass a fake that starts no process. */
+export type InstalledCliReaderFactory = (env: Env) => InstalledCatalogReader;
+
+/** How the resource reads the Orca CLI. */
+interface CliReaders {
+  readonly versionFor: CliVersionReaderFactory;
+  readonly installedFor: InstalledCliReaderFactory;
+}
+
 /** The targets part: the checked targets, or why they could not be listed. */
 type TargetsPart =
   | { readonly listed: true; readonly items: readonly DoctorTargetItem[]; readonly beyond: number }
@@ -44,6 +59,7 @@ type TargetsPart =
 const DESCRIPTION = [
   "The health of this better-orca-mcp installation:",
   "the Orca CLI's release against the release this server was built for,",
+  "its own command list against this server's catalog (a list it could not read is a warning),",
   "the state of the server's data directory,",
   "each target this client may name with its reachability and, when it fails, why in words,",
   "and the server's version, transport and tiers.",
@@ -53,19 +69,22 @@ const DESCRIPTION = [
 /**
  * Builds the resource.
  *
- * @param readerFor - How to read the CLI's version; the process-wide probe of `ORCA_CLI_PATH`
+ * @param versionFor - How to read the CLI's version; the process-wide probe of `ORCA_CLI_PATH`
  *   by default, which starts the CLI at most once per cache period.
+ * @param installedFor - How to read the CLI's own command list; the process-wide reader of
+ *   `ORCA_CLI_PATH` by default, which runs `agent-context` rarely.
  * @returns The registration.
  */
 export function createOrcaDoctorResource(
-  readerFor: CliVersionReaderFactory = (env) => orcaCliVersionReader(env.ORCA_CLI_PATH),
+  versionFor: CliVersionReaderFactory = (env) => orcaCliVersionReader(env.ORCA_CLI_PATH),
+  installedFor: InstalledCliReaderFactory = (env) => installedCatalogReader(env.ORCA_CLI_PATH),
 ): ResourceRegistration {
   return defineResource({
     name: "orca-doctor",
     uri: ORCA_DOCTOR_RESOURCE_URI,
     title: "Orca doctor",
     description: DESCRIPTION,
-    read: (read) => readDoctor(read, readerFor),
+    read: (read) => readDoctor(read, { versionFor, installedFor }),
   });
 }
 
@@ -75,12 +94,13 @@ export const ORCA_DOCTOR_RESOURCE = createOrcaDoctorResource();
 /** Runs every check at once and fits the report to the output limit. */
 async function readDoctor(
   { dependencies, caller }: ResourceRead,
-  readerFor: CliVersionReaderFactory,
+  readers: CliReaders,
 ): Promise<Record<string, unknown>> {
   const { env } = dependencies;
   const pinnedVersion = loadOrcaPin().version;
-  const [reading, layout, targets] = await Promise.all([
-    readerFor(env)(),
+  const [reading, installed, layout, targets] = await Promise.all([
+    readers.versionFor(env)(),
+    readers.installedFor(env)(),
     env.ORCA_MCP_DATA_DIR === undefined ? undefined : inspectDataLayout(env.ORCA_MCP_DATA_DIR),
     checkTargets({ dependencies, caller }, pinnedVersion),
   ]);
@@ -92,6 +112,7 @@ async function readDoctor(
       callerTier: dependencies.auth.tier,
     },
     orcaCli: checkOrcaCli(reading, pinnedVersion),
+    installedCli: checkInstalledCli(installed),
     dataDirectory: describeDataDirectory(layout),
   };
   return fitTargets(head, targets, env.ORCA_MCP_OUTPUT_LIMIT_BYTES);

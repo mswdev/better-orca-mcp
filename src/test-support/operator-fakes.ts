@@ -12,6 +12,8 @@ import { SavedTargetRegistry } from "../fleet/saved-target-registry.js";
 import type { TargetName } from "../fleet/target.js";
 import type { SavedEnvironment } from "../fleet/target-naming.js";
 import type { CliVersionReading } from "../policy/access/doctor-checks.js";
+import type { InstalledCatalogView } from "../policy/access/installed-cli/installed-view.js";
+import { fakeInstalledReader } from "./installed-cli.js";
 
 /** Collects written text. */
 export class TextCollector implements TextSink {
@@ -119,7 +121,8 @@ export interface FakeOperatorSetup {
  * Builds operator dependencies over fakes.
  *
  * @param options - Saved environments, status answers, standard input, whether `local` exists,
- *   what the CLI says about its version (the pinned release by default), and the OAuth
+ *   what the CLI says about its version (the pinned release by default) and its command list (the
+ *   one recorded at the pin by default), and the OAuth
  *   database file the OAuth commands open (none by default).
  * @returns The dependencies and the fakes behind them.
  */
@@ -130,6 +133,7 @@ export function fakeOperatorSetup(
     stdin?: PairingCodeSource;
     includeLocal?: boolean;
     cliVersion?: CliVersionReading;
+    installedCli?: InstalledCatalogView;
     oauthDatabasePath?: string;
   } = {},
 ): FakeOperatorSetup {
@@ -151,6 +155,7 @@ export function fakeOperatorSetup(
     targetTimeoutMs: 1000,
     doctorConcurrency: 7,
     readCliVersion: async () => options.cliVersion ?? { status: "found", version: "1.4.302" },
+    readInstalledCli: fakeInstalledReader(options.installedCli).read,
     oauth: { open: () => openExistingOAuthStore(options.oauthDatabasePath) },
   };
   return { dependencies, stdout, stderr, pairings };
