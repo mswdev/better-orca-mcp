@@ -653,11 +653,15 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
   it("holds the reservation alone while it reads two parts at once", async () => {
     const budget = new WatchedBudget();
     const whole = answerOfLength(4_000);
-    const client = stagingClient(whole, 5);
+    const held = new HeldParts(new StagedReplyServer(whole, 5));
+    const limiter = new ConcurrencyLimiter(2);
 
-    const { reply } = await sendHeld(client, { budget });
+    const sending = sendHeld(held.client, { budget, limiter });
+    await held.releaseUntilSettled([sending]);
+    const { reply } = await sending;
 
     expect(reply).toEqual(whole);
+    expect(held.most).toBe(2);
     expect(budget.peak).toBe(JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE);
     expect({ after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
       after: 0,

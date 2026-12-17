@@ -246,7 +246,7 @@ export class AnswerAccount {
     if (this.closed) {
       return false;
     }
-    return this.holdNow(Math.max(this.reserved, characters));
+    return this.holdNow(this.holdingFor(characters));
   }
 
   /**
@@ -277,6 +277,15 @@ export class AnswerAccount {
     this.closed = true;
     this.holdNow(0);
     this.reserved = 0;
+  }
+
+  /**
+   * What a frame of this length makes the account hold: the reservation while the frame fits it,
+   * and otherwise the frame's own length, which the budget refuses when it is not a length.
+   */
+  private holdingFor(characters: number): number {
+    const fitsReservation = characters >= 0 && characters <= this.reserved;
+    return fitsReservation ? this.reserved : characters;
   }
 
   /** Moves what the account holds in the budget, and stores it; a refusal is remembered. */

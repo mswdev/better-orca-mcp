@@ -308,8 +308,8 @@ describe("AnswerAccount", () => {
 });
 
 describe("AnswerAccount: a staged part's frame past the reservation", () => {
-  /** An account of one target that has reserved {@link LARGE}, on a watched budget. */
-  function reservedOn(budget: WatchedBudget) {
+  /** An account of one target that has reserved {@link LARGE}. */
+  function reservedOn(budget: AnswerBudget) {
     const { run, account } = accountOn(budget, ALPHA);
     account.reserve(LARGE);
     return { run, account };
@@ -402,6 +402,23 @@ describe("AnswerAccount: a staged part's frame past the reservation", () => {
       refused: false,
     });
     expect(budget.lowest).toBe(0);
+  });
+
+  it.each([
+    ["a negative length", -1],
+    ["a length that is not a number", Number.NaN],
+  ])("refuses a frame of %s, reserved or not, and keeps what it held", (_name, characters) => {
+    const budget = new AnswerBudget(SMALL_BUDGET);
+    const unreserved = accountOn(budget, ALPHA).account;
+    const { account: reserved } = reservedOn(budget);
+
+    const admitted = [unreserved.charge(characters), reserved.charge(characters)];
+
+    expect({ admitted, held: budget.heldCharacters }).toEqual({
+      admitted: [false, false],
+      held: LARGE,
+    });
+    expect([unreserved.isRefused, reserved.isRefused]).toEqual([true, true]);
   });
 
   it("refuses a frame one character past the reservation on a full budget", () => {
