@@ -92,6 +92,38 @@ function registrationsOf(setup: ResourceServerSetup) {
   return { resources: setup.resources, tools: setup.tools ?? [], prompts: setup.prompts ?? [] };
 }
 
+/** The key every piece of a target's text sits under in a resource's body. */
+const UNTRUSTED_KEY = "untrusted";
+
+/**
+ * Whether a JSON value holds a key named `untrusted` at any depth: whether a resource's body
+ * carries a target's text.
+ *
+ * @param value - A parsed body, or any part of one.
+ * @returns True when an object at any depth has the key.
+ */
+export function hasUntrustedKey(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(hasUntrustedKey);
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return UNTRUSTED_KEY in value || Object.values(value).some(hasUntrustedKey);
+}
+
+/**
+ * The description `resources/list` gives a resource.
+ *
+ * @param client - A connected client.
+ * @param uri - The resource's URI.
+ * @returns The description, or `undefined` when the resource is not listed or has none.
+ */
+export async function listedDescription(client: Client, uri: string): Promise<string | undefined> {
+  const { resources } = await client.listResources();
+  return resources.find((resource) => resource.uri === uri)?.description;
+}
+
 /**
  * Reads a resource and parses its one JSON text content.
  *

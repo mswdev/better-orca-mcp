@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalTarget } from "../../fleet/target.js";
 import type { TargetRegistry } from "../../fleet/target-registry.js";
+import { UNTRUSTED_CONTENT_NOTE } from "../../policy/access/untrusted-text.js";
 import { AUDIT_UNAVAILABLE_MESSAGE, type PolicyGate } from "../../policy/gate.js";
 import {
   DISMISS_CHAT_NOTIFICATION,
@@ -13,6 +14,8 @@ import {
 import { FakeTargetRegistry, pairedTarget } from "../../test-support/gate/gate-fakes.js";
 import {
   connectResourceClient,
+  hasUntrustedKey,
+  listedDescription,
   type ResourceClient,
   readJsonResource,
 } from "../../test-support/gate/resource-client.js";
@@ -90,6 +93,29 @@ describe("live resources: listing", () => {
     for (const { connection } of [localOnly, noJournal, failing]) {
       expect((await connection.client.listResources()).resources).toEqual([]);
     }
+  });
+
+  it("end their descriptions with the untrusted-content note, as their bodies hold a target's text", async () => {
+    const { read, backend, connection } = await connect();
+    const uris = [ORCA_AGENTS_STATUS_RESOURCE_URI, ORCA_NOTIFICATIONS_RESOURCE_URI];
+    await Promise.all(uris.map(read));
+
+    backend
+      .stream("alpha", STREAM_METHODS.sessionTabs)
+      .emit({ type: "data", data: TABS_TERMINAL_AGENT });
+    backend
+      .stream("alpha", STREAM_METHODS.notifications)
+      .emit({ type: "data", data: NOTIFICATION_TERMINAL_DONE });
+    const bodies = await Promise.all(uris.map(read));
+    const descriptions = await Promise.all(
+      uris.map((uri) => listedDescription(connection.client, uri)),
+    );
+
+    expect(bodies.map(hasUntrustedKey)).toEqual([true, true]);
+    expect(descriptions.map((text) => text?.endsWith(UNTRUSTED_CONTENT_NOTE))).toEqual([
+      true,
+      true,
+    ]);
   });
 });
 
