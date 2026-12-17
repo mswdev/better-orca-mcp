@@ -7,7 +7,8 @@ const MILLISECONDS_PER_SECOND = 1000;
 /**
  * Unexpired grants approved at least `UNUSED_GRANT_RETENTION_MS` ago with no access token,
  * refresh token or code that is unexpired and either unused or used since then (an expired grant
- * is removed with the other expired records). `consumed_at` is in seconds.
+ * is removed with the other expired records). A refresh token, once used, is in
+ * `consumed_refresh_token`. `consumed_at` is in seconds.
  */
 const UNUSED_GRANTS_QUERY = `
   SELECT record_key FROM oauth_record AS grant_record
@@ -17,7 +18,10 @@ const UNUSED_GRANTS_QUERY = `
       WHERE credential.grant_id = grant_record.record_key
         AND credential.model IN ('AccessToken', 'RefreshToken', 'AuthorizationCode')
         AND (credential.consumed_at IS NULL OR credential.consumed_at > :cutoffSeconds)
-        AND (credential.expires_at IS NULL OR credential.expires_at > :now))`;
+        AND (credential.expires_at IS NULL OR credential.expires_at > :now))
+    AND NOT EXISTS (SELECT 1 FROM consumed_refresh_token AS used
+      WHERE used.grant_id = grant_record.record_key AND used.consumed_at > :cutoffSeconds
+        AND used.expires_at > :now)`;
 
 /** What one sweep removed. */
 export interface SweepResult {
@@ -32,7 +36,8 @@ export interface SweepResult {
 /**
  * Removes what the OAuth store no longer needs: grants that nothing can use any more (see
  * {@link removeUnusedGrants}), every record past its expiry time (lookups already ignore them, so
- * this only frees space), and dynamically registered clients that have had no grant for
+ * this only frees space; an expired grant takes its used refresh tokens with it, see
+ * `oauth-database.ts`), and dynamically registered clients that have had no grant for
  * `UNUSED_CLIENT_RETENTION_MS`. Clients never expire on their own, and
  * registration needs no credential, so without this an abandoned registration would hold one of
  * the store's client slots for ever. Clients that hold a grant are first marked active, so one
@@ -63,8 +68,8 @@ export function sweepOAuthRecords(database: DatabaseSync, now: number): SweepRes
 }
 
 /**
- * Removes the grants that nothing can use any more, with every record of them, as revoking one
- * does. Each counts toward the grant limit (`MAX_GRANTS`), past which approvals fail, so without
+ * Removes the grants that nothing can use any more, with every record of them and their used
+ * refresh tokens, as revoking one does. Each counts toward the grant limit (`MAX_GRANTS`), past which approvals fail, so without
  * this the grants of clients that revoked their own tokens would fill it. A grant is kept for
  * `UNUSED_GRANT_RETENTION_MS` after its approval, and while any of its tokens or codes is live or
  * was used within that time (see the constant for why).

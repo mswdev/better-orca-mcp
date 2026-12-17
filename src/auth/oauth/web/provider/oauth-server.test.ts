@@ -37,9 +37,17 @@ import {
   MemoryOAuthClient,
   signIn,
 } from "../../../../test-support/oauth/sdk-oauth-client.js";
-import { openTemporaryOAuthStore } from "../../../../test-support/oauth-storage.js";
+import {
+  addConsumedRefreshTokens,
+  openTemporaryOAuthStore,
+} from "../../../../test-support/oauth-storage.js";
+import { listGrants } from "../../grant-records.js";
 import { loadOrCreateOAuthKeys } from "../../oauth-keys.js";
-import { MODEL_STORAGE_RULES } from "../../storage-limits.js";
+import {
+  MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT,
+  MAX_REFRESH_TOKENS_PER_GRANT,
+  MODEL_STORAGE_RULES,
+} from "../../storage-limits.js";
 import {
   CEILING_WINDOW_MS,
   MAX_NEW_REGISTRATIONS_PER_MINUTE,
@@ -55,6 +63,10 @@ const MIN_SECRET_LENGTH = 16;
 const FAKE_DPOP_PROOF = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0In0.e30.c2ln";
 const ONE_DAY_MS = 86_400_000;
 const GRANT_TTL_MS = GRANT_TTL_SECONDS * 1000;
+/** Refreshes past the 50 after which the store used to drop a grant's first used token. */
+const PAST_THE_OLD_TRIM = 60;
+/** Refreshes well past the most live refresh tokens a grant keeps. */
+const PAST_EVERY_TRIM = 3 * MAX_REFRESH_TOKENS_PER_GRANT;
 const servers: OAuthTestServer[] = [];
 
 afterEach(async () => {
@@ -95,6 +107,35 @@ function offeredOn(page: SeenPage | undefined): string[] {
   return [...(page?.html ?? "").matchAll(/name="tier" value="([^"]+)"/g)].map(
     (match) => match[1] ?? "",
   );
+}
+
+/** Signs in by hand at the observe tier, and returns the tokens. */
+async function observeTokens(server: OAuthTestServer) {
+  const { tokens } = await signInManually(server.origin, new OAuthBrowser(server.origin), {
+    input: { password: FAKE_OPERATOR_PASSWORD, tier: "observe" },
+  });
+  return tokens;
+}
+
+/** The tokens a refresh returns. */
+interface RefreshedTokens {
+  readonly access_token: string;
+  readonly refresh_token: string;
+}
+
+/** Refreshes `count` times in a row, each time with the token the last refresh returned. */
+async function refreshRepeatedly(
+  server: OAuthTestServer,
+  firstRefreshToken: string,
+  count: number,
+): Promise<RefreshedTokens> {
+  let newest: RefreshedTokens = { access_token: "", refresh_token: firstRefreshToken };
+  for (let index = 0; index < count; index += 1) {
+    const response = await refreshTokens(server.origin, newest.refresh_token);
+    expect(response.status).toBe(200);
+    newest = (await response.json()) as RefreshedTokens;
+  }
+  return newest;
 }
 
 /** Signs in through the SDK at a tier. */
@@ -321,6 +362,70 @@ describe("authorization and token requests", () => {
     expect(replay.status).toBe(400);
     expect(afterReplay.status).toBe(401);
     expect(rotatedAfterReplay.status).toBe(400);
+  });
+
+  it.each([PAST_THE_OLD_TRIM, PAST_EVERY_TRIM])(
+    "revokes the whole grant when its first refresh token comes back after %i refreshes",
+    async (refreshes) => {
+      const server = await start();
+      const tokens = await observeTokens(server);
+      const newest = await refreshRepeatedly(server, tokens?.refresh_token ?? "", refreshes);
+      const beforeReplay = await listTools(server.mcpUrl, newest.access_token);
+
+      const replay = await refreshTokens(server.origin, tokens?.refresh_token ?? "");
+
+      expect(beforeReplay.status).toBe(200);
+      expect(replay.status).toBe(400);
+      expect(((await replay.json()) as { error?: string }).error).toBe("invalid_grant");
+      expect((await listTools(server.mcpUrl, newest.access_token)).status).toBe(401);
+      expect((await refreshTokens(server.origin, newest.refresh_token)).status).toBe(400);
+      expect(listGrants(server.database, Date.now())).toEqual([]);
+    },
+  );
+
+  it("revokes the grant when an old refresh token comes back with the scope it was given", async () => {
+    const server = await start();
+    const tokens = await observeTokens(server);
+    const newest = await refreshRepeatedly(server, tokens?.refresh_token ?? "", PAST_THE_OLD_TRIM);
+
+    const replay = await postForm(`${server.origin}/oauth/token`, {
+      grant_type: "refresh_token",
+      refresh_token: tokens?.refresh_token ?? "",
+      client_id: LOCAL_CLIENT_ID,
+      scope: tokens?.scope ?? "",
+    });
+
+    expect(tokens?.scope).toContain("orca:observe");
+    expect(replay.status).toBe(400);
+    expect((await listTools(server.mcpUrl, newest.access_token)).status).toBe(401);
+    expect(listGrants(server.database, Date.now())).toEqual([]);
+  });
+
+  it("revokes a grant at its next refresh once it has used up its refreshes, and says why", async () => {
+    const server = await start();
+    const tokens = await observeTokens(server);
+    const grantId = listGrants(server.database, Date.now())[0]?.grantId ?? "";
+    const count = MAX_CONSUMED_REFRESH_TOKENS_PER_GRANT - 1;
+    addConsumedRefreshTokens(server.database, {
+      grantId,
+      count,
+      expiresAt: Date.now() + ONE_DAY_MS,
+    });
+    const last = await refreshRepeatedly(server, tokens?.refresh_token ?? "", 1);
+
+    const refused = await refreshTokens(server.origin, last.refresh_token);
+
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error?: string }).error).toBe("invalid_grant");
+    expect((await listTools(server.mcpUrl, last.access_token)).status).toBe(401);
+    expect(listGrants(server.database, Date.now())).toEqual([]);
+    expect(
+      server.logLines.filter((line) => line.grantId === grantId).map((line) => line.msg),
+    ).toEqual([
+      "OAuth client approved",
+      "OAuth grant used up its refreshes; revoking it, so its client must be approved again",
+      "OAuth grant revoked",
+    ]);
   });
 
   it("ends a grant 30 days after approval, however recently its client refreshed", async () => {
