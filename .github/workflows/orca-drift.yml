@@ -117,7 +117,9 @@ jobs:
             cp -R src/backend/native/vendored "$OUT/files/src/backend/native/"
           fi
           echo "bumped=true" >> "$GITHUB_OUTPUT"
-          cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+          # Fixed text only: the report comes from code built from Orca's release, and the pull
+          # request shows it after the next job's filter.
+          echo "Moved the pin; the next job opens or updates the pull request with the report." >> "$GITHUB_STEP_SUMMARY"
       - if: steps.result.outputs.bumped == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -139,6 +141,8 @@ jobs:
       # GitHub's own identity for commits a workflow makes.
       BOT_NAME: "github-actions[bot]"
       BOT_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+      # The author GitHub's API gives a pull request this workflow's token opens.
+      BOT_LOGIN: "github-actions[bot]"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,6 +167,16 @@ jobs:
             echo "::error::The artifact holds something that is neither a file nor a folder."
             exit 1
           fi
+          # A bump holds 8 files of about 3.1 MB today (the pin, the report, two catalogs and the
+          # vendored folder's four files): 32 files or 32 MiB leaves room to grow, and no more.
+          max_files=32
+          max_bytes=$((32 * 1024 * 1024))
+          files="$(find "$IN" -type f -print0 | tr -cd '\0' | wc -c)"
+          bytes="$(find "$IN" -type f -exec cat {} + | wc -c)"
+          if (( files > max_files || bytes > max_bytes )); then
+            echo "::error::The artifact holds more files or bytes than a bump writes."
+            exit 1
+          fi
           vendored_name='^files/src/backend/native/vendored/[A-Za-z0-9][A-Za-z0-9._-]*$'
           while IFS= read -r -d '' file; do
             path="${file#"$IN/"}"
@@ -182,18 +196,29 @@ jobs:
             echo "::error::The artifact has no report or no orca-pin.json."
             exit 1
           fi
-          if ! jq -e --slurpfile current orca-pin.json '
-            (keys == ["commit", "serverTarballs", "tag", "version"])
-            and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
-            and (.tag == "v" + .version)
-            and (.commit | test("^[0-9a-f]{40}$"))
-            and (.serverTarballs | keys == ["arm64", "x64"])
-            and ([.serverTarballs[] | keys == ["file", "sha256"]] | all)
-            and ([.serverTarballs[].sha256 | test("^[0-9a-f]{64}$")] | all)
-            and (.serverTarballs.x64.file == $current[0].serverTarballs.x64.file)
-            and (.serverTarballs.arm64.file == $current[0].serverTarballs.arm64.file)
+          # Exactly one JSON value, and \A and \z, which (unlike ^ and $) match no line break.
+          if ! jq -e -s --slurpfile current orca-pin.json '
+            length == 1 and (.[0] |
+              (type == "object")
+              and (keys == ["commit", "serverTarballs", "tag", "version"])
+              and (.version | strings | test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"))
+              and (.tag == "v" + .version)
+              and (.commit | strings | test("\\A[0-9a-f]{40}\\z"))
+              and (.serverTarballs | keys == ["arm64", "x64"])
+              and ([.serverTarballs[] | keys == ["file", "sha256"]] | all)
+              and ([.serverTarballs[].sha256 | strings | test("\\A[0-9a-f]{64}\\z")] | length == 2 and all)
+              and (.serverTarballs.x64.file == $current[0].serverTarballs.x64.file)
+              and (.serverTarballs.arm64.file == $current[0].serverTarballs.arm64.file))
           ' "$IN/files/orca-pin.json" > /dev/null; then
             echo "::error::The artifact's orca-pin.json is not a pin this job writes."
+            exit 1
+          fi
+          # Never a downgrade: the script refuses one, and this job trusts nothing from it.
+          if ! jq -e -s --slurpfile current orca-pin.json '
+            (.[0].version | split(".") | map(tonumber))
+            > ($current[0].version | split(".") | map(tonumber))
+          ' "$IN/files/orca-pin.json" > /dev/null; then
+            echo "::error::The artifact's pin is not newer than the pin on $BASE_BRANCH."
             exit 1
           fi
       - name: Check the pin against Orca's release
@@ -253,18 +278,31 @@ jobs:
         id: push
         run: |
           set -euo pipefail
-          remote="$(git ls-remote --heads origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
+          # Open pull requests from this repository's bump branch into develop. One this workflow
+          # did not open (anyone who can read the repository can open one between its branches) is
+          # never taken over, and GitHub keeps one open pull request per head and base, so the run
+          # stops.
+          theirs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f head="$GITHUB_REPOSITORY_OWNER:$BUMP_BRANCH" \
+            -f base="$BASE_BRANCH" -f state=open \
+            --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY and .user.login != env.BOT_LOGIN)] | length')"
+          if [ "$theirs" != 0 ]; then
+            echo "::warning::A pull request from $BUMP_BRANCH that this workflow did not open is in the way; nothing was pushed."
+            echo "A pull request from $BUMP_BRANCH into $BASE_BRANCH that this workflow did not open is in the way, so this run pushed nothing. Close it, and the next run opens its own." >> "$GITHUB_STEP_SUMMARY"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The exact ref: ls-remote's pattern also matches longer refs that end the same way.
+          remote="$(git ls-remote --heads origin "refs/heads/$BUMP_BRANCH" \
+            | awk -v ref="refs/heads/$BUMP_BRANCH" '$2 == ref { print $1 }')"
           if [ -n "$remote" ]; then
             git fetch --quiet --no-tags origin "+refs/heads/$BUMP_BRANCH:refs/remotes/origin/$BUMP_BRANCH"
-            # Commits on the branch that are not this job's: a person has started on it.
-            others="$(git log --format='%ae%n%ce' "origin/$BASE_BRANCH..$remote" | grep -c -v -x -F "$BOT_EMAIL" || true)"
-            # By owner:branch, and only from this repository: a fork's pull request from a branch of
-            # the same name is never this job's.
-            open="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f head="$GITHUB_REPOSITORY_OWNER:$BUMP_BRANCH" \
-              -f base="$BASE_BRANCH" -f state=open --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY)] | length')"
-            if [ "$others" != 0 ] && [ "$open" != 0 ]; then
+            # A commit on the branch that is not this job's means a person has worked on it: never
+            # overwrite it, whether or not a pull request is open.
+            emails="$(git log --format='%ae%n%ce' "origin/$BASE_BRANCH..$remote")"
+            others="$(printf '%s' "$emails" | grep -c -v -x -F "$BOT_EMAIL" || true)"
+            if [ "$others" != 0 ]; then
               echo "::warning::$BUMP_BRANCH has commits a person made; left it alone."
-              echo "$BUMP_BRANCH has commits a person made, so this run left it and its pull request alone." >> "$GITHUB_STEP_SUMMARY"
+              echo "$BUMP_BRANCH has commits a person made, so this run left it alone. Delete the branch once its pull request is merged or closed, and the next run starts it again." >> "$GITHUB_STEP_SUMMARY"
               echo "skipped=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -285,29 +323,36 @@ jobs:
           body="$RUNNER_TEMP/body.md"
           cat > "$body" << 'EOF'
           > [!IMPORTANT]
-          > Opened by the nightly Orca drift job (`.github/workflows/orca-drift.yml`). Before merging, a person:
+          > Opened by the nightly Orca drift job (`.github/workflows/orca-drift.yml`).
+          >
+          > **A green CI here is not proof against a hostile release.** CI on this pull request runs the new release's code in the same jobs as its checks, so it shows that the generated files match Orca's source at the new pin only if that release is what it claims to be. Before starting CI, check the release on Orca's releases page (https://github.com/stablyai/orca/releases): published by Orca's maintainers, the next version in sequence, nothing odd in its notes; and read the report's list of changed watched files first.
+          >
+          > Before merging, a person:
           > 1. classifies every operation the report lists as unclassified (rows under `src/catalog/classification/` and `src/catalog/rpc-classification/`), and removes the rows of operations Orca no longer has;
           > 2. reads each changed watched Orca file against the file that depends on it, changes that file where needed, and only then records the new hashes in `scripts/vendor-orca-client/entries.json` and runs `npm run vendor`;
           > 3. sees `npm test`, `npm run vendor:check`, `npm run catalog:check` and every CI job pass.
           >
           > **CI does not start by itself here**, because the workflow's own token opened this pull request. To start it, click **Approve workflows to run** on the pull request if GitHub shows it; otherwise close and reopen the pull request, or push a commit to the branch. CI's image jobs on this pull request rebuild the container image from the new pin.
           >
-          > Each run of the job replaces this branch while every commit on it is the job's own. Once a person pushes a commit, the job leaves the branch and this pull request alone.
+          > Each run of the job replaces this branch while every commit on it is the job's own. Once a person pushes a commit to it, the job never overwrites it: delete the branch after this pull request is merged or closed, and the next run starts it again.
           >
           > The report below comes from a job that ran Orca's code: read it as data.
 
           EOF
-          # Drop control characters, break @-mentions, and keep within GitHub's 65,536-character body.
+          # Drop control characters; break mentions written as @, &#64; or &commat; with a zero-width
+          # space after each @ and &; keep within GitHub's 65,536-character body.
           tr -d '\000-\010\013-\037\177' < "$IN/report.md" \
             | jq -Rrs '
-                gsub("@"; "@​")
+                gsub("&"; "&\u200b")
+                | gsub("@"; "@\u200b")
                 | if length > 60000 then .[0:60000] + "\n\n(The report was cut here.)" else . end
               ' >> "$body"
           title="chore(orca): bump the pinned Orca release to v$VERSION"
-          # By owner:branch, and only from this repository, as in the step before.
+          # The open pull request this workflow opened from the bump branch; the step before stopped
+          # if anyone else's is open.
           number="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f head="$GITHUB_REPOSITORY_OWNER:$BUMP_BRANCH" \
             -f base="$BASE_BRANCH" -f state=open \
-            --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY)][0].number // empty')"
+            --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY and .user.login == env.BOT_LOGIN)][0].number // empty')"
           if [ -z "$number" ]; then
             url="$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f head="$BUMP_BRANCH" -f base="$BASE_BRANCH" \
               -f title="$title" -F body=@"$body" -F draft=true --jq .html_url)"
