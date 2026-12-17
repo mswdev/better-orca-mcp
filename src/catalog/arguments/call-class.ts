@@ -75,7 +75,8 @@ function filledFlags(
   const names = positionalFlagNames(command, args.positionals.length);
   const words = [...operation.name.split(WORD_SEPARATOR), ...args.positionals];
   const isConflict = names.some((name) => Object.hasOwn(args.flags, name));
-  const isDispatchedElsewhere = resolveDispatchedCommand(catalog.commands, words) !== command.name;
+  const isDispatchedElsewhere =
+    resolveDispatchedCommand(words, catalog)?.command.name !== command.name;
   if (isConflict || isDispatchedElsewhere) {
     return undefined;
   }

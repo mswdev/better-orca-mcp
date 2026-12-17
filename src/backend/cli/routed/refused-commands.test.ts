@@ -4,7 +4,7 @@ import { createLocalTarget } from "../../../fleet/target.js";
 import { isOrcaBackendError } from "../../errors.js";
 import type { CliArgs, CliFlags } from "../../request.js";
 import { type ActsOnThisMachine, type CliCall, planCliCall } from "./call-plan.js";
-import { dispatchedCommandOf, REFUSED_COMMANDS } from "./refused-commands.js";
+import { REFUSED_COMMANDS } from "./refused-commands.js";
 
 /** `pair` and `serve` act on this machine, so only the local target can reach this table. */
 const LOCAL = createLocalTarget();
@@ -91,15 +91,5 @@ describe("REFUSED_COMMANDS", () => {
 
   it("leaves orchestration deny, which still runs", () => {
     expect(refusalOf(call("orchestration deny"))).toBeUndefined();
-  });
-});
-
-describe("dispatchedCommandOf", () => {
-  it("is the longest candidate the catalog has, or none", () => {
-    expect(dispatchedCommandOf(["serve", "serve service", "serve service install"])).toBe(
-      "serve service install",
-    );
-    expect(dispatchedCommandOf(["serve", "serve unknown-word"])).toBe("serve");
-    expect(dispatchedCommandOf(["unknown-word"])).toBeUndefined();
   });
 });

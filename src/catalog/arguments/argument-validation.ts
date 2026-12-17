@@ -144,7 +144,7 @@ function checkPositionalMapping(
   const errors = checkPositionalFlags(scope, args);
   // Orca resolves the words the backend renders, which are the ones the call named.
   const words = [...scope.calledWords, ...args.positionals];
-  if (resolveDispatchedCommand(catalog.commands, words) !== command.name) {
+  if (resolveDispatchedCommand(words, catalog)?.command.name !== command.name) {
     errors.push({ code: "dispatches_elsewhere", message: DISPATCHES_ELSEWHERE });
   }
   return errors;
