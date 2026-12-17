@@ -77,6 +77,15 @@ export const STAGED_PART_ENVELOPE_ALLOWANCE = 1024;
 export const MIN_BUDGET_CHARACTERS = 2 * (MAX_ANSWER_BYTES + STAGED_PART_ENVELOPE_ALLOWANCE);
 
 /**
+ * Whether a value is a length of text: a whole, non-negative number of characters the budget counts
+ * exactly. A fraction, a negative number, NaN, an unsafe integer or a value that is not a number
+ * at all is not.
+ */
+function isLength(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
  * The budget for a heap of this size.
  *
  * @param heapSizeLimit - The heap's limit in bytes (`v8.getHeapStatistics().heap_size_limit`).
@@ -162,7 +171,7 @@ export class AnswerBudget {
    * @returns True when the holding moved.
    */
   move(target: string, holding: Holding): boolean {
-    if (!Number.isSafeInteger(holding.to) || holding.to < 0) {
+    if (!isLength(holding.to)) {
       return false;
     }
     const growth = holding.to - holding.from;
@@ -199,18 +208,26 @@ export class AnswerBudget {
  * - **Frames and lines.** A frame or line is charged in place of the one before it, because
  *   Orca's client and the local reader drop a frame once it is read (a keep-alive, a protocol
  *   check's answer): only the last, the answer, is kept.
- * - **A staged answer.** It is reserved before any part is read, and while the reservation stands
- *   the account holds the larger of it and the frame being charged. An honest part's frame fits
- *   the reservation ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), so an honest staged answer, once
- *   reserved, is never refused; a frame past the reservation is charged, and refused when the
- *   budget cannot hold it. Not counted: the first reply of a two-part batch while the second
- *   arrives, whose charge the second's replaces, so at most one frame for each staged read.
+ * - **A staged answer.** It is reserved before any part is read: the account then holds the
+ *   larger of the reservation and the charge of the handle that named it, and never less while
+ *   the reservation stands. Each part's frame takes the larger of that and its own length. An
+ *   honest part's frame fits the reservation ({@link STAGED_PART_ENVELOPE_ALLOWANCE}), so an
+ *   honest staged answer, once reserved, is never refused; a frame past it is charged, and refused
+ *   when the budget cannot hold it. Not counted, at most a frame each for a staged read:
+ *   - the first reply of a two-part batch while the second arrives, whose charge the second's
+ *     replaces;
+ *   - the handle's reply, which Orca's reader keeps until the read ends, beside parts as long as
+ *     the reservation: an honest handle is a few hundred characters, and a handle a misbehaving
+ *     runtime pads is uncounted only while it is no longer than the reservation.
  * - **Closing** gives everything back, once.
  */
 export class AnswerAccount {
   /** What the account holds now: the one amount it stores. */
   private held = 0;
-  /** A staged answer's reservation, the least it holds while it stands; 0 before any. */
+  /**
+   * The least the account holds while a staged answer's reservation stands: the larger of the
+   * reservation and the handle's charge; 0 before any.
+   */
   private reserved = 0;
   private closed = false;
   private refused = false;
@@ -250,22 +267,31 @@ export class AnswerAccount {
   }
 
   /**
-   * Reserves a staged answer before any part is read, in place of everything the account holds:
-   * the frame that named it is read and dropped by then. The channel reserves the answer's length
-   * and {@link STAGED_PART_ENVELOPE_ALLOWANCE}, which every honest part's frame fits, so this is
-   * the one point where an honest staged answer can be refused. Orca's reader keeps no part that
-   * would take the parts past the length (`readRuntimeRpcStagedReply` in Orca's
+   * Reserves a staged answer before any part is read. The account holds the larger of the
+   * reservation and what it holds now, the charge of the handle that named the answer, and never
+   * less while the reservation stands: Orca's reader keeps the handle's reply until the read ends
+   * (it reads the reply's id after the join), so its charge stays when it is the larger. The two
+   * are not added, so one target's half at the smallest budget still holds the largest staged
+   * answer. The channel reserves the answer's length and {@link STAGED_PART_ENVELOPE_ALLOWANCE},
+   * which every honest part's frame fits, so this is the one point where an honest staged answer
+   * can be refused. Orca's reader keeps no part that would take the parts past the length
+   * (`readRuntimeRpcStagedReply` in Orca's
    * `src/shared/remote-runtime/requests/runtime-rpc-staged-reply-read.ts`), and joins them into
-   * text of that length. A refused reservation leaves the account as it was.
+   * text of that length. A reservation that is not a length is refused, and a refused reservation
+   * leaves the account as it was.
    *
    * @param characters - The reservation: the length the handle names, and the allowance.
    * @returns True to read it; false when it is refused, or the run has closed.
    */
   reserve(characters: number): boolean {
-    if (this.closed || !this.holdNow(characters)) {
+    if (this.closed) {
       return false;
     }
-    this.reserved = characters;
+    const holding = isLength(characters) ? Math.max(this.held, characters) : characters;
+    if (!this.holdNow(holding)) {
+      return false;
+    }
+    this.reserved = holding;
     return true;
   }
 

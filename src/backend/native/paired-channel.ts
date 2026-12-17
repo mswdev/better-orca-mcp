@@ -99,7 +99,8 @@ export interface PairedChannelOptions {
    * The run's account in the server's budget for answer text. Every request is dialled inside
    * it, so each frame its socket carries is charged to it before Orca's router parses it; a
    * staged answer reserves its length and room for one part's envelope in it before any part is
-   * read ({@link reservationFor}).
+   * read ({@link reservationFor}), and the account keeps the handle's charge instead when that is
+   * larger, since Orca's reader keeps the handle until the read ends.
    */
   readonly account: AnswerAccount;
 }
@@ -275,7 +276,8 @@ function isStagedHandle(
 /**
  * The length a `reply_staged` handle names, or 0 when it names no whole, positive length. Orca's
  * reader refuses such a handle before it reads any part (its handle schema's `length` is a
- * positive integer), so reserving nothing for it holds nothing back.
+ * positive integer), so reserving nothing for it keeps only the handle's own charge, and the call
+ * ends at once.
  */
 function handleLength(handle: unknown): number {
   if (typeof handle !== "object" || handle === null) {

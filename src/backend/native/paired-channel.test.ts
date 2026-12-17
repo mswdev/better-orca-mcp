@@ -550,6 +550,8 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
   const SMALL_BUDGET = 2 * NEVER_REFUSED_CHARACTERS;
   /** Parts a staged answer is cut into. */
   const PARTS = 3;
+  /** A misbehaving runtime's padding of a handle's message: far past a small answer's reservation. */
+  const PADDING = 100_000;
 
   /**
    * An answer of backslashes: its JSON (about 200,000 characters) and the allowance fit the
@@ -561,6 +563,21 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
   }
 
   /** A client that stages this answer in parts. */
+  /** A `reply_staged` handle whose message a misbehaving runtime padded to this length. */
+  function paddedHandle(staged: StagedReplyServer, padding: number): RuntimeRpcResponse<unknown> {
+    const handle = staged.stagedAnswer() as Extract<RuntimeRpcResponse<unknown>, { ok: false }>;
+    return { ...handle, error: { ...handle.error, message: "x".repeat(padding) } };
+  }
+
+  /** A client that stages the whole answer in one part, behind a padded handle. */
+  function paddedHandleClient(whole: RuntimeRpcSuccess<unknown>, padding: number): FakeOrcaClient {
+    const client = new FakeOrcaClient();
+    const staged = new StagedReplyServer(whole, 1);
+    client.responder = (request) =>
+      staged.answerPart(request.method, request.params) ?? paddedHandle(staged, padding);
+    return client;
+  }
+
   function stagingClient(whole: RuntimeRpcSuccess<unknown>, parts = PARTS): FakeOrcaClient {
     const client = new FakeOrcaClient();
     const staged = new StagedReplyServer(whole, parts);
@@ -635,7 +652,7 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     expect(outcome).toEqual({ error: invalid, endedByDeadline: true });
   });
 
-  it("reserves a staged answer's length and the allowance in place of its handle", async () => {
+  it("holds a staged answer's length and the allowance, not its honest handle besides it", async () => {
     const budget = new WatchedBudget();
     const whole = answerOfLength(3_000);
     const reservation = JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE;
@@ -664,6 +681,33 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     expect(held.most).toBe(2);
     expect(budget.peak).toBe(JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE);
     expect({ after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("keeps a padded handle's charge through the read while it is larger than the reservation", async () => {
+    const budget = new WatchedBudget();
+    const whole = answerOfLength(100);
+    const client = paddedHandleClient(whole, PADDING);
+    const handleFrame = JSON.stringify(
+      paddedHandle(new StagedReplyServer(whole, 1), PADDING),
+    ).length;
+
+    const { reply, heldInRun } = await sendHeld(client, { budget });
+
+    expect(reply).toEqual(whole);
+    expect(handleFrame).toBeGreaterThan(
+      JSON.stringify(whole).length + STAGED_PART_ENVELOPE_ALLOWANCE,
+    );
+    expect({
+      heldInRun,
+      peak: budget.peak,
+      after: budget.heldCharacters,
+      lowest: budget.lowest,
+    }).toEqual({
+      heldInRun: handleFrame,
+      peak: handleFrame,
       after: 0,
       lowest: 0,
     });
@@ -708,12 +752,16 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
     ["a length of zero", 0],
     ["a fractional length", 1.5],
   ])(
-    "reserves nothing for a staged handle with %s, and keeps Orca's refusal of it",
+    "holds only the handle's charge for a staged handle with %s, and keeps Orca's refusal of it",
     async (_name, length) => {
       const budget = new AnswerBudget();
       const client = new FakeOrcaClient();
-      client.responder = () =>
-        failedReply("reply_staged", "staged", { replyId: "staged-1", length, partOffsets: [0] });
+      const handle = failedReply("reply_staged", "staged", {
+        replyId: "staged-1",
+        length,
+        partOffsets: [0],
+      });
+      client.responder = () => handle;
       const run = new AnswerTurns().open();
       const deadline = new CallDeadline(TIMEOUT_MS);
 
@@ -727,7 +775,10 @@ describe("PairedRuntimeChannel: the server's budget for answer text", () => {
 
       expect(error).toMatchObject({ code: "invalid_runtime_response" });
       expect(error).not.toBeInstanceOf(AnswerMemoryFullError);
-      expect({ heldInRun, after: budget.heldCharacters }).toEqual({ heldInRun: 0, after: 0 });
+      expect({ heldInRun, after: budget.heldCharacters }).toEqual({
+        heldInRun: JSON.stringify(handle).length,
+        after: 0,
+      });
     },
   );
 

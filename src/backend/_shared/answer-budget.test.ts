@@ -192,7 +192,7 @@ describe("AnswerAccount", () => {
     });
   });
 
-  it("reserves a staged answer in place of its handle; parts' frames within it take nothing more", () => {
+  it("holds the reservation, not an honest handle's charge besides it; parts within it take nothing more", () => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { account } = accountOn(budget, ALPHA);
     const handle = 200;
@@ -208,7 +208,7 @@ describe("AnswerAccount", () => {
     });
   });
 
-  it("replaces an earlier reservation, so closing gives back exactly what it holds", () => {
+  it("never holds less for a later, smaller reservation, and closing gives back exactly that", () => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { run, account } = accountOn(budget, ALPHA);
     account.reserve(LARGE);
@@ -217,7 +217,51 @@ describe("AnswerAccount", () => {
     const heldInRun = budget.heldCharacters;
     run.close();
 
-    expect({ heldInRun, after: budget.heldCharacters }).toEqual({ heldInRun: LARGE / 2, after: 0 });
+    expect({ heldInRun, after: budget.heldCharacters }).toEqual({ heldInRun: LARGE, after: 0 });
+  });
+
+  it("keeps a padded handle's charge through the parts while it is larger than the reservation", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { run, account } = accountOn(budget, ALPHA);
+    const paddedHandle = LARGE;
+    const reservation = 1 + STAGED_PART_ENVELOPE_ALLOWANCE;
+    account.charge(paddedHandle);
+
+    account.reserve(reservation);
+    const afterReserve = budget.heldCharacters;
+    account.charge(reservation);
+    const afterLongestPart = budget.heldCharacters;
+    account.charge(1);
+    const afterShortPart = budget.heldCharacters;
+    run.close();
+
+    expect([afterReserve, afterLongestPart, afterShortPart]).toEqual([
+      paddedHandle,
+      paddedHandle,
+      paddedHandle,
+    ]);
+    expect({ after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      after: 0,
+      lowest: 0,
+    });
+  });
+
+  it("keeps the handle's charge for a handle that names no length, until the run closes", () => {
+    const budget = new WatchedBudget(SMALL_BUDGET);
+    const { run, account } = accountOn(budget, ALPHA);
+    const handle = 200;
+    account.charge(handle);
+
+    const reserved = account.reserve(0);
+    const heldInRun = budget.heldCharacters;
+    run.close();
+
+    expect({ reserved, heldInRun, after: budget.heldCharacters, lowest: budget.lowest }).toEqual({
+      reserved: true,
+      heldInRun: handle,
+      after: 0,
+      lowest: 0,
+    });
   });
 
   it.each([
@@ -225,7 +269,8 @@ describe("AnswerAccount", () => {
     ["a fractional length", 1.5],
     ["a length that is not a number", Number.NaN],
     ["an infinite length", Number.POSITIVE_INFINITY],
-  ])("refuses %s, so a runtime's figure never lowers what is held", (_name, characters) => {
+    ["an unsafe integer", Number.MAX_SAFE_INTEGER + 1],
+  ])("refuses %s, never taking the handle's charge in its place", (_name, characters) => {
     const budget = new AnswerBudget(SMALL_BUDGET);
     const { account } = accountOn(budget, ALPHA);
     const handle = 200;
@@ -251,7 +296,7 @@ describe("AnswerAccount", () => {
     expect({ reserved, held: budget.heldCharacters }).toEqual({ reserved: false, held: handle });
   });
 
-  it("reserves the largest staged answer on an idle server at the smallest budget", () => {
+  it("reserves the largest staged answer after its handle on an idle server at the smallest budget", () => {
     const budget = new AnswerBudget(MIN_BUDGET_CHARACTERS);
     const { account } = accountOn(budget, ALPHA);
     const reservation = MAX_ANSWER_BYTES + STAGED_PART_ENVELOPE_ALLOWANCE;
